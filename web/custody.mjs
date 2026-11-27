@@ -1318,7 +1318,8 @@ function hiddenPoint(point) {
     (point >= 0x2060 && point <= 0x2064) || (point >= 0x2066 && point <= 0x2069) || point === 0xfeff;
 }
 function codeWithMarks(text, lines = false) {
-  const code = make('code', lines ? 'activity-lines' : '');
+  // Several pasted lines read best as a block of their own.
+  const code = make('code', !lines ? '' : text.includes('\n') ? 'activity-lines activity-block' : 'activity-lines');
   let run = '';
   for (const char of text) {
     const point = char.codePointAt(0);
