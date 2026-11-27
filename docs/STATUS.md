@@ -87,10 +87,19 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   channels Keybash allows; the browser never sees the password. Text
   clipboard, resizing, full screen and a Smooth or Sharp picture on scaled
   screens (`BROWSER-RDP-PAGE.md`, `BROWSER-RDP-PROXY.md`, ADR 0008).
+- Files on SSH servers whose administrator allows it: download only, or
+  upload and download, through the same worker over SFTP (ADR 0011).
 - Total and per-owner session limits (`SESSION-CAPACITY.md`).
 - The workspace in English, in light and dark schemes, laid out for phones
   too.
 - An Installation page with the running version and the upgrade commands.
+
+**Activity** (ADR 0012)
+- A record for administrators and auditors of sign-ins, every change,
+  sessions, file transfers and the command lines typed in terminals, as the
+  screen showed them at Enter. Each entry is written with its change, or
+  before its session or line goes ahead; entries are chained one to the next
+  and kept a year.
 
 **Backup**
 - Offline encrypted backups, the instance key's recovery code, and restore to
@@ -111,9 +120,6 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   the code GitHub serves over HTTPS (KB-10).
 - **An independent security audit of an exact release candidate.** CI and the
   maintainer's own review do not count as one.
-- **Typed command lines in the activity record.** The record itself (ADR 0012)
-  holds sign-ins, every change, sessions and file transfers; the command lines
-  typed in a terminal come next.
 - **Mail or other notice outside Keybash:** an administrator learns of a renewed
   certificate only at their next sign-in. A certificate renewed with the same key
   is treated like any other: it has not been seen, and each one is checked.

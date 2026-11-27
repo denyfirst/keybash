@@ -198,3 +198,107 @@ func (l *Lab) fileRecorded(started sessionRecord, r terminalweb.FileRequest, fai
 	}
 	return l.store.record(now, e)
 }
+
+// Command lines are recorded one by one up to a burst per person, then one
+// every two seconds (ADR 0012). Past that, lines are counted, and the count
+// is recorded with the person's next line or when the session ends: a flood
+// of lines cannot push the rest of the record out, and it still shows.
+const (
+	commandBurst  = 300
+	commandRefill = 2 * time.Second
+)
+
+type commandBudget struct {
+	left float64
+	at   time.Time
+}
+
+// commandAllowedLocked spends one of owner's command lines, if one is left.
+func (l *Lab) commandAllowedLocked(owner string, now time.Time) bool {
+	if l.commands == nil {
+		l.commands = map[string]*commandBudget{}
+	}
+	b := l.commands[owner]
+	if b == nil {
+		b = &commandBudget{left: commandBurst, at: now}
+		l.commands[owner] = b
+	}
+	b.left = min(commandBurst, b.left+max(0, now.Sub(b.at).Seconds())/commandRefill.Seconds())
+	b.at = now
+	if b.left < 1 {
+		return false
+	}
+	b.left--
+	return true
+}
+
+// commandLog records one terminal session's command lines.
+type commandLog struct {
+	l       *Lab
+	started sessionRecord
+	fast    int // lines past the budget, not yet counted in the record
+}
+
+// note records one Enter's line before the Enter reaches the server; an
+// error ends the session as "unrecorded".
+func (c *commandLog) note(n terminalweb.CommandNote) error {
+	l := c.l
+	if l.store == nil {
+		return errRefused
+	}
+	now := l.now()
+	if n.FullScreen > 0 {
+		return l.store.record(now, c.counted(now, n.FullScreen, "full-screen"))
+	}
+	l.mu.Lock()
+	allowed := l.commandAllowedLocked(c.started.entry.Actor, now)
+	l.mu.Unlock()
+	if !allowed {
+		c.fast++
+		return nil
+	}
+	var entries []activityEntry
+	if c.fast > 0 {
+		entries = append(entries, c.counted(now, c.fast, "too-fast"))
+	}
+	e := c.started.entry
+	e.Time, e.Kind, e.Detail = now.Unix(), "command", map[string]string{}
+	if n.Line != "" {
+		e.Detail["line"] = n.Line
+	}
+	if n.Hidden > 0 {
+		e.Detail["above"] = strconv.Itoa(n.Hidden)
+	}
+	if n.Cut {
+		e.Detail["cut"] = "yes"
+	}
+	if err := l.store.record(now, append(entries, e)...); err != nil {
+		return err
+	}
+	c.fast = 0
+	return nil
+}
+
+func (c *commandLog) counted(now time.Time, count int, why string) activityEntry {
+	e := c.started.entry
+	e.Time, e.Kind, e.Detail = now.Unix(), "commands-not-shown", map[string]string{"count": strconv.Itoa(count), "why": why}
+	return e
+}
+
+// end records, when the session ends, the lines no entry has counted yet.
+func (c *commandLog) end(fullScreen int) {
+	if c.l.store == nil {
+		return
+	}
+	now := c.l.now()
+	var entries []activityEntry
+	if fullScreen > 0 {
+		entries = append(entries, c.counted(now, fullScreen, "full-screen"))
+	}
+	if c.fast > 0 {
+		entries = append(entries, c.counted(now, c.fast, "too-fast"))
+	}
+	if len(entries) > 0 {
+		_ = c.l.store.record(now, entries...)
+	}
+}

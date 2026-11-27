@@ -1171,7 +1171,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
   'account-key-used', 'account-removed', 'session-started', 'session-ended', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
-  'file-deleted', 'folder-deleted', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed']);
+  'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
@@ -1265,6 +1265,17 @@ function sentence(e) {
     case 'renamed': return [who, ' renamed ', path, ' to ', { code: d.to ?? '' }, ' on ', server, out];
     case 'file-deleted': return [who, ' deleted ', path, ' on ', server, out];
     case 'folder-deleted': return [who, ' deleted the folder ', path, ' on ', server, out];
+    case 'command': {
+      const above = Number(d.above) || 0;
+      return [who, ' typed ', { code: d.line ?? '', lines: true }, ' on ', ...at,
+        above ? ` (${above === 1 ? 'a pasted line' : `${above} pasted lines`} above it had left the screen)` : '',
+        d.cut ? ' (shortened: too long to keep whole)' : ''];
+    }
+    case 'commands-not-shown': {
+      const n = Number(d.count) || 0;
+      if (d.why === 'full-screen') return [who, ` pressed Enter ${n === 1 ? 'once' : `${n} times`} in a full-screen program on `, ...at, ': those lines are not recorded'];
+      return [who, ` typed ${n === 1 ? 'one more line' : `${n} more lines`} on `, ...at, ', faster than Keybash records them one by one'];
+    }
     case 'console-account-added': return ['On the server’s console, the account ', person, ' was added'];
     case 'console-account-recovered': return ['On the server’s console, ', person, `’s password was replaced${(d.what ?? '').includes('phone') ? ' and their authenticator reset' : ''}${(d.what ?? '').includes('admin') ? ', and they were made an administrator' : ''}`];
     case 'console-setup-code': return ['On the server’s console, a new setup code was made'];
@@ -1273,7 +1284,7 @@ function sentence(e) {
   }
   return [e.kind];
 }
-const activityGroupOf = kind => kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server'
+const activityGroupOf = kind => kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server'
   : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : 'sign';
 const activityIcons = {
   sign: ['M10 7.5 14.5 12 10 16.5', 'M14.5 12H4', 'M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14'],
@@ -1282,6 +1293,7 @@ const activityIcons = {
   server: ['M4 4.5h16v6H4z', 'M4 13.5h16v6H4z', 'M8 7.5h.01', 'M8 16.5h.01'],
   people: ['M9 8.5a3.2 3.2 0 1 0 0 .01', 'M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6', 'M16 11.5h5M18.5 9v5'],
   console: ['M4 5h16v14H4z', 'M7.5 9l3 3-3 3', 'M12.5 15h4'],
+  commands: ['M5 7l4.5 4.5L5 16', 'M11.5 17H19'],
 };
 function activityIcon(group) {
   const svg = document.createElementNS(svgNS, 'svg');
@@ -1305,12 +1317,12 @@ function hiddenPoint(point) {
     (point >= 0x200b && point <= 0x200f) || (point >= 0x202a && point <= 0x202e) ||
     (point >= 0x2060 && point <= 0x2064) || (point >= 0x2066 && point <= 0x2069) || point === 0xfeff;
 }
-function codeWithMarks(text) {
-  const code = make('code', '');
+function codeWithMarks(text, lines = false) {
+  const code = make('code', lines ? 'activity-lines' : '');
   let run = '';
   for (const char of text) {
     const point = char.codePointAt(0);
-    if (!hiddenPoint(point)) { run += char; continue; }
+    if (!hiddenPoint(point) || lines && char === '\n') { run += char; continue; }
     if (run) { code.append(run); run = ''; }
     const mark = make('span', 'ctl', `U+${point.toString(16).toUpperCase().padStart(4, '0')}`);
     mark.title = 'A hidden character';
@@ -1333,7 +1345,7 @@ function activityRow(e) {
   for (const part of sentence(e)) {
     if (typeof part === 'string') line.append(part);
     else if (part.b !== undefined) line.append(make('strong', '', part.b));
-    else if (part.code !== undefined) line.append(codeWithMarks(part.code));
+    else if (part.code !== undefined) line.append(codeWithMarks(part.code, part.lines));
   }
   const meta = make('p', 'activity-meta', [activityClock.format(when), e.source ? `from ${e.source}` : ''].filter(Boolean).join(' · '));
   text.append(line, meta);
@@ -1409,7 +1421,7 @@ const guideHome = 'https://github.com/denyfirst/keybash/blob/main/docs/GUIDE.md'
 // One document, a page per path: the path picks what a ready session sees.
 // A server's and a person's own pages sit under their lists.
 const pages = {
-  access: { path: '/', panel: 'access-panel', title: 'Your servers', lead: 'Open one, and Keybash signs you in. Keybash records who connects where and when, and what is changed.', guide: 'your-servers' },
+  access: { path: '/', panel: 'access-panel', title: 'Your servers', lead: 'Open one, and Keybash signs you in. Keybash records who connects where and when, what is changed, and the command lines typed in a terminal.', guide: 'your-servers' },
   servers: { path: '/servers', panel: 'servers-panel', title: 'Servers', lead: 'Each server and its accounts.', guide: 'servers' },
   server: { under: 'servers', panel: 'server-panel', title: 'Server', lead: '', guide: 'a-servers-page' },
   users: { path: '/users', panel: 'users-panel', title: 'People', lead: 'Who signs in to Keybash, and where.', guide: 'people' },

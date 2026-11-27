@@ -129,6 +129,7 @@ jobs:
           go test ./internal/sshtransport -run='^$' -fuzz='^FuzzSSHWorkerFrames$' -fuzztime=2000000x -timeout=3m
           go test ./internal/terminalweb -run='^$' -fuzz='^FuzzTerminalControl$' -fuzztime=2000000x -timeout=3m
           go test ./internal/terminalweb -run='^$' -fuzz='^FuzzFilesRequest$' -fuzztime=2000000x -timeout=3m
+          go test ./internal/terminalweb -run='^$' -fuzz='^FuzzScreen$' -fuzztime=2000000x -timeout=5m
           go test ./internal/sftpclient -run='^$' -fuzz='^FuzzSFTPReply$' -fuzztime=2000000x -timeout=5m
           go test ./internal/sshtransport -run='^$' -fuzz='^FuzzFilesFrames$' -fuzztime=2000000x -timeout=3m
           go test ./internal/rdpcert -run='^$' -fuzz='^FuzzConfirmation$' -fuzztime=2000000x -timeout=3m
