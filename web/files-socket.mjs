@@ -167,13 +167,17 @@ export async function openFiles(account, { ended }) {
       if (ready) { message(data); return; }
       if (data.type === 'ended') { why = endingMessage(data.reason); socket.close(); return; }
       if (data.type !== 'ready' || !['download', 'both'].includes(data.mode) || typeof data.server !== 'string' || typeof data.account !== 'string' || typeof data.host !== 'string' ||
-          data.server.length > 160 || data.account.length > 128 || data.host.length > 253) { socket.close(); return; }
+          data.server.length > 160 || data.account.length > 128 || data.host.length > 253 ||
+          (data.system !== undefined && (typeof data.system !== 'string' || !/^[a-z]{1,32}$/.test(data.system)))) { socket.close(); return; }
       ready = true;
       clearTimeout(timer);
       resolve({
-        server: { name: data.server, address: data.host },
+        // The mark is only a name; the page draws it from its own table.
+        server: { name: data.server, address: data.host, system: data.system ?? '' },
         account: data.account,
         mode: data.mode,
+        // Disconnect: the person ended it, and the page says so.
+        close: () => { why = 'You disconnected.'; socket.close(); },
         list: path => run({ type: 'list', path }),
         mkdir: path => run({ type: 'mkdir', path }),
         rename: (path, to) => run({ type: 'rename', path, to }),

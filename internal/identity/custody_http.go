@@ -21,11 +21,11 @@ const (
 )
 
 // workspacePage reports whether path is one of the workspace's pages: Your
-// servers, Account, Installation, People and Servers, and one person's or one
-// server's own page by its ID.
+// servers, Files, Account, Installation, People, Servers and Activity, and
+// one person's or one server's own page by its ID.
 func workspacePage(path string) bool {
 	switch path {
-	case "/", "/account", "/installation", "/users", "/servers", "/activity":
+	case "/", "/files", "/account", "/installation", "/users", "/servers", "/activity":
 		return true
 	}
 	for _, prefix := range []string{"/users/", "/servers/"} {

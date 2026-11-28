@@ -145,6 +145,33 @@ What we have to build on:
   saves it when complete.
 - The Files page's security headers are the terminal page's.
 
+### A Files page of its own, and Disconnect (29 November 2026)
+
+The maintainer asked for Files to be seen as one of Keybash's main features,
+with nothing confusing, and for a way to leave a Files tab.
+
+- **Files in the menu**, after Your servers, for users and administrators
+  whenever servers can be added: auditors connect to nothing, so they have
+  none. It reads the same `/api/access` list as Your servers and adds no
+  route of its own. Each server whose switch is on is a card drawn as a
+  folder in the server's colour, the server's tile on its front, an arrow for
+  each way files may go. The card also says it in words: **Download files**,
+  and **Upload, make folders, rename and delete** or **Upload is off on this
+  server**. **Open Files** opens the same `/remote/files/{account}` tab as the
+  card's **Files** under Your servers. With no such server the page stays,
+  and says how file transfer is turned on, so nobody takes it for missing.
+- **The tab names its server** as the cards do: the `ready` message carries
+  the server's mark, a name the page draws only from its own table
+  (`systems.mjs`), never markup.
+- **Disconnect** ends the tab's session, as on a terminal. With transfers
+  still moving it asks first, then cancels each, as its Cancel does, so the
+  worker removes an unfinished upload, waits up to three seconds for the
+  answers, and closes. The ended page offers **Connect again** and **Back to
+  Files**.
+- **Rows** tint when pointed at and more when chosen, in one colour, with a
+  mark at a chosen row's edge. A folder's name reads as a link: it never
+  lifts or glows like a button.
+
 ## Phases
 
 1. This record, and the page against a preview backend, for the maintainer's
@@ -181,6 +208,10 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - **The server decides the rest.** Keybash does not inspect what is moved.
   The account's rights on the server decide what can be read or written.
 - **Large downloads use the browser's memory**, up to the 2 GiB limit.
+- **A link lost mid-upload.** If the tab's connection breaks in the middle of
+  an upload, because the tab was closed or the network went, nothing tells the
+  worker to cancel, and the unfinished file can stay on the server under its
+  hidden `.keybash-upload-` name. Disconnect cancels first, so it leaves none.
 - **One operation at a time.** While a file moves, opening another folder
   waits for it; a folder goes ahead of transfers still waiting.
 - **CPU.** The worker's limit on CPU time also ends a Files session. The page

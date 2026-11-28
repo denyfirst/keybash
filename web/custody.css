@@ -1000,3 +1000,122 @@ button.secondary.destructive:is(:hover, :focus-visible):not(:disabled) {
 @media (max-width: 40rem) {
   .activity-filter { flex: 1 1 100%; min-width: 0; }
 }
+
+/* ── Files: a folder for each server whose files a person may move ─────── */
+/* The server card's frame, led by a folder in the server's colour: the
+   server's tile on its front, an arrow for each way files may go. Pointed
+   at, the sheets inside rise and the front tips open. */
+.drive-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 1.1rem 1.2rem;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+.drive-card:hover { border-color: color-mix(in srgb, var(--tool) 30%, var(--rule)); box-shadow: var(--shadow-lg); transform: translateY(-1px); }
+.drive-art { --folder: var(--tool); position: relative; display: block; height: 6.6rem; }
+.drive-card[data-trust=stopped] .drive-art,
+.drive-card[data-trust=unavailable] .drive-art { --folder: var(--insecure); }
+.drive-back {
+  position: absolute;
+  inset: 0.85rem 0 0;
+  background: color-mix(in srgb, var(--folder) 15%, var(--card));
+  border-radius: 4px 14px 14px;
+}
+/* The folder's tab. */
+.drive-back::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: 38%;
+  height: 0.85rem;
+  background: inherit;
+  border-radius: 10px 10px 0 0;
+}
+.drive-sheet {
+  position: absolute;
+  top: 1.5rem;
+  right: 15%;
+  left: 9%;
+  height: 3.6rem;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--folder) 22%, var(--rule));
+  border-radius: 6px;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.drive-sheet + .drive-sheet { top: 1.85rem; right: 8%; left: 15%; }
+/* Lines on a sheet, like writing on a page. */
+.drive-sheet::before {
+  content: "";
+  position: absolute;
+  top: 0.55rem;
+  left: 0.75rem;
+  width: 42%;
+  height: 2px;
+  background: color-mix(in srgb, var(--folder) 30%, var(--rule));
+  border-radius: 2px;
+  box-shadow: 0 0.42rem 0 color-mix(in srgb, var(--folder) 22%, var(--rule)), 3rem 0.42rem 0 color-mix(in srgb, var(--folder) 22%, var(--rule));
+}
+.drive-front {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  height: 3.9rem;
+  padding: 0 0.85rem;
+  background: color-mix(in srgb, var(--folder) 26%, var(--card));
+  border-radius: 12px;
+  transform-origin: 50% 100%;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.drive-front .server-icon { background: var(--card); box-shadow: 0 1px 2px rgba(15, 18, 24, 0.14); }
+.drive-flow { display: flex; gap: 0.4rem; margin-left: auto; }
+.drive-arrow {
+  width: 2.05rem;
+  height: 2.05rem;
+  padding: 0.42rem;
+  fill: none;
+  stroke: var(--tool);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  background: var(--card);
+  border-radius: 50%;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.drive-card:is(:hover, :focus-within) .drive-sheet { transform: translateY(-0.75rem); }
+.drive-card:is(:hover, :focus-within) .drive-sheet + .drive-sheet { transform: translateY(-0.45rem) rotate(2.5deg); }
+.drive-card:is(:hover, :focus-within) .drive-front { transform: perspective(30rem) rotateX(-14deg); }
+.drive-card:is(:hover, :focus-within) .drive-down { transform: translateY(2px); }
+.drive-card:is(:hover, :focus-within) .drive-up { transform: translateY(-2px); }
+@media (prefers-reduced-motion: reduce) {
+  .drive-card:is(:hover, :focus-within) :is(.drive-sheet, .drive-front, .drive-arrow) { transform: none; }
+}
+.drive-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+/* What the server allows, in words: each way files may go, and the one
+   that is off. */
+.drive-rights { display: grid; gap: 0.4rem; margin: 0; padding: 0; list-style: none; font-size: 0.86rem; }
+.drive-rights li { display: flex; align-items: center; gap: 0.55rem; color: var(--ink-soft); }
+.right-glyph {
+  flex: none;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  border-radius: 50%;
+}
+.right-on .right-glyph { color: var(--tool); background: color-mix(in srgb, var(--tool) 12%, var(--card)); }
+.right-off, .right-off .right-glyph { color: var(--ink-faint); }
+.right-off .right-glyph { background: var(--paper-sunk); }
+/* No server for files yet: an empty folder, waiting. */
+.empty-drive { display: block; width: 11rem; margin: 0 auto 1.3rem; }

@@ -16,11 +16,12 @@
     <header class="files-bar">
       <span class="wordmark files-wordmark" aria-hidden="true">keybash<span class="wordmark-stop">.</span></span>
       <div class="files-where">
-        <span class="files-server-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="1.6"/><rect x="3.5" y="13" width="17" height="7" rx="1.6"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></svg></span>
+        <span id="server-tile" class="files-tile" aria-hidden="true"><svg class="files-tile-glyph" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="1.6"/><rect x="3.5" y="13" width="17" height="7" rx="1.6"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></svg></span>
         <div class="files-where-text"><h1 id="server-name">Files</h1><p id="server-account" class="files-account"></p></div>
       </div>
-      <span id="mode" class="files-mode" hidden></span>
+      <span id="mode" class="files-mode" hidden><svg class="mode-glyph mode-down" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4.5v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14"/></svg><svg class="mode-glyph mode-both" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 19V5M4.5 8.5 8 5l3.5 3.5M16 5v14M12.5 15.5 16 19l3.5-3.5"/></svg><span id="mode-words"></span></span>
       <p id="status" class="files-status" role="status">Connecting…</p>
+      <button id="disconnect" type="button" class="secondary files-disconnect" title="Disconnect" aria-label="Disconnect" disabled><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/></svg><span>Disconnect</span></button>
     </header>
 
     <main class="files-main">
@@ -73,7 +74,7 @@
         <p id="files-summary" class="files-summary"></p>
       </section>
       <p class="files-recorded hint">Keybash records each file moved or changed here, with your name and the time.</p>
-      <div class="files-ended" id="ended" hidden><p id="notice" class="notice" role="status"></p><button id="reconnect" type="button">Connect again</button></div>
+      <div class="files-ended" id="ended" hidden><p id="notice" class="notice" role="status"></p><div class="files-ended-actions"><button id="reconnect" type="button">Connect again</button><a class="files-back" href="/files">Back to Files</a></div></div>
     </main>
   </div>
 
@@ -100,6 +101,13 @@
       <h2 id="delete-title">Delete this file?</h2>
       <p id="delete-hint" class="hint">It is removed from the server. This cannot be undone.</p>
       <div class="dialog-actions"><button value="cancel" class="secondary">Cancel</button><button id="delete-confirm" value="delete" class="danger">Delete</button></div>
+    </form>
+  </dialog>
+  <dialog id="leave-dialog">
+    <form method="dialog">
+      <h2 id="leave-title">Stop the transfers and disconnect?</h2>
+      <p id="leave-hint" class="hint">Disconnecting stops what is still moving. Finished files stay as they are.</p>
+      <div class="dialog-actions"><button value="stay" class="secondary">Keep going</button><button id="leave-confirm" value="leave" class="danger">Disconnect</button></div>
     </form>
   </dialog>
   <dialog id="replace-dialog">
