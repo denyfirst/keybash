@@ -563,6 +563,10 @@ try {
   // Filters narrow it; Show everything takes them away.
   await page.locator('#activity-what').selectOption('people'); await settled();
   for (const text of await page.locator('.activity-sentence').allTextContents()) assert.match(text, /invited|made|blocked|unblocked|reset|started|deleted|gave/, `the people filter showed: ${text}`);
+  // No terminal was opened here, so there are no command lines, and the page says so.
+  await page.locator('#activity-what').selectOption('commands'); await settled();
+  assert.equal(await page.locator('.activity-entry').count(), 0, 'the command lines filter showed entries no terminal wrote');
+  assert.equal(await page.locator('#activity-empty').textContent(), 'Nothing matches these choices.');
   await page.locator('#activity-clear').click(); await settled();
   assert(await page.locator('#activity-clear').isHidden());
   page.off('response', listen);

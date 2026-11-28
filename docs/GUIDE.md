@@ -153,19 +153,41 @@ What is in it:
   and to one's own password, authenticator and recovery codes.
 - **Sessions:** a terminal, desktop or Files page opened, on which server and
   account, and how long it lasted and why it ended.
+- **Command lines:** each line typed in a terminal, as the screen showed it
+  when Enter was pressed. The terminal's bar says **Commands recorded**.
 - **Files:** each download, upload, replace, new folder, rename and delete,
   with its path and size.
 - **The server's console:** an account added or recovered there, a new setup
   code, a restore.
 
-Never in it: passwords, keys, codes, what a file holds, what a terminal shows,
-or what is typed. Recording the command lines typed in a terminal comes later;
-the terminal page will say so.
+Never in it: passwords, keys, codes, what a file holds, or a terminal's
+output.
+
+How command lines are recorded:
+- Keybash keeps a picture of the terminal's screen. When Enter is pressed, it
+  records the line under the cursor (the prompt and what was typed) before
+  the Enter reaches the server.
+- What the screen hides is never recorded: a password typed at a prompt
+  leaves only the prompt.
+- Lines pasted together with bracketed paste are recorded together.
+- In a full-screen program such as an editor, a pager or top, the lines are
+  not recorded, because they may be a file's contents. The record says how
+  many times Enter was pressed there.
+- One person's lines are recorded one by one up to 300, then one every two
+  seconds. Lines faster than that are counted, and the record says how many,
+  so that a flood of lines cannot push older entries out.
+- If Keybash cannot write a line, the Enter is not sent and the terminal ends.
+
+It is a record of what was typed at a prompt, not of everything that ran. A
+person with a shell can run what it does not show: a script, a key bound to
+run a line, a program that reads its own input. Desktops have no command
+lines; their sessions are recorded with who, where and how long.
 
 **Show only** narrows it to one person, one server, one kind of entry or one
 day; **Show older** goes further back.
 
-The record keeps a year and about 90,000 entries; when older ones leave, an
+The record keeps a year and about 90,000 entries (busy terminals use them
+faster); when older ones leave, an
 entry says how many and up to when. Each entry is chained to the one before
 it. If the file was changed outside Keybash, this page says so in red: whoever
 administers the server should find out what happened.

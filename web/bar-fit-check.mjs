@@ -18,7 +18,7 @@ async function inPage({ widths, longer, room }) {
   const problems = [];
   const measure = said => {
     const outer = bar.getBoundingClientRect(), label = `${Math.round(outer.width)} px${said}`;
-    const parts = [...bar.querySelectorAll('.session-mark, #status, .session-name, .session-kind, .tools > *')]
+    const parts = [...bar.querySelectorAll('.session-mark, #status, .session-name, .session-kind, .session-recorded, .tools > *')]
       .map(el => ({ part: el.id || el.className, box: el.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 0);
     for (const { part, box } of parts) if (box.left < outer.left - 0.5 || box.right > outer.right + 0.5) problems.push(`${label}: ${part} leaves the bar`);

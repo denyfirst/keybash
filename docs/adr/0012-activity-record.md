@@ -64,9 +64,7 @@ Part 1, this change:
   code, a restore.
 - **The record itself:** when old entries leave it (how many, up to when).
 
-Part 2, its own change: typed command lines as the screen showed them at
-Enter, which needs a model of the screen in the gateway, and a line on the
-terminal page that says so.
+Part 2, the change after it: **command lines** typed in a terminal, below.
 
 Never recorded: passwords, keys, codes, file contents, terminal output,
 keystrokes, the clipboard, names typed that are not an account.
@@ -115,6 +113,57 @@ keystrokes, the clipboard, names typed that are not an account.
 - **Backups** carry the record, and a restore keeps it, with an entry for the
   restore.
 
+### Command lines (part 2)
+
+The gateway already carries every byte between the page and the SSH worker.
+It now keeps a model of the terminal's screen, built from the server's output
+alone (`terminalweb.screen`): the xterm controls shells, readline,
+PowerShell through ConPTY and full-screen programs use to place text and move
+the cursor. Colours, titles and every other control are read and dropped. It
+holds at most rows × columns cells (500 × 200), and a scroll moves rows
+rather than copying them.
+
+When the person presses Enter (`\r` or `\n` outside a bracketed paste),
+`terminalweb.CommandStream`:
+1. sends what came before the Enter, and holds the Enter;
+2. waits for the screen to show what was typed: the server's echo of the
+   last input, then 15 ms of quiet, at most 300 ms (a password prompt that
+   echoes nothing waits the 300 ms);
+3. reads the line under the cursor, with the rows it wrapped across, and,
+   after a bracketed paste, the lines the paste put above it;
+4. has it recorded, and only then sends the Enter. If the line cannot be
+   recorded, the Enter is never sent and the terminal ends as
+   `unrecorded`.
+
+What follows from reading the screen:
+- **Hidden input is never recorded.** A password at a prompt leaves only the
+  prompt, because the screen never showed it.
+- **Full-screen programs** (the alternate screen: editors, pagers, top) are
+  not read, because their lines may be a file's contents. The record says how
+  many times Enter was pressed there.
+- **A bare Enter**, with nothing typed since the last one, records nothing.
+- **Bracketed paste markers** count only while the program asked for them;
+  otherwise the program would take the Enter after them, and so does the
+  record.
+- **Characters that take no cell** (combining marks, joiners, direction
+  overrides) are dropped: the record shows the cells the screen showed.
+- **A line is at most 4096 bytes**; a longer one is cut on a whole character
+  and says so, as is one that does not fit an entry once escaped.
+
+**Flooding.** One person's lines are written one by one up to 300, then one
+every two seconds. Lines past that are counted, and the count is written
+with their next line or at the session's end, so a flood of lines cannot push
+older entries out of the record, and still shows.
+
+**What it does not claim.** It records what was typed at a prompt, as shown;
+it is not a record of everything that ran. A person with a shell can run what
+it never shows: a script, a key bound to run a line, a program that reads its
+own input, or a line typed ahead while a command still runs, which may read
+with that command's output. Desktops have no command lines; their sessions are
+recorded with who, where and how long. The terminal's bar says **Commands
+recorded**, the Your servers page says Keybash records command lines, and the
+guide says what this section says.
+
 ## Tests
 
 Following `ENGINEERING.md`, with sabotage both ways:
@@ -126,7 +175,11 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - refused sign-ins grouped, unknown names never written;
 - the limits: block size, count, age, and the entry that says what left;
 - only administrators and auditors reading it, and no way to change it;
-- backup and restore keeping it, and an earlier backup without it restoring.
+- backup and restore keeping it, and an earlier backup without it restoring;
+- command lines: the screen model against what shells, line editors, ConPTY
+  and full-screen programs send, and fuzzed; each line recorded before its
+  Enter is sent, also behind a slow link; hidden input never recorded; an
+  unrecorded line never sent; pastes, full-screen programs and the budget.
 
 ## Limits
 

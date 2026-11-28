@@ -410,7 +410,16 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 	// closing it at once here would leave the page with no reason.
 	stopOwner()
 	stopSocket()
-	terminalweb.Relay(ctx, socket, &remoteActivity{Stream: stream, l: l, id: id, ctx: ctx})
+	// Each command line is recorded before its Enter reaches the server
+	// (ADR 0012). Every SSH terminal opens at 100 × 30 (sshtransport); the
+	// page's first resize follows at once.
+	commands := &commandLog{l: l, started: started}
+	lines := terminalweb.RecordCommands(stream, 100, 30, commands.note)
+	terminalweb.Relay(ctx, socket, &remoteActivity{Stream: lines, l: l, id: id, ctx: ctx})
+	commands.end(lines.FullScreen())
+	if lines.Reason() == terminalweb.ReasonUnrecorded {
+		why = string(terminalweb.ReasonUnrecorded)
+	}
 }
 
 // Reason passes on why the stream ended by itself, when it can say.

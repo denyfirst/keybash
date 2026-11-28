@@ -108,6 +108,10 @@ var activityKinds = map[string][]string{
 	"renamed":         {"path", "to", "outcome", "cut"},
 	"file-deleted":    {"path", "outcome", "cut"},
 	"folder-deleted":  {"path", "outcome", "cut"},
+	// Terminal command lines, as the screen showed them at Enter, and the
+	// lines only counted: in a full-screen program, or past the budget.
+	"command":            {"line", "above", "cut"},
+	"commands-not-shown": {"count", "why"},
 	// The server's console, and the record itself.
 	"console-account-added":     nil,
 	"console-account-recovered": {"what"},
@@ -138,7 +142,7 @@ func (e activityEntry) valid() bool {
 	}
 	for key, value := range e.Detail {
 		limit := 256
-		if key == "path" || key == "to" {
+		if key == "path" || key == "to" || key == "line" {
 			limit = 4096
 		}
 		if !contains(allowed, key) || value == "" || len(value) > limit || !utf8.ValidString(value) {
@@ -253,11 +257,12 @@ func (s *Store) named(tx *bolt.Tx, e activityEntry, now time.Time) activityEntry
 	return e
 }
 
-// cuttable are the details that may be long: a path and a new name.
+// cuttable are the details that may be long: a path, a new name, a command
+// line.
 // Escaping can make text up to six times longer, so a path of control
 // characters would otherwise not fit an entry, and its operation would go
 // unrecorded.
-var cuttable = []string{"path", "to"}
+var cuttable = []string{"path", "to", "line"}
 
 // fitted chains an entry onto previous and encodes it. An entry too long to
 // keep has its longest cuttable detail shortened, on a whole character, and

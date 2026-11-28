@@ -66,6 +66,8 @@ body.session-page main { padding: 0; }
   border: 1px solid var(--term-rule);
   border-radius: 4px;
 }
+/* Said wherever a terminal is open: its command lines go to Activity. */
+.session-recorded { flex: none; font-size: 0.72rem; white-space: nowrap; color: var(--term-faint); }
 /* The connection's state as a terminal would print it: a dot and a word. */
 #status {
   display: inline-flex;
@@ -118,6 +120,7 @@ body.session-page main { padding: 0; }
 .bar.fit-3 :is(#copy, #paste) .label,
 .bar.fit-4 .tools .label { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
 .bar.fit-5 #status { font-size: 0; gap: 0; }
+.bar.fit-4 .session-recorded,
 .bar.fit-5 .session-kind { display: none; }
 
 /* What is open fills the rest of the window. */
