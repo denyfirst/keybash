@@ -214,7 +214,13 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	info := l.remote.accounts[lease.account]
 	l.mu.Unlock()
-	ready, _ := json.Marshal(map[string]string{"type": "ready", "mode": string(mode), "server": info.name, "account": info.username, "host": target.Target.Hostname()})
+	// The page names the server as its cards do, with the mark an
+	// administrator chose for it, if any.
+	hello := map[string]string{"type": "ready", "mode": string(mode), "server": info.name, "account": info.username, "host": target.Target.Hostname()}
+	if info.system != "" {
+		hello["system"] = info.system
+	}
+	ready, _ := json.Marshal(hello)
 	if socket.Write(ctx, websocket.MessageText, ready) != nil {
 		_ = stream.Close()
 		return

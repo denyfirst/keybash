@@ -7,6 +7,8 @@ servers may be in, and the commands for each server are in `INSTALL.md`.
 - [Your servers](#your-servers)
 - [Servers](#servers)
 - [A server's page](#a-servers-page)
+- [Files](#files)
+- [Activity](#activity)
 - [People](#people)
 - [Installation](#installation)
 - [Account](#account)
@@ -17,7 +19,8 @@ servers may be in, and the commands for each server are in `INSTALL.md`.
 One card for each server account you are on. **Connect** opens it in its own
 tab, and Keybash signs you in as that account. You never see its key or
 password. Where an administrator allows file transfer, **Files** beside it
-opens the server's folders (see [Files](#files)).
+opens the server's folders, and the server is on the **Files** page too (see
+[Files](#files)).
 
 Who signs in with an account, administrators included, is chosen on its
 server's page under **Servers**. An administrator sees a server here only
@@ -99,16 +102,27 @@ off, or removing the account, ends their open sessions through it at once.
   same way whatever it is.
 - **File transfer** (SSH servers): **Off**, the default; **Download only**; or
   **Upload and download**. Everyone on the server's accounts then gets
-  **Files** on their card. A change ends the server's open Files pages, not its
-  terminals. Every file moved or changed is in [Activity](#activity).
+  **Files** on their card and the server on their **Files** page. A change
+  ends the server's open Files pages, not its terminals. Every file moved or
+  changed is in [Activity](#activity).
 - **Remove server:** open sessions to it end at once, and its accounts go with
   it: their keys are destroyed and their passwords forgotten.
 
 ## Files
 
-**Files** opens one folder of the server at a time, as the account, starting
-in its home folder. Keybash signs in exactly as for a terminal, and asks the
-server for file transfer only: no shell is opened.
+**Files** in the menu lists each server whose files you may move, as a folder
+in the server's colour with its picture on the front. Under it, in words, is
+what the server allows: **Download files**, and either **Upload, make folders,
+rename and delete** or **Upload is off on this server**. Until an
+administrator turns on file transfer for one of your servers, the page says
+so and how it is done. Auditors connect to no server, so they have no Files
+page.
+
+**Open Files**, or **Files** on a server's card under Your servers, opens one
+folder of the server at a time in its own tab, as the account, starting in its
+home folder. Keybash signs in exactly as for a terminal, and asks the server
+for file transfer only: no shell is opened. The top of the tab names the
+server with its picture and colour, the account, and what it allows.
 
 - **Move around:** open a folder by its name; each part of the path at the top
   goes back to it, and the pencil beside it takes a typed path. Enter opens,
@@ -124,6 +138,10 @@ server for file transfer only: no shell is opened.
 - **Transfers** shows each file's progress, speed and a cancel. One thing moves
   at a time; opening a folder waits for it.
 - A file is at most 2 GB each way, and a folder shows at most 10,000 names.
+- **Disconnect** at the top ends this Files session, as it does a terminal's.
+  If something is still moving, it asks first; then it cancels each transfer,
+  so an unfinished upload is removed, and closes. **Connect again** opens a
+  new session; **Back to Files** returns to the Files page.
 
 Your computer's side is your own: the browser's file chooser, the files you
 drop, and your downloads folder. A page cannot look through your computer's

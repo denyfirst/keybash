@@ -4,6 +4,7 @@
 // markup, and a control or direction character is shown as a visible mark.
 
 import { openFiles } from './files-socket.mjs';
+import { systems } from './systems.mjs';
 
 const $ = id => document.getElementById(id);
 const MAX_NAME = 255;
@@ -19,6 +20,7 @@ const state = {
   selected: new Set(),
   active: 0,
   busy: false,
+  leaving: false, // Disconnect was pressed: nothing new starts
 };
 
 // ── Names, shown for what they are ─────────────────────────────────────────
@@ -206,9 +208,10 @@ function row(entry, index) {
     line.textContent = 'A name that is not readable text';
     line.title = 'Keybash shows only names in UTF-8 and offers no action on this one.';
   } else if (isFolder(entry)) {
+    // A folder's name reads as a link: it never lifts like the page's button.
     line = document.createElement('button');
     line.type = 'button';
-    line.className = 'name-open';
+    line.className = 'name-open link-button';
     line.tabIndex = -1;
     line.append(nameNodes(entry.name));
     line.addEventListener('click', () => go(join(state.path, entry.name)));
@@ -431,6 +434,7 @@ async function downloadAll(entries) {
   const files = entries.filter(isFile);
   if (files.length < entries.length) say('Folders are not downloaded. Open one to download what is inside it.');
   for (const entry of files) {
+    if (state.leaving) break;
     if ((entry.size ?? 0) > MAX_FILE) { say(`${entry.name} is larger than 2 GB, which is as much as moves here.`); continue; }
     const item = transferItem('down', entry.name, entry.size ?? 0);
     try {
@@ -463,6 +467,7 @@ async function uploadAll(list) {
   const names = new Set(state.entries.map(entry => entry.name));
   let every = null;
   for (const file of list) {
+    if (state.leaving) break;
     const problem = nameProblem(file.name, new Set());
     if (problem) { say(`${file.name}: ${problem}`); continue; }
     if (file.size > MAX_FILE) { say(`${file.name} is larger than 2 GB, which is as much as moves here.`); continue; }
@@ -606,9 +611,51 @@ function drops() {
   });
 }
 
+// ── Leaving ────────────────────────────────────────────────────────────────
+// Disconnect stops what is still moving first, the way each Cancel does, so
+// an unfinished upload is removed from the server; then it closes the
+// session. Nothing new starts once it is pressed.
+async function disconnect() {
+  const running = () => tray.items.filter(item => item.li.dataset.state === 'running');
+  const moving = running().length;
+  if (moving) {
+    $('leave-hint').textContent = `${moving === 1 ? 'A transfer is' : `${moving} transfers are`} still moving. Disconnecting cancels ${moving === 1 ? 'it' : 'them'}, and an unfinished upload is removed. Finished files stay as they are.`;
+    if (await ask($('leave-dialog')) !== 'leave') return;
+  }
+  state.leaving = true;
+  $('disconnect').disabled = true;
+  $('status').textContent = 'Disconnecting…';
+  for (const item of running()) item.controller.abort();
+  // Each cancel is answered once the server has let go of the file.
+  const until = performance.now() + 3000;
+  while (running().length && performance.now() < until) await new Promise(resolve => setTimeout(resolve, 50));
+  state.session.close();
+}
+
+// The server's mark, as its cards show it, drawn with DOM calls in its own
+// colour; a colour too pale or too deep for the page keeps the plain tile.
+const svgNS = 'http://www.w3.org/2000/svg';
+function paintServer(name) {
+  if (!Object.hasOwn(systems, name)) return;
+  const mark = systems[name];
+  const svg = document.createElementNS(svgNS, 'svg');
+  for (const [key, value] of [['viewBox', '0 0 24 24'], ['aria-hidden', 'true'], ['focusable', 'false'], ['class', mark.path ? 'files-mark' : 'files-mark files-own']]) svg.setAttribute(key, value);
+  for (const d of mark.path ? [mark.path] : mark.own) { const path = document.createElementNS(svgNS, 'path'); path.setAttribute('d', d); svg.append(path); }
+  const tile = $('server-tile');
+  tile.replaceChildren(svg);
+  tile.dataset.system = name;
+  if (!/^#[0-9A-F]{6}$/.test(mark.color ?? '')) return;
+  const channel = i => { const c = parseInt(mark.color.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const tone = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  if (tone < 0.05) tile.dataset.tone = 'dark'; else if (tone < 0.12) tile.dataset.tone = 'dim'; else if (tone > 0.45) tile.dataset.tone = 'light';
+  tile.style.setProperty('--mark', mark.color);
+  if (!tile.dataset.tone) document.body.style.setProperty('--folder', mark.color);
+}
+
 // ── Starting ───────────────────────────────────────────────────────────────
 function ended(reason) {
   document.body.dataset.stage = 'ended';
+  $('disconnect').disabled = true;
   $('status').textContent = 'Ended';
   $('notice').textContent = reason;
   $('ended').hidden = false;
@@ -646,6 +693,7 @@ async function start() {
     paintTray();
   });
   $('reconnect').addEventListener('click', () => location.reload());
+  $('disconnect').addEventListener('click', () => { void disconnect(); });
   document.addEventListener('keydown', keys);
   drops();
 
@@ -658,12 +706,14 @@ async function start() {
   const { server, account, mode } = state.session;
   $('server-name').textContent = server.name;
   $('server-account').textContent = `${account}@${server.address}`;
+  paintServer(server.system);
   document.body.dataset.mode = mode;
-  $('mode').textContent = mode === 'both' ? 'Upload and download' : 'Download only';
+  $('mode-words').textContent = mode === 'both' ? 'Upload and download' : 'Download only';
   $('mode').hidden = false;
   $('readonly-note').hidden = mode === 'both';
   document.body.dataset.stage = 'ready';
   $('status').textContent = 'Connected';
+  $('disconnect').disabled = false;
   // An empty path is the account's home folder, as the server names it.
   await go('');
 }

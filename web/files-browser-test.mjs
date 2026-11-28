@@ -36,9 +36,25 @@ try {
   await page.locator('#enrollment-code').fill(otp(seed, Math.floor(Date.now() / 30000))); await page.locator('#enrollment button').click(); await page.locator('#recovery').waitFor({ state: 'visible' }); await settled();
   await page.locator('#saved-recovery').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
 
-  stage = 'the card';
+  stage = 'the Files page';
   const { account } = await fixture('/__fixture/account');
   assert.match(account, /^[a-f0-9]{32}$/);
+  // Files has its own page in the menu: the server as a folder, what it
+  // allows in words, and the way into its Files page in a tab of its own.
+  await page.goto(config.Origin + '/'); await settled();
+  await page.locator('.rail-item[data-page=files]').click(); await page.waitForURL(config.Origin + '/files'); await page.locator('#files-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('h1').textContent(), 'Files');
+  const drive = page.locator(`.drive-card[data-account="${account}"]`);
+  await drive.waitFor();
+  assert.equal(await page.locator('.drive-card').count(), 1, 'a server without file transfer is on the Files page');
+  assert.equal(await drive.getAttribute('data-files'), 'both');
+  assert.deepEqual(await drive.locator('.drive-rights li').allTextContents(), ['Download files', 'Upload, make folders, rename and delete']);
+  assert.equal(await drive.locator('.drive-arrow').count(), 2, 'the folder does not show both ways');
+  const open = drive.locator('a.drive-open');
+  assert.equal(await open.getAttribute('href'), `/remote/files/${account}`);
+  assert.deepEqual([await open.getAttribute('target'), await open.getAttribute('rel')], ['_blank', 'noopener']);
+
+  stage = 'the card';
   await page.goto(config.Origin + '/'); await settled();
   const card = page.locator(`.server-card[data-account="${account}"]`);
   await card.waitFor();
@@ -54,6 +70,9 @@ try {
   assert.equal(await files.locator('#server-account').textContent(), 'deploy@catalog.invalid'.replace('catalog.invalid', await files.evaluate(() => document.getElementById('server-account').textContent.split('@')[1])));
   assert.equal(await files.locator('#mode').textContent(), 'Upload and download');
   assert(await files.locator('#readonly-note').isHidden(), 'the download-only note shows on a full server');
+  // No mark chosen yet: the plain server tile.
+  assert.equal(await files.locator('#server-tile .files-tile-glyph').count(), 1, 'the plain tile is missing');
+  assert.equal(await files.locator('#disconnect').isEnabled(), true, 'Disconnect is not ready');
   const row = name => files.locator('#rows tr').filter({ has: files.locator('.name-line, .name-open', { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }) });
   await row('docs').waitFor(); await row('notes.txt').waitFor();
   // A name with a direction character shows it as a mark, never as text that turns.
@@ -67,6 +86,10 @@ try {
   assert.equal(await unreadable.locator('input[type=checkbox]').isDisabled(), true);
 
   stage = 'moving around';
+  // A folder's name under the pointer reads as a link: no lifted face, no
+  // glow, no step, and its row tints in the colour a chosen row has.
+  await row('docs').locator('.name-open').hover(); await files.waitForTimeout(250);
+  assert.deepEqual(await row('docs').locator('.name-open').evaluate(name => { const s = getComputedStyle(name); return [s.boxShadow, s.transform, s.backgroundColor, s.textDecorationLine]; }), ['none', 'none', 'rgba(0, 0, 0, 0)', 'underline'], 'a folder name lifts or glows when pointed at');
   await row('docs').locator('.name-open').click();
   await row('readme.md').waitFor();
   assert.match(await files.locator('#crumbs').textContent(), /docs/);
@@ -125,9 +148,25 @@ try {
   await row('notes.txt').waitFor();
   assert(await row('notes.txt').locator('.act-download').isVisible(), 'no download on a download-only server');
   assert(await row('notes.txt').locator('.act-delete').isHidden(), 'delete shows on a download-only server');
+  // The mark chosen since, drawn as the server's cards draw it.
+  assert.equal(await files.locator('#server-tile').getAttribute('data-system'), 'debian');
+  assert.equal(await files.locator('#server-tile .files-mark').count(), 1, 'the server mark is missing');
+
+  stage = 'disconnect';
+  // Disconnect ends this page's session and says so; the way back leads to
+  // the Files page, where the folder now says upload is off.
+  await files.locator('#disconnect').click();
+  await files.locator('#ended').waitFor({ state: 'visible' });
+  assert.equal(await files.locator('#notice').textContent(), 'You disconnected.');
+  assert.equal(await files.locator('#disconnect').isDisabled(), true);
+  assert.equal(await files.locator('a.files-back').getAttribute('href'), '/files');
+  await files.locator('a.files-back').click(); await files.waitForURL(config.Origin + '/files');
+  await files.locator(`.drive-card[data-account="${account}"]`).waitFor();
+  assert.deepEqual(await files.locator('.drive-card .drive-rights li').allTextContents(), ['Download files', 'Upload is off on this server']);
+  assert.equal(await files.locator('.drive-card .drive-arrow').count(), 1, 'the folder shows an upload arrow on a download-only server');
 
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log('Files page browser: the card, hidden and unreadable names, moving around, a refused name, a new folder, upload and download, replace, rename, delete, and download only passed');
+  console.log('Files page browser: the Files page, the card, hidden and unreadable names, a quiet folder name, moving around, a refused name, a new folder, upload and download, replace, rename, delete, download only with the server mark, and disconnect passed');
 } catch (error) {
   console.log('Files browser stage:', stage, error.code === 'ERR_ASSERTION' ? error.message : error.message?.split('\n')[0] ?? error.name);
   if (process.env.KEYBASH_FILES_SCREENSHOT) await (files ?? page).screenshot({ path: process.env.KEYBASH_FILES_SCREENSHOT });

@@ -262,8 +262,8 @@ func TestFilesSocketTakesOnlyAFilesLease(t *testing.T) {
 
 	conn := f.socket(ctx, "/api/remote/files-socket", f.lease("/api/remote/files", 200))
 	_, data, e := conn.Read(ctx)
-	var ready struct{ Type, Mode, Server, Account, Host string }
-	if e != nil || json.Unmarshal(data, &ready) != nil || ready.Type != "ready" || ready.Mode != "both" || ready.Server != "Build" || ready.Account != "deploy" {
+	var ready struct{ Type, Mode, Server, Account, Host, System string }
+	if e != nil || json.Unmarshal(data, &ready) != nil || ready.Type != "ready" || ready.Mode != "both" || ready.Server != "Build" || ready.Account != "deploy" || ready.System != "" || strings.Contains(string(data), `"system"`) {
 		t.Fatalf("ready = %q, %v", data, e)
 	}
 	if conn.Write(ctx, websocket.MessageText, []byte(`{"type":"list","id":1,"path":""}`)) != nil {
@@ -287,9 +287,11 @@ func TestFilesSocketTakesOnlyAFilesLease(t *testing.T) {
 	if len(modes) != 1 || modes[0] != terminalweb.FilesBoth {
 		t.Fatalf("the worker opened %v", modes)
 	}
-	// The new session opens with the new mode.
+	// The new session opens with the new mode, and with the mark an
+	// administrator chose for the server since, as its cards show it.
+	f.alice.expect("POST", "/api/servers/"+f.server+"/system", inputJSON(map[string]string{"system": "ubuntu"}), 204)
 	conn = f.socket(ctx, "/api/remote/files-socket", f.lease("/api/remote/files", 200))
-	if _, data, e = conn.Read(ctx); e != nil || !strings.Contains(string(data), `"mode":"download"`) {
+	if _, data, e = conn.Read(ctx); e != nil || json.Unmarshal(data, &ready) != nil || ready.Mode != "download" || ready.System != "ubuntu" {
 		t.Fatalf("ready after the change = %q, %v", data, e)
 	}
 }

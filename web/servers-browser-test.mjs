@@ -250,6 +250,14 @@ try {
   assert.equal(await accessCard.getByRole('button').count(), 0, 'a card offered to change its account');
   const deployID = await accessCard.getAttribute('data-account'); assert.match(deployID, /^[a-f0-9]{32}$/);
   assert.equal(await page.locator('#access-foot').textContent(), '', 'an administrator was told what the guide says');
+  // File transfer is off on Build box, so it offers no Files and is not on the
+  // Files page, which stays in the menu and says how it is turned on.
+  assert.equal(await accessCard.locator('a.files-link').count(), 0, 'a server with file transfer off offered Files');
+  await page.locator('.rail-item[data-page=files]').click(); await page.waitForURL(config.Origin + '/files'); await page.locator('#files-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('.drive-card').count(), 0, 'a server with file transfer off is on the Files page');
+  assert.equal(await page.locator('#drives .empty-title').textContent(), 'No servers for files yet');
+  assert.equal(await page.locator('#drives .empty-state a').getAttribute('href'), '/servers');
+  await page.locator('.rail-item[data-page=access]').click(); await page.waitForURL(config.Origin + '/'); await accessCard.waitFor(); await settled();
   // The line sits in the card's own scheme, not on a dark patch.
   assert(await accessCard.locator('.server-screen').evaluate(line => {
     const probe = document.createElement('div'); probe.style.background = 'var(--paper-sunk)'; document.body.append(probe);

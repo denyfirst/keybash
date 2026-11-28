@@ -88,7 +88,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   clipboard, resizing, full screen and a Smooth or Sharp picture on scaled
   screens (`BROWSER-RDP-PAGE.md`, `BROWSER-RDP-PROXY.md`, ADR 0008).
 - Files on SSH servers whose administrator allows it: download only, or
-  upload and download, through the same worker over SFTP (ADR 0011).
+  upload and download, through the same worker over SFTP (ADR 0011). Files
+  has its own page in the menu, each server a folder that says what it
+  allows, and each Files tab a Disconnect.
 - Total and per-owner session limits (`SESSION-CAPACITY.md`).
 - The workspace in English, in light and dark schemes, laid out for phones
   too.

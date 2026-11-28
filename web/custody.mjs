@@ -214,6 +214,10 @@ const icons = {
   key: keyIcon,
   back: ['M14.5 6l-6 6 6 6'],
   folder: ['M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z'],
+  // Files' two directions: from the server to you, and from you to it.
+  download: ['M12 4.5v11', 'M7.5 11l4.5 4.5 4.5-4.5', 'M5 19.5h14'],
+  upload: ['M12 19.5v-11', 'M7.5 13L12 8.5l4.5 4.5', 'M5 4.5h14'],
+  off: ['M7 12h10'],
   close: ['M7 7l10 10', 'M17 7L7 17'],
 };
 function glyph(name, className) {
@@ -269,7 +273,8 @@ function emptyState(title, text, picture = 'terminal', action) {
   if (picture === 'terminal') {
     const cursor = document.createElement('span'); cursor.className = 'empty-cursor'; cursor.textContent = '▍';
     art.className = 'empty-art'; art.append('$ ', cursor);
-  } else { art.className = 'empty-key'; art.append(glyph('key', 'server-glyph')); }
+  } else if (picture === 'folder') { art.className = 'empty-drive'; art.append(driveArt(null)); }
+  else { art.className = 'empty-key'; art.append(glyph('key', 'server-glyph')); }
   box.append(art);
   const heading = document.createElement('p'); heading.className = 'empty-title'; heading.textContent = title;
   const body = document.createElement('p'); body.className = 'hint'; body.textContent = text;
@@ -333,9 +338,14 @@ function accessCard(row) {
   }
   return card;
 }
-async function loadAccess() {
+// The accounts a person is on, checked whole; Your servers and Files read it.
+async function accessRows() {
   const rows = await request('/api/access');
   if (!Array.isArray(rows) || rows.length > 4096 || !rows.every(accessRowOK) || new Set(rows.map(row => row.account)).size !== rows.length) throw new Error('invalid access');
+  return rows;
+}
+async function loadAccess() {
+  const rows = await accessRows();
   $('access').replaceChildren(...rows.map(accessCard));
   if (!rows.length) {
     let start;
@@ -347,6 +357,65 @@ async function loadAccess() {
 const accessFoot = {
   auditor: 'Auditors connect to no server. Servers shows who signs in where.',
 };
+
+// ── Files: the servers whose files a person may move (ADR 0011) ──────────
+// Each is a folder in its server's colour, the server's tile on its front and
+// an arrow for each way files may go. What it allows is also said in words
+// under it: the picture never says it alone.
+const driveRights = {
+  download: [['download', 'Download files', true], ['off', 'Upload is off on this server', false]],
+  both: [['download', 'Download files', true], ['upload', 'Upload, make folders, rename and delete', true]],
+};
+function driveArt(row) {
+  const art = make('span', 'drive-art'); art.setAttribute('aria-hidden', 'true');
+  const front = make('span', 'drive-front');
+  if (row) {
+    const tile = serverTile(row);
+    // The folder takes the server's colour where that colour reads on it.
+    const mark = tile.style.getPropertyValue('--mark');
+    if (mark && !tile.dataset.tone) art.style.setProperty('--folder', mark);
+    const flow = make('span', 'drive-flow');
+    flow.append(glyph('download', 'drive-arrow drive-down'));
+    if (row.files === 'both') flow.append(glyph('upload', 'drive-arrow drive-up'));
+    front.append(tile, flow);
+  }
+  art.append(make('span', 'drive-back'), make('span', 'drive-sheet'), make('span', 'drive-sheet'), front);
+  return art;
+}
+function driveCard(row) {
+  const card = make('article', 'drive-card'); card.dataset.account = row.account; card.dataset.trust = row.trust; card.dataset.files = row.files;
+  const head = make('div', 'drive-head'), titles = make('div', 'server-titles');
+  titles.append(make('h3', 'server-name', row.name));
+  if (systems[row.system]) titles.append(make('p', 'server-kind', systems[row.system].title));
+  head.append(titles);
+  if (row.trust !== 'verified') { const state = make('span', 'trust-state pill', trustWords[row.trust]); state.dataset.trust = row.trust; head.append(state); }
+  // Who opens which server's folders, as the line the page opens to.
+  const where = make('p', 'server-screen drive-where'), tail = make('span', 'tail', ':~/'); tail.setAttribute('aria-hidden', 'true');
+  where.append(make('span', 'who', row.username), make('span', 'at', '@'), make('span', 'where', row.name), tail);
+  const rights = make('ul', 'drive-rights'); rights.setAttribute('aria-label', 'What you can do here');
+  for (const [name, words, on] of driveRights[row.files]) {
+    const item = make('li', on ? 'right-on' : 'right-off'); item.append(glyph(name, 'right-glyph'), make('span', '', words)); rights.append(item);
+  }
+  card.append(driveArt(row), head, where, rights);
+  if (trustHelp[row.trust]) card.append(make('p', 'server-help', trustHelp[row.trust]));
+  if (row.trust === 'verified') {
+    const actions = make('div', 'server-actions');
+    // Like a session, Files opens in its own tab.
+    const open = make('a', 'connect drive-open'); open.href = `/remote/files/${row.account}`; open.target = '_blank'; open.rel = 'noopener';
+    open.append(glyph('folder', 'button-glyph'), 'Open Files'); actions.append(open); card.append(actions);
+  }
+  return card;
+}
+async function loadDrives() {
+  const rows = (await accessRows()).filter(row => row.files);
+  $('drives').replaceChildren(...rows.map(driveCard));
+  if (!rows.length) {
+    const admin = role === 'admin';
+    $('drives').append(emptyState('No servers for files yet',
+      admin ? 'Turn on File transfer on a server’s page, under This server. It then appears here for everyone on its accounts.' : 'When your administrator turns on file transfer for one of your servers, it appears here, ready to open.',
+      'folder', admin ? pageLink('/servers', 'Open Servers', 'button-link') : undefined));
+  }
+}
 
 // ── Servers, their accounts and the people on each ───────────────────────
 // The Servers page and each server's own page read the same list.
@@ -1423,6 +1492,7 @@ const guideHome = 'https://github.com/denyfirst/keybash/blob/main/docs/GUIDE.md'
 // A server's and a person's own pages sit under their lists.
 const pages = {
   access: { path: '/', panel: 'access-panel', title: 'Your servers', lead: 'Open one, and Keybash signs you in. Keybash records who connects where and when, what is changed, and the command lines typed in a terminal.', guide: 'your-servers' },
+  files: { path: '/files', panel: 'files-panel', title: 'Files', lead: 'Move files to and from your servers, in the browser. Each server shows what it allows.', guide: 'files' },
   servers: { path: '/servers', panel: 'servers-panel', title: 'Servers', lead: 'Each server and its accounts.', guide: 'servers' },
   server: { under: 'servers', panel: 'server-panel', title: 'Server', lead: '', guide: 'a-servers-page' },
   users: { path: '/users', panel: 'users-panel', title: 'People', lead: 'Who signs in to Keybash, and where.', guide: 'people' },
@@ -1433,7 +1503,7 @@ const pages = {
 };
 // Which pages each role sees; the first is where a role lands. The server
 // refuses the rest whatever the page shows.
-const access = { user: ['access', 'account'], admin: ['access', 'servers', 'server', 'users', 'person', 'activity', 'installation', 'account'], auditor: ['servers', 'server', 'activity', 'account'] };
+const access = { user: ['access', 'files', 'account'], admin: ['access', 'files', 'servers', 'server', 'users', 'person', 'activity', 'installation', 'account'], auditor: ['servers', 'server', 'activity', 'account'] };
 const route = { name: '', id: '' };
 function pageOf(path) {
   for (const [name, page] of Object.entries(pages)) if (page.path === path) return { name, id: '' };
@@ -1443,7 +1513,7 @@ function pageOf(path) {
 }
 function showPage(ready) {
   // Without servers there is nothing to connect to or manage.
-  const allowed = access[role].filter(key => !['access', 'servers', 'server'].includes(key) || remoteEnabled);
+  const allowed = access[role].filter(key => !['access', 'files', 'servers', 'server'].includes(key) || remoteEnabled);
   let { name, id } = pageOf(location.pathname);
   if (!allowed.includes(name)) { name = allowed[0]; id = ''; }
   route.name = name; route.id = id;
@@ -1471,6 +1541,7 @@ function showPage(ready) {
 async function loadPage() {
   const page = route.name;
   if (page === 'access') await loadAccess();
+  else if (page === 'files') await loadDrives();
   else if (page === 'servers') await loadServers();
   else if (page === 'server') await loadServerPage(route.id);
   else if (page === 'users') await loadUsers();

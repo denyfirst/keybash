@@ -5,7 +5,8 @@
   Tiles and icons are flat lines, like everywhere else (web/assets_test.go).
 */
 
-body.files-page { min-height: 100vh; }
+/* --folder is the server's colour where it reads on the page (files.mjs). */
+body.files-page { --folder: var(--tool); min-height: 100vh; }
 .files-shell { min-height: 100vh; }
 
 /* ── The bar: which server, which account, what is allowed ──────────────── */
@@ -16,27 +17,46 @@ body.files-page { min-height: 100vh; }
   min-height: 3.75rem;
   padding: 0.6rem max(2rem, calc((100% - 80rem) / 2 + 2rem));
   border-bottom: 1px solid var(--rule);
+  /* A line of the server's colour along the top: whose folders these are. */
+  box-shadow: inset 0 3px 0 var(--folder);
 }
 .files-wordmark { font-size: 1.05rem; padding-right: 1rem; border-right: 1px solid var(--rule); }
 .files-where { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
-.files-server-glyph {
+/* The server's tile, as on its cards: the mark an administrator chose, in
+   its own colour, or a plain server until then. */
+.files-tile {
   display: grid;
   flex: none;
   place-items: center;
-  width: 2.35rem;
-  height: 2.35rem;
+  width: 2.5rem;
+  height: 2.5rem;
   color: var(--tool);
-  background: var(--paper-sunk);
-  border: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--mark, var(--tool)) 14%, var(--card));
   border-radius: 10px;
 }
-.files-server-glyph svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.files-tile-glyph { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.files-mark { width: 1.45rem; height: 1.45rem; fill: var(--mark, var(--tool)); }
+.files-own { fill: none; stroke: var(--tool); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.files-tile[data-tone=light] .files-mark { fill: color-mix(in srgb, var(--mark) 50%, #000000); }
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .files-tile[data-tone=light] .files-mark { fill: var(--mark); }
+  :root:not([data-theme="light"]) .files-tile[data-tone=dim] .files-mark { fill: color-mix(in srgb, var(--mark) 55%, #ffffff); }
+  :root:not([data-theme="light"]) .files-tile[data-tone=dark] .files-mark { fill: var(--ink); }
+}
+@media screen {
+  :root[data-theme="dark"] .files-tile[data-tone=light] .files-mark { fill: var(--mark); }
+  :root[data-theme="dark"] .files-tile[data-tone=dim] .files-mark { fill: color-mix(in srgb, var(--mark) 55%, #ffffff); }
+  :root[data-theme="dark"] .files-tile[data-tone=dark] .files-mark { fill: var(--ink); }
+}
 .files-where-text { min-width: 0; }
 .files-where h1 { margin: 0; font-size: 1rem; line-height: 1.25; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files-account { margin: 0; font-family: var(--mono); font-size: 0.78rem; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files-mode {
+  display: inline-flex;
   flex: none;
-  padding: 0.2rem 0.6rem;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.65rem 0.2rem 0.5rem;
   font-size: 0.76rem;
   font-weight: 600;
   color: var(--tool);
@@ -47,6 +67,13 @@ body.files-page { min-height: 100vh; }
 .files-status::before { content: ""; width: 0.5rem; height: 0.5rem; background: var(--ink-faint); border-radius: 50%; }
 body[data-stage="ready"] .files-status::before { background: var(--strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--strong) 20%, transparent); }
 body[data-stage="ended"] .files-status::before { background: var(--insecure); }
+.files-mode[hidden] { display: none; }
+/* Its arrows: one way, or both. */
+.mode-glyph { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+body:not([data-mode="both"]) .mode-both, body[data-mode="both"] .mode-down { display: none; }
+/* Disconnect, as on a terminal: it ends this page's session, nothing else. */
+button.files-disconnect { flex: none; margin: 0; min-height: 2.25rem; padding: 0 0.85rem; font-size: 0.86rem; }
+body:not([data-stage="ready"]) .files-disconnect { visibility: hidden; }
 
 /* ── The card that holds the folder ─────────────────────────────────────── */
 .files-main { width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.75rem 2rem 7rem; }
@@ -177,15 +204,22 @@ th.col-size, td.col-size { text-align: right; }
   vertical-align: middle;
 }
 .files-table tbody tr:last-child td { border-bottom: 0; }
-.files-table tbody tr { transition: background-color 0.12s; }
-.files-table tbody tr:hover { background: color-mix(in srgb, var(--ink) 3%, var(--card)); }
-.files-table tbody tr[aria-selected="true"] { background: color-mix(in srgb, var(--tool) 9%, var(--card)); }
+/* Pointing at a row and choosing it are one colour, a little and then more:
+   the whole row tints, edge to edge, and a chosen row is marked at its left
+   edge too. Nothing in it rises or glows. */
+.files-table tbody tr { transition: background-color 0.15s; }
+.files-table tbody tr:hover { background: color-mix(in srgb, var(--tool) 5%, var(--card)); }
+.files-table tbody tr[aria-selected="true"] { background: color-mix(in srgb, var(--tool) 10%, var(--card)); }
+.files-table tbody tr[aria-selected="true"]:hover { background: color-mix(in srgb, var(--tool) 13%, var(--card)); }
+.files-table tbody td:first-child { box-shadow: inset 3px 0 0 transparent; transition: box-shadow 0.15s; }
+.files-table tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--tool); }
 .files-table tbody tr:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.files-table tbody tr:hover .glyph-folder { fill: color-mix(in srgb, var(--tool) 28%, transparent); }
 .files-table td.col-size, .files-table td.col-time { font-size: 0.86rem; color: var(--ink-soft); white-space: nowrap; }
 
 .name-cell { display: flex; align-items: center; gap: 0.7rem; min-width: 0; }
 .row-glyph { flex: none; width: 1.3rem; height: 1.3rem; fill: none; stroke: var(--ink-faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.row-glyph.glyph-folder { stroke: var(--tool); fill: color-mix(in srgb, var(--tool) 14%, transparent); }
+.row-glyph.glyph-folder { stroke: var(--tool); fill: color-mix(in srgb, var(--tool) 14%, transparent); transition: fill 0.15s; }
 .name-text { min-width: 0; }
 .name-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
 .name-meta { display: none; font-size: 0.78rem; color: var(--ink-faint); }
@@ -201,11 +235,15 @@ button.name-open {
   background: none;
   border: 0;
   box-shadow: none;
+  text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-button.name-open:hover:not(:disabled) { color: var(--link); background: none; box-shadow: none; text-decoration: underline; text-underline-offset: 0.2em; }
+/* A folder's name reads as a link: it turns the link colour, underlined,
+   and never lifts or steps like a button. */
+button.name-open:hover:not(:disabled) { color: var(--link); background: none; box-shadow: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
+button.name-open:active:not(:disabled) { transform: none; }
 .link-mark {
   margin-left: 0.5rem;
   padding: 0.05rem 0.35rem;
@@ -268,7 +306,23 @@ button.name-open:hover:not(:disabled) { color: var(--link); background: none; bo
 .files-recorded { max-width: none; margin: 0.8rem 0 0; text-align: center; color: var(--ink-faint); }
 .files-ended { display: grid; justify-items: center; gap: 0.2rem; margin-top: 1.5rem; text-align: center; }
 .files-ended .notice { margin: 0; }
-.files-ended button { margin-top: 0.6rem; }
+.files-ended-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; margin-top: 0.8rem; }
+.files-ended-actions button { margin: 0; }
+/* Back to the Files page in the workspace, drawn as the second button. */
+a.files-back {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.55rem 1rem;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--ink-faint) 25%, var(--rule));
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: background-color 0.15s, border-color 0.15s;
+}
+a.files-back:hover { background: var(--paper-sunk); border-color: var(--ink-faint); }
 
 /* ── Transfers, in a tray that stays out of the way ─────────────────────── */
 .transfers {
@@ -320,7 +374,7 @@ button.name-open:hover:not(:disabled) { color: var(--link); background: none; bo
 .transfer[data-state="failed"] progress::-moz-progress-bar { background: var(--insecure); }
 .transfer[data-state="failed"] .transfer-detail { color: var(--insecure); }
 
-dialog:is(#name-dialog, #delete-dialog, #replace-dialog) { width: min(28rem, 92vw); }
+dialog:is(#name-dialog, #delete-dialog, #replace-dialog, #leave-dialog) { width: min(28rem, 92vw); }
 dialog h2 { margin-bottom: 0.4rem; }
 .files-check { display: flex; align-items: center; gap: 0.5rem; margin: 1rem 0 0; font-weight: 500; }
 .files-check input { width: auto; margin: 0; accent-color: var(--tool); }
@@ -330,6 +384,11 @@ dialog h2 { margin-bottom: 0.4rem; }
   .files-bar { gap: 0.7rem; padding: 0.6rem 1rem; }
   .files-wordmark { display: none; }
   .files-status { font-size: 0; gap: 0; }
+  /* The arrows say it here; the words stay for screen readers. */
+  .files-mode { padding: 0.3rem 0.45rem; }
+  .files-mode span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  button.files-disconnect { width: 2.25rem; padding: 0; justify-content: center; }
+  button.files-disconnect span { display: none; }
   .files-main { padding: 1rem 0.6rem 7rem; }
   .files-toolbar { padding: 0.75rem; }
   .files-actions { width: 100%; }

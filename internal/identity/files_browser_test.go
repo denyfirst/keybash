@@ -273,6 +273,12 @@ func TestBrowserFilesPage(t *testing.T) {
 				// account, which allows upload and download.
 				account, mode = accountFixture(t, l, catalog.ID, "deploy", "", alice.ID), "both"
 			case "/__fixture/download-only":
+				// Download only, and the mark an administrator chose, which
+				// the Files page shows as the server's cards do.
+				if store.markServer(alice.ID, catalog.ID, "debian") != nil {
+					w.WriteHeader(409)
+					return
+				}
 			default:
 				w.WriteHeader(404)
 				return
