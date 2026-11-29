@@ -72,7 +72,10 @@ keystrokes, the clipboard, names typed that are not an account.
 ### Who reads it
 
 - **Administrators and auditors** get **Activity** in the menu: newest first,
-  50 at a time, filtered by person, server, kind and day.
+  50 at a time, filtered by person, server, kind and day. With one server
+  chosen, the page names it once and each line leaves it out ("this server"
+  where the server is what the line is about), so the same name is not read
+  on every line.
 - Each entry is one plain sentence: "aysel connected to Build box as deploy
   (terminal)", "rash allowed uploads and downloads on Build box", with the
   time, the address and, for sessions, how long.

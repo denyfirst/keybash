@@ -577,6 +577,20 @@ try {
   assert.equal(await page.locator('#activity-empty').textContent(), 'Nothing matches these choices.');
   await page.locator('#activity-clear').click(); await settled();
   assert(await page.locator('#activity-clear').isHidden());
+  // With one server chosen, the page says which, and no line repeats its
+  // name: a line about the server itself says "this server".
+  assert(await page.locator('#activity-scope').isHidden(), 'the one-server note shows for every server');
+  // (Build box was removed above, so the desktop that is left is chosen.)
+  await page.locator('#activity-server').selectOption({ label: 'Desk' }); await settled();
+  assert(await page.locator('#activity-scope').isVisible(), 'the page does not say which server it shows');
+  assert.equal(await page.locator('#activity-scope').textContent(), 'Only Desk: its name is left out of each line.');
+  const one = await page.locator('.activity-sentence').allTextContents();
+  assert.equal(one[0], 'alice took bob off kbtest', 'a line about an account still names the chosen server');
+  assert.deepEqual(one.filter(text => /\bDesk\b/.test(text)), [], 'a line repeats the chosen server');
+  assert(one.some(text => text.startsWith('alice added this server (desktop at ')), `the server’s own line does not say this server: ${one.join(' | ')}`);
+  await page.locator('#activity-clear').click(); await settled();
+  assert(await page.locator('#activity-scope').isHidden(), 'the one-server note stayed for every server');
+  assert.equal((await page.locator('.activity-sentence').allTextContents())[0], 'alice took bob off kbtest on Desk', 'the name did not come back');
   page.off('response', listen);
   // Nothing the page holds, or any answer it got, carries a secret.
   assert.doesNotMatch(await page.content(), new RegExp(sharedPassword));

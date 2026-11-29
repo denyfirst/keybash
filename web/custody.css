@@ -961,6 +961,9 @@ button.secondary.destructive:is(:hover, :focus-visible):not(:disabled) {
 .activity-filter span { font-size: 0.78rem; font-weight: 600; color: var(--ink-soft); }
 .activity-filter :is(select, input) { padding: 0.5rem 0.7rem; font-size: 0.92rem; }
 .activity-filters button { margin: 0; }
+/* With one server chosen, which one, since the lines leave its name out. */
+.activity-scope { margin: -0.6rem 0 0.9rem; }
+.activity-scope strong { color: var(--ink); }
 .activity-list {
   margin: 0;
   padding: 0;
@@ -1087,15 +1090,15 @@ button.secondary.destructive:is(:hover, :focus-visible):not(:disabled) {
   stroke-linejoin: round;
   background: var(--card);
   border-radius: 50%;
-  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: background-color 0.25s, stroke 0.25s;
 }
 .drive-card:is(:hover, :focus-within) .drive-sheet { transform: translateY(-0.75rem); }
 .drive-card:is(:hover, :focus-within) .drive-sheet + .drive-sheet { transform: translateY(-0.45rem) rotate(2.5deg); }
 .drive-card:is(:hover, :focus-within) .drive-front { transform: perspective(30rem) rotateX(-14deg); }
-.drive-card:is(:hover, :focus-within) .drive-down { transform: translateY(2px); }
-.drive-card:is(:hover, :focus-within) .drive-up { transform: translateY(-2px); }
+/* The arrows light up together, side by side: neither moves. */
+.drive-card:is(:hover, :focus-within) .drive-arrow { stroke: var(--card); background: var(--tool); }
 @media (prefers-reduced-motion: reduce) {
-  .drive-card:is(:hover, :focus-within) :is(.drive-sheet, .drive-front, .drive-arrow) { transform: none; }
+  .drive-card:is(:hover, :focus-within) :is(.drive-sheet, .drive-front) { transform: none; }
 }
 .drive-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
 /* What the server allows, in words: each way files may go, and the one
