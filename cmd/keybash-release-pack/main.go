@@ -28,7 +28,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: keybash-release-pack -root DIR -top NAME -time SECONDS -out FILE.tar.gz")
 		os.Exit(2)
 	}
-	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // #nosec G304 -- the maintainer's own output path, never an input
+	// The archive's bytes, not this file's mode, are what a release carries;
+	// whoever built it uploads it.
+	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- the maintainer's own output path, never an input
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "the archive exists or cannot be written")
 		os.Exit(1)
