@@ -7,35 +7,38 @@
 
 /* --folder is the server's colour where it reads on the page (files.mjs). */
 body.files-page { --folder: var(--tool); min-height: 100vh; }
-.files-shell { min-height: 100vh; }
+/* The bar, the folder and the footer, the footer at the foot of the window
+   even when the folder is short. */
+.files-shell { display: flex; flex-direction: column; min-height: 100vh; }
 
 /* ── The bar: which server, which account, what is allowed ──────────────── */
 .files-bar {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  min-height: 3.75rem;
-  padding: 0.6rem max(2rem, calc((100% - 80rem) / 2 + 2rem));
+  gap: 1.1rem;
+  min-height: 4.6rem;
+  padding: 0.85rem max(2rem, calc((100% - 80rem) / 2 + 2rem));
   border-bottom: 1px solid var(--rule);
   /* A line of the server's colour along the top: whose folders these are. */
   box-shadow: inset 0 3px 0 var(--folder);
 }
-.files-wordmark { font-size: 1.05rem; padding-right: 1rem; border-right: 1px solid var(--rule); }
-.files-where { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+/* Keybash's mark at the size the workspace's menu shows it, a rule after it. */
+.files-wordmark { flex: none; padding-right: 1.15rem; font-size: 1.5rem; line-height: 2.4rem; border-right: 1px solid var(--rule); }
+.files-where { display: flex; align-items: center; gap: 0.85rem; min-width: 0; }
 /* The server's tile, as on its cards: the mark an administrator chose, in
    its own colour, or a plain server until then. */
 .files-tile {
   display: grid;
   flex: none;
   place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2.75rem;
+  height: 2.75rem;
   color: var(--tool);
   background: color-mix(in srgb, var(--mark, var(--tool)) 14%, var(--card));
-  border-radius: 10px;
+  border-radius: 11px;
 }
-.files-tile-glyph { width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.files-mark { width: 1.45rem; height: 1.45rem; fill: var(--mark, var(--tool)); }
+.files-tile-glyph { width: 1.4rem; height: 1.4rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.files-mark { width: 1.55rem; height: 1.55rem; fill: var(--mark, var(--tool)); }
 .files-own { fill: none; stroke: var(--tool); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .files-tile[data-tone=light] .files-mark { fill: color-mix(in srgb, var(--mark) 50%, #000000); }
 @media screen and (prefers-color-scheme: dark) {
@@ -49,21 +52,22 @@ body.files-page { --folder: var(--tool); min-height: 100vh; }
   :root[data-theme="dark"] .files-tile[data-tone=dark] .files-mark { fill: var(--ink); }
 }
 .files-where-text { min-width: 0; }
-.files-where h1 { margin: 0; font-size: 1rem; line-height: 1.25; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.files-account { margin: 0; font-family: var(--mono); font-size: 0.78rem; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-where h1 { margin: 0; font-size: 1.1rem; line-height: 1.3; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files-account { margin: 0.1rem 0 0; font-family: var(--mono); font-size: 0.8rem; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files-mode {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.2rem 0.65rem 0.2rem 0.5rem;
-  font-size: 0.76rem;
+  gap: 0.4rem;
+  height: 1.9rem;
+  padding: 0 0.75rem 0 0.6rem;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--tool);
   border: 1px solid color-mix(in srgb, var(--tool) 40%, var(--rule));
   border-radius: 999px;
 }
-.files-status { display: inline-flex; align-items: center; gap: 0.45rem; margin: 0 0 0 auto; font-size: 0.84rem; color: var(--ink-soft); white-space: nowrap; }
+.files-status { display: inline-flex; align-items: center; gap: 0.5rem; margin: 0 0 0 auto; font-size: 0.86rem; color: var(--ink-soft); white-space: nowrap; }
 .files-status::before { content: ""; width: 0.5rem; height: 0.5rem; background: var(--ink-faint); border-radius: 50%; }
 body[data-stage="ready"] .files-status::before { background: var(--strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--strong) 20%, transparent); }
 body[data-stage="ended"] .files-status::before { background: var(--insecure); }
@@ -72,11 +76,16 @@ body[data-stage="ended"] .files-status::before { background: var(--insecure); }
 .mode-glyph { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 body:not([data-mode="both"]) .mode-both, body[data-mode="both"] .mode-down { display: none; }
 /* Disconnect, as on a terminal: it ends this page's session, nothing else. */
-button.files-disconnect { flex: none; margin: 0; min-height: 2.25rem; padding: 0 0.85rem; font-size: 0.86rem; }
+button.files-disconnect { flex: none; margin: 0; min-height: 2.45rem; padding: 0 1rem; font-size: 0.88rem; }
+/* Its mark is red at rest; pointed at, the button turns red and the mark
+   takes the label's colour again. As on the session bars. */
+button.files-disconnect:not(:disabled) .button-glyph { color: var(--insecure); }
+button.files-disconnect:hover:not(:disabled) { color: #ffffff; background: #b3202e; border-color: #b3202e; }
+button.files-disconnect:hover:not(:disabled) .button-glyph { color: inherit; }
 body:not([data-stage="ready"]) .files-disconnect { visibility: hidden; }
 
 /* ── The card that holds the folder ─────────────────────────────────────── */
-.files-main { width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.75rem 2rem 7rem; }
+.files-main { flex: 1 0 auto; width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.75rem 2rem 4rem; }
 .files-card {
   overflow: clip;
   background: var(--card);
@@ -304,6 +313,10 @@ button.name-open:active:not(:disabled) { transform: none; }
 .files-summary:empty { display: none; }
 
 .files-recorded { max-width: none; margin: 0.8rem 0 0; text-align: center; color: var(--ink-faint); }
+/* The footer, as on the workspace's pages, its words in line with the bar. */
+.files-shell > .colophon { padding-inline: max(2rem, calc((100% - 80rem) / 2 + 2rem)); }
+.org { font-weight: 700; color: var(--ink-soft); }
+.org-deny { color: var(--brand); }
 .files-ended { display: grid; justify-items: center; gap: 0.2rem; margin-top: 1.5rem; text-align: center; }
 .files-ended .notice { margin: 0; }
 .files-ended-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; margin-top: 0.8rem; }
@@ -381,15 +394,16 @@ dialog h2 { margin-bottom: 0.4rem; }
 
 /* ── Phones: the name carries size and time under it ───────────────────── */
 @media (max-width: 44rem) {
-  .files-bar { gap: 0.7rem; padding: 0.6rem 1rem; }
+  .files-bar { gap: 0.7rem; min-height: 3.9rem; padding: 0.6rem 1rem; }
   .files-wordmark { display: none; }
   .files-status { font-size: 0; gap: 0; }
   /* The arrows say it here; the words stay for screen readers. */
-  .files-mode { padding: 0.3rem 0.45rem; }
+  .files-mode { padding: 0 0.5rem; }
   .files-mode span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   button.files-disconnect { width: 2.25rem; padding: 0; justify-content: center; }
   button.files-disconnect span { display: none; }
-  .files-main { padding: 1rem 0.6rem 7rem; }
+  .files-main { padding: 1rem 0.6rem 4rem; }
+  .files-shell > .colophon { padding-inline: 1rem; }
   .files-toolbar { padding: 0.75rem; }
   .files-actions { width: 100%; }
   .files-filter { flex: 1; }

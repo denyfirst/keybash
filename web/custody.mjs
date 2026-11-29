@@ -1278,9 +1278,15 @@ function bytesWord(size) {
   return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 // sentence returns the entry as parts: strings, and names to set in bold.
-function sentence(e) {
+// With one server chosen, its name would be on every line, so it is left out:
+// a line about the server itself says "this server", and a line about one of
+// its accounts names the account alone. The page says which server it shows.
+function sentence(e, oneServer = false) {
   const d = e.detail ?? {}, who = { b: e.actor_name || 'someone' }, person = { b: e.person_name || 'someone' };
-  const server = { b: e.server_name || 'a server' }, at = e.account_name ? [{ b: e.account_name }, ' on ', server] : [server];
+  const server = oneServer ? 'this server' : { b: e.server_name || 'a server' };
+  const at = e.account_name ? (oneServer ? [{ b: e.account_name }] : [{ b: e.account_name }, ' on ', server]) : [server];
+  // Where a file was moved or changed: nothing more to say with one server.
+  const on = word => oneServer ? [] : [word, server];
   const recovery = d.factor === 'recovery' ? ' with a recovery code' : '';
   const path = { code: d.path ?? '' }, size = d.size ? ` (${bytesWord(d.size)})` : '';
   const out = (d.outcome && d.outcome !== 'done' ? ` (${outcomeWords[d.outcome] ?? d.outcome})` : '') + (d.cut ? ' (shortened: too long to keep whole)' : '');
@@ -1327,13 +1333,13 @@ function sentence(e) {
     case 'account-removed': return [who, ' removed the account ', ...at];
     case 'session-started': return [who, ` opened ${sessionWords[d.session] ?? 'a session'} on `, ...at, d.mode === 'download' ? ' (download only)' : ''];
     case 'session-ended': return [who, `’s ${d.session === 'files' ? 'Files page' : d.session ?? 'session'} on `, ...at, ` ended after ${duration(d.seconds)}${endWords[d.why] ?? ''}`];
-    case 'file-downloaded': return [who, ' downloaded ', path, `${size} from `, server, out];
-    case 'file-uploaded': return [who, ' uploaded ', path, `${size} to `, server, out];
-    case 'file-replaced': return [who, ' replaced ', path, `${size} on `, server, out];
-    case 'folder-made': return [who, ' made the folder ', path, ' on ', server, out];
-    case 'renamed': return [who, ' renamed ', path, ' to ', { code: d.to ?? '' }, ' on ', server, out];
-    case 'file-deleted': return [who, ' deleted ', path, ' on ', server, out];
-    case 'folder-deleted': return [who, ' deleted the folder ', path, ' on ', server, out];
+    case 'file-downloaded': return [who, ' downloaded ', path, size, ...on(' from '), out];
+    case 'file-uploaded': return [who, ' uploaded ', path, size, ...on(' to '), out];
+    case 'file-replaced': return [who, ' replaced ', path, size, ...on(' on '), out];
+    case 'folder-made': return [who, ' made the folder ', path, ...on(' on '), out];
+    case 'renamed': return [who, ' renamed ', path, ' to ', { code: d.to ?? '' }, ...on(' on '), out];
+    case 'file-deleted': return [who, ' deleted ', path, ...on(' on '), out];
+    case 'folder-deleted': return [who, ' deleted the folder ', path, ...on(' on '), out];
     case 'command': {
       const above = Number(d.above) || 0;
       return [who, ' typed ', { code: d.line ?? '', lines: true }, ' on ', ...at,
@@ -1401,7 +1407,7 @@ function codeWithMarks(text, lines = false) {
   if (run) code.append(run);
   return code;
 }
-function activityRow(e) {
+function activityRow(e, oneServer = false) {
   const when = new Date(e.time * 1000), day = when.toDateString();
   const items = [];
   if (day !== activityState.lastDay) {
@@ -1412,7 +1418,7 @@ function activityRow(e) {
   li.dataset.group = group; li.dataset.kind = e.kind;
   if (e.kind === 'sign-in-refused' || e.kind === 'confirm-refused' || (e.detail?.outcome && e.detail.outcome !== 'done')) li.dataset.tone = 'refused';
   const text = make('div', 'activity-text'), line = make('p', 'activity-sentence');
-  for (const part of sentence(e)) {
+  for (const part of sentence(e, oneServer)) {
     if (typeof part === 'string') line.append(part);
     else if (part.b !== undefined) line.append(make('strong', '', part.b));
     else if (part.code !== undefined) line.append(codeWithMarks(part.code, part.lines));
@@ -1448,7 +1454,11 @@ async function loadActivity(older = false) {
     fillChoice($('activity-person'), data.people, 'Everyone');
     fillChoice($('activity-server'), data.servers, 'Every server');
   }
-  $('activity-list').append(...data.entries.flatMap(e => activityRow(e)));
+  // One server chosen: each line leaves its name out, and this says which.
+  const chosen = $('activity-server'), oneServer = Boolean(chosen.value);
+  $('activity-scope').hidden = !oneServer;
+  if (oneServer) $('activity-scope').replaceChildren('Only ', make('strong', '', chosen.selectedOptions[0]?.textContent ?? ''), ': its name is left out of each line.');
+  $('activity-list').append(...data.entries.flatMap(e => activityRow(e, oneServer)));
   activityState.more = data.more;
   $('activity-older').hidden = !data.more;
   $('activity-empty').hidden = $('activity-list').children.length > 0;

@@ -172,7 +172,8 @@ What is in it:
 - **Sessions:** a terminal, desktop or Files page opened, on which server and
   account, and how long it lasted and why it ended.
 - **Command lines:** each line typed in a terminal, as the screen showed it
-  when Enter was pressed. The terminal's bar says **Commands recorded**.
+  when Enter was pressed. The terminal's bar says **Commands recorded**, with
+  a red light that breathes while the terminal is connected.
 - **Files:** each download, upload, replace, new folder, rename and delete,
   with its path and size.
 - **The server's console:** an account added or recovered there, a new setup
@@ -202,7 +203,9 @@ run a line, a program that reads its own input. Desktops have no command
 lines; their sessions are recorded with who, where and how long.
 
 **Show only** narrows it to one person, one server, one kind of entry or one
-day; **Show older** goes further back.
+day; **Show older** goes further back. With one server chosen, the page says
+which, and each line leaves its name out; a line about the server itself says
+"this server".
 
 The record keeps a year and about 90,000 entries (busy terminals use them
 faster); when older ones leave, an
