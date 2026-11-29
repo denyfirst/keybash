@@ -28,6 +28,7 @@ import (
 	"github.com/denyfirst/keybash/internal/rdplab"
 	"github.com/denyfirst/keybash/internal/sessionlimits"
 	"github.com/denyfirst/keybash/internal/sshtransport"
+	"github.com/denyfirst/keybash/internal/version"
 )
 
 func main() {
@@ -42,6 +43,15 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		return refused
 	}
 	command := args[0]
+	// What this program is (ADR 0013), so a server's administrator can ask
+	// an unpacked release before installing it. It reads nothing.
+	if command == "version" {
+		if len(args) != 1 {
+			return refused
+		}
+		_, err := fmt.Fprintln(output, describeBuild(version.Running()))
+		return err
+	}
 	switch command {
 	case "init", "bootstrap-renew", "account-add", "account-recover", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls":
 	default:
@@ -354,4 +364,25 @@ func listen(address string, sources []netip.Prefix) (net.Listener, error) {
 		return nil, e
 	}
 	return wrapped, nil
+}
+
+// describeBuild is the line `keybash version` prints: a release's name with
+// its commit and date, a dry run named as one, or a build from source with
+// the commit Go recorded, if any.
+func describeBuild(b version.Build) string {
+	day := ""
+	if !b.Time.IsZero() {
+		day = ", " + b.Time.Format("2006-01-02")
+	}
+	switch {
+	case b.Release():
+		return fmt.Sprintf("keybash %s (commit %s%s)", b.Name, b.Commit, day)
+	case b.Name != "":
+		return fmt.Sprintf("keybash %s, a dry run and not a release (commit %s%s)", b.Name, b.Commit, day)
+	case b.Commit != "" && b.Modified:
+		return fmt.Sprintf("keybash built from source (commit %s%s, with local changes)", b.Commit, day)
+	case b.Commit != "":
+		return fmt.Sprintf("keybash built from source (commit %s%s)", b.Commit, day)
+	}
+	return "keybash built from source (no commit recorded)"
 }

@@ -242,8 +242,10 @@ What this copy runs, and how to update it.
 Updating stops Keybash for a moment, so open sessions close. Settings, people,
 servers and their accounts stay. The previous version is copied to
 `/var/backups/keybash` first and put back by itself if the new one does not
-start. Until Keybash publishes signed releases, an update trusts the code
-GitHub serves over HTTPS. `INSTALL.md` has the steps, under "Upgrading".
+start. The page names the version this copy runs: a release's name, or
+"Built from source". Until Keybash publishes signed releases, an update
+trusts the code GitHub serves over HTTPS. `INSTALL.md` has the steps, under
+"Upgrading", and `VERIFY.md` checks a release.
 
 ## Account
 

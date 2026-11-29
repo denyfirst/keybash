@@ -1,0 +1,123 @@
+name: Reproduce
+
+# Rebuilds a published release (ADR 0013) from its tag and checks that the
+# result is byte-identical to what was uploaded, after checking the signature
+# and that the tag trusts the same release key as the default branch.
+#
+# What it cannot confirm on its own is that the source was not altered before
+# the build. That is what the signature is for, and the two together are the
+# whole claim: a public runner builds, the maintainer signs, and anyone can
+# repeat the build. The build command lives in scripts/build-release.sh, and
+# only there: two copies of a build command drift, and then a mismatch means
+# nothing at all.
+#
+# Nothing here signs anything.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to reproduce"
+        required: true
+
+permissions: {}
+
+jobs:
+  reproduce:
+    name: Reproduce the release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+    steps:
+      - name: Check out the tagged source
+        run: |
+          set -euo pipefail
+          printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "refs/tags/${TAG}"
+          git checkout -q FETCH_HEAD
+          echo "commit $(git rev-parse HEAD)"
+
+      - name: Fetch the published checksums, build record and signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p published
+          for name in SHA256SUMS SHA256SUMS.sig BUILD; do
+            gh release download "${TAG}" --pattern "${name}" --dir published --clobber
+          done
+          echo "── how the release was built ──"
+          cat published/BUILD
+
+      # Whichever script runs, its hash must equal the one the release was
+      # built with: a check that cannot tell a changed procedure from a
+      # changed program is not a check.
+      - name: Prove the build script is the one that built the release
+        run: |
+          set -euo pipefail
+          have="$(sha256sum scripts/build-release.sh | cut -d' ' -f1)"
+          want="$(awk '$1 == "buildscript" { print $2 }' published/BUILD)"
+          echo "buildscript ${have}"
+          if [ -z "${want}" ] || [ "${have}" != "${want}" ]; then
+            echo "::error::The build script is not the one that built this release (released with '${want}')." >&2
+            exit 1
+          fi
+
+      # A release published a step early, from a phone, or by somebody who took
+      # the account, would reach users unsigned; this says so in public.
+      - name: Check that the release is actually signed
+        run: |
+          set -euo pipefail
+          ssh-keygen -Y verify \
+            -f .allowed_signers \
+            -I releases@denyfirst.dev \
+            -n file \
+            -s published/SHA256SUMS.sig \
+            < published/SHA256SUMS
+
+      # docs/VERIFY.md tells a reader to fetch the default branch's copy, so
+      # the tag's copy must be the same file.
+      - name: Check that the tag trusts the same keys as the default branch
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/.allowed_signers" -o "${RUNNER_TEMP}/allowed_signers.main"
+          if ! diff -u .allowed_signers "${RUNNER_TEMP}/allowed_signers.main"; then
+            echo "::error::This tag trusts a different set of release keys from the default branch." >&2
+            exit 1
+          fi
+          echo "The tag and the default branch trust the same keys."
+
+      - name: Install the pinned Rust toolchain outside the repository
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.94.1 --profile minimal
+
+      - name: Build
+        run: sh scripts/build-release.sh "${TAG}" rebuilt
+
+      - name: Compare
+        run: |
+          set -euo pipefail
+          (cd rebuilt && sha256sum -- * | sort -k2) > rebuilt.sums
+          # Matched on the whole name, so no asset merely containing "BUILD"
+          # can be added and ignored.
+          awk '$2 != "SHA256SUMS" && $2 != "BUILD"' published/SHA256SUMS | sort -k2 > published.sums
+          if diff -u published.sums rebuilt.sums; then
+            echo "The published archives match a build of the tagged source."
+            exit 0
+          fi
+          echo "The published archives do NOT match a build of the tagged source."
+          echo "Before assuming tampering, compare the toolchain, rust, runner and"
+          echo "buildscript lines of BUILD with this run's. The RDP runtime carries"
+          echo "the runner's system libraries, so a newer runner image can change it;"
+          echo "the programs' archive must match whatever the runner."
+          exit 1

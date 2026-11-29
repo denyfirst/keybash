@@ -164,6 +164,40 @@ jobs:
             GOOS="${platform}" go build -trimpath ./...
           done
 
+      # ADR 0013: the release build is the same bytes twice, unpacks into a
+      # stage owned by root and dated by the commit, its programs say what
+      # they are, and a checkout with changes is refused. The RDP runtime is
+      # built twice by the RDP proxy job and by build-release.yml.
+      - name: The release build is the same bytes twice
+        run: |
+          set -eu
+          tag=v0.0.0-rc1
+          name="keybash_${tag}_linux_amd64"
+          sh scripts/build-release.sh "${tag}" "${RUNNER_TEMP}/release-a" --no-rdp
+          sh scripts/build-release.sh "${tag}" "${RUNNER_TEMP}/release-b" --no-rdp
+          test "$(ls "${RUNNER_TEMP}/release-a")" = "${name}.tar.gz"
+          cmp "${RUNNER_TEMP}/release-a/${name}.tar.gz" "${RUNNER_TEMP}/release-b/${name}.tar.gz"
+          listing="$(tar -tvzf "${RUNNER_TEMP}/release-a/${name}.tar.gz")"
+          echo "${listing}"
+          test -z "$(echo "${listing}" | awk '$2 != "0/0"')"
+          test -z "$(echo "${listing}" | awk -v day="$(date -u -d "@$(git log -1 --format=%ct)" +%Y-%m-%d)" '$4 != day')"
+          mkdir "${RUNNER_TEMP}/unpacked"
+          tar -xzf "${RUNNER_TEMP}/release-a/${name}.tar.gz" -C "${RUNNER_TEMP}/unpacked"
+          stage="${RUNNER_TEMP}/unpacked/${name}"
+          for file in bin/keybash bin/keybash-ssh-manager bin/keybash-ssh-worker bin/keybash-service-check bin/keybash-service-plan \
+            bin/keybash-test-tls bin/keybash-rdp-manager bin/keybash-rdp-worker bin/keybash-rdp-inventory \
+            scripts/install.sh scripts/upgrade.sh scripts/uninstall.sh; do
+            test -x "${stage}/${file}"
+          done
+          test "$(cat "${stage}/source-revision")" = "$(git rev-parse HEAD)"
+          test "$("${stage}/bin/keybash" version)" = "keybash ${tag}, a dry run and not a release (commit $(git rev-parse HEAD), $(date -u -d "@$(git log -1 --format=%ct)" +%Y-%m-%d))"
+          echo '// a change' >> internal/version/version.go
+          if sh scripts/build-release.sh "${tag}" "${RUNNER_TEMP}/release-c" --no-rdp; then
+            echo "a checkout with changes was built" >&2
+            exit 1
+          fi
+          git checkout -- internal/version/version.go
+
   analysis:
     name: Static and vulnerability analysis
     runs-on: ubuntu-24.04
