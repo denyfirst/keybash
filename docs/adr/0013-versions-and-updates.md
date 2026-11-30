@@ -104,31 +104,50 @@ decision, with its own ADR.
   - The daily check is off by default.
   - Turning it on or off needs fresh proof, and Activity records who did it.
   - The setting is kept sealed in the database.
-- **The gateway stays locked.** The check is made by `keybash-updates`, a small
-  separate program that systemd starts for each request on a socket only the
-  gateway may open: `/run/keybash-updates/check.sock`, group
-  `keybash-gateway`, mode 0660. Its unit has:
-  - a temporary user of its own (`DynamicUser`);
-  - no access to Keybash's data, keys or settings;
-  - no capabilities, and a read-only system;
-  - at most 30 seconds and a small memory limit.
+- **The gateway stays locked.** The check is made by a separate checker,
+  `keybash fetch-release-list` in `keybash-updates.service`, which systemd
+  starts for each request on `keybash-updates.socket`: the socket
+  `/run/keybash-updates/check.sock`, owned by root, group `keybash-gateway`,
+  mode 0660. The command runs only from that socket (systemd's `LISTEN_PID`
+  and `LISTEN_FDS` for this process), takes no option, answers one
+  connection and exits. Its unit has:
+  - a temporary user of its own (`DynamicUser`), so `upgrade.sh` adds no
+    account;
+  - no access to Keybash's data, keys, settings, backups or managers'
+    sockets;
+  - no capabilities, a read-only system, `@system-service` system calls only,
+    no other address family than IPv4 and IPv6;
+  - at most 30 seconds, 128 MiB and 32 tasks, inside `keybash.slice`.
+
+  `systemd-analyze security` rates it 1.3 on Ubuntu 24.04.
 - **Its network.**
-  - **The kernel** denies it loopback (except the system's DNS stub,
-    `127.0.0.53`), private, shared, link-local and multicast addresses. It
-    cannot reach the servers or the gateway.
-  - **In code** it dials only public addresses, on port 443, with no proxy, TLS
-    1.2 or newer, and the system's certificate authorities. It follows at most
-    five redirects, and only to `github.com`,
-    `objects.githubusercontent.com` and
+  - **The kernel** denies it this network, loopback (except the system's DNS
+    stub, `127.0.0.53`), private, shared, link-local, protocol, documentation,
+    benchmarking, multicast and reserved addresses, and the IPv6 ranges that
+    carry an IPv4 address (`servicepolicy.CheckerDeny`). It cannot reach the
+    servers or the gateway.
+  - **In code** it dials only public addresses, on port 443, judged after the
+    name is resolved, on the address really dialled (`updates.Public`). An
+    address in the well-known NAT64 prefix is judged by the IPv4 address it
+    carries. No proxy, TLS 1.2 or newer, and the system's certificate
+    authorities. It follows at most five redirects, and only to
+    `github.com`, `objects.githubusercontent.com` and
     `release-assets.githubusercontent.com`. These are Porch's rules.
+  - Every range the kernel denies, the code refuses too, at both ends; a test
+    holds the two lists together.
 - **What it fetches.** Two files of the latest release, from
   `https://github.com/denyfirst/keybash/releases/latest/download/`:
   - `SHA256SUMS`, at most 16 KiB;
   - `SHA256SUMS.sig`, at most 4 KiB.
 
+  "Latest" redirects to the release's own address. The signature is fetched
+  from that release, not from "latest" again, so a release published between
+  the two requests cannot pair one release's list with another's signature.
+
   It sends only `User-Agent: keybash`: no version, address or identity. It
-  hands both files back over the socket, each prefixed with its length, or
-  one fixed word if it could not.
+  hands back a fixed first line and one status byte, then, for a fetched
+  list, both files, each after its length. The gateway reads at most the
+  sum of those bounds, and believes none of it until the signature verifies.
 - **What the gateway believes.** The checker is only a carrier. The gateway
   believes nothing it hands back unless all of these hold:
   - the signature verifies with the release key compiled into Keybash, in the
@@ -137,38 +156,52 @@ decision, with its own ADR.
   - every release file named in the list names the same version;
   - that version is a release name, newer by number than the one running.
     `v0.1.10` is newer than `v0.1.9`. A build from source is never "behind".
+- **The same key signs Porch's and Rootwell's releases.** Their signed lists
+  verify, and name no Keybash archive, so they are never read as Keybash's.
 - **A list that does not verify.** If a list does not verify with the key, the
-  page says **Do not update**, with no commands. Activity records it.
+  page says **Do not update**, with no commands, and forgets the release it
+  knew. Activity records it, with the administrator who asked, or none for
+  the daily check.
 - **Spacing.**
   - **Check now** asks GitHub at most once a minute.
   - **The daily check** first asks 1 to 10 minutes after it is turned on, then
     every 23 to 25 hours, at a random moment.
   - A check of any kind within the last day counts as that day's.
 - **What administrators see.**
-  - **Installation, under Updates:**
-    - the running version, and the latest signed release found, with when;
-    - **Check now**;
-    - the **daily check** switch, with the words "GitHub sees this server's
-      address. Nothing about this installation is sent."
-  - **A notice when a newer release verified.** On Your servers, and a mark on
-    Installation in the menu: "Keybash vX.Y.Z is available. Its signed list
-    verified with the release key. Installation shows how to update."
-  - **Users and auditors** see none of it, since they cannot act on it.
+  - **Installation, under Signed releases:**
+    - a mark beside the title (Up to date, a release available, No release
+      yet, Check failed, or **Do not update**) and one line saying why, with
+      when it was last checked;
+    - **Check now**, which counts down the minute;
+    - the **Check daily** switch, with the words "GitHub sees this server's
+      address, and nothing else. Turning it on or off asks for your phone."
+  - **Installation, under Update:** from a signed release (the default for a
+    copy that runs one) or from the source checkout.
+  - **A notice when a newer release verified.** On Your servers, "Keybash
+    vX.Y.Z is available, signed with the release key", with a way to the
+    steps, and a dot on Installation in the menu.
+  - **Users and auditors** see none of it, since they cannot act on it; the
+    server tells them nothing.
 - **What a restart forgets.** The result of the last check lives in memory. It
   is gone after a restart, until the next check.
 
 ### Updating
 
-- **On the server, by its operator.** The Installation page shows the
-  commands for exactly the version found. Each line is safe to paste on its
-  own. Together they:
-  - download the release's archives and signed list into a new directory;
-  - write the release signer line that the page carries, never one fetched;
-  - verify the signature, and require that version's name in the list, so a
-    moved "latest" cannot bring an older signed release;
-  - check every sum, unpack, and run the release's own `upgrade.sh`.
+- **On the server, by its operator.** The Installation page shows two
+  commands for exactly the version found, as the administrator's own user
+  and then as root. The first:
+  - downloads the release's archives and signed list into
+    `~/keybash-releases/vX.Y.Z`;
+  - writes the release signer line that the page carries, never one fetched;
+  - verifies the signature, and requires that version's name in the list, so
+    a moved "latest" cannot bring an older signed release;
+  - checks every sum and unpacks.
 
-  If anything fails, the download is removed and nothing changes.
+  Each step runs only if the one before it passed, so a failed check stops
+  before anything is unpacked. The second runs the release's own
+  `upgrade.sh` on the unpacked directory. A copy built from source keeps its
+  two steps (pull and build, then `upgrade.sh`), and the page shows them
+  first for it.
 - **What `upgrade.sh` adds.** It keeps the previous version and puts it back
   if the new one does not start, as now.
 - **One button.** A root helper that installs only a newer release signed with
@@ -194,15 +227,27 @@ decision, with its own ADR.
   - the compiled key is the one in `.allowed_signers`.
 - **The check:**
   - the version is the one every name in the list agrees on, and numbers
-    compare as numbers;
-  - redirects stay on GitHub;
-  - **Check now** is spaced, the daily choice is kept, and it is off by
-    default;
-  - only administrators reach any of it;
-  - the checker's unit denies private and loopback addresses in the kernel;
-  - a list that does not verify warns and gives no command.
-- **Updating:** the commands carry the compiled release key and stop on
-  failure.
+    compare as numbers; Porch's real signed list verifies and is refused;
+  - only public addresses on port 443 are dialled, redirects stay on GitHub,
+    and the signature comes from the list's release;
+  - the checker's answer is read only in its shape, plus a fuzz target, and
+    a checker that is missing, silent or hung ends the check;
+  - **Check now** is spaced, the daily choice needs fresh proof, is kept
+    sealed, is off by default and is recorded, and a gateway that starts on
+    it writes nothing;
+  - only administrators reach any of it, or hear of a release;
+  - a list that does not verify warns, gives no command and is recorded.
+- **The units, on a real systemd (CI's service lab):** the socket is root,
+  the gateway's group and 0660; the checker answers the gateway from GitHub
+  and refuses the worker; its two lines make the kernel refuse seven private,
+  loopback, link-local and shared addresses but not `127.0.0.53`, and the same
+  probe without them is refused none.
+- **Installing (CI's install lab):** the installed checker works; an upgrade
+  adds it to an install without it, a failed one does not, half a checker is
+  refused, and uninstall removes it, with mutations both ways.
+- **Updating:** the page's commands carry the compiled release key, the
+  version a verified list named, and stop on failure (the custody browser
+  test).
 
 Each is sabotaged both ways before it merges.
 
@@ -216,8 +261,12 @@ Each is sabotaged both ways before it merges.
 - **Releases are for Linux on x86-64,** built against Ubuntu 24.04 LTS's
   libraries, the system the tests run on.
 - **GitHub sees the server's address and the time of each check.**
-- **DNS.** A host whose DNS does not go through systemd-resolved closes the
-  checker's resolver, so the check says GitHub could not be reached.
+- **DNS.** The checker may reach systemd-resolved's stub at `127.0.0.53`, or a
+  public DNS server named in `/etc/resolv.conf`. A host that resolves through
+  a DNS server on its own network is refused it by the kernel, and the page
+  says github.com could not be resolved.
+- **No proxy.** A host that reaches the internet only through an HTTP proxy
+  cannot check.
 - **"Nothing newer" is not "up to date".** A release taken down, or a
   "latest" moved back, shows as nothing newer. It is never offered as an
   update.
