@@ -18,9 +18,11 @@ jobs:
   build:
     name: Build and test
     runs-on: ubuntu-24.04
-    # A normal run takes about 35 minutes; slow runners passed every test
-    # yet crossed 45.
-    timeout-minutes: 60
+    # A normal run takes about 35 minutes. On a slow runner the fuzz targets
+    # alone took 34 minutes, and runs that passed every test crossed 45 and
+    # then 60. Every command below keeps its own -timeout, so a hang still
+    # fails within minutes; this bound is only the last stop.
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
