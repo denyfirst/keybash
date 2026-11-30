@@ -124,6 +124,14 @@ uses the build from step 3.
     does anything sign in with a smart card: the proxy uses NTLM with the
     stored password, and the page uses no CredSSP. They are reviewed in the
     script until `sspi` or `iso7816` moves on.
+  - On 29 November RUSTSEC-2026-0620 reported wrong scalar multiplication in
+    `curve25519-dalek`'s AVX-512 backend, fixed in 5.1.0. It covers only
+    x86_64, and only a build that selects that backend, by its cfg or the
+    `avx512ifma` and `avx512vl` target features. Keybash sets neither.
+    - The proxy's lock takes 5.1.0, which changes nothing else in the lock.
+    - The browser module is built from IronRDP's lock at the pinned commit,
+      which holds 5.0.0. The module is wasm32, where the backend does not
+      exist. It is reviewed in the script until IronRDP's lock moves on.
   - The proxy in step 2 compiles other crates, so it gets its own list and
     its own review.
 - Weighed and left: npm's web-client packages and wasm-pack. Keybash writes

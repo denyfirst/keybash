@@ -97,7 +97,8 @@ try {
   await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await page.locator('#installation-panel').waitFor({ state: 'visible' }); await settled();
   await page.locator('#install-serves').filter({ hasText: /^No servers/ }).waitFor();
   assert.equal(await page.locator('h1').textContent(), 'Installation'); assert(!(await page.locator('#account-panel').isVisible()));
-  assert.match(await page.locator('#install-version').textContent(), /^(Not recorded in this build\.|[0-9a-f]{7}( · .+)?)$/);
+  // A test build is built from source: no release name (ADR 0013).
+  assert.match(await page.locator('#install-version').textContent(), /^(Built from source; no commit recorded\.|Built from source, commit [0-9a-f]{7}( · .+)?)$/);
   assert.match(await page.locator('#command-upgrade').textContent(), /sudo sh scripts\/upgrade\.sh --stage=/); assert(!(await page.locator('#command-build').textContent()).endsWith('--with-rdp'));
   // A phone: one bar naming the page, the content within the first 120 px, no
   // sideways scroll, and the menu behind one button that the keyboard opens,

@@ -13,11 +13,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/version"
 	bolt "go.etcd.io/bbolt"
 	"golang.org/x/crypto/ssh"
 )
@@ -113,23 +113,17 @@ func backupAEAD(backupKey, salt []byte) (cipher.AEAD, error) {
 	return randomGCM(key)
 }
 
-// programVersion is the version manifest a backup records: module version and
-// source revision when the build has them.
+// programVersion is the version a backup records: the release's name when the
+// build is one, and its commit when one is known (ADR 0013).
 func programVersion() string {
-	version := "keybash"
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return version
+	build, program := version.Running(), "keybash"
+	if build.Name != "" {
+		program += " " + build.Name
 	}
-	if label(info.Main.Version, 64, false) {
-		version += " " + info.Main.Version
+	if build.Commit != "" {
+		program += " " + build.Commit[:12]
 	}
-	for _, setting := range info.Settings {
-		if setting.Key == "vcs.revision" && len(setting.Value) >= 12 && label(setting.Value, 64, false) {
-			version += " " + setting.Value[:12]
-		}
-	}
-	return version
+	return program
 }
 
 // Backup writes a sealed copy of the whole store to w. It refuses a store

@@ -1,0 +1,195 @@
+name: Build release artifacts
+
+# Builds a release (ADR 0013) from the maintainer's signed tag, on a machine
+# the maintainer does not control, in a log anyone can read, and leaves it in
+# a draft release for signing. Porch's method (Porch docs/releasing.md).
+#
+# A signature says a release came from whoever holds the key; it says nothing
+# about whether the programs correspond to the source. So the two are done by
+# different parties: this workflow builds and cannot sign, the maintainer
+# rebuilds what their computer can, compares, and signs. Compromising either
+# alone yields nothing. The key is deliberately absent from GitHub.
+#
+# Every step is a shell command: no third-party action runs here, so the only
+# thing to audit is this repository. A draft is invisible to anyone but the
+# maintainer until published, so nothing reaches a user unsigned.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build"
+        required: true
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build
+    # The runtime carries this system's libraries, so the version is pinned
+    # and matches the system the tests and installations run on.
+    runs-on: ubuntu-24.04
+    # Three builds of the RDP proxy (two compared, one audited) and the tests.
+    timeout-minutes: 90
+
+    # Write, because this creates a draft release; the release API has no
+    # narrower way to stage assets. Pull requests, read, to see whether one
+    # still waits on main.
+    permissions:
+      contents: write
+      pull-requests: read
+
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Check out the tagged source
+        run: |
+          set -euo pipefail
+          printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "refs/tags/${TAG}"
+          git checkout -q FETCH_HEAD
+          echo "commit $(git rev-parse HEAD)"
+
+      # A tag pushed while a pull request waits on main is usually cut one
+      # merge early: every check after this would pass on a source nobody
+      # meant to release. Tags cannot be moved or deleted, so the cure is the
+      # next number. Only for a pushed tag; a dispatched rebuild already passed.
+      - name: Refuse to build while a pull request waits on main
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          open="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state open --base main \
+            --json number,title --jq '.[] | "#\(.number) \(.title)"')"
+          if [ -n "${open}" ]; then
+            echo "::error::A pull request is open against main. Nothing is built for ${TAG}." >&2
+            echo "${open}" >&2
+            echo "Merge or close it, then cut the next number." >&2
+            exit 1
+          fi
+          echo "no pull request waits on main"
+
+      # The tag's own build script, and no other: a script fetched from a
+      # branch anybody with write access can move would decide what the signed
+      # bytes are. Its hash goes into BUILD, which the signature covers.
+      - name: Use the tag's own build script
+        run: |
+          set -euo pipefail
+          test -f scripts/build-release.sh || { echo "::error::${TAG} has no scripts/build-release.sh" >&2; exit 1; }
+          echo "buildscript $(sha256sum scripts/build-release.sh | cut -d' ' -f1)"
+
+      - name: Install the pinned Rust toolchain outside the repository
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.94.1 --profile minimal
+
+      - name: Build
+        run: sh scripts/build-release.sh "${TAG}" dist
+
+      # The maintainer's computer rebuilds the programs but not the RDP
+      # runtime, which carries this system's libraries. So this runner builds
+      # everything a second time, in other directories, and requires the same
+      # bytes; BUILD says so, and release.ps1 refuses to sign without it.
+      - name: Build again elsewhere and require the same bytes
+        run: |
+          set -euo pipefail
+          sh scripts/build-release.sh "${TAG}" "${RUNNER_TEMP}/again"
+          for file in dist/*; do
+            cmp "${file}" "${RUNNER_TEMP}/again/$(basename "${file}")"
+          done
+          test "$(find dist -mindepth 1 -maxdepth 1 | wc -l)" = "$(find "${RUNNER_TEMP}/again" -mindepth 1 -maxdepth 1 | wc -l)"
+          echo "two builds, identical"
+
+      - name: Write the checksums and the build record
+        run: |
+          set -euo pipefail
+          script_hash="$(sha256sum scripts/build-release.sh | cut -d' ' -f1)"
+          commit="$(git rev-parse HEAD)"
+          pinned="go$(sed -n 's/^go \([0-9.]*\)$/\1/p' go.mod)"
+          toolchain="$(GOTOOLCHAIN="${pinned}" go version)"
+          goroot="$(GOTOOLCHAIN="${pinned}" go env GOROOT)"
+          rust="$(RUSTUP_TOOLCHAIN=1.94.1 rustc --version)"
+          cd dist
+          # BUILD is written before the checksums, so the signature covers it.
+          {
+            echo "tag ${TAG}"
+            echo "commit ${commit}"
+            echo "toolchain ${toolchain}"
+            echo "goroot ${goroot}"
+            echo "rust ${rust}"
+            echo "runner ${RUNNER_OS} ${RUNNER_ARCH} ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "buildscript ${script_hash}"
+            echo "cgo disabled"
+            echo "runtime built-twice-identical"
+            echo "workflow ${GITHUB_RUN_ID}"
+          } > BUILD
+          # Written outside and moved in: `sha256sum * > SHA256SUMS` can list
+          # itself, half the time, with the hash of an empty file.
+          sha256sum -- * | sort -k2 > ../SHA256SUMS
+          mv ../SHA256SUMS SHA256SUMS
+          echo "── SHA256SUMS ──"
+          cat SHA256SUMS
+          echo "── BUILD ──"
+          cat BUILD
+
+      # A tag can be put on any commit, so the release runs its own gates.
+      # After the build, so nothing a gate compiles can touch the bytes.
+      - name: Refuse to stage a build that does not pass its own tests
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -count=1 -timeout=10m ./...
+
+      # Known vulnerabilities block a release, and the answer changes without
+      # this repository changing. The same pin as CI.
+      - name: Refuse to stage a build with a known vulnerability
+        run: |
+          set -euo pipefail
+          tools="${RUNNER_TEMP}/keybash-release-tools"
+          GOBIN="${tools}" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          "${tools}/govulncheck" ./...
+
+      - name: Refuse to stage a runtime whose crates carry a known advisory
+        run: |
+          set -euo pipefail
+          tools="${RUNNER_TEMP}/keybash-rust-tools"
+          export RUSTUP_TOOLCHAIN=1.94.1
+          cargo install --locked cargo-audit --version 0.23.0 --root "${tools}"
+          sh scripts/build-rdp-proxy.sh "${RUNNER_TEMP}/audited"
+          PATH="${tools}/bin:${PATH}" cargo audit --json --file rdp-proxy/Cargo.lock > "${RUNNER_TEMP}/audit.json" || true
+          python3 scripts/rust-advisories.py check --built "${RUNNER_TEMP}/audited/BUILT.txt" "${RUNNER_TEMP}/audit.json"
+
+      - name: Stage a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A draft is replaced; a published release never is.
+          if gh release view "${TAG}" > /dev/null 2>&1; then
+            if [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ]; then
+              echo "replacing the existing draft for ${TAG}"
+              gh release delete "${TAG}" --yes
+            else
+              echo "::error::${TAG} is already published. Refusing to delete a released tag." >&2
+              exit 1
+            fi
+          fi
+          gh release create "${TAG}" dist/* \
+            --draft \
+            --title "${TAG}" \
+            --notes "Built by workflow run ${GITHUB_RUN_ID} from $(git rev-parse HEAD).
+
+          This draft has no signature yet. It becomes a release once the
+          maintainer has checked every hash against SHA256SUMS, rebuilt and
+          compared the programs, signed that file, and uploaded SHA256SUMS.sig."
+          echo
+          echo "Draft staged. The maintainer signs it with:"
+          printf '  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag %s -Compare\n' "${TAG}"
+          echo "The procedure, including the dry run, is docs/RELEASING.md."

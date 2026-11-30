@@ -118,8 +118,12 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 
 ## Not ready yet
 
-- **Signed, reproducible releases.** There are no tags yet; an upgrade trusts
-  the code GitHub serves over HTTPS (KB-10).
+- **A first signed release.** The release tooling is in place (ADR 0013,
+  `RELEASING.md`, `VERIFY.md`): a public build, the maintainer's rebuild and
+  signature, and a reproduction. No release is published yet, so an upgrade
+  from source still trusts the code GitHub serves over HTTPS (KB-10).
+- **Knowing of a newer release** from the Installation page (ADR 0013, part
+  2).
 - **An independent security audit of an exact release candidate.** CI and the
   maintainer's own review do not count as one.
 - **Mail or other notice outside Keybash:** an administrator learns of a renewed
@@ -147,7 +151,8 @@ Each step is accepted on evidence, not on a date:
 2. Load, poor connections, upgrade and restore, and cross-account attack
    tests.
 3. Signed tags, a separate reproducible build with published checksums, and
-   `verify.md`.
+   `VERIFY.md`: the tooling exists (ADR 0013); a dry run and a first release
+   remain.
 4. An independent audit of the exact candidate commit, with material findings
    resolved before an authorized release.
 

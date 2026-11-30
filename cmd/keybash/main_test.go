@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/denyfirst/keybash/internal/identity"
+	"github.com/denyfirst/keybash/internal/version"
 )
 
 func TestOperatorCommandRejectsAmbiguousArguments(t *testing.T) {
@@ -42,5 +45,35 @@ func TestOperatorRemoteFlagsAndProtocolGate(t *testing.T) {
 	// A file with no server is valid: servers are added on the Servers page.
 	if !sshOnly([]identity.RemoteTarget{{Protocol: "ssh"}}) || !sshOnly(nil) {
 		t.Fatal("valid SSH-only catalog refused")
+	}
+}
+
+// `keybash version` says what the program is and takes nothing else (ADR 0013).
+func TestVersionSaysWhatTheProgramIs(t *testing.T) {
+	var output bytes.Buffer
+	if run([]string{"version"}, bytes.NewReader(nil), &output) != nil || !strings.HasPrefix(output.String(), "keybash built from source") || !strings.HasSuffix(output.String(), ")\n") {
+		t.Fatalf("version printed %q", output.String())
+	}
+	for _, args := range [][]string{{"version", "extra"}, {"version", "--data", "x"}} {
+		output.Reset()
+		if run(args, bytes.NewReader(nil), &output) == nil || output.Len() != 0 {
+			t.Fatalf("%v was accepted", args)
+		}
+	}
+	when := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	commit := strings.Repeat("ab", 20)
+	for _, c := range []struct {
+		build version.Build
+		want  string
+	}{
+		{version.Build{Name: "v0.1.0", Commit: commit, Time: when}, "keybash v0.1.0 (commit " + commit + ", 2026-11-29)"},
+		{version.Build{Name: "v0.1.0-rc1", Commit: commit, Time: when}, "keybash v0.1.0-rc1, a dry run and not a release (commit " + commit + ", 2026-11-29)"},
+		{version.Build{Commit: commit, Time: when, Modified: true}, "keybash built from source (commit " + commit + ", 2026-11-29, with local changes)"},
+		{version.Build{Commit: commit}, "keybash built from source (commit " + commit + ")"},
+		{version.Build{}, "keybash built from source (no commit recorded)"},
+	} {
+		if got := describeBuild(c.build); got != c.want {
+			t.Errorf("describeBuild(%+v) = %q", c.build, got)
+		}
 	}
 }

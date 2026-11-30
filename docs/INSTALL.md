@@ -37,6 +37,13 @@ rustup toolchain install 1.94.1 --profile minimal
 sh scripts/build-stage.sh "$HOME/keybash-stage" --with-rdp
 ```
 
+**Or a signed release instead of a build.** Once Keybash publishes releases
+(ADR 0013), a release is a ready stage. `VERIFY.md` checks its signature and
+its checksums. Both of its archives unpack into one directory,
+`keybash_vX.Y.Z_linux_amd64`, which holds `install.sh` too. Pass that
+directory as `--stage` and run that `install.sh`. No checkout, Go or Rust is
+needed on the server.
+
 ### 2. An HTTPS certificate, for testing
 
 For the name or address browsers will use:
@@ -384,6 +391,10 @@ git pull --ff-only
 sh scripts/build-stage.sh ~/keybash-stage-$(git rev-parse --short HEAD)    # add --with-rdp for an RDP install
 sudo sh scripts/upgrade.sh --stage=$HOME/keybash-stage-$(git rev-parse --short HEAD)
 ```
+
+**From a signed release** instead, verify it as `VERIFY.md` shows, unpack its
+archives (the runtime's too, for an RDP install), and run the release's own
+`upgrade.sh` with `--stage=` set to the unpacked directory.
 
 `upgrade.sh --target-networks=NETS` changes the networks the gateway may reach; an
 install from before that boundary gets one host network per catalog server.

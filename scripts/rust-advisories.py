@@ -58,6 +58,17 @@ REVIEWED = {
     # page never gives one. Drop this line when IronRDP's lock moves to url
     # 2.5.9 or later (the freshness check watches its releases).
     "RUSTSEC-2026-0592": "url",
+    # curve25519-dalek 5.0.0 (wrong scalar multiplication in the AVX-512
+    # backend, of 29 November 2026, fixed in 5.1.0). The advisory covers only
+    # x86_64, and only a build that selects that backend: the
+    # curve25519_dalek_backend="avx512" cfg, or the avx512ifma and avx512vl
+    # target features. The proxy's own lock takes 5.1.0; this line is for the
+    # browser module, which IronRDP's lock at the pinned commit builds with
+    # 5.0.0. That module is wasm32 (scripts/build-ironrdp-web.sh sets RUSTFLAGS
+    # to simd128 and bulk-memory only), so the backend does not exist there.
+    # Drop this line when IronRDP's lock moves to 5.1.0 or later (the
+    # freshness check watches its releases).
+    "RUSTSEC-2026-0620": "curve25519-dalek",
 }
 
 

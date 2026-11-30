@@ -2,7 +2,6 @@ package identity
 
 import (
 	"encoding/json"
-	"runtime/debug"
 	"sort"
 	"strings"
 	"testing"
@@ -23,7 +22,7 @@ func TestInstallationFactsNeedAReadySession(t *testing.T) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if strings.Join(keys, " ") != "built modified rdp revision servers ssh" {
+	if strings.Join(keys, " ") != "built modified rdp revision servers ssh version" {
 		t.Fatalf("installation facts carry %v", keys)
 	}
 	c.l.mu.Lock()
@@ -56,29 +55,12 @@ func TestInstallationFactsNeedAReadySession(t *testing.T) {
 	}
 }
 
-// The build is reported only as Go recorded it: a full lowercase commit, its
-// time in UTC, and whether the tree had local changes. Anything else is none.
-func TestBuildStampReportsOnlyAFullCommit(t *testing.T) {
-	commit := strings.Repeat("0123456789", 4)
-	info := func(settings ...debug.BuildSetting) *debug.BuildInfo { return &debug.BuildInfo{Settings: settings} }
-	for _, c := range []struct {
-		name            string
-		info            *debug.BuildInfo
-		ok              bool
-		revision, built string
-		modified        bool
-	}{
-		{"no build info", nil, false, "", "", false},
-		{"no commit", info(debug.BuildSetting{Key: "vcs.time", Value: "2026-10-30T12:46:54Z"}), true, "", "", false},
-		{"full", info(debug.BuildSetting{Key: "vcs.revision", Value: commit}, debug.BuildSetting{Key: "vcs.time", Value: "2026-10-30T14:46:54+02:00"}, debug.BuildSetting{Key: "vcs.modified", Value: "true"}), true, commit, "2026-10-30T12:46:54Z", true},
-		{"short commit", info(debug.BuildSetting{Key: "vcs.revision", Value: commit[:12]}, debug.BuildSetting{Key: "vcs.modified", Value: "true"}), true, "", "", false},
-		{"uppercase", info(debug.BuildSetting{Key: "vcs.revision", Value: strings.ToUpper(strings.Repeat("ab", 20))}), true, "", "", false},
-		{"markup", info(debug.BuildSetting{Key: "vcs.revision", Value: commit[:39] + "<"}), true, "", "", false},
-		{"bad time", info(debug.BuildSetting{Key: "vcs.revision", Value: commit}, debug.BuildSetting{Key: "vcs.time", Value: "yesterday"}), true, commit, "", false},
-	} {
-		revision, built, modified := buildStamp(c.info, c.ok)
-		if revision != c.revision || built != c.built || modified != c.modified {
-			t.Errorf("%s: got %q %q %v", c.name, revision, built, modified)
-		}
+// A test build is a build from source: no release name. What it says about
+// itself is internal/version's (TestTheStampIsBelievedOnlyWhole).
+func TestATestBuildNamesNoRelease(t *testing.T) {
+	_, _, c, _, _ := remoteFixture(t, "https://127.0.0.1:8443")
+	var view struct{ Version string }
+	if json.Unmarshal(c.expect("GET", "/api/installation", "", 200).Body.Bytes(), &view) != nil || view.Version != "" {
+		t.Fatalf("a test build names a release: %q", view.Version)
 	}
 }

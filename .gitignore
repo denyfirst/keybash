@@ -1,6 +1,7 @@
 # Build output and local state
 /bin/
 /dist/
+/dist-local/
 /local/
 /scratch/
 /tmp/

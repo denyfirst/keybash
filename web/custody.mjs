@@ -1478,16 +1478,20 @@ $('activity-older')?.addEventListener('click', () => { void run(() => loadActivi
 
 async function loadInstallation() {
   const data = await request('/api/installation');
-  if (typeof data?.revision !== 'string' || !/^(?:[0-9a-f]{40})?$/.test(data.revision) || typeof data.built !== 'string' || data.built !== '' && Number.isNaN(Date.parse(data.built)) ||
+  // A release's name, or a dry run's (ADR 0013); empty for a build from source.
+  if (typeof data?.version !== 'string' || !/^(?:v\d{1,4}\.\d{1,4}\.\d{1,4}(?:-rc\d{1,4})?)?$/.test(data.version) || data.version && !data.revision ||
+    typeof data?.revision !== 'string' || !/^(?:[0-9a-f]{40})?$/.test(data.revision) || typeof data.built !== 'string' || data.built !== '' && Number.isNaN(Date.parse(data.built)) ||
     typeof data.modified !== 'boolean' || typeof data.ssh !== 'boolean' || typeof data.rdp !== 'boolean' || !Number.isInteger(data.servers) || data.servers < 0 || data.servers > 256) throw new Error('invalid installation');
   if (data.revision) {
     const link = document.createElement('a'); link.href = `https://github.com/denyfirst/keybash/commit/${data.revision}`; link.target = '_blank'; link.rel = 'noopener noreferrer';
     link.append(make('code', '', data.revision.slice(0, 7)));
     const notes = [];
-    if (data.built) notes.push(`built ${new Date(data.built).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`);
+    if (data.built) notes.push(`${data.version ? '' : 'built '}${new Date(data.built).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`);
     if (data.modified) notes.push('with local changes');
-    $('install-version').replaceChildren(link, notes.length ? ` · ${notes.join(' · ')}` : '');
-  } else $('install-version').textContent = 'Not recorded in this build.';
+    // A release says its name first; a dry run says it is not a release.
+    const lead = !data.version ? ['Built from source, commit '] : /-rc/.test(data.version) ? [make('strong', '', data.version), ', a dry run, not a release · commit '] : [make('strong', '', data.version), ' · commit '];
+    $('install-version').replaceChildren(...lead, link, notes.length ? ` · ${notes.join(' · ')}` : '');
+  } else $('install-version').textContent = 'Built from source; no commit recorded.';
   const kinds = data.ssh && data.rdp ? 'SSH and RDP' : data.ssh ? 'SSH' : data.rdp ? 'RDP' : '';
   $('install-serves').textContent = kinds ? `${kinds}, to ${data.servers} ${data.servers === 1 ? 'server' : 'servers'} on the Servers page.` : 'No servers: this copy connects to none.';
   // An installation with RDP is rebuilt with its runtime.
