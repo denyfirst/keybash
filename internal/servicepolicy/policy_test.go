@@ -260,6 +260,23 @@ func TestTheCheckerBoundaryMatchesItsCode(t *testing.T) {
 			t.Errorf("the code would dial into %s", p)
 		}
 	}
+	// And the other way: every address the code refuses, the kernel refuses
+	// too, but the stub resolver.
+	for _, private := range []string{"10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.0.1", "192.168.255.254", "127.0.0.1", "127.255.255.254",
+		"169.254.169.254", "100.64.0.1", "100.127.255.254", "0.0.0.1", "192.0.0.8", "192.0.2.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "239.255.255.250",
+		"240.0.0.1", "255.255.255.255", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1", "ff02::1", "2001:db8::1", "2002:c0a8:5001::1", "2001:0:4136:e378::1", "64:ff9b:1::1", "100::1"} {
+		a := netip.MustParseAddr(private)
+		if updates.Public(a) {
+			t.Fatalf("the code dials %s", a)
+		}
+		denied := false
+		for _, field := range strings.Fields(CheckerDeny) {
+			denied = denied || netip.MustParsePrefix(field).Contains(a)
+		}
+		if !denied {
+			t.Errorf("the kernel lets the checker reach %s", a)
+		}
+	}
 	allow := netip.MustParsePrefix(CheckerAllow)
 	if allow.Bits() != 32 || allow.Addr() != netip.MustParseAddr("127.0.0.53") {
 		t.Fatalf("the checker may reach %s", allow)

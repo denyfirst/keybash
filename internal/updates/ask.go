@@ -53,7 +53,7 @@ func Activated() (net.Listener, error) {
 	_ = os.Unsetenv("LISTEN_PID")
 	_ = os.Unsetenv("LISTEN_FDS")
 	_ = os.Unsetenv("LISTEN_FDNAMES")
-	if pid != strconv.Itoa(os.Getpid()) || fds != "1" {
+	if !activatedHere(pid, fds, os.Getpid()) {
 		return nil, errNotActivated
 	}
 	file := os.NewFile(3, "keybash-updates.socket")
@@ -73,6 +73,14 @@ func Activated() (net.Listener, error) {
 }
 
 var errNotActivated = errors.New("updates: not started by keybash-updates.socket")
+
+// activatedHere reports whether systemd's variables pass exactly one socket
+// to this process: LISTEN_PID is this process's ID, written plainly, and
+// LISTEN_FDS is 1. Anything else, inherited from a parent or written by
+// hand, is not a socket to take.
+func activatedHere(pid, fds string, self int) bool {
+	return self > 0 && pid == strconv.Itoa(self) && fds == "1"
+}
 
 // Answer serves one waiting connection: it fetches the list and writes the
 // answer. systemd starts the checker again for the next.

@@ -351,3 +351,22 @@ func TestTheGatewayReadsOnlyASignedAnswer(t *testing.T) {
 	}
 	(<-hung).Close()
 }
+
+// The checker takes a socket only when systemd passed exactly one to this
+// very process.
+func TestOnlyThisProcesssOneSocketIsTaken(t *testing.T) {
+	if !activatedHere("4242", "1", 4242) {
+		t.Fatal("this process's one socket was not taken")
+	}
+	for _, c := range []struct {
+		pid, fds string
+		self     int
+	}{
+		{"4243", "1", 4242}, {"", "1", 4242}, {"4242", "", 4242}, {"4242", "2", 4242}, {"4242", "0", 4242},
+		{"04242", "1", 4242}, {"4242 ", "1", 4242}, {"4242", " 1", 4242}, {"1", "1", 4242}, {"0", "1", 0},
+	} {
+		if activatedHere(c.pid, c.fds, c.self) {
+			t.Errorf("LISTEN_PID=%q LISTEN_FDS=%q taken by %d", c.pid, c.fds, c.self)
+		}
+	}
+}
