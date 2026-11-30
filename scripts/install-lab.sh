@@ -23,7 +23,7 @@ reset_host() {
   done
 }
 trap 'reset_host; sudo -n rm -rf -- "${work}"' EXIT
-installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service'
+installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service /etc/systemd/system/keybash-updates.socket'
 
 stage="${work}/stage"
 if test -n "${runtime}"; then
@@ -167,6 +167,42 @@ bounded() {
 bounded "${hosts}" || { echo 'the install has no network boundary' >&2; exit 1; }
 echo 'Installed service runs, serves verified HTTPS and accepted the printed bootstrap code'
 
+# The update checker (ADR 0013): its socket listens for the gateway's group
+# only, and each connection starts the checker, which asks GitHub and
+# answers. With no release published yet the answer is R; once there is one,
+# F with its list. Another account is refused the socket.
+ask_checker() {
+  sudo -n setpriv --reuid="$1" --regid="$1" --clear-groups --reset-env -- python3 -I -c '
+import socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(45)
+try:
+    s.connect("/run/keybash-updates/check.sock")
+except OSError:
+    print("refused")
+    raise SystemExit
+data = b""
+while chunk := s.recv(65536):
+    data += chunk
+head = b"keybash-release-list 1\n"
+print(chr(data[len(head)]) if data.startswith(head) and len(data) > len(head) else "malformed")
+'
+}
+checker_works() {
+  systemctl is-active --quiet keybash-updates.socket && test "$(systemctl is-enabled keybash-updates.socket)" = enabled &&
+    test "$(sudo -n stat -c '%U:%G %a %F' /run/keybash-updates/check.sock)" = 'root:keybash-gateway 660 socket' &&
+    case "$(ask_checker keybash-gateway)" in R | F) true ;; *) false ;; esac &&
+    test "$(ask_checker keybash-worker)" = refused
+}
+check_owner /etc/systemd/system/keybash-updates.socket 'root:root 644'
+check_owner /etc/systemd/system/keybash-updates.service 'root:root 644'
+checker_works || {
+  echo "the update checker does not answer the gateway alone: $(ask_checker keybash-gateway) / $(ask_checker keybash-worker)" >&2
+  sudo -n journalctl --no-pager -n 30 -u keybash-updates.service -u keybash-updates.socket >&2 || true
+  exit 1
+}
+echo 'The update checker answers the gateway, from GitHub, and refuses another account'
+
 # --- Upgrade ------------------------------------------------------------------
 # Stage B is stage A with an SSH worker that differs only in its build ID, so
 # its digest is new and every unit that pins it must change.
@@ -178,8 +214,10 @@ worker_a="$(sum_of "${stage}/bin/keybash-ssh-worker")"
 worker_b="$(sum_of "${stage_b}/bin/keybash-ssh-worker")"
 test "${worker_a}" != "${worker_b}"
 snapshot() {
-  sudo -n sha256sum /usr/local/libexec/keybash/* /etc/systemd/system/keybash.slice /etc/systemd/system/keybash-*.service \
-    /etc/sysusers.d/keybash.conf /var/lib/keybash/custody.db
+  sudo -n sha256sum /usr/local/libexec/keybash/* /etc/sysusers.d/keybash.conf /var/lib/keybash/custody.db
+  # Every Keybash unit file, and which are enabled.
+  sudo -n find /etc/systemd/system -maxdepth 1 -name 'keybash*' -type f -exec sha256sum {} + | sort
+  sudo -n find /etc/systemd/system -mindepth 2 -maxdepth 2 -name 'keybash*' -type l | sort
   if test -d /usr/local/lib/keybash; then sudo -n find /usr/local/lib/keybash -type f -exec sha256sum {} + | sort; fi
 }
 serves() { test "$(curl --silent --show-error --cacert "${work}/tls/ca.pem" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)" = 200; }
@@ -324,6 +362,34 @@ broken_upgrade() {
 broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade did not put the previous version back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 echo 'A failed upgrade put the previous programs, units and database back and started them'
 
+# An install from before the update checker has neither of its units. A
+# failed upgrade leaves it so; a good one adds both, and the checker works.
+no_checker() {
+  sudo -n systemctl disable --now keybash-updates.socket 2>/dev/null
+  sudo -n rm -f /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-updates.service
+  sudo -n systemctl daemon-reload
+}
+checker_absent() {
+  test ! -e /etc/systemd/system/keybash-updates.socket && test ! -e /etc/systemd/system/keybash-updates.service &&
+    test ! -e /etc/systemd/system/sockets.target.wants/keybash-updates.socket && ! systemctl is-active --quiet keybash-updates.socket
+}
+no_checker
+broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade of an install without the checker was not put back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+checker_absent || { echo 'a failed upgrade left the update checker behind' >&2; exit 1; }
+upgrade_ok scripts/upgrade.sh "${stage_b}"
+checker_works || { echo 'an upgrade did not add a working update checker' >&2; exit 1; }
+sudo -n rm -f /etc/systemd/system/keybash-updates.service
+sudo -n systemctl daemon-reload
+refused_upgrade half-a-checker scripts/upgrade.sh --stage="${stage_b}"
+sudo -n systemctl disable --now keybash-updates.socket 2>/dev/null
+sudo -n rm -f /etc/systemd/system/keybash-updates.socket
+sudo -n systemctl daemon-reload
+upgrade_ok scripts/upgrade.sh "${stage_b}"
+checker_works || { echo 'the upgrade after a half-removed checker did not add a working one' >&2; exit 1; }
+serves
+signs_in
+echo 'An upgrade adds the update checker to an install without it, a failed one does not, and half a checker is refused'
+
 # Mutations on a copy of the upgrader, never the repository file. Each must
 # make the check it targets fail; a real upgrade then leaves the host working.
 fresh_upgrader() { cp scripts/upgrade.sh "${work}/upgrader.sh"; }
@@ -354,6 +420,22 @@ if upgrade_ok "${work}/upgrader.sh" "${stage}" 2>/dev/null && pinned "${worker_a
 upgrade_ok scripts/upgrade.sh "${stage}"
 pinned "${worker_a}"
 serves
+# Accepting direction: an install without the checker must get it.
+no_checker
+fresh_upgrader
+mutate_upgrader 'for unit in ${added}; do install' 'for unit in ; do install'
+if upgrade_ok "${work}/upgrader.sh" "${stage}" 2>/dev/null && checker_works; then escaped_upgrade skip-adding-checker; fi
+upgrade_ok scripts/upgrade.sh "${stage}"
+checker_works
+# Restoring direction: a failed upgrade must take back the units it added.
+no_checker
+fresh_upgrader
+mutate_upgrader 'for unit in ${added}; do rm -f' 'for unit in ; do rm -f'
+if broken_upgrade "${work}/upgrader.sh" >/dev/null 2>&1 && checker_absent; then escaped_upgrade keep-added-checker; fi
+no_checker
+upgrade_ok scripts/upgrade.sh "${stage}"
+checker_works
+serves
 echo 'Upgrader mutations in both directions failed their intended checks; the host runs stage A again'
 
 # Over an existing install, refusal must come first and change nothing.
@@ -371,6 +453,7 @@ for unit in ${enabled}; do
   test ! -e "/etc/systemd/system/${unit}"
 done
 test ! -e /usr/local/libexec/keybash
+checker_absent && test ! -e /run/keybash-updates || { echo 'uninstall left the update checker' >&2; exit 1; }
 sudo -n test -f /var/lib/keybash/custody.db
 sudo -n test -f /etc/keybash/keys/instance.key
 if sudo -n sh scripts/install.sh ${base} >/dev/null 2>&1; then echo 'install reused leftover data' >&2; exit 1; fi

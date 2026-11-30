@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/keybash/internal/servicepolicy"
+	"github.com/denyfirst/keybash/internal/updates"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -56,7 +57,7 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		}
 		return raw
 	}
-	units := []string{"keybash-gateway.service", "keybash-ssh-manager.service", "keybash.slice"}
+	units := []string{"keybash-gateway.service", "keybash-ssh-manager.service", "keybash.slice", "keybash-updates.socket", "keybash-updates.service"}
 	dirs := []string{"/usr/local/libexec/keybash", "/etc/keybash", "/var/lib/keybash"}
 	for _, dir := range dirs {
 		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
@@ -114,12 +115,13 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		t.Cleanup(func() { _ = os.RemoveAll(path) })
 	}
 	t.Cleanup(func() {
-		_, _ = command("/usr/bin/systemctl", "stop", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash.slice")
-		_, _ = command("/usr/bin/systemctl", "reset-failed", "keybash-gateway.service", "keybash-ssh-manager.service")
+		_, _ = command("/usr/bin/systemctl", "stop", "keybash-updates.socket", "keybash-updates.service", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash.slice")
+		_, _ = command("/usr/bin/systemctl", "reset-failed", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-updates.service", "keybash-updates.socket")
 		for _, unit := range units {
 			_ = os.Remove("/etc/systemd/system/" + unit)
 		}
 		_ = os.RemoveAll("/run/systemd/system.control/keybash.slice.d")
+		_ = os.RemoveAll("/run/keybash-updates")
 		_, _ = command("/usr/bin/systemctl", "daemon-reload")
 		for _, account := range []string{"keybash-gateway", "keybash-worker"} {
 			_, _ = command("/usr/sbin/userdel", account)
@@ -164,7 +166,7 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		}
 	} // #nosec G306 -- public fixed synthetic unit files.
 	run("/usr/bin/systemd-sysusers", filepath.Join(plan, "keybash.conf"))
-	run("/usr/bin/systemd-analyze", "verify", "/etc/systemd/system/keybash-gateway.service", "/etc/systemd/system/keybash-ssh-manager.service", "/etc/systemd/system/keybash.slice")
+	run("/usr/bin/systemd-analyze", "verify", "/etc/systemd/system/keybash-gateway.service", "/etc/systemd/system/keybash-ssh-manager.service", "/etc/systemd/system/keybash.slice", "/etc/systemd/system/keybash-updates.socket", "/etc/systemd/system/keybash-updates.service")
 	for _, dir := range []string{"/etc/keybash/keys", "/etc/keybash/tls", "/var/lib/keybash"} {
 		if dir != "/var/lib/keybash" {
 			if os.Mkdir(dir, 0700) != nil {
@@ -255,6 +257,49 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	}
 	if raw, e := networkProbe("open"); e != nil || !bytes.Contains(raw, []byte("network-open")) {
 		t.Fatalf("network probe control failed: %s", raw)
+	}
+	// The update checker (ADR 0013). Its socket admits root and the gateway's
+	// group only; a connection starts the checker, which asks GitHub over the
+	// runner's network and answers; another account is refused the socket.
+	// The kernel refuses the checker every private address but the stub
+	// resolver: a probe given its two lines is refused them, and the same
+	// probe without them is not.
+	run("/usr/bin/systemctl", "start", "keybash-updates.socket")
+	if info, e := os.Stat(updates.Socket); e != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0660 ||
+		info.Sys().(*syscall.Stat_t).Uid != 0 || info.Sys().(*syscall.Stat_t).Gid != gatewayFixtureUID {
+		t.Fatalf("the checker's socket is not root:gateway 0660: %v %v", info, e)
+	}
+	checkerProbe := func(mode string, uid int, properties ...string) []byte {
+		call, stop := context.WithTimeout(context.Background(), 70*time.Second)
+		defer stop()
+		args := append([]string{"--quiet", "--wait", "--pipe", "--collect", "--unit=keybash-checker-probe", "--property=User=" + strconv.Itoa(uid), "--property=Group=" + strconv.Itoa(uid),
+			"--setenv=KEYBASH_SERVICE_PROBE=" + mode}, properties...)
+		c := exec.CommandContext(call, "/usr/bin/systemd-run", append(args, os.Args[0], "-test.run=^TestKeybashServiceResourceProbeChild$", "-test.timeout=60s")...) // #nosec G204 -- fixed synthetic test executable.
+		c.Env = []string{"PATH=/usr/bin:/bin"}
+		raw, _ := c.CombinedOutput()
+		return raw
+	}
+	if raw := checkerProbe("updates", gatewayFixtureUID); !bytes.Contains(raw, []byte("updates-answered")) {
+		journal, _ := command("/usr/bin/journalctl", "--no-pager", "-n", "30", "-u", "keybash-updates.service", "-u", "keybash-updates.socket")
+		t.Fatalf("the checker did not answer the gateway: %s\n%s", raw, journal)
+	}
+	if raw := checkerProbe("updates-refused", 65531); !bytes.Contains(raw, []byte("updates-refused")) {
+		t.Fatalf("another account reached the checker: %s", raw)
+	}
+	var checkerBoundary []string
+	for _, line := range strings.Split(files["keybash-updates.service"], "\n") {
+		if strings.HasPrefix(line, "IPAddressDeny=") || strings.HasPrefix(line, "IPAddressAllow=") {
+			checkerBoundary = append(checkerBoundary, "--property="+line)
+		}
+	}
+	if len(checkerBoundary) != 2 {
+		t.Fatal("the checker unit has no network boundary")
+	}
+	if raw := checkerProbe("checker-denied", gatewayFixtureUID, checkerBoundary...); !bytes.Contains(raw, []byte("checker-denied")) {
+		t.Fatalf("the checker's kernel boundary is missing: %s", raw)
+	}
+	if raw := checkerProbe("checker-open", gatewayFixtureUID); !bytes.Contains(raw, []byte("checker-open")) {
+		t.Fatalf("checker probe control failed: %s", raw)
 	}
 	serviceSSH := func() {
 		t.Helper()
@@ -405,10 +450,59 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 	if mode == "" {
 		t.Skip("fixed disposable kernel probe")
 	}
-	if os.Geteuid() != gatewayFixtureUID {
+	if os.Geteuid() != gatewayFixtureUID && !(mode == "updates-refused" && os.Geteuid() == 65531) {
 		t.Fatal("probe must be unprivileged")
 	}
 	switch mode {
+	case "updates", "updates-refused":
+		// As the gateway, a check ends in a release's version or, with none
+		// published yet, ErrNoRelease. As the worker, the socket is refused.
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		defer cancel()
+		version, err := updates.Ask(ctx, updates.Socket)
+		if mode == "updates-refused" {
+			if !errors.Is(err, updates.ErrUnavailable) {
+				t.Fatalf("the worker reached the checker: %q %v", version, err)
+			}
+			fmt.Println("updates-refused")
+			return
+		}
+		if err != nil && !errors.Is(err, updates.ErrNoRelease) {
+			t.Fatalf("the checker's answer: %v", err)
+		}
+		fmt.Printf("updates-answered %q %v\n", version, err)
+	case "checker-denied", "checker-open":
+		// Datagrams to private, loopback, link-local and shared addresses are
+		// refused at once with EPERM by the checker's lines; one to the stub
+		// resolver is not.
+		denied := 0
+		targets := []string{"10.44.0.8:9", "172.16.0.1:9", "192.168.0.1:9", "127.0.0.1:9", "169.254.1.1:9", "100.64.0.1:9", "192.0.2.1:9"}
+		for _, target := range targets {
+			conn, err := net.Dial("udp", target)
+			if err == nil {
+				_, err = conn.Write([]byte{0})
+				_ = conn.Close()
+			}
+			if errors.Is(err, syscall.EPERM) {
+				denied++
+			}
+		}
+		conn, err := net.Dial("udp", "127.0.0.53:53")
+		if err == nil {
+			_, err = conn.Write([]byte{0})
+			_ = conn.Close()
+		}
+		if errors.Is(err, syscall.EPERM) {
+			t.Fatal("the stub resolver is refused")
+		}
+		switch {
+		case mode == "checker-denied" && denied == len(targets):
+			fmt.Println("checker-denied")
+		case mode == "checker-open" && denied == 0:
+			fmt.Println("checker-open")
+		default:
+			t.Fatalf("%s: %d of %d private addresses refused", mode, denied, len(targets))
+		}
 	case "network":
 		// 192.0.2.1 is documentation space and never a target. A datagram to
 		// it is refused at once with EPERM only by the unit's lines; unrefused,

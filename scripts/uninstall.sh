@@ -8,7 +8,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 test "$#" = 0 || { echo 'usage: uninstall.sh (no options)' >&2; exit 1; }
 test "$(id -u)" = 0 || { echo 'uninstall refused: run as root' >&2; exit 1; }
-units='keybash-gateway.service keybash-rdp-manager.service keybash-ssh-manager.service'
+units='keybash-gateway.service keybash-rdp-manager.service keybash-ssh-manager.service keybash-updates.socket keybash-updates.service'
 for unit in ${units}; do
   if test -e "/etc/systemd/system/${unit}"; then
     systemctl disable --now "${unit}" || true
@@ -19,7 +19,7 @@ for unit in ${units} keybash.slice; do
   rm -f -- "/etc/systemd/system/${unit}"
 done
 rm -f -- /etc/sysusers.d/keybash.conf
-rm -rf -- /usr/local/libexec/keybash /usr/local/lib/keybash /run/systemd/system.control/keybash.slice.d
+rm -rf -- /usr/local/libexec/keybash /usr/local/lib/keybash /run/keybash-updates /run/systemd/system.control/keybash.slice.d
 systemctl daemon-reload
 for unit in ${units}; do systemctl reset-failed "${unit}" 2>/dev/null || true; done
 printf '%s\n' 'Keybash programs and units are removed. Kept, until you delete them yourself:' \
