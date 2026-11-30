@@ -97,7 +97,9 @@ type Lab struct {
 	// Where web servers may be added; see TargetNetworks. nil: nowhere.
 	networks, protected []netip.Prefix
 	watchEvery          time.Duration // see WatchCertificates; 0: never
-	background          sync.WaitGroup
+	// The update check (ADR 0013); see CheckReleases.
+	release    releaseCheck
+	background sync.WaitGroup
 	// Where a refused desktop's line goes; see Journal. nil: nowhere.
 	journal   io.Writer
 	journalMu sync.Mutex
@@ -212,6 +214,7 @@ func (l *Lab) expirer() {
 			}
 			l.sweepLocked()
 			l.flushRefusalsLocked(false)
+			l.dailyReleaseLocked()
 			l.mu.Unlock()
 		}
 	}

@@ -285,7 +285,9 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		if sources != nil && !covers(pair, origin, time.Now()) {
 			return refused
 		}
-		var options []identity.Option
+		// Administrators may ask the update checker install.sh set up; on a
+		// host without it, a check says so and nothing else changes.
+		options := []identity.Option{identity.CheckReleases(updates.Socket)}
 		if sources != nil {
 			options = append(options, identity.FromSources(sources))
 		}

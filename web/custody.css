@@ -714,6 +714,80 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
   .facts { grid-template-columns: 1fr; gap: 0.2rem; }
   .facts dd { margin-bottom: 0.6rem; }
 }
+/* Signed releases (ADR 0013): what the last check found, in a mark beside
+   the title and one line under it, then the two ways to check. The mark's
+   colour is the state's: green up to date, blue a release to take, red a list
+   that does not verify, amber a check that failed. */
+.release-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  padding: 0.22rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  white-space: nowrap;
+  color: var(--ink-soft);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+.release-pill::before { content: ""; width: 0.45rem; height: 0.45rem; background: currentColor; border-radius: 50%; }
+.release-pill[data-state=current] { color: var(--strong); }
+.release-pill[data-state=newer] { color: var(--tool); background: color-mix(in srgb, var(--tool) 9%, var(--card)); }
+.release-pill[data-state=danger] { color: var(--insecure); background: color-mix(in srgb, var(--insecure) 9%, var(--card)); }
+.release-pill[data-state=warn] { color: var(--weak); }
+.release-pill[data-state=checking]::before { animation: breathe 1.6s ease-in-out infinite; }
+.release-state { max-width: var(--measure); margin: 0 0 0.3rem; font-size: 0.94rem; }
+#release-checked { margin: 0 0 0.2rem; font-size: 0.82rem; }
+.release-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.9rem 1.4rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.release-actions > button { flex: none; margin: 0; }
+/* Waiting for a check or the minute: drawn as every disabled button is. */
+#release-check[aria-disabled=true], #release-check[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
+/* A switch, not a box to tick: on is the accent, and it slides. */
+.switch-row { display: flex; flex: 1 1 18rem; align-items: flex-start; gap: 0.7rem; margin: 0; cursor: pointer; }
+.switch-row input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.switch { position: relative; flex: none; width: 2.4rem; height: 1.4rem; margin-top: 0.05rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: 999px; transition: background 0.15s ease, border-color 0.15s ease; }
+.switch::after { content: ""; position: absolute; top: 0.15rem; left: 0.15rem; width: 1rem; height: 1rem; background: var(--card); border-radius: 50%; box-shadow: var(--shadow); transition: transform 0.18s ease; }
+.switch-row input:checked + .switch { background: var(--accent); border-color: var(--accent); }
+.switch-row input:checked + .switch::after { transform: translateX(1rem); }
+.switch-row input:focus-visible + .switch { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch-row input:disabled + .switch { background: var(--card); border-style: dashed; }
+.switch-row:has(input:disabled) { cursor: default; }
+.switch-text { display: grid; gap: 0.15rem; }
+.switch-text strong { font-size: 0.92rem; }
+.switch-text span { font-size: 0.84rem; color: var(--ink-soft); }
+#install-update .segmented { display: flex; gap: 0.25rem; margin: 0.2rem 0 0.9rem; padding: 0.25rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: calc(var(--radius) + 2px); }
+#install-update .segment { flex: 1; margin: 0; padding: 0.5rem 0.6rem; font-size: 0.86rem; color: var(--ink-soft); background: transparent; border-color: transparent; box-shadow: none; }
+#install-update .segment:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--card) 60%, transparent); border-color: transparent; box-shadow: none; }
+#install-update .segment[aria-pressed=true] { color: var(--ink); background: var(--card); border-color: var(--rule); box-shadow: var(--shadow); }
+#update-release-name { color: var(--ink); }
+@media (max-width: 520px) {
+  #install-releases .install-card-head { flex-wrap: wrap; }
+  #install-releases .release-pill { margin-left: 3.8rem; }
+}
+/* A release to take: a calm line above Your servers and a dot on the menu's
+   Installation, in the accent, never the red of an alarm. */
+.rail-dot { flex: none; width: 0.5rem; height: 0.5rem; margin-left: auto; background: var(--tool); border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--tool) 22%, transparent); }
+.rail-dot[hidden] { display: none; }
+.update-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0 0 1.4rem;
+  padding: 0.75rem 1rem;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 7%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--rule));
+  border-radius: var(--radius);
+}
+.update-notice[hidden] { display: none; }
+.update-notice p { flex: 1; margin: 0; font-size: 0.92rem; }
+.update-glyph { flex: none; width: 1.3rem; height: 1.3rem; fill: none; stroke: var(--tool); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 640px) {
+  .update-notice { flex-wrap: wrap; }
+  .update-notice p { flex-basis: calc(100% - 2rem); }
+  .update-notice .attention-open { margin-left: 2rem; }
+}
 
 /* Users: one row per person, the role in words and the state in a pill. The
    rows share one grid, so the name and role, the state and the actions line up

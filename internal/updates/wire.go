@@ -105,7 +105,7 @@ func field(b []byte, limit int) ([]byte, []byte, bool) {
 	}
 	n := binary.BigEndian.Uint32(b)
 	b = b[4:]
-	if n == 0 || uint64(n) > uint64(limit) || uint64(n) > uint64(len(b)) {
+	if n == 0 || int64(n) > int64(limit) || int64(n) > int64(len(b)) {
 		return nil, nil, false
 	}
 	return b[:n], b[n:], true

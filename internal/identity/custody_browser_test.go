@@ -44,6 +44,9 @@ func TestBrowserDurableCustody(t *testing.T) {
 		}
 		l.mu.Lock()
 		l.now = func() time.Time { return time.Unix(now.Load(), 0) }
+		// A checker that names v0.2.0, for a copy that runs v0.1.0 (ADR 0013).
+		l.release.ask = func(context.Context) (string, error) { return "v0.2.0", nil }
+		l.release.running = func() string { return "v0.1.0" }
 		l.mu.Unlock()
 		return l
 	}

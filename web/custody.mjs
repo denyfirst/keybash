@@ -62,6 +62,7 @@ function clearAll() {
   document.querySelectorAll('.avatar').forEach(avatar => { avatar.textContent = ''; });
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   if ($('recovery-codes')) $('recovery-codes').value = '';
+  if ($('update-notice')) { $('update-notice').hidden = true; $('rail-update').hidden = true; $('update-notice-text').textContent = ''; knownUpdate = ''; }
   for (const id of sections) if ($(id)) $(id).hidden = true;
   delete document.body.dataset.stage; delete document.body.dataset.loaded;
 }
@@ -1240,7 +1241,8 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
   'account-key-used', 'account-removed', 'session-started', 'session-ended', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
-  'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed']);
+  'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
+  'updates-daily', 'release-unverified']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
@@ -1356,11 +1358,13 @@ function sentence(e, oneServer = false) {
     case 'console-setup-code': return ['On the server’s console, a new setup code was made'];
     case 'restored': return ['Keybash was restored from a backup'];
     case 'record-trimmed': return [`${d.count ?? 'Some'} older entries, up to ${d.until ? new Date(Number(d.until) * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, left the record: it keeps a year and about 90,000 entries`];
+    case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
+    case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
   }
   return [e.kind];
 }
 const activityGroupOf = kind => kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server'
-  : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : 'sign';
+  : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates' : 'sign';
 const activityIcons = {
   sign: ['M10 7.5 14.5 12 10 16.5', 'M14.5 12H4', 'M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14'],
   session: ['M4 5.5h16v11H4z', 'M8 20h8', 'M7.5 9.5l2 1.5-2 1.5'],
@@ -1369,6 +1373,7 @@ const activityIcons = {
   people: ['M9 8.5a3.2 3.2 0 1 0 0 .01', 'M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6', 'M16 11.5h5M18.5 9v5'],
   console: ['M4 5h16v14H4z', 'M7.5 9l3 3-3 3', 'M12.5 15h4'],
   commands: ['M5 7l4.5 4.5L5 16', 'M11.5 17H19'],
+  updates: ['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'M19.5 4.5v4h-4'],
 };
 function activityIcon(group) {
   const svg = document.createElementNS(svgNS, 'svg');
@@ -1496,6 +1501,115 @@ async function loadInstallation() {
   $('install-serves').textContent = kinds ? `${kinds}, to ${data.servers} ${data.servers === 1 ? 'server' : 'servers'} on the Servers page.` : 'No servers: this copy connects to none.';
   // An installation with RDP is rebuilt with its runtime.
   if (data.rdp && !$('command-build').textContent.endsWith(' --with-rdp')) $('command-build').textContent += ' --with-rdp';
+  installRDP = data.rdp; runningVersion = data.version;
+  // A release updates from a release; a build from source, from its checkout.
+  if (!updateWayChosen) showUpdateWay(runningVersion && !/-rc/.test(runningVersion) ? 'release' : 'source');
+  await loadReleases();
+}
+
+// ── Signed releases (ADR 0013) ──────────────────────────────────────────
+// The gateway asks the update checker, checks the list's signature itself,
+// and says only a version a verified list names. The commands are written
+// here around that version, which must be a release's name, and the signer
+// line is the key this Keybash was built with, not one fetched beside the
+// files it vouches for.
+const releaseName = /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/;
+const signerLine = 'releases@denyfirst.dev namespaces="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases';
+const releaseOutcomes = ['', 'found', 'none', 'unverified', 'no-name', 'unreachable', 'unreadable', 'unavailable'];
+let installRDP = false, runningVersion = '', knownUpdate = '', updateWayChosen = false, releaseTimer = 0;
+function releasesOK(d) {
+  return typeof d === 'object' && d !== null && typeof d.available === 'boolean' && typeof d.running === 'string' && /^(?:v\d{1,4}\.\d{1,4}\.\d{1,4}(?:-rc\d{1,4})?)?$/.test(d.running) &&typeof d.latest === 'string' && (d.latest === '' || releaseName.test(d.latest)) &&
+    typeof d.newer === 'boolean' && (!d.newer || d.latest !== '') && releaseOutcomes.includes(d.outcome) && typeof d.checked === 'string' &&
+    (d.checked === '' || !Number.isNaN(Date.parse(d.checked))) && typeof d.checking === 'boolean' && typeof d.daily === 'boolean' &&
+    Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 60;
+}
+function releaseCommands(v) {
+  const base = `https://github.com/denyfirst/keybash/releases/download/$V`;
+  const files = ['SHA256SUMS', 'SHA256SUMS.sig', 'keybash_${V}_linux_amd64.tar.gz', ...(installRDP ? ['keybash-rdp-runtime_${V}_linux_amd64.tar.gz'] : [])];
+  const get = [`V=${v} && mkdir -p ~/keybash-releases/$V && cd ~/keybash-releases/$V &&`,
+    `  printf '%s\\n' '${signerLine}' > allowed_signers &&`,
+    `  curl -fsSL --remote-name-all \\`, ...files.map((file, i) => `    "${base}/${file}"${i === files.length - 1 ? ' &&' : ' \\'}`),
+    '  ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n file -s SHA256SUMS.sig < SHA256SUMS &&',
+    '  grep -qF "_${V}_" SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS &&',
+    `  tar -xzf "keybash_\${V}_linux_amd64.tar.gz"${installRDP ? ' && tar -xzf "keybash-rdp-runtime_${V}_linux_amd64.tar.gz"' : ''}`];
+  const stage = `$HOME/keybash-releases/${v}/keybash_${v}_linux_amd64`;
+  return [get.join('\n'), `cd ~/keybash-releases/${v} &&\n  sudo sh keybash_${v}_linux_amd64/scripts/upgrade.sh --stage=${stage}`];
+}
+function showUpdateWay(way) {
+  for (const segment of $('update-way').querySelectorAll('.segment')) segment.setAttribute('aria-pressed', String(segment.dataset.way === way));
+  $('update-release').hidden = way !== 'release'; $('update-source').hidden = way !== 'source';
+}
+$('update-way')?.addEventListener('click', event => {
+  const segment = event.target.closest?.('.segment');
+  if (segment) { updateWayChosen = true; showUpdateWay(segment.dataset.way); }
+});
+// What the last check found, in one line and a mark beside the title.
+function releaseWords(d) {
+  if (!d.available) return ['unknown', 'Not set up', ['This Keybash has no update checker. install.sh and upgrade.sh set it up: run an upgrade once.']];
+  if (d.checking) return ['checking', 'Checking…', ['Asking GitHub for the latest release, and checking its signature.']];
+  const latest = { b: d.latest };
+  switch (d.outcome) {
+    case '': return ['unknown', 'Not checked', ['Not checked since Keybash started. Check now, or turn on the daily check.']];
+    case 'found':
+      if (d.newer) return ['newer', `${d.latest} available`, [latest, ' is out, signed with the release key. This copy runs ', { b: d.running }, '. Update below.']];
+      if (d.running === d.latest) return ['current', 'Up to date', ['This copy runs the latest release, ', latest, '.']];
+      if (!d.running || /-rc/.test(d.running)) return ['unknown', `Latest: ${d.latest}`, ['The latest release is ', latest, `. This copy is ${d.running ? 'a dry run' : 'built from source'}, so Keybash cannot tell whether it is older.`]];
+      return ['current', 'Up to date', ['This copy runs ', { b: d.running }, '; the latest release is ', latest, '.']];
+    case 'none': return ['unknown', 'No release yet', ['No release of Keybash is published yet. Update from your source checkout below.']];
+    case 'unverified': return ['danger', 'Do not update', ['The release list GitHub served does not verify with the release key. Do not update until a check verifies again. This is in Activity.']];
+    case 'no-name': return ['warn', 'Check failed', ['github.com could not be resolved from this server. The checker uses the local resolver at 127.0.0.53 (systemd-resolved) or a public DNS server; see the guide.']];
+    case 'unreachable': return ['warn', 'Check failed', ['GitHub could not be reached from this server. Check its connection to the internet, and try again later.']];
+    case 'unreadable': return ['warn', 'Check failed', ['The release list could not be read. Try again later.']];
+    default: return ['warn', 'Check failed', ['The update checker did not answer. Try again; if it keeps failing, run an upgrade to set it up again.']];
+  }
+}
+function showReleases(d) {
+  const [state, pill, words] = releaseWords(d);
+  $('release-pill').dataset.state = state; $('release-pill').textContent = pill;
+  $('release-state').replaceChildren(...words.map(part => typeof part === 'string' ? part : make('strong', '', part.b)));
+  $('release-checked').hidden = !d.checked;
+  if (d.checked) $('release-checked').textContent = `Last checked ${new Date(d.checked).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.`;
+  // Said with aria-disabled, which run() leaves alone: it frees every button
+  // when an action ends, and this one waits for the check and the minute.
+  $('release-check').setAttribute('aria-disabled', String(!d.available || d.checking || d.wait > 0));
+  $('release-check-label').textContent = d.checking ? 'Checking…' : d.wait > 0 ? `Check again in ${d.wait} s` : 'Check now';
+  $('release-daily').checked = d.daily; $('release-daily').disabled = !d.available;
+  // The update steps name the release a verified list named, and nothing else.
+  const v = d.outcome !== 'unverified' && releaseName.test(d.latest) ? d.latest : '';
+  $('update-release-none').hidden = Boolean(v); $('update-release-steps').hidden = !v;
+  $('update-release-none').textContent = d.outcome === 'unverified' ? 'Do not update from a release until a check verifies again.' : d.outcome === 'none' ? 'No release is published yet: update from your source checkout.' : 'Check for releases above first: these steps name the release it finds.';
+  if (v) { const [get, upgrade] = releaseCommands(v); $('update-release-name').textContent = v; $('command-release-get').textContent = get; $('command-release-upgrade').textContent = upgrade; }
+  else for (const id of ['update-release-name', 'command-release-get', 'command-release-upgrade']) $(id).textContent = '';
+  showUpdate(d.newer ? d.latest : '');
+}
+async function loadReleases() {
+  clearTimeout(releaseTimer);
+  const data = await request('/api/updates');
+  if (!releasesOK(data)) throw new Error('invalid releases');
+  showReleases(data);
+  // While a check runs, and while Check now waits, the card follows it.
+  if ((data.checking || data.wait > 0) && route.name === 'installation') releaseTimer = setTimeout(() => { if (route.name === 'installation') loadReleases().catch(() => {}); }, data.checking ? 1500 : 1000);
+}
+$('release-check')?.addEventListener('click', () => $('release-check').getAttribute('aria-disabled') !== 'true' && void run(async () => {
+  try { await request('/api/updates/check', 'POST', {}); }
+  catch (error) { if (error.status !== 429) throw error; notice('Keybash checked less than a minute ago. Wait a moment.'); }
+  await loadReleases();
+}));
+$('release-daily')?.addEventListener('change', () => {
+  const on = $('release-daily').checked;
+  void run(async () => {
+    try { await request('/api/updates/daily', 'POST', { daily: on ? 'on' : 'off' }); notice(on ? 'The daily check is on. The first runs within ten minutes.' : 'The daily check is off.'); }
+    finally { await loadReleases().catch(() => { $('release-daily').checked = !on; }); }
+  });
+});
+// A newer release is told to administrators on Your servers and by a mark
+// on Installation in the menu.
+function showUpdate(v) {
+  knownUpdate = role === 'admin' && releaseName.test(v) ? v : '';
+  if (!$('rail-update')) return;
+  $('rail-update').hidden = !knownUpdate;
+  $('update-notice-text').textContent = knownUpdate ? `Keybash ${knownUpdate} is available, signed with the release key.` : '';
+  $('update-notice').hidden = !knownUpdate || route.name !== 'access';
 }
 
 // ── Pages ────────────────────────────────────────────────────────────────
@@ -1535,6 +1649,7 @@ function showPage(ready) {
   // The alarm may stay up from the page before: its way to Servers shows on
   // every other page as soon as that page does.
   $('attention-open').hidden = rail === 'servers';
+  if ($('update-notice')) $('update-notice').hidden = !ready || !knownUpdate || name !== 'access';
   for (const [key, each] of Object.entries(pages)) $(each.panel).hidden = !ready || key !== name;
   document.querySelectorAll('.rail-item').forEach(item => {
     if (item.dataset.page === rail) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
@@ -1591,6 +1706,9 @@ async function loadAccount() {
   sections.forEach(id => { $(id).hidden = true; });
   $('heading').textContent = data.stage === 'enroll' ? 'Set up your phone' : 'Confirm it’s you';
   showPage(data.stage === 'ready');
+  // A newer release, told to administrators only; the server says it only to them.
+  if (data.update !== undefined && !releaseName.test(data.update)) throw new Error('invalid session');
+  showUpdate(data.stage === 'ready' ? data.update ?? '' : '');
   $(data.stage === 'ready' ? 'vault' : data.stage).hidden = false; document.body.dataset.loaded = '';
   // The code is typed at once, with no click into the field first.
   if (data.stage === 'challenge') { codeMode($('challenge'), 'phone'); $('factor-code').focus(); }
