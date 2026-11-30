@@ -104,7 +104,7 @@ jobs:
           for file in dist/*; do
             cmp "${file}" "${RUNNER_TEMP}/again/$(basename "${file}")"
           done
-          test "$(ls dist | wc -l)" = "$(ls "${RUNNER_TEMP}/again" | wc -l)"
+          test "$(find dist -mindepth 1 -maxdepth 1 | wc -l)" = "$(find "${RUNNER_TEMP}/again" -mindepth 1 -maxdepth 1 | wc -l)"
           echo "two builds, identical"
 
       - name: Write the checksums and the build record
@@ -191,5 +191,5 @@ jobs:
           compared the programs, signed that file, and uploaded SHA256SUMS.sig."
           echo
           echo "Draft staged. The maintainer signs it with:"
-          echo "  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag ${TAG} -Compare"
+          printf '  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag %s -Compare\n' "${TAG}"
           echo "The procedure, including the dry run, is docs/RELEASING.md."
