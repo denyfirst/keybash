@@ -249,9 +249,17 @@ refused_upgrade() {
   fi
   echo "Upgrade refused before any change: ${label} ($(cut -c1-80 "${work}/upgrade.err"))"
 }
-# A backup is named by the second, so two upgrades never share one.
-upgrade_ok() {
+# A backup is named by the second, so two upgrades never share one. The lab
+# also upgrades seconds apart, after failures it causes on purpose, and
+# systemd refuses a loaded unit's sixth start within ten seconds
+# (start-limit-hit), which no real upgrade comes near. So each lab upgrade
+# starts from a clear count; the starts one upgrade makes still count.
+next_upgrade() {
   sleep 1
+  sudo -n systemctl reset-failed 'keybash*'
+}
+upgrade_ok() {
+  next_upgrade
   if ! sudo -n sh "$1" --stage="$2" >"${work}/upgrade.out" 2>"${work}/upgrade.err"; then
     cat "${work}/upgrade.err" >&2
     sudo -n journalctl --no-pager -n 60 -u keybash-gateway.service -u keybash-ssh-manager.service -u keybash-rdp-manager.service >&2 || true
@@ -318,7 +326,7 @@ if grep -q 'IPAddress\|--target-networks' /etc/systemd/system/keybash-gateway.se
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 bounded "${hosts}" || { echo 'an install from before the boundary did not get one' >&2; exit 1; }
 refused_upgrade server-outside-networks scripts/upgrade.sh --stage="${stage_b}" --target-networks=10.45.0.0/24
-sleep 1
+next_upgrade
 sudo -n sh scripts/upgrade.sh --stage="${stage_b}" --target-networks=10.44.0.0/24 >"${work}/upgrade.out" 2>"${work}/upgrade.err" ||
   { cat "${work}/upgrade.err" >&2; exit 1; }
 bounded 10.44.0.0/24 || { echo 'the upgrade did not set the named networks' >&2; exit 1; }
@@ -334,7 +342,7 @@ slice_limits() { sed -n -e 's/^CPUQuota=//p' -e 's/^MemoryMax=//p' -e 's/^TasksM
 refused_upgrade cpu-below-plan scripts/upgrade.sh --stage="${stage_b}" --cpu-percent=5
 refused_upgrade memory-with-unit scripts/upgrade.sh --stage="${stage_b}" --memory-mib=1G
 refused_upgrade tasks-empty scripts/upgrade.sh --stage="${stage_b}" --tasks=
-sleep 1
+next_upgrade
 sudo -n sh scripts/upgrade.sh --stage="${stage_b}" --cpu-percent=300 --memory-mib=1536 --tasks=600 >"${work}/upgrade.out" 2>"${work}/upgrade.err" ||
   { cat "${work}/upgrade.err" >&2; exit 1; }
 test "$(slice_limits)" = '300% 1536M 600 ' || { echo "the upgrade did not set the named limits: $(slice_limits)" >&2; exit 1; }
@@ -353,7 +361,7 @@ mv "${stage_c}/bin/keybash" "${stage_c}/bin/keybash-real"
 printf '#!/bin/sh\ncase "$1" in check-*) exec %s "$@" ;; esac\nexit 1\n' "${stage_c}/bin/keybash-real" > "${stage_c}/bin/keybash"
 chmod 755 "${stage_c}/bin/keybash"
 broken_upgrade() {
-  sleep 1
+  next_upgrade
   before="$(snapshot)"
   if sudo -n sh "$1" --stage="${stage_c}" >"${work}/upgrade.out" 2>"${work}/upgrade.err"; then return 1; fi
   grep -q '^upgrade failed: ' "${work}/upgrade.err" && grep -q '^The previous version is back and running' "${work}/upgrade.err" &&
