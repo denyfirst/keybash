@@ -155,6 +155,22 @@ offers no action.
 **Download only** shows only opening folders and downloading. The account's
 own rights on the server still decide what can be read or changed.
 
+## Sessions
+
+Administrators and auditors see here every session open now: who, on which
+server and account, a terminal, a desktop or Files, where they signed in from,
+and since when. The list follows by itself every five seconds while the page is
+shown. Looking at it is not use: a page left open keeps nobody signed in.
+
+**End** is for administrators. It asks first, and it needs your phone if you
+have not confirmed with it in the last ten minutes. The session closes at once,
+and the person's page says **An administrator ended this session**. Activity
+records who ended it, and the session's own end says why.
+
+Ending a session takes nothing away: the person can open it again. To keep
+them out, take them off the account on the server's page, or block them on
+People. Both end their open sessions too.
+
 ## Activity
 
 Administrators and auditors read here who did what, where and when, newest

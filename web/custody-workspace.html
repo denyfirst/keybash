@@ -11,6 +11,7 @@
 <a class="rail-item" href="/files" data-page="files" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M9.5 16v-4.5M7.8 13.2l1.7-1.7 1.7 1.7M14.5 11.5V16M12.8 14.3l1.7 1.7 1.7-1.7"/></svg><span class="rail-label">Files</span></a>
 <a class="rail-item" href="/servers" data-page="servers" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><circle class="g-dot g-led" cx="7.4" cy="7.5" r="1.15"/><circle class="g-dot" cx="7.4" cy="16.5" r="1.15"/><path d="M11 7.5h6M11 16.5h6"/></svg><span class="rail-label">Servers</span><span id="rail-attention" class="rail-badge" hidden></span></a>
 <a class="rail-item" href="/users" data-page="users" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8.5" r="3.4"/><path d="M3 19.5c.8-3.3 3.1-5.1 6-5.1s5.2 1.8 6 5.1z"/><path d="M15.4 5.4a3.2 3.2 0 0 1 0 6.2M17.4 14.6c1.9.7 3.1 2.3 3.6 4.9"/></svg><span class="rail-label">People</span></a>
+<a class="rail-item" href="/sessions" data-page="sessions" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4.5" width="18" height="12" rx="2.4"/><path d="M8.5 20h7M12 16.5V20"/><path d="M7 10.5h2.2l1.4-2.4 2.2 4.8 1.4-2.4H17"/></svg><span class="rail-label">Sessions</span></a>
 <a class="rail-item" href="/activity" data-page="activity" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6.5h4M4 12h4M4 17.5h4"/><path d="M11 6.5h9M11 12h9M11 17.5h6"/></svg><span class="rail-label">Activity</span></a>
 <a class="rail-item" href="/installation" data-page="installation" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.2l8 4.3v9L12 20.8l-8-4.3v-9z"/><path d="M4 7.5l8 4.3 8-4.3M12 11.8v9M8 5.4l8 4.3"/></svg><span class="rail-label">Installation</span><span id="rail-update" class="rail-dot" role="img" aria-label="A newer release is available" hidden></span></a>
 <a class="rail-item" href="/account" data-page="account"><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.6 18.3c1.3-2 3.2-3.1 5.4-3.1s4.1 1.1 5.4 3.1"/></svg><span class="rail-label">Account</span></a>
@@ -83,6 +84,11 @@
 <div id="person-card"></div>
 <div class="section-head"><h2>Can sign in to</h2><button id="give-access" type="button" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Give access</button></div>
 <div id="person-access" class="access-list"></div>
+</section>
+<section id="sessions-panel" hidden>
+<p id="sessions-count" class="hint sessions-count" role="status" hidden></p>
+<div id="sessions" class="record-list"></div>
+<p id="sessions-empty" class="hint sessions-empty" hidden>Nobody is connected now.</p>
 </section>
 <section id="activity-panel" hidden>
 <p id="activity-broken" class="activity-broken" role="alert" hidden></p>

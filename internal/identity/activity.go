@@ -101,6 +101,8 @@ var activityKinds = map[string][]string{
 	// Sessions and files.
 	"session-started": {"session", "mode"},
 	"session-ended":   {"session", "seconds", "why"},
+	// An administrator ended someone's session on the Sessions page (ADR 0014).
+	"session-stopped": {"session"},
 	"file-downloaded": {"path", "size", "outcome", "cut"},
 	"file-uploaded":   {"path", "size", "outcome", "cut"},
 	"file-replaced":   {"path", "size", "outcome", "cut"},

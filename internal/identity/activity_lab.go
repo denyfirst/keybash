@@ -147,6 +147,9 @@ func (l *Lab) sessionStarted(lease *remoteLease, session string) (sessionRecord,
 	if l.store == nil || l.store.record(now, e) != nil {
 		return sessionRecord{}, false
 	}
+	l.mu.Lock()
+	l.listSessionLocked(lease, session, source, now)
+	l.mu.Unlock()
 	return sessionRecord{entry: e, at: now}, true
 }
 

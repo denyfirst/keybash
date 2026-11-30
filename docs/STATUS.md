@@ -108,6 +108,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   screen showed them at Enter. Each entry is written with its change, or
   before its session or line goes ahead; entries are chained one to the next
   and kept a year.
+- A Sessions page (ADR 0014): every terminal, desktop and Files session open
+  now, for administrators and auditors. An administrator ends one with their
+  phone confirmed in the last ten minutes; the ending is recorded first, and
+  the person's page says an administrator ended it.
 
 **Backup**
 - Offline encrypted backups, the instance key's recovery code, and restore to

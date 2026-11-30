@@ -116,6 +116,11 @@ type remoteLease struct {
 	// files makes a Files lease (ADR 0011): what the server allowed when it
 	// was granted. A terminal's lease has none.
 	files terminalweb.FilesMode
+	// A session whose start is recorded is listed on the Sessions page by its
+	// own random ID (ADR 0014): what it is, where its person signed in from,
+	// and when it started.
+	live, kind, source string
+	started            time.Time
 }
 
 // NewRemoteLab adds ownership authorization to the existing loopback TLS lab.

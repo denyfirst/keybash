@@ -806,6 +806,20 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
   /* Four actions do not fit one row: the role across, the rest below it. */
   .person .record-actions button.secondary { flex: 1 0 100%; }
 }
+/* Sessions: one row per open session, laid out like the Users page. The mark
+   breathes as the Ready one does: something is connected now. */
+#sessions { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.live-session { grid-column: 1 / -1; grid-template-columns: subgrid; }
+.live-session .record-icon { font-weight: 700; text-transform: uppercase; }
+/* What is open, then from where and since when: a line each, on every row. */
+.live-session .record-meta { flex-basis: 100%; }
+.live-pill { justify-self: start; color: var(--strong); }
+.live-pill::before { animation: breathe 2.6s ease-in-out infinite; }
+.sessions-count { margin: 0 0 0.9rem; }
+@media (max-width: 760px) {
+  .live-session { grid-template-columns: auto minmax(0, 1fr); }
+  .live-session .live-pill { grid-column: 1 / -1; }
+}
 /* Servers: one row per server, laid out like the Users page so the state and
    the actions line up from row to row. Who may use it reads like the meta. */
 /* The name and fingerprint keep room to read: the actions wrap first, never
