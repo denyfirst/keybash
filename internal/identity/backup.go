@@ -65,7 +65,7 @@ type backupBucket struct {
 
 var backupBuckets = []backupBucket{{1, metaBucket, false, false}, {2, accountBucket, false, false}, {3, nameBucket, false, false}, {4, credentialBucket, false, true},
 	{5, connectionBucket, true, true}, {6, serverBucket, true, false}, {7, preferenceBucket, true, false}, {8, sharedBucket, true, true}, {9, serverAccountBucket, true, false},
-	{10, activityBucket, true, false}}
+	{10, activityBucket, true, false}, {11, installationBucket, true, false}}
 
 type backupFile struct {
 	Header, Sealed []byte // Header is also the sealed body's associated data
@@ -303,6 +303,10 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 		}) != nil {
 			return BackupSummary{}, errRefused
 		}
+	}
+	// The installation's settings: the update check's one record, readable.
+	if s.verifyInstallation(tx) != nil {
+		return BackupSummary{}, errRefused
 	}
 	check := s.checkActivity(tx)
 	summary.ActivityEntries, summary.ActivityBroken = check.Entries, check.Broken

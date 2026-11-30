@@ -42,6 +42,7 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	l.mu.Lock()
 	clear(l.accounts)
 	l.store = store
+	l.startReleasesLocked()
 	l.mu.Unlock()
 	return l, nil
 }

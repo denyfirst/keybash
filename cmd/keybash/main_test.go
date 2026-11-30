@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +51,29 @@ func TestOperatorRemoteFlagsAndProtocolGate(t *testing.T) {
 }
 
 // `keybash version` says what the program is and takes nothing else (ADR 0013).
+// The update checker answers only on the socket systemd started it with: run
+// by hand, with options, or with another process's socket, it refuses before
+// it reaches the network.
+func TestTheCheckerRunsOnlyFromItsSocket(t *testing.T) {
+	var output bytes.Buffer
+	for name, c := range map[string]struct {
+		args     []string
+		pid, fds string
+	}{
+		"by hand":           {[]string{"fetch-release-list"}, "", ""},
+		"with an option":    {[]string{"fetch-release-list", "--data=/var/lib/keybash"}, "", ""},
+		"another process's": {[]string{"fetch-release-list"}, "1", "1"},
+		"two sockets":       {[]string{"fetch-release-list"}, strconv.Itoa(os.Getpid()), "2"},
+		"no socket":         {[]string{"fetch-release-list"}, strconv.Itoa(os.Getpid()), "0"},
+	} {
+		t.Setenv("LISTEN_PID", c.pid)
+		t.Setenv("LISTEN_FDS", c.fds)
+		if run(c.args, bytes.NewReader(nil), &output) == nil || output.Len() != 0 {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestVersionSaysWhatTheProgramIs(t *testing.T) {
 	var output bytes.Buffer
 	if run([]string{"version"}, bytes.NewReader(nil), &output) != nil || !strings.HasPrefix(output.String(), "keybash built from source") || !strings.HasSuffix(output.String(), ")\n") {

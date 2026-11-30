@@ -377,7 +377,12 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			Remote   bool   `json:"remote"`
 			Setup    bool   `json:"setup"` // first enrollment still needs the operator's setup code
 			Role     string `json:"role"`  // which pages to show; the server checks every request
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s))}
+			// A newer release than this copy, told to administrators only.
+			Update string `json:"update,omitempty"`
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), ""}
+		if s.stage == "ready" && l.roleLocked(s) == roleAdmin {
+			data.Update = l.newerLocked()
+		}
 		l.mu.Unlock()
 		jsonReply(w, data)
 		return
@@ -551,6 +556,11 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	// The activity record: administrators and auditors read it (ADR 0012).
 	if r.URL.Path == "/api/activity" {
 		l.activityHTTP(w, r, s)
+		return
+	}
+	// The update check (ADR 0013): administrators only.
+	if r.URL.Path == "/api/updates" || strings.HasPrefix(r.URL.Path, "/api/updates/") {
+		l.updatesHTTP(w, r, id, s)
 		return
 	}
 	if r.URL.Path == "/api/installation" && r.Method == "GET" {

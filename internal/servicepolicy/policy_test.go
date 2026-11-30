@@ -1,8 +1,11 @@
 package servicepolicy
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/denyfirst/keybash/internal/updates"
 )
 
 func fixtureConfig() Config {
@@ -17,7 +20,7 @@ func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 	c.RDPWorkerDigest = strings.Repeat("b", 64)
 	c.RDPRuntimeDigest = strings.Repeat("c", 64)
 	files, e := Render(c)
-	if e != nil || len(files) != 5 {
+	if e != nil || len(files) != 7 {
 		t.Fatal("valid RDP service plan refused")
 	}
 	for _, required := range []string{"Slice=keybash.slice", "PrivateNetwork=yes", "KillMode=control-group", "--role=rdp-manager", "--runtime-sha256=" + c.RDPRuntimeDigest, "--worker-sha256=" + c.RDPWorkerDigest, "InaccessiblePaths=-/var/lib/keybash -/etc/keybash/keys -/etc/keybash/tls"} {
@@ -49,7 +52,7 @@ func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 func TestServicePlanFiniteIdentityAndInjection(t *testing.T) {
 	c := fixtureConfig()
 	files, err := Render(c)
-	if err != nil || len(files) != 4 || !strings.Contains(files["keybash.slice"], "MemoryMax=1024M\nMemorySwapMax=0\nTasksMax=512") {
+	if err != nil || len(files) != 6 || !strings.Contains(files["keybash.slice"], "MemoryMax=1024M\nMemorySwapMax=0\nTasksMax=512") {
 		t.Fatal("valid finite service plan refused")
 	}
 	for _, name := range []string{"keybash-gateway.service", "keybash-ssh-manager.service"} {
@@ -198,4 +201,111 @@ func TestServicePlanDeniesEveryAddressOutsideTheTargetNetworks(t *testing.T) {
 			t.Fatalf("target networks %q rendered", bad)
 		}
 	}
+}
+
+// The update checker's units (ADR 0013): only the gateway's group may reach
+// its socket, and the checker runs as a user of its own, reads no Keybash
+// file and reaches no private address.
+func TestTheCheckerIsBoundedLikeAStranger(t *testing.T) {
+	c := fixtureConfig()
+	files, err := Render(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket, service := files["keybash-updates.socket"], files["keybash-updates.service"]
+	for _, required := range []string{
+		"ListenStream=/run/keybash-updates/check.sock\n", "SocketUser=root\n", "SocketGroup=65533\n", "SocketMode=0660\n",
+		"Accept=no\n", "RemoveOnStop=yes\n", "WantedBy=sockets.target\n",
+	} {
+		if !strings.Contains(socket, required) {
+			t.Errorf("socket lacks %q", required)
+		}
+	}
+	for _, required := range []string{
+		"ExecStart=/usr/local/libexec/keybash/keybash fetch-release-list\n", "DynamicUser=yes\n", "Slice=keybash.slice\n",
+		"NoNewPrivileges=yes\n", "ProtectSystem=strict\n", "ProtectHome=yes\n", "PrivateDevices=yes\n", "PrivateUsers=yes\n",
+		"CapabilityBoundingSet=\n", "RestrictAddressFamilies=AF_INET AF_INET6\n", "SystemCallFilter=@system-service\n",
+		"IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=127.0.0.53/32\n",
+		"InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager\n",
+		"RuntimeMaxSec=30s\n", "MemoryMax=128M\n", "TasksMax=32\n", "Restart=no\n",
+	} {
+		if !strings.Contains(service, required) {
+			t.Errorf("checker service lacks %q", required)
+		}
+	}
+	// No fixed account, nothing writable, nothing passed in, no other start.
+	for _, line := range strings.Split(service, "\n") {
+		for _, forbidden := range []string{"User=", "Group=", "SupplementaryGroups=", "ReadWritePaths=", "StateDirectory=", "RuntimeDirectory=", "CacheDirectory=", "LogsDirectory=", "Environment", "ExecStartPre=", "ExecStartPost=", "BindPaths=", "BindReadOnlyPaths="} {
+			if strings.HasPrefix(line, forbidden) {
+				t.Errorf("checker service has %q", line)
+			}
+		}
+	}
+	// The gateway's own unit is untouched: an upgrade that adds the checker
+	// rewrites nothing it already had.
+	if strings.Contains(files["keybash-gateway.service"], "keybash-updates") {
+		t.Error("the gateway unit names the checker")
+	}
+}
+
+// Every range the kernel refuses the checker, the checker's code refuses too,
+// at both ends; the addresses GitHub answers from pass both.
+func TestTheCheckerBoundaryMatchesItsCode(t *testing.T) {
+	for _, field := range strings.Fields(CheckerDeny) {
+		p, err := netip.ParsePrefix(field)
+		if err != nil || p.Masked() != p {
+			t.Fatalf("%q is not a masked prefix", field)
+		}
+		if updates.Public(p.Addr()) || updates.Public(lastAddress(p)) {
+			t.Errorf("the code would dial into %s", p)
+		}
+	}
+	// And the other way: every address the code refuses, the kernel refuses
+	// too, but the stub resolver.
+	for _, private := range []string{"10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.0.1", "192.168.255.254", "127.0.0.1", "127.255.255.254",
+		"169.254.169.254", "100.64.0.1", "100.127.255.254", "0.0.0.1", "192.0.0.8", "192.0.2.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "239.255.255.250",
+		"240.0.0.1", "255.255.255.255", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1", "ff02::1", "2001:db8::1", "2002:c0a8:5001::1", "2001:0:4136:e378::1", "64:ff9b:1::1", "100::1"} {
+		a := netip.MustParseAddr(private)
+		if updates.Public(a) {
+			t.Fatalf("the code dials %s", a)
+		}
+		denied := false
+		for _, field := range strings.Fields(CheckerDeny) {
+			denied = denied || netip.MustParsePrefix(field).Contains(a)
+		}
+		if !denied {
+			t.Errorf("the kernel lets the checker reach %s", a)
+		}
+	}
+	allow := netip.MustParsePrefix(CheckerAllow)
+	if allow.Bits() != 32 || allow.Addr() != netip.MustParseAddr("127.0.0.53") {
+		t.Fatalf("the checker may reach %s", allow)
+	}
+	for _, public := range []string{"140.82.121.3", "185.199.108.133", "2606:50c0:8000::154"} {
+		a := netip.MustParseAddr(public)
+		if !updates.Public(a) {
+			t.Errorf("the code refuses %s", a)
+		}
+		for _, field := range strings.Fields(CheckerDeny) {
+			if netip.MustParsePrefix(field).Contains(a) {
+				t.Errorf("the kernel refuses %s (%s)", a, field)
+			}
+		}
+	}
+}
+
+func lastAddress(p netip.Prefix) netip.Addr {
+	b := p.Addr().AsSlice()
+	for i := range b {
+		bits := p.Bits() - i*8
+		switch {
+		case bits >= 8:
+		case bits <= 0:
+			b[i] = 0xff
+		default:
+			b[i] |= 0xff >> bits
+		}
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
 }

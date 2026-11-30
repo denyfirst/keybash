@@ -48,7 +48,7 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 		}
 		return raw
 	}
-	units := []string{"keybash-gateway.service", "keybash-ssh-manager.service", "keybash-rdp-manager.service", "keybash.slice"}
+	units := []string{"keybash-gateway.service", "keybash-ssh-manager.service", "keybash-rdp-manager.service", "keybash.slice", "keybash-updates.socket", "keybash-updates.service"}
 	dirs := []string{"/usr/local/libexec/keybash", "/etc/keybash", "/var/lib/keybash", "/usr/local/lib/keybash"}
 	for _, dir := range dirs {
 		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
@@ -109,12 +109,13 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 		t.Cleanup(func() { _ = os.RemoveAll(path) })
 	}
 	t.Cleanup(func() {
-		_, _ = command("/usr/bin/systemctl", "stop", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-rdp-manager.service", "keybash.slice")
-		_, _ = command("/usr/bin/systemctl", "reset-failed", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-rdp-manager.service")
+		_, _ = command("/usr/bin/systemctl", "stop", "keybash-updates.socket", "keybash-updates.service", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-rdp-manager.service", "keybash.slice")
+		_, _ = command("/usr/bin/systemctl", "reset-failed", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-rdp-manager.service", "keybash-updates.service", "keybash-updates.socket")
 		for _, unit := range units {
 			_ = os.Remove("/etc/systemd/system/" + unit)
 		}
 		_ = os.RemoveAll("/run/systemd/system.control/keybash.slice.d")
+		_ = os.RemoveAll("/run/keybash-updates")
 		_, _ = command("/usr/bin/systemctl", "daemon-reload")
 		for _, account := range []string{"keybash-gateway", "keybash-worker"} {
 			_, _ = command("/usr/sbin/userdel", account)
@@ -172,7 +173,7 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 		}
 	} // #nosec G306 -- public fixed synthetic unit files.
 	run("/usr/bin/systemd-sysusers", filepath.Join(plan, "keybash.conf"))
-	run("/usr/bin/systemd-analyze", "verify", "/etc/systemd/system/keybash-gateway.service", "/etc/systemd/system/keybash-ssh-manager.service", "/etc/systemd/system/keybash-rdp-manager.service", "/etc/systemd/system/keybash.slice")
+	run("/usr/bin/systemd-analyze", "verify", "/etc/systemd/system/keybash-gateway.service", "/etc/systemd/system/keybash-ssh-manager.service", "/etc/systemd/system/keybash-rdp-manager.service", "/etc/systemd/system/keybash.slice", "/etc/systemd/system/keybash-updates.socket", "/etc/systemd/system/keybash-updates.service")
 	for _, dir := range []string{"/etc/keybash/keys", "/etc/keybash/tls", "/var/lib/keybash"} {
 		if dir != "/var/lib/keybash" {
 			if os.Mkdir(dir, 0700) != nil {

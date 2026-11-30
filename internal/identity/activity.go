@@ -118,6 +118,10 @@ var activityKinds = map[string][]string{
 	"console-setup-code":        nil,
 	"restored":                  nil,
 	"record-trimmed":            {"count", "until"},
+	// The update check (ADR 0013): the daily check turned on or off, and a
+	// release list that did not verify with the release key.
+	"updates-daily":      {"to"},
+	"release-unverified": nil,
 }
 
 // valid checks an entry's shape before it is chained: a known kind, only its

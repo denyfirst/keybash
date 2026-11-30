@@ -100,6 +100,31 @@ try {
   // A test build is built from source: no release name (ADR 0013).
   assert.match(await page.locator('#install-version').textContent(), /^(Built from source; no commit recorded\.|Built from source, commit [0-9a-f]{7}( · .+)?)$/);
   assert.match(await page.locator('#command-upgrade').textContent(), /sudo sh scripts\/upgrade\.sh --stage=/); assert(!(await page.locator('#command-build').textContent()).endsWith('--with-rdp'));
+  // Signed releases (ADR 0013; the fixture's checker names v0.2.0, and this
+  // copy runs v0.1.0). Nothing is asked until an administrator checks. Then
+  // the release shows, with a mark in the menu and steps that name it and the
+  // key this Keybash holds; Check now waits a minute; the daily check turns on
+  // and off.
+  assert.equal(await page.locator('#release-pill').textContent(), 'Not checked');
+  assert(await page.locator('#rail-update').isHidden(), 'a release was told before any check');
+  assert(await page.locator('#update-source').isVisible() && await page.locator('#update-release').isHidden(), 'a build from source does not update from its checkout first');
+  await page.locator('#release-check').click();
+  await page.locator('#release-pill').filter({ hasText: 'v0.2.0 available' }).waitFor();
+  assert.equal(await page.locator('#release-state').textContent(), 'v0.2.0 is out, signed with the release key. This copy runs v0.1.0. Update below.');
+  assert.equal(await page.locator('#release-check').getAttribute('aria-disabled'), 'true', 'Check now did not wait a minute'); assert.match(await page.locator('#release-check-label').textContent(), /^Check again in \d+ s$/);
+  assert(await page.locator('#rail-update').isVisible(), 'no mark on Installation in the menu');
+  await page.locator('#update-way .segment[data-way=release]').click();
+  assert(await page.locator('#update-release-steps').isVisible() && await page.locator('#update-source').isHidden(), 'the release steps do not show');
+  const fetchRelease = await page.locator('#command-release-get').textContent();
+  assert(fetchRelease.startsWith('V=v0.2.0 && ') && fetchRelease.includes(`'releases@denyfirst.dev namespaces="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases' > allowed_signers`) &&
+    fetchRelease.includes('ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n file -s SHA256SUMS.sig < SHA256SUMS &&') &&
+    fetchRelease.includes('grep -qF "_${V}_" SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS &&') && !fetchRelease.includes('rdp-runtime'), `the release steps: ${fetchRelease}`);
+  assert.equal(await page.locator('#command-release-upgrade').textContent(), 'cd ~/keybash-releases/v0.2.0 &&\n  sudo sh keybash_v0.2.0_linux_amd64/scripts/upgrade.sh --stage=$HOME/keybash-releases/v0.2.0/keybash_v0.2.0_linux_amd64');
+  await page.locator('#update-way .segment[data-way=source]').click();
+  await page.locator('label[for=release-daily] .switch').click(); await page.locator('#notice').filter({ hasText: 'The daily check is on' }).waitFor(); await settled();
+  assert(await page.locator('#release-daily').isChecked(), 'the daily check did not turn on');
+  await page.locator('label[for=release-daily] .switch').click(); await page.locator('#notice').filter({ hasText: 'The daily check is off' }).waitFor(); await settled();
+  assert(!(await page.locator('#release-daily').isChecked()), 'the daily check did not turn off');
   // A phone: one bar naming the page, the content within the first 120 px, no
   // sideways scroll, and the menu behind one button that the keyboard opens,
   // Escape closes and a link leaves.

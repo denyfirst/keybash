@@ -236,16 +236,51 @@ What this copy runs, and how to update it.
 
 - **Server keys and passwords** are encrypted on this server under its own
   key. Nobody is ever shown them: they leave only to sign people in.
-- **Sent to us:** nothing. This copy reports to no one and never checks for
-  updates by itself.
+- **Sent to us:** nothing. This copy reports to no one.
+
+### Signed releases
+
+Administrators only. Keybash asks GitHub for the latest release only when you
+press **Check now**, or once a day if you turn on **Check daily**.
+
+- **The request** carries nothing about this installation: GitHub sees the
+  server's address and that it asked. It is made by a separate checker on the
+  server, which holds none of Keybash's data and cannot reach your servers or
+  anything else on your network.
+- **What counts.** Keybash believes a release only if its list of files is
+  signed with the release key built into this copy. The mark beside the
+  title says what the last check found:
+  - **Up to date**, or **vX.Y.Z available**, with a dot on Installation in
+    the menu and a line on Your servers;
+  - **No release yet**: none is published; update from your checkout;
+  - **Check failed**: the line under it says why. "github.com could not be
+    resolved" means the server's DNS is on its own network, which the checker
+    may not reach; it needs systemd-resolved or a public DNS server;
+  - **Do not update**: what GitHub served does not verify with the key. Do
+    not update until a check verifies again. Activity records it.
+- **Check now** runs at most once a minute. **Check daily** is off until an
+  administrator turns it on; turning it on or off asks for your phone, and
+  Activity records who did it.
+- What a check found is forgotten when Keybash restarts, until the next one.
+
+### Update
 
 Updating stops Keybash for a moment, so open sessions close. Settings, people,
 servers and their accounts stay. The previous version is copied to
 `/var/backups/keybash` first and put back by itself if the new one does not
 start. The page names the version this copy runs: a release's name, or
-"Built from source". Until Keybash publishes signed releases, an update
-trusts the code GitHub serves over HTTPS. `INSTALL.md` has the steps, under
-"Upgrading", and `VERIFY.md` checks a release.
+"Built from source".
+
+- **From a signed release** (the default for a copy that runs one): two
+  commands for the release a check found. The first downloads it, checks its
+  signature with the key this copy carries, checks every file and unpacks it,
+  and stops at the first thing that fails. The second, as root, runs that
+  release's own `upgrade.sh`.
+- **From your source checkout**: pull, build, then `upgrade.sh`. This trusts
+  the code GitHub serves over HTTPS.
+
+`INSTALL.md` has the steps, under "Upgrading", and `VERIFY.md` checks a
+release by hand.
 
 ## Account
 

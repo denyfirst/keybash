@@ -17,6 +17,10 @@
 # --cpu-percent, --memory-mib and --tasks replace the aggregate limits the
 # same way; the new plan checks their range before anything changes.
 #
+# The update checker's socket and service (ADR 0013) are kept like every
+# unit; an install from before them gets them, and if that upgrade fails it
+# is left without them again. They add no account: systemd makes one per run.
+#
 # Before anything is replaced, the old programs, units, RDP runtime and
 # database are copied to /var/backups/keybash/<time>. If the new version does
 # not come up, they are put back and the old version is started again.
@@ -77,6 +81,17 @@ if test "${rdp}" = yes; then
     test ! -e "${path}" && test ! -L "${path}" || refuse "${path} exists (left by an earlier upgrade?)"
   done
 fi
+# The update checker (ADR 0013) came after the first installs. An install
+# with it keeps it, checked like every unit; one without it gets it.
+added=''
+for unit in keybash-updates.socket keybash-updates.service; do
+  if test -e "${systemd}/${unit}" || test -L "${systemd}/${unit}"; then units="${units} ${unit}"; else added="${added} ${unit}"; fi
+done
+case "${added}" in
+  '') enabled="${enabled} keybash-updates.socket" ;;
+  ' keybash-updates.socket keybash-updates.service') ;;
+  *) refuse 'only one of the update checker'"'"'s two units is installed (remove it by hand, then upgrade again)' ;;
+esac
 enabled="${enabled} keybash-gateway.service"
 for program in ${programs}; do
   test -f "${libexec}/${program}" && test ! -L "${libexec}/${program}" || refuse "${libexec}/${program} is missing"
@@ -155,7 +170,7 @@ fi
 # --- Checks with the installed and the new programs -----------------------------
 mkdir -m 0700 /run/keybash-upgrade.lock 2>/dev/null ||
   refuse 'another upgrade is running (or one was killed: remove /run/keybash-upgrade.lock)'
-work='' changed=no stopped=no swapped=no started=no backup=''
+work='' changed=no stopped=no swapped=no started=no backup='' checker_added=no enabled_before="${enabled}"
 digest() { sha256sum -- "$1" | cut -d ' ' -f 1; }
 ready() {
   attempt=0
@@ -172,6 +187,13 @@ ready() {
 restore() {
   # shellcheck disable=SC2086
   systemctl stop ${enabled} 2>/dev/null
+  # An install that had no update checker has none again.
+  if test "${checker_added}" = yes; then
+    systemctl disable keybash-updates.socket 2>/dev/null
+    systemctl stop keybash-updates.service 2>/dev/null
+    for unit in ${added}; do rm -f -- "${systemd}/${unit}" || return 1; done
+    enabled="${enabled_before}"
+  fi
   for program in ${programs}; do
     install -o root -g root -m 0755 "${backup}/bin/${program}" "${libexec}/${program}.new" &&
       mv -f -- "${libexec}/${program}.new" "${libexec}/${program}" || return 1
@@ -273,9 +295,11 @@ done
 "${stage}/bin/keybash-service-plan" ${settings} --worker-digest="${new_worker}" ${new_rdp} --listen="${listen}" ${exposure} \
   --target-networks="${networks}" --output="${work}/plan" >/dev/null || refuse 'the new service plan refused this installation'"'"'s settings'
 grep -qx 'IPAddressDeny=0.0.0.0/0 ::/0' "${work}/plan/keybash-gateway.service" || refuse 'the new service plan has no network boundary'
+grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/plan/keybash-updates.service" &&
+  grep -qx 'DynamicUser=yes' "${work}/plan/keybash-updates.service" || refuse 'the new service plan has no boundary for the update checker'
 cmp -s "${work}/plan/keybash.conf" /etc/sysusers.d/keybash.conf || refuse 'the new plan changes the service accounts; reinstall instead'
 planned=''
-for unit in ${units}; do planned="${planned} ${work}/plan/${unit}"; done
+for unit in ${units} ${added}; do planned="${planned} ${work}/plan/${unit}"; done
 # shellcheck disable=SC2086 # planned holds fixed unit names under the private work directory
 systemd-analyze verify ${planned} >/dev/null || refuse 'the new units do not verify (systemd-analyze verify)'
 revision=''
@@ -312,7 +336,13 @@ if test "${rdp}" = yes; then
   mv -- "${runtime}.new" "${runtime}"
 fi
 for unit in ${units}; do install -o root -g root -m 0644 "${work}/plan/${unit}" "${systemd}/${unit}"; done
+test -z "${added}" || checker_added=yes
+for unit in ${added}; do install -o root -g root -m 0644 "${work}/plan/${unit}" "${systemd}/${unit}"; done
 systemctl daemon-reload
+if test "${checker_added}" = yes; then
+  systemctl enable keybash-updates.socket 2>/dev/null
+  enabled="${enabled} keybash-updates.socket"
+fi
 started=yes
 # shellcheck disable=SC2086
 systemctl start ${enabled} || fail 'the new version did not start'

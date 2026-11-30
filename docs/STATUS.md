@@ -94,7 +94,13 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - Total and per-owner session limits (`SESSION-CAPACITY.md`).
 - The workspace in English, in light and dark schemes, laid out for phones
   too.
-- An Installation page with the running version and the upgrade commands.
+- An Installation page with the running version and the upgrade commands,
+  from a signed release or from the source checkout.
+- Knowing of a newer release (ADR 0013): Check now, and a daily check an
+  administrator may turn on, both through a separate checker that holds no
+  Keybash data and may reach no private address. The gateway believes only a
+  list signed with the release key it carries, and tells administrators
+  alone.
 
 **Activity** (ADR 0012)
 - A record for administrators and auditors of sign-ins, every change,
@@ -122,8 +128,6 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   `RELEASING.md`, `VERIFY.md`): a public build, the maintainer's rebuild and
   signature, and a reproduction. No release is published yet, so an upgrade
   from source still trusts the code GitHub serves over HTTPS (KB-10).
-- **Knowing of a newer release** from the Installation page (ADR 0013, part
-  2).
 - **An independent security audit of an exact release candidate.** CI and the
   maintainer's own review do not count as one.
 - **Mail or other notice outside Keybash:** an administrator learns of a renewed

@@ -79,6 +79,10 @@ sudo sh "keybash_${V}_linux_amd64/scripts/upgrade.sh" --stage="$PWD/keybash_${V}
 A first install runs `scripts/install.sh` from the same directory, with the
 options `INSTALL.md` gives.
 
+An installed Keybash gives these commands on its Installation page, for the
+release a signed check found. It writes the signer line from the key it
+carries, rather than fetching one beside the files it vouches for.
+
 ## Rebuild it yourself
 
 The signature says the maintainer produced the file. Rebuilding says the file

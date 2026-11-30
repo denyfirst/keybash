@@ -37,7 +37,7 @@ done
 
 libexec=/usr/local/libexec/keybash
 runtime=/usr/local/lib/keybash/rdp
-units='keybash.slice keybash-gateway.service keybash-ssh-manager.service keybash-rdp-manager.service'
+units='keybash.slice keybash-gateway.service keybash-ssh-manager.service keybash-rdp-manager.service keybash-updates.socket keybash-updates.service'
 
 # --- Host -------------------------------------------------------------------
 test "$(id -u)" = 0 || refuse 'run as root'
@@ -87,7 +87,7 @@ done
 
 # --- Fresh host: nothing of Keybash may exist ---------------------------------
 for path in "${libexec}" /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf \
-  /run/keybash-manager /run/keybash-rdp-manager /run/systemd/system.control/keybash.slice.d; do
+  /run/keybash-manager /run/keybash-rdp-manager /run/keybash-updates /run/systemd/system.control/keybash.slice.d; do
   test ! -e "${path}" && test ! -L "${path}" || refuse "${path} already exists (this installer only installs fresh)"
 done
 inventory="$(systemctl list-unit-files --all --no-legend --no-pager; systemctl list-units --all --no-legend --no-pager --plain)" ||
@@ -192,6 +192,10 @@ plan_args="--gateway-uid=${gateway_id} --gateway-gid=${gateway_id} --worker-uid=
 # The plan renders the kernel boundary only when it is given networks, so this
 # is checked on what will be installed, whatever led here.
 grep -qx 'IPAddressDeny=0.0.0.0/0 ::/0' "${work}/preview/keybash-gateway.service" || refuse 'the service plan has no network boundary'
+# The update checker (ADR 0013) runs as a user of its own and may reach no
+# private address but the stub resolver.
+grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/preview/keybash-updates.service" &&
+  grep -qx 'DynamicUser=yes' "${work}/preview/keybash-updates.service" || refuse 'the service plan has no boundary for the update checker'
 
 # --- Install: the first change -------------------------------------------------
 changed=yes
@@ -244,9 +248,10 @@ recovery="$(as_gateway "${libexec}/keybash" key-export --data=/var/lib/keybash -
 
 enabled='keybash-ssh-manager.service'
 test "${rdp}" = no || enabled="${enabled} keybash-rdp-manager.service"
-enabled="${enabled} keybash-gateway.service"
+# The update checker's socket; the checker itself starts per request.
+enabled="${enabled} keybash-updates.socket keybash-gateway.service"
 # shellcheck disable=SC2086
-systemd-analyze verify /etc/systemd/system/keybash.slice $(printf '/etc/systemd/system/%s ' ${enabled})
+systemd-analyze verify /etc/systemd/system/keybash.slice /etc/systemd/system/keybash-updates.service $(printf '/etc/systemd/system/%s ' ${enabled})
 systemctl daemon-reload
 # shellcheck disable=SC2086
 systemctl enable --now ${enabled}
@@ -262,6 +267,7 @@ for unit in ${enabled}; do systemctl is-active --quiet "${unit}" || refuse "${un
 origin="https://${name:-${listen%:*}}:${listen##*:}"
 printf '%s\n' "Keybash is installed and running at ${origin}" \
   "Mode: $(test "${rdp}" = yes && echo 'SSH and RDP' || echo 'SSH only'); gateway ID ${gateway_id}, worker ID ${worker_id}." \
+  'Update check: off. An administrator can check, or turn on a daily check, on the Installation page.' \
   '' \
   '--- Shown once. Do not paste into chat, logs, tickets or screenshots. ---' \
   "Bootstrap code (first account, valid 15 minutes): ${bootstrap}" \
