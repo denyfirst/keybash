@@ -28,6 +28,7 @@ import (
 	"github.com/denyfirst/keybash/internal/rdplab"
 	"github.com/denyfirst/keybash/internal/sessionlimits"
 	"github.com/denyfirst/keybash/internal/sshtransport"
+	"github.com/denyfirst/keybash/internal/updates"
 	"github.com/denyfirst/keybash/internal/version"
 )
 
@@ -51,6 +52,23 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		}
 		_, err := fmt.Fprintln(output, describeBuild(version.Running()))
 		return err
+	}
+	// The update checker (ADR 0013), started by keybash-updates.socket only:
+	// it fetches the latest release's list and signature for the gateway,
+	// which checks the signature itself. It takes no options and reads no
+	// Keybash file.
+	if command == "fetch-release-list" {
+		if len(args) != 1 {
+			return refused
+		}
+		listener, e := updates.Activated()
+		if e != nil {
+			return refused
+		}
+		defer listener.Close()
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return updates.Answer(ctx, listener, &updates.Fetcher{})
 	}
 	switch command {
 	case "init", "bootstrap-renew", "account-add", "account-recover", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls":
