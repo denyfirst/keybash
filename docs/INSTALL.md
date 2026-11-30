@@ -151,8 +151,10 @@ sudo systemctl start keybash-gateway
    gateway-owned 0700, the TLS pair 0600.
 3. **Initializes as the gateway**, through `setpriv` with a clean environment
    and no supplementary groups: `init`, then `key-export`.
-4. **Starts** the managers and the gateway after `systemd-analyze verify`, and
-   waits until the gateway is active and listening.
+4. **Starts** the managers, the update checker's socket and the gateway after
+   `systemd-analyze verify`, and waits until the gateway is active and
+   listening. The checker itself starts only when an administrator checks
+   for a release (see "Checking for a newer release").
 5. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
    the instance key's recovery code (`BACKUP-RESTORE.md`).
 
@@ -392,9 +394,12 @@ sh scripts/build-stage.sh ~/keybash-stage-$(git rev-parse --short HEAD)    # add
 sudo sh scripts/upgrade.sh --stage=$HOME/keybash-stage-$(git rev-parse --short HEAD)
 ```
 
-**From a signed release** instead, verify it as `VERIFY.md` shows, unpack its
-archives (the runtime's too, for an RDP install), and run the release's own
-`upgrade.sh` with `--stage=` set to the unpacked directory.
+**From a signed release** instead, the Installation page gives the two
+commands for the release a check found (below). They download it into
+`~/keybash-releases/vX.Y.Z`, verify its signature with the key this Keybash
+carries, check every file and unpack it, stopping at the first thing that
+fails; then, as root, run the release's own `upgrade.sh` with `--stage=` set
+to the unpacked directory. `VERIFY.md` does the same by hand.
 
 `upgrade.sh --target-networks=NETS` changes the networks the gateway may reach; an
 install from before that boundary gets one host network per catalog server.
@@ -405,8 +410,8 @@ the machine keeps its 200% until an upgrade names another.
 
 `upgrade.sh` replaces the programs (and the RDP runtime) and keeps everything
 else unless named: accounts, IDs, listener, networks, server name, limits, catalog, TLS
-pair, keys and data. The Installation page in the workspace shows the same
-commands with the running version.
+pair, keys and data. The Installation page in the workspace shows these
+commands too, for a release or for a source checkout.
 
 - Each build changes every program's digest, since Go stamps the commit into
   it. The units pin the workers' digests, so the upgrade writes a new service
@@ -434,14 +439,49 @@ commands with the running version.
   people on them. The copy in `/var/backups/keybash` still holds the earlier
   data, sealed, until you remove it.
 
-Until Keybash publishes signed releases, an update trusts the code GitHub
-serves over HTTPS; signed commits are checked in CI, not on the server.
+An upgrade from a source checkout trusts the code GitHub serves over HTTPS;
+signed commits are checked in CI, not on the server. A signed release is
+checked on the server, against the release key.
+
+An install from before the update checker gets its two units at the next
+upgrade, and loses them again if that upgrade fails. An upgrade refuses an
+install that has only one of them.
+
+### Checking for a newer release
+
+Administrators check on the Installation page (ADR 0013). The gateway may
+not reach the internet, so a separate checker does it:
+
+- `keybash-updates.socket` listens on `/run/keybash-updates/check.sock`,
+  owned by root, group `keybash-gateway`, mode 0660.
+- Each connection starts `keybash-updates.service`: `keybash
+  fetch-release-list`, as a user systemd makes for the run. It cannot read
+  Keybash's data, keys, settings or backups, and the kernel refuses it every
+  private, loopback, link-local and shared address but the DNS stub at
+  `127.0.0.53`. It fetches the latest release's `SHA256SUMS` and
+  `SHA256SUMS.sig` from GitHub, hands them to the gateway and exits within
+  30 seconds.
+- The gateway checks the signature with the release key built into it and
+  tells administrators what it found.
+
+Nothing is fetched until an administrator presses **Check now** or turns on
+**Check daily**. To see what the checker did:
+
+```sh
+journalctl -u keybash-updates.service -u keybash-updates.socket
+```
+
+It needs:
+- **DNS** through systemd-resolved (Ubuntu's default) or a public DNS
+  server. A DNS server on the host's own network is refused, and the page
+  says github.com could not be resolved.
+- **Direct HTTPS** to `github.com` and GitHub's file hosts. It uses no proxy.
 
 ## Uninstall
 
-`uninstall.sh` stops and disables the units, removes unit files, the sysusers
-file, `/usr/local/libexec/keybash` and `/usr/local/lib/keybash`, and reloads
-systemd. It keeps `/var/lib/keybash`, `/etc/keybash` and both accounts; a fresh
+`uninstall.sh` stops and disables the units (the update checker's too),
+removes unit files, the sysusers file, `/usr/local/libexec/keybash`,
+`/usr/local/lib/keybash` and `/run/keybash-updates`, and reloads systemd. It keeps `/var/lib/keybash`, `/etc/keybash` and both accounts; a fresh
 install needs them removed deliberately, after a backup if the data matters:
 
 ```sh
