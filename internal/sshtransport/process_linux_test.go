@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,13 +160,22 @@ func TestSSHProcessImageAndPolicyRefuseBeforeDial(t *testing.T) {
 
 // processOwnedFixture is a real SSH server reached through the isolated worker
 // process. It takes only the password the browser gave the server account
-// (ADR 0010): nobody holds a key of their own any more.
+// (ADR 0010): nobody holds a key of their own any more. The browser opens the
+// terminal twice: an administrator ends the first (ADR 0014), so logout is
+// checked against the newest worker.
 type processOwnedFixture struct {
 	t        *testing.T
 	manager  ProcessWorker
 	host     ssh.Signer
 	password string
-	closed   chan struct{}
+	mu       sync.Mutex
+	closed   chan struct{} // closed once the newest session's worker is let go
+}
+
+func (f *processOwnedFixture) newest() chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed
 }
 
 func (f *processOwnedFixture) OpenSSH(ctx context.Context, target *targetguard.NamedTarget, pin []byte, user string, auth sshkey.Credential) (terminalweb.Stream, error) {
@@ -174,7 +184,11 @@ func (f *processOwnedFixture) OpenSSH(ctx context.Context, target *targetguard.N
 	// always calls NamedTarget.DialContext before descriptor handoff.
 	stream, err := f.manager.open(ctx, target.Hostname(), func(context.Context) (net.Conn, error) { return fixture.client, nil }, pin, user, auth)
 	if err == nil {
-		go func() { <-ctx.Done(); _ = stream.Close(); close(f.closed) }()
+		done := make(chan struct{})
+		f.mu.Lock()
+		f.closed = done
+		f.mu.Unlock()
+		go func() { <-ctx.Done(); _ = stream.Close(); close(done) }()
 	}
 	return stream, err
 }
@@ -191,13 +205,14 @@ func TestSSHProcessOwnedBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal("fixture target failed")
 	}
-	f := &processOwnedFixture{t: t, manager: manager, host: host, password: password, closed: make(chan struct{})}
+	f := &processOwnedFixture{t: t, manager: manager, host: host, password: password}
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
 	defer cancel()
 	// The browser script finds the server by the name it adds accounts to.
 	remotefixture.Run(t, ctx, identity.RemoteTarget{ID: strings.Repeat("c", 32), Name: "Owned remote", Protocol: "ssh", Target: target, Identity: host.PublicKey().Marshal()}, f, nil, password, "node", nil)
+	// A run that opened no session leaves nil here, which never closes.
 	select {
-	case <-f.closed:
+	case <-f.newest():
 	case <-time.After(2 * time.Second):
 		t.Fatal("account logout failed to revoke worker process")
 	}

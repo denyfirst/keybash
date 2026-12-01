@@ -68,6 +68,23 @@ try{
   stage='capacity refusal';const blocked=await context.newPage();await blocked.goto(config.Origin+href);await blocked.locator('#notice').filter({hasText:/.+/}).waitFor();assert.ok((await blocked.locator('#notice').textContent()).includes('The server is at its session limit.'),'capacity busy message missing');assert.equal(await blocked.locator('#status').textContent(),'Not connected');
   stage='existing session survives busy';await page.locator('.xterm-helper-textarea').focus();await page.keyboard.type('capacity-existing-survives');await page.waitForFunction(()=>document.querySelector('.xterm-rows')?.textContent.includes('capacity-existing-survives'));await blocked.close();
  }
+ // The Sessions page lists the open terminal; End asks first, Cancel keeps it,
+ // and ending it closes the person's page with the reason in fixed words
+ // (ADR 0014). Activity records who ended it and why it ended, and the person
+ // can open it again: ending takes nothing away. It comes after the full-screen
+ // and capacity checks, which keep the first session, and before "taken off",
+ // which ends the one opened again.
+ stage="sessions list";await account.bringToFront();await account.locator('.rail-item[data-page=sessions]').click();await account.waitForURL(config.Origin+'/sessions');await account.locator('#sessions-panel').waitFor({state:'visible'});await settle();
+ const live=account.locator('#sessions .live-session');await live.waitFor();assert.equal(await live.count(),1);assert.equal(await account.locator('#sessions-count').textContent(),'One session is open now.');
+ assert.equal(await live.locator('.record-name').textContent(),'alice');const [where,when]=await live.locator('.record-meta').allTextContents();assert.equal(where,`Terminal on ${serverName} as ${username}`);assert.match(when,/^(From \S+, )?since \d{2}:\d{2} \(\d+ (s|min)\)$/);assert.equal(await live.locator('.live-pill').textContent(),'Open');
+ stage="end a session: cancel";await live.getByRole('button',{name:'End',exact:true}).click();await account.locator('#delete-dialog').waitFor();assert.equal(await account.locator('#delete-title').textContent(),'End this session?');assert.equal(await account.locator('#delete-name').textContent(),`alice: terminal on ${serverName}`);assert.equal(await account.locator('#confirm-delete').textContent(),'End session');
+ await account.locator('#cancel-delete').click();await account.locator('#delete-dialog').waitFor({state:'hidden'});await settle();assert.equal(await live.count(),1,'cancel ended the session');assert.equal(await page.locator('#status').textContent(),'Connected');
+ stage="end a session";await live.getByRole('button',{name:'End',exact:true}).click();await account.locator('#confirm-delete').click();await account.locator('#notice').filter({hasText:`Ended: alice: terminal on ${serverName}.`}).waitFor();await settle();
+ await account.locator('#sessions-empty').waitFor({state:'visible'});assert.equal(await live.count(),0);assert.equal(await account.locator('#sessions-count').isVisible(),false);
+ await page.locator('#notice').filter({hasText:/^An administrator ended this session\.$/}).waitFor();
+ stage="ended in activity";let recorded=false;for(let i=0;i<20&&!recorded;i++){await account.goto(config.Origin+'/activity');await account.locator('#activity-panel').waitFor({state:'visible'});await settle();const text=await account.locator('#activity-list').textContent();recorded=text.includes(`alice ended alice’s terminal on ${username} on ${serverName}`)&&text.includes('when an administrator ended it');if(!recorded)await account.waitForTimeout(250);}
+ assert(recorded,'Activity does not say who ended the session and why it ended');
+ stage="open again";await page.goto(config.Origin+href);await page.locator('#status').filter({hasText:/^Connected$/}).waitFor();
  // Taking yourself off the account ends the open session, and its page says why in fixed words.
  stage='taken off';await account.bringToFront();await account.goto(config.Origin+'/servers/'+config.Target);await account.locator('#server-panel').waitFor({state:'visible'});await settle();
  await card.getByRole('button',{name:'Change who',exact:true}).click();await account.locator('#people-dialog').waitFor({state:'visible'});await account.locator('#people-choices input').uncheck();await account.locator('#people-form button[type=submit]').click();

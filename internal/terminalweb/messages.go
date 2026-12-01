@@ -29,7 +29,7 @@ var closeCodes = map[Reason]websocket.StatusCode{
 	ReasonIdle: 4001, ReasonExpired: 4002, ReasonSignedOut: 4003, ReasonAccessChanged: 4004,
 	ReasonCredentials: 4005, ReasonAccount: 4006, ReasonTakenOver: 4007, ReasonRemoteEnded: 4008,
 	ReasonUnreachable: 4009, ReasonNotResponding: 4010, ReasonRefused: 4011, ReasonKey: 4012,
-	ReasonUnrecorded: CloseUnrecorded,
+	ReasonUnrecorded: CloseUnrecorded, ReasonAdminEnded: 4014,
 }
 
 // CloseUnrecorded ends a desktop whose activity record could not be written

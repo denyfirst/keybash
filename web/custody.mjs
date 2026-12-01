@@ -1202,6 +1202,7 @@ const confirmKinds = {
   newcode: { title: 'Make a new invite code?', hint: 'The earlier code stops working at once. You get a new one to give them.', path: x => `/api/users/${x.id}/reset`, method: 'POST', word: 'Make new code' },
   server: { title: 'Remove this server?', hint: 'Open sessions to it end at once, and its accounts go with it: their keys are destroyed and their passwords forgotten. This cannot be undone.', path: x => `/api/servers/${x.id}`, word: 'Remove' },
   account: { title: 'Remove this account?', hint: 'Nobody can sign in as it any more, and open sessions through it end at once. A key is destroyed: take its line off the server too. This cannot be undone.', path: x => `/api/servers/${x.server}/accounts/${x.id}`, word: 'Remove' },
+  endsession: { title: 'End this session?', hint: 'It closes at once, and their page says an administrator ended it. They can open it again: to keep them out, take them off the account or block them.', path: x => `/api/sessions/${x.id}/end`, method: 'POST', word: 'End session' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once. You can put them on again later.', path: x => `/api/servers/${x.server}/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
 };
 function askConfirm(kind, record) {
@@ -1214,6 +1215,13 @@ click('confirm-delete', async () => {
   const pending = pendingDelete ?? {}; pendingDelete = null; $('delete-dialog').close();
   const kind = confirmKinds[pending.kind];
   if (!kind || !idOK(pending.id) || ['account', 'revoke'].includes(pending.kind) && !idOK(pending.server) || pending.kind === 'revoke' && !idOK(pending.person)) return;
+  if (pending.kind === 'endsession') {
+    // A session that ended while the sheet was open is not an error.
+    try { await request(kind.path(pending), 'POST', {}); notice(`Ended: ${pending.name}.`); }
+    catch (error) { if (error?.status !== 404) throw error; notice('That session had already ended.'); }
+    await loadSessions();
+    return;
+  }
   const reply = await request(kind.path(pending), kind.method ?? 'DELETE', kind.body ? kind.body(pending) : {});
   if (pending.kind === 'server') { await go('/servers'); notice(`${pending.name} was removed.`); }
   else if (pending.kind === 'account') { await refreshServer(pending.server); notice(`${pending.name} was removed.`); }
@@ -1240,7 +1248,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
   'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
-  'account-key-used', 'account-removed', 'session-started', 'session-ended', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
+  'account-key-used', 'account-removed', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
   'updates-daily', 'release-unverified']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
@@ -1261,7 +1269,7 @@ const endWords = {
   'signed-out': ', when they were signed out', 'access-changed': ', because the server or their access changed', credentials: ': the server refused the password',
   key: ': the server refused the key', account: ': the server refused the account', 'taken-over': ': another connection took it over',
   'remote-ended': ': the remote computer ended it', unreachable: ': the server could not be reached', 'not-responding': ': the remote side stopped responding',
-  refused: ': the server sent something Keybash does not accept', unrecorded: ': Keybash could not write its record', 'identity-changed': ': the server showed another certificate',
+  refused: ': the server sent something Keybash does not accept', unrecorded: ': Keybash could not write its record', 'identity-changed': ': the server showed another certificate', 'admin-ended': ', when an administrator ended it',
 };
 const outcomeWords = { cancelled: 'cancelled', exists: 'refused: the name is taken', missing: 'refused: it is not there', denied: 'refused: the server account may not', 'not-empty': 'refused: the folder is not empty', 'too-large': 'refused: too large', 'not-allowed': 'refused: the server allows downloads only', failed: 'failed' };
 function duration(seconds) {
@@ -1335,6 +1343,7 @@ function sentence(e, oneServer = false) {
     case 'account-removed': return [who, ' removed the account ', ...at];
     case 'session-started': return [who, ` opened ${sessionWords[d.session] ?? 'a session'} on `, ...at, d.mode === 'download' ? ' (download only)' : ''];
     case 'session-ended': return [who, `’s ${d.session === 'files' ? 'Files page' : d.session ?? 'session'} on `, ...at, ` ended after ${duration(d.seconds)}${endWords[d.why] ?? ''}`];
+    case 'session-stopped': return [who, ' ended ', person, `’s ${d.session === 'files' ? 'Files page' : d.session ?? 'session'} on `, ...at];
     case 'file-downloaded': return [who, ' downloaded ', path, size, ...on(' from '), out];
     case 'file-uploaded': return [who, ' uploaded ', path, size, ...on(' to '), out];
     case 'file-replaced': return [who, ' replaced ', path, size, ...on(' on '), out];
@@ -1480,6 +1489,60 @@ $('activity-clear')?.addEventListener('click', () => {
   void run(() => loadActivity());
 });
 $('activity-older')?.addEventListener('click', () => { void run(() => loadActivity(true)); });
+
+// ── Sessions: who is connected now (ADR 0014) ──────────────────────────────
+// The list is asked for again every five seconds while it is shown and the
+// tab is visible, and not while a sheet is open over it. Asking is not use,
+// so a page left open keeps nobody signed in.
+const liveWhat = { terminal: 'Terminal', desktop: 'Desktop', files: 'Files' };
+const liveNameOK = n => typeof n === 'object' && n !== null && idOK(n.id) && typeof n.name === 'string' && n.name.length <= 160;
+const liveOK = rows => Array.isArray(rows) && rows.length <= 4096 && rows.every(r => typeof r === 'object' && r !== null && idOK(r.id) &&
+  liveNameOK(r.person) && liveNameOK(r.server) && liveNameOK(r.account) && Object.hasOwn(liveWhat, r.what) &&
+  (r.files === undefined || r.what === 'files' && ['download', 'both'].includes(r.files)) && textOK(r.from, 64) && Number.isSafeInteger(r.started) && r.started > 0);
+let liveTimer = 0;
+function since(started) {
+  const when = new Date(started * 1000), now = new Date();
+  const clock = when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const day = when.toDateString() === now.toDateString() ? '' : `${when.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, `;
+  return `since ${day}${clock} (${duration(Math.max(0, Math.floor((now - when) / 1000)))})`;
+}
+function liveRow(row) {
+  const item = make('article', 'record live-session'); item.dataset.session = row.id;
+  const person = row.person.name || 'Someone', server = row.server.name || 'a server';
+  const tile = make('span', 'record-icon', person[0]); tile.setAttribute('aria-hidden', 'true');
+  const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
+  // Auditors have no People page to open.
+  if (role === 'admin') name.append(pageLink(`/users/${row.person.id}`, person, 'record-link')); else name.textContent = person;
+  const what = row.what === 'files' ? `Files (${row.files === 'download' ? 'download only' : 'upload and download'})` : liveWhat[row.what];
+  const where = make('p', 'record-meta');
+  where.append(`${what} on `, pageLink(`/servers/${row.server.id}`, server, 'record-link'), row.account.name ? ` as ${row.account.name}` : '');
+  titles.append(name, where, make('p', 'record-meta', `${row.from ? `From ${row.from}, ` : ''}${since(row.started)}`));
+  const actions = make('div', 'record-actions');
+  if (role === 'admin') buttonIn(actions, 'End', 'ghost destructive', () => askConfirm('endsession', { id: row.id, name: `${person}: ${what.toLowerCase()} on ${server}` }));
+  item.append(tile, titles, make('span', 'pill live-pill', 'Open'), actions);
+  return item;
+}
+async function loadSessions() {
+  clearTimeout(liveTimer);
+  const rows = await request('/api/sessions');
+  if (!liveOK(rows)) throw new Error('invalid sessions');
+  if (route.name !== 'sessions') return;
+  $('sessions').replaceChildren(...rows.map(liveRow));
+  $('sessions-empty').hidden = rows.length > 0;
+  const count = rows.length === 1 ? 'One session is open now.' : `${rows.length} sessions are open now.`;
+  if ($('sessions-count').textContent !== count) $('sessions-count').textContent = count;
+  $('sessions-count').hidden = rows.length === 0;
+  liveTimer = setTimeout(pollSessions, 5000);
+}
+// A poll changes only the list and says nothing when it fails; it stops once
+// the sign-in has ended.
+function pollSessions() {
+  clearTimeout(liveTimer);
+  if (route.name !== 'sessions' || document.visibilityState !== 'visible' || document.body.dataset.stage !== 'ready') return;
+  if (busy || document.querySelector('dialog[open]')) { liveTimer = setTimeout(pollSessions, 5000); return; }
+  void loadSessions().catch(error => { if (![401, 403].includes(error?.status)) liveTimer = setTimeout(pollSessions, 5000); });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollSessions(); });
 
 async function loadInstallation() {
   const data = await request('/api/installation');
@@ -1627,11 +1690,12 @@ const pages = {
   person: { under: 'users', panel: 'person-panel', title: 'Person', lead: '', guide: 'people' },
   account: { path: '/account', panel: 'account-panel', title: 'Account', lead: 'Your password, phone authenticator and recovery codes.', guide: 'account' },
   installation: { path: '/installation', panel: 'installation-panel', title: 'Installation', lead: 'What this copy runs, and how to update it.', guide: 'installation' },
+  sessions: { path: '/sessions', panel: 'sessions-panel', title: 'Sessions', lead: 'Who is connected now, and to what.', guide: 'sessions' },
   activity: { path: '/activity', panel: 'activity-panel', title: 'Activity', lead: 'Who did what, where and when. Nobody can change or remove it here.', guide: 'activity' },
 };
 // Which pages each role sees; the first is where a role lands. The server
 // refuses the rest whatever the page shows.
-const access = { user: ['access', 'files', 'account'], admin: ['access', 'files', 'servers', 'server', 'users', 'person', 'activity', 'installation', 'account'], auditor: ['servers', 'server', 'activity', 'account'] };
+const access = { user: ['access', 'files', 'account'], admin: ['access', 'files', 'servers', 'server', 'users', 'person', 'sessions', 'activity', 'installation', 'account'], auditor: ['servers', 'server', 'sessions', 'activity', 'account'] };
 const route = { name: '', id: '' };
 function pageOf(path) {
   for (const [name, page] of Object.entries(pages)) if (page.path === path) return { name, id: '' };
@@ -1641,7 +1705,7 @@ function pageOf(path) {
 }
 function showPage(ready) {
   // Without servers there is nothing to connect to or manage.
-  const allowed = access[role].filter(key => !['access', 'files', 'servers', 'server'].includes(key) || remoteEnabled);
+  const allowed = access[role].filter(key => !['access', 'files', 'servers', 'server', 'sessions'].includes(key) || remoteEnabled);
   let { name, id } = pageOf(location.pathname);
   if (!allowed.includes(name)) { name = allowed[0]; id = ''; }
   route.name = name; route.id = id;
@@ -1676,6 +1740,7 @@ async function loadPage() {
   else if (page === 'users') await loadUsers();
   else if (page === 'person') await loadPersonPage(route.id);
   else if (page === 'installation') await loadInstallation();
+  else if (page === 'sessions') await loadSessions();
   else if (page === 'activity') await loadActivity();
   if (!['servers', 'server'].includes(page) && role === 'admin' && remoteEnabled) void checkAttention();
 }

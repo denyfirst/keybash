@@ -21,11 +21,12 @@ const (
 )
 
 // workspacePage reports whether path is one of the workspace's pages: Your
-// servers, Files, Account, Installation, People, Servers and Activity, and
+// servers, Files, Account, Installation, People, Servers, Sessions and
+// Activity, and
 // one person's or one server's own page by its ID.
 func workspacePage(path string) bool {
 	switch path {
-	case "/", "/files", "/account", "/installation", "/users", "/servers", "/activity":
+	case "/", "/files", "/account", "/installation", "/users", "/servers", "/sessions", "/activity":
 		return true
 	}
 	for _, prefix := range []string{"/users/", "/servers/"} {
@@ -556,6 +557,12 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	// The activity record: administrators and auditors read it (ADR 0012).
 	if r.URL.Path == "/api/activity" {
 		l.activityHTTP(w, r, s)
+		return
+	}
+	// Live sessions (ADR 0014): administrators and auditors see them, and an
+	// administrator ends one.
+	if r.URL.Path == "/api/sessions" || strings.HasPrefix(r.URL.Path, "/api/sessions/") {
+		l.sessionsHTTP(w, r, id, s)
 		return
 	}
 	// The update check (ADR 0013): administrators only.
