@@ -124,7 +124,9 @@ func runOwnedPortable(t *testing.T, review, capacity bool) {
 	if command.Run() != nil {
 		t.Fatal("portable owned UI checks failed")
 	}
-	if capacity && worker.calls.Load() != 1 {
+	// One worker for the first session and one for the session opened again
+	// after an administrator ended it (ADR 0014); the busy page starts none.
+	if capacity && worker.calls.Load() != 2 {
 		t.Fatal("busy browser started an extra worker")
 	}
 }

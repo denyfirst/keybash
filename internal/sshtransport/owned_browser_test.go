@@ -8,7 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,12 +21,21 @@ import (
 )
 
 // ownedSSHFixture is a real SSH server that takes the one password the
-// browser gave the server account (ADR 0010).
+// browser gave the server account (ADR 0010). The browser opens the terminal
+// twice: an administrator ends the first (ADR 0014), so logout is checked
+// against the newest.
 type ownedSSHFixture struct {
 	t        *testing.T
 	host     ssh.Signer
 	password string
-	closed   atomic.Bool
+	mu       sync.Mutex
+	closed   chan struct{} // closed once the newest session's SSH is let go
+}
+
+func (f *ownedSSHFixture) newest() chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed
 }
 
 func (f *ownedSSHFixture) OpenSSH(ctx context.Context, target *targetguard.NamedTarget, pin []byte, user string, auth sshkey.Credential) (terminalweb.Stream, error) {
@@ -43,7 +52,11 @@ func (f *ownedSSHFixture) OpenSSH(ctx context.Context, target *targetguard.Named
 	// Connect -> NamedTarget -> policy/literal dial with no override flag.
 	terminal, e := connect(ctx, target.Hostname(), func(context.Context) (net.Conn, error) { return fixture.client, nil }, Config{User: user, HostKey: pin, Password: value, Columns: 100, Rows: 30})
 	if e == nil {
-		go func() { <-ctx.Done(); _ = terminal.Close(); f.closed.Store(true) }()
+		done := make(chan struct{})
+		f.mu.Lock()
+		f.closed = done
+		f.mu.Unlock()
+		go func() { <-ctx.Done(); _ = terminal.Close(); close(done) }()
 	}
 	return terminal, e
 }
@@ -63,11 +76,10 @@ func TestBrowserOwnedSSHConnectionAndLogout(t *testing.T) {
 	}
 	worker := &ownedSSHFixture{t: t, host: host, password: password}
 	remotefixture.Run(t, ctx, identity.RemoteTarget{ID: strings.Repeat("a", 32), Name: "Owned remote", Protocol: "ssh", Target: target, Identity: host.PublicKey().Marshal()}, worker, nil, password, "node", nil)
-	deadline := time.Now().Add(time.Second)
-	for !worker.closed.Load() && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if !worker.closed.Load() {
+	// A run that opened no session leaves nil here, which never closes.
+	select {
+	case <-worker.newest():
+	case <-time.After(time.Second):
 		t.Fatal("account logout failed to cancel SSH")
 	}
 }
