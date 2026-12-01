@@ -172,7 +172,8 @@ func TestOnlyTheNewestCopiesAreKept(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	others := []string{"notes.txt", "keybash-2020.backup", "keybash-20200101T000000Z.backup.part"}
+	// A copy's shape with a date that never was is not a copy either.
+	others := []string{"notes.txt", "keybash-2020.backup", "keybash-20200101T000000Z.backup.part", "keybash-20261301T000000Z.backup"}
 	for _, name := range others {
 		if r.WriteFile(name, []byte("not a copy"), 0600) != nil {
 			t.Fatal("fixture write failed")
@@ -240,6 +241,28 @@ func TestACopyThatFailsIsNotKept(t *testing.T) {
 	}
 	backUpNow(t, f, 202)
 	failed(whyCheck)
+	// Another copy of this installation opens and parses, but is not what was
+	// sealed: it fails the check too.
+	f.store.backupWritten = nil
+	older, e := f.store.makeCopy(f.now.Add(-time.Hour))
+	if e != nil {
+		t.Fatal(e)
+	}
+	other, e := os.ReadFile(filepath.Join(f.store.backupPath(), older.Name)) // #nosec G304 -- the fixture's own copy
+	if e != nil || f.store.removeCopy(older.Name) != nil {
+		t.Fatal("fixture copy failed")
+	}
+	// Something is recorded after it, so the next copy holds more.
+	if f.store.record(f.now, activityEntry{Time: f.now.Unix(), Kind: "release-unverified"}) != nil {
+		t.Fatal("fixture entry failed")
+	}
+	f.store.backupWritten = func(r *os.Root, name string) {
+		if r.WriteFile(name, other, 0600) != nil {
+			t.Error("the copy could not be replaced")
+		}
+	}
+	backUpNow(t, f, 202)
+	failed(whyCheck)
 	f.store.backupWritten = nil
 	// Room for the database to record is kept free.
 	f.store.backupFree = func(*os.Root) (uint64, bool) { return backupReserve, true }
@@ -251,7 +274,7 @@ func TestACopyThatFailsIsNotKept(t *testing.T) {
 	f.store.backupFree = nil
 	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-failed": true}})
 	alice := mustLookup(t, f.store, "alice").ID
-	if len(found) != 3 || found[2].Detail["why"] != "check" || found[0].Detail["why"] != "room" || found[0].Actor != alice {
+	if len(found) != 4 || found[3].Detail["why"] != "check" || found[2].Detail["why"] != "check" || found[0].Detail["why"] != "room" || found[0].Actor != alice {
 		t.Fatalf("recorded %+v", found)
 	}
 	// An address no entry can hold makes the entry refuse: the copy goes.
@@ -264,6 +287,27 @@ func TestACopyThatFailsIsNotKept(t *testing.T) {
 	failed(whyRecord)
 	if got := len(entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}})); got != 0 {
 		t.Fatalf("%d copies recorded", got)
+	}
+}
+
+// A copy that fails removes no older one: the oldest go only once a new copy
+// is recorded.
+func TestAFailedCopyRemovesNoOlderOne(t *testing.T) {
+	s, _, _ := bootstrapped(t)
+	now := time.Now()
+	for i := range 2 {
+		at := now.Add(time.Duration(i) * time.Hour)
+		if _, e := s.backupOnce(at, 2, activityEntry{Time: at.Unix(), Kind: "backup-made"}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	// An actor that is no ID makes the entry refuse.
+	at := now.Add(2 * time.Hour)
+	if _, e := s.backupOnce(at, 1, activityEntry{Time: at.Unix(), Kind: "backup-made", Actor: "not-an-id"}); e != whyRecord {
+		t.Fatalf("an unrecorded copy: %v", e)
+	}
+	if copies, e := s.listCopies(); e != nil || len(copies) != 2 || copies[0].Made.Equal(at.UTC().Truncate(time.Second)) {
+		t.Fatalf("after a failed copy: %+v", copies)
 	}
 }
 
@@ -282,6 +326,10 @@ func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
 		f.l.mu.Lock()
 		defer f.l.mu.Unlock()
 		return f.l.backup.next
+	}
+	// A gateway started on a fixture's store plans nothing (backupQuiet).
+	if !next().IsZero() {
+		t.Fatal("a quiet fixture planned a copy")
 	}
 	f.l.mu.Lock()
 	f.l.planBackupLocked()

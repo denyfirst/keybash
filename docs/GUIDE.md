@@ -229,6 +229,44 @@ entry says how many and up to when. Each entry is chained to the one before
 it. If the file was changed outside Keybash, this page says so in red: whoever
 administers the server should find out what happened.
 
+## Backups
+
+Administrators only. Keybash makes a copy of everything it keeps: people,
+servers, their accounts with their keys and passwords, settings and Activity.
+Copies are made while Keybash runs: nobody is disconnected.
+
+- **On a schedule:** every day, unless an administrator chooses every week,
+  or off. After Keybash starts, a copy that is due is made within twenty
+  minutes. **Back up now** makes one at once, at most once a minute.
+- **Checked:** each copy is read back from the disk and opened with this
+  installation's key before it counts. A copy that does not read back as it
+  was written is removed.
+- **Kept:** the newest 14, unless you choose 7, 30 or 90. Older ones are
+  removed only after a new one is made and checked.
+- **Where:** in `/var/lib/keybash/backups` on the server; the page shows the
+  folder. Keybash always leaves 512 MB free on that disk, so it can go on
+  recording: it makes no copy that would leave less.
+- **Recorded:** every copy made, failed, downloaded, and every schedule
+  change, in Activity under Backups. A copy that cannot be recorded is not
+  kept.
+
+The card at the top says how the last copy went. When it failed, it says why,
+administrators see a line on Your servers, and Backups is marked in the
+menu.
+
+**Keep one elsewhere.** A copy on this server is lost with its disk. Now and
+then, press **Download** on a copy and keep the file on another disk, or at
+another site. Downloading asks for your phone if you have not confirmed with
+it in the last ten minutes, and Activity records who downloaded which copy.
+
+**What opens a copy:** only this installation's recovery code (`KB1-…`),
+printed when Keybash was installed. Keep it apart from the server and from
+the copies. Without it no copy can be opened, by anyone.
+
+**Restoring** puts a copy onto a new server, from its command line:
+`BACKUP-RESTORE.md`, under "Restoring a copy". Everyone sets up their phone
+again; passwords stay.
+
 ## People
 
 Each person signs in to Keybash with their own password and the authenticator

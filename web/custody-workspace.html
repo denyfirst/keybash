@@ -13,6 +13,7 @@
 <a class="rail-item" href="/users" data-page="users" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8.5" r="3.4"/><path d="M3 19.5c.8-3.3 3.1-5.1 6-5.1s5.2 1.8 6 5.1z"/><path d="M15.4 5.4a3.2 3.2 0 0 1 0 6.2M17.4 14.6c1.9.7 3.1 2.3 3.6 4.9"/></svg><span class="rail-label">People</span></a>
 <a class="rail-item" href="/sessions" data-page="sessions" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="4.5" width="18" height="12" rx="2.4"/><path d="M8.5 20h7M12 16.5V20"/><path d="M7 10.5h2.2l1.4-2.4 2.2 4.8 1.4-2.4H17"/></svg><span class="rail-label">Sessions</span></a>
 <a class="rail-item" href="/activity" data-page="activity" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6.5h4M4 12h4M4 17.5h4"/><path d="M11 6.5h9M11 12h9M11 17.5h6"/></svg><span class="rail-label">Activity</span></a>
+<a class="rail-item" href="/backups" data-page="backups" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg><span class="rail-label">Backups</span><span id="rail-backup" class="rail-dot rail-dot-warn" role="img" aria-label="The last backup failed" hidden></span></a>
 <a class="rail-item" href="/installation" data-page="installation" hidden><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.2l8 4.3v9L12 20.8l-8-4.3v-9z"/><path d="M4 7.5l8 4.3 8-4.3M12 11.8v9M8 5.4l8 4.3"/></svg><span class="rail-label">Installation</span><span id="rail-update" class="rail-dot" role="img" aria-label="A newer release is available" hidden></span></a>
 <a class="rail-item" href="/account" data-page="account"><svg class="rail-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.6 18.3c1.3-2 3.2-3.1 5.4-3.1s4.1 1.1 5.4 3.1"/></svg><span class="rail-label">Account</span></a>
 </nav>
@@ -26,6 +27,7 @@
 <div class="work-heading"><div><a id="back-link" class="back-link" href="/" hidden></a><h1 id="heading">Checking your account…</h1><p id="lead" hidden></p></div><div id="page-actions" class="page-actions"><button id="add-server" type="button" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Add server</button><button id="invite-person" type="button" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Invite someone</button></div></div>
 <div id="attention" class="attention" role="status" hidden><svg class="attention-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z"/><path d="M12 8.5v4M12 15.5h.01"/></svg><p id="attention-text"></p><a id="attention-open" class="attention-open" href="/servers">Open Servers</a></div>
 <div id="update-notice" class="update-notice" role="status" hidden><svg class="update-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l7 3v5c0 4.3-2.9 7.7-7 9-4.1-1.3-7-4.7-7-9v-5z"/><path d="M12 8v6M9.2 11.4 12 14.2l2.8-2.8"/></svg><p id="update-notice-text"></p><a class="attention-open" href="/installation" data-page="installation">How to update</a></div>
+<div id="backup-notice" class="update-notice backup-notice" role="status" hidden><svg class="update-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg><p>The last backup failed, so the newest copy is older than it should be.</p><a class="attention-open" href="/backups" data-page="backups">See why</a></div>
 <section id="enroll" class="panel" hidden>
 <div class="enroll-head"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 3l7 3v5.5c0 4.4-3 8-7 9.5-4-1.5-7-5.1-7-9.5V6z"/><path d="M9 12l2 2 4-4.2"/></svg></span><p class="enroll-lead">Protect your sign-in with your phone as well. Your servers stay closed until this is done. It takes about a minute.</p></div>
 <ol class="steps">
@@ -95,7 +97,7 @@
 <form id="activity-filters" class="activity-filters" aria-label="Show only">
 <label class="activity-filter"><span>Person</span><select id="activity-person"><option value="">Everyone</option></select></label>
 <label class="activity-filter"><span>Server</span><select id="activity-server"><option value="">Every server</option></select></label>
-<label class="activity-filter"><span>What</span><select id="activity-what"><option value="">Everything</option><option value="sign-ins">Signing in and out</option><option value="sessions">Sessions</option><option value="commands">Command lines</option><option value="files">Files</option><option value="servers">Servers and their accounts</option><option value="people">People</option><option value="accounts">Own account changes</option><option value="console">Server console and the record</option><option value="updates">Updates</option></select></label>
+<label class="activity-filter"><span>What</span><select id="activity-what"><option value="">Everything</option><option value="sign-ins">Signing in and out</option><option value="sessions">Sessions</option><option value="commands">Command lines</option><option value="files">Files</option><option value="servers">Servers and their accounts</option><option value="people">People</option><option value="accounts">Own account changes</option><option value="console">Server console and the record</option><option value="updates">Updates</option><option value="backups">Backups</option></select></label>
 <label class="activity-filter"><span>Day</span><input id="activity-day" type="date"></label>
 <button id="activity-clear" type="button" class="ghost" hidden>Show everything</button>
 </form>
@@ -103,6 +105,33 @@
 <ol id="activity-list" class="activity-list"></ol>
 <p id="activity-empty" class="hint activity-empty" hidden>Nothing here yet.</p>
 <div class="activity-more"><button id="activity-older" type="button" class="secondary" hidden>Show older</button></div>
+</section>
+<section id="backups-panel" hidden>
+<article class="install-card" id="backups-last"><div class="install-card-head"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg></span><h2>Last copy</h2><span id="backup-pill" class="release-pill" data-state="unknown">Checking…</span></div>
+<p id="backup-state" class="release-state">Checking…</p>
+<p id="backup-next" class="hint" hidden></p>
+<div class="release-actions"><button id="backup-now" type="button" class="secondary"><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M10 13h4"/></svg><span id="backup-now-label">Back up now</span></button>
+<p class="hint backup-now-hint">Sessions go on while a copy is made. Each copy is read back, and opened with this installation’s key, before it counts.</p></div>
+</article>
+<article class="install-card" id="backups-schedule"><div class="install-card-head"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span><h2>Schedule</h2></div>
+<p class="hint">Older copies are removed only after a new one is made and checked. Saving asks for your phone.</p>
+<form id="backup-schedule" class="backup-schedule" aria-label="Schedule">
+<label class="activity-filter"><span>Make a copy</span><select id="backup-every"><option value="day">Every day</option><option value="week">Every week</option><option value="off">Never: off</option></select></label>
+<label class="activity-filter"><span>Keep</span><select id="backup-keep"><option value="7">The newest 7</option><option value="14">The newest 14</option><option value="30">The newest 30</option><option value="90">The newest 90</option></select></label>
+<button id="backup-save" type="submit" class="secondary">Save</button>
+</form>
+</article>
+<article class="install-card backups-copies"><div class="install-card-head"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 6.5h16M4 12h16M4 17.5h16"/></svg></span><h2>Copies on this server</h2></div>
+<p id="backup-where" class="hint" hidden>Kept in <code id="backup-folder"></code>, newest first.</p>
+<p id="backup-unlisted" class="hint backup-unlisted" role="alert" hidden>The backup folder could not be read. It must be a folder, not a link, owned by Keybash’s service and private to it.</p>
+<div id="backup-copies" class="record-list"></div>
+<p id="backup-copies-empty" class="hint" hidden>No copies yet. Back up now makes one.</p>
+<dl class="facts backup-facts">
+<dt>Keep one elsewhere</dt><dd>A copy on this server is lost with its disk. Now and then, download one and keep it on another disk, or at another site.</dd>
+<dt>What opens one</dt><dd>Only this installation’s recovery code (<code>KB1-…</code>), printed when Keybash was installed. Keep it apart from this server and from the copies.</dd>
+<dt>Restoring</dt><dd>Onto a new server, from its command line, as <a href="https://github.com/denyfirst/keybash/blob/main/docs/BACKUP-RESTORE.md#restoring-a-copy" target="_blank" rel="noopener noreferrer">the steps</a> say. Everyone then sets up their phone again.</dd>
+</dl>
+</article>
 </section>
 <section id="installation-panel" hidden>
 <article class="install-card"><div class="install-card-head"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 3.2l8 4.3v9L12 20.8l-8-4.3v-9z"/><path d="M4 7.5l8 4.3 8-4.3M12 11.8v9M8 5.4l8 4.3"/></svg></span><h2>This installation</h2></div>

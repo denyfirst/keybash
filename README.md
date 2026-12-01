@@ -32,7 +32,8 @@ it. [What exists and what remains before a release](docs/STATUS.md). In short:
   leaves it, and the browser never sees the password
   ([ADR 0008](docs/adr/0008-video-path.md), [the desktop page](docs/BROWSER-RDP-PAGE.md),
   [the proxy](docs/BROWSER-RDP-PROXY.md)).
-- Offline encrypted backups and restore ([backup](docs/BACKUP-RESTORE.md)).
+- Encrypted backups made on a schedule by the running server, checked and
+  kept on its Backups page, and restore ([backup](docs/BACKUP-RESTORE.md)).
 - Signed commits, CodeQL, static and vulnerability analysis, Linux CI that
   installs and upgrades on systemd, browser tests, native tests that open a
   desktop from the page to a synthetic RDP server, and sabotage of security

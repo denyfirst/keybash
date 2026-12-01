@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 const config = JSON.parse(readFileSync(0, 'utf8'));
 assert.equal(new URL(config.Origin).hostname, '127.0.0.1');
@@ -125,6 +125,33 @@ try {
   assert(await page.locator('#release-daily').isChecked(), 'the daily check did not turn on');
   await page.locator('label[for=release-daily] .switch').click(); await page.locator('#notice').filter({ hasText: 'The daily check is off' }).waitFor(); await settled();
   assert(!(await page.locator('#release-daily').isChecked()), 'the daily check did not turn off');
+  // Backups (ADR 0015): none yet; Back up now makes one, checked and listed;
+  // the schedule is saved; past the fresh window the phone is asked, and the
+  // copy downloads whole. Activity says all three under Backups.
+  await page.locator('.rail-item[data-page=backups]').click(); await page.waitForURL(config.Origin + '/backups'); await page.locator('#backups-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('h1').textContent(), 'Backups'); assert(!(await page.locator('#installation-panel').isVisible()));
+  assert.equal(await page.locator('#backup-pill').textContent(), 'No copy yet'); assert(await page.locator('#backup-copies-empty').isVisible(), 'no word that there is no copy');
+  assert.match(await page.locator('#backup-folder').textContent(), /[\\/]backups$/); assert(await page.locator('#rail-backup').isHidden() && await page.locator('#backup-unlisted').isHidden());
+  assert.deepEqual([await page.locator('#backup-every').inputValue(), await page.locator('#backup-keep').inputValue()], ['day', '14']);
+  await page.locator('#backup-now').click(); await page.locator('#backup-pill').filter({ hasText: /^Checked$/ }).waitFor(); await settled();
+  assert.match(await page.locator('#backup-state').textContent(), /^Made .+, read back and opened with this installation’s key\.$/);
+  assert.equal(await page.locator('#backup-now').getAttribute('aria-disabled'), 'true', 'Back up now did not wait a minute'); assert.match(await page.locator('#backup-now-label').textContent(), /^Back up again in \d+ s$/);
+  const copyRow = page.locator('#backup-copies .backup-copy'); assert.equal(await copyRow.count(), 1);
+  const copyName = await copyRow.getAttribute('data-copy'); assert.match(copyName, /^keybash-\d{8}T\d{6}Z\.backup$/); assert(await page.locator('#backup-copies-empty').isHidden());
+  await page.locator('#backup-every').selectOption('week'); await page.locator('#backup-keep').selectOption('30'); await page.locator('#backup-save').click();
+  await page.locator('#notice').filter({ hasText: 'Saved: a copy every week, keeping the newest 30.' }).waitFor(); await settled();
+  assert.match(await page.locator('#backup-next').textContent(), /^The next copy is due .+\.$/);
+  await lapse();
+  const downloaded = page.waitForEvent('download');
+  await copyRow.getByRole('button', { name: /^Download/ }).click(); await stepUp(otp());
+  const file = await downloaded; assert.equal(file.suggestedFilename(), copyName);
+  const savedBytes = readFileSync(await file.path()), listed = (await (await page.request.get(config.Origin + '/api/backups')).json()).copies;
+  assert.equal(statSync(await file.path()).size, listed[0].size, 'the download is not the whole copy'); assert(savedBytes.includes('keybash-custody-backup-v1'), 'the download is not a backup file');
+  await page.locator('#notice').filter({ hasText: `Downloaded ${copyName}` }).waitFor(); await settled();
+  await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await page.locator('#activity-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#activity-what').selectOption('backups'); await page.locator('.activity-entry').nth(2).waitFor(); await settled();
+  assert.deepEqual(await page.locator('.activity-sentence').allTextContents(), [`${config.Username} downloaded the backup ${copyName}`, `${config.Username} set backups to every week, keeping the newest 30`, `${config.Username} made a backup, ${copyName}`]);
+  await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await page.locator('#installation-panel').waitFor({ state: 'visible' }); await settled();
   // A phone: one bar naming the page, the content within the first 120 px, no
   // sideways scroll, and the menu behind one button that the keyboard opens,
   // Escape closes and a link leaves.

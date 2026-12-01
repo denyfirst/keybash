@@ -286,7 +286,7 @@ func TestWorkspacePagesAreOneDocumentBehindTheSession(t *testing.T) {
 	}
 	defer l.Close()
 	c := custodyClient{t: t, l: l}
-	pages := []string{"/", "/files", "/account", "/servers/" + strings.Repeat("c", 32), "/users/" + strings.Repeat("d", 32)}
+	pages := []string{"/", "/files", "/account", "/backups", "/servers/" + strings.Repeat("c", 32), "/users/" + strings.Repeat("d", 32)}
 	for _, path := range pages {
 		if w := c.expect("GET", path, "", 303); w.Header().Get("Location") != "/login" || strings.Contains(w.Body.String(), "access-panel") {
 			t.Fatalf("signed-out %s did not go to sign-in", path)
@@ -305,7 +305,7 @@ func TestWorkspacePagesAreOneDocumentBehindTheSession(t *testing.T) {
 			t.Fatalf("%s served another document", path)
 		}
 	}
-	for _, path := range []string{"/keys", "/keys/", "/Keys", "/account/x", "/files/", "/Files", "/files/" + strings.Repeat("e", 32), "/connections", "/index.html", "/servers/" + strings.Repeat("C", 32), "/servers/x", "/users/" + strings.Repeat("d", 32) + "/x", "/servers/"} {
+	for _, path := range []string{"/keys", "/keys/", "/Keys", "/account/x", "/files/", "/Files", "/backups/", "/Backups", "/backups/" + copyName(time.Now()), "/files/" + strings.Repeat("e", 32), "/connections", "/index.html", "/servers/" + strings.Repeat("C", 32), "/servers/x", "/users/" + strings.Repeat("d", 32) + "/x", "/servers/"} {
 		if w := c.call("GET", path, ""); w.Code == 200 || strings.Contains(w.Body.String(), "access-panel") {
 			t.Fatalf("%s served the workspace", path)
 		}

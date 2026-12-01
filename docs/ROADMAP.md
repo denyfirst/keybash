@@ -36,7 +36,8 @@ the real Windows/browser matrix, production installer, restore or release gates.
    RDP browser fixtures (`OWNED-REMOTE-LAB.md`). Installed isolated workers,
    operator configuration, key rotation and audited release remain gates.
    Offline backup, instance key recovery and restore to a clean directory
-   exist (`BACKUP-RESTORE.md`).
+   exist (`BACKUP-RESTORE.md`), and the running gateway makes, checks and
+   keeps scheduled copies on its Backups page (ADR 0015).
    The SSH process boundary now has an authenticated separate Unix manager for
    an unprivileged gateway (`SSH-MANAGER-LAB.md`). Source service identities,
    aggregate cgroups and a separate RDP manager are implemented; packaged
