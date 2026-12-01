@@ -21,12 +21,11 @@ const (
 )
 
 // workspacePage reports whether path is one of the workspace's pages: Your
-// servers, Files, Account, Installation, People, Servers, Sessions and
-// Activity, and
-// one person's or one server's own page by its ID.
+// servers, Files, Account, Installation, People, Servers, Sessions, Activity
+// and Backups, and one person's or one server's own page by its ID.
 func workspacePage(path string) bool {
 	switch path {
-	case "/", "/files", "/account", "/installation", "/users", "/servers", "/sessions", "/activity":
+	case "/", "/files", "/account", "/installation", "/users", "/servers", "/sessions", "/activity", "/backups":
 		return true
 	}
 	for _, prefix := range []string{"/users/", "/servers/"} {
@@ -380,9 +379,12 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			Role     string `json:"role"`  // which pages to show; the server checks every request
 			// A newer release than this copy, told to administrators only.
 			Update string `json:"update,omitempty"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), ""}
+			// The last backup failed (ADR 0015), told to administrators only.
+			BackupFailed bool `json:"backup_failed,omitempty"`
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false}
 		if s.stage == "ready" && l.roleLocked(s) == roleAdmin {
 			data.Update = l.newerLocked()
+			data.BackupFailed = l.backupFailedLocked()
 		}
 		l.mu.Unlock()
 		jsonReply(w, data)
@@ -568,6 +570,11 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	// The update check (ADR 0013): administrators only.
 	if r.URL.Path == "/api/updates" || strings.HasPrefix(r.URL.Path, "/api/updates/") {
 		l.updatesHTTP(w, r, id, s)
+		return
+	}
+	// Copies on this server (ADR 0015): administrators only.
+	if r.URL.Path == "/api/backups" || strings.HasPrefix(r.URL.Path, "/api/backups/") {
+		l.backupsHTTP(w, r, id, s)
 		return
 	}
 	if r.URL.Path == "/api/installation" && r.Method == "GET" {

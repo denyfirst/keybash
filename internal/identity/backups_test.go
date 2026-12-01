@@ -1,0 +1,539 @@
+package identity
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+)
+
+func backupsOf(t *testing.T, c *custodyClient) backupsView {
+	t.Helper()
+	var v backupsView
+	if json.Unmarshal(c.expect("GET", "/api/backups", "", 200).Body.Bytes(), &v) != nil {
+		t.Fatal("the backups view is not JSON")
+	}
+	return v
+}
+
+// backupsSettled waits for a copy being made to end.
+func backupsSettled(t *testing.T, l *Lab) {
+	t.Helper()
+	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
+		l.mu.Lock()
+		making := l.backup.making
+		l.mu.Unlock()
+		if !making {
+			return
+		}
+	}
+	t.Fatal("the copy did not end")
+}
+
+func backUpNow(t *testing.T, f *adminLab, status int) {
+	t.Helper()
+	f.alice.expect("POST", "/api/backups/now", "{}", status)
+	backupsSettled(t, f.l)
+}
+
+// folderNames is every name in the backup folder, copies or not.
+func folderNames(t *testing.T, s *Store) []string {
+	t.Helper()
+	list, e := os.ReadDir(s.backupPath())
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil {
+		t.Fatal("the folder does not read")
+	}
+	var names []string
+	for _, entry := range list {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func downloadPath(name string) string { return "/api/backups/" + name + "/download" }
+
+func backupFailedOf(t *testing.T, c *custodyClient) bool {
+	t.Helper()
+	var data struct {
+		BackupFailed *bool `json:"backup_failed"`
+	}
+	if json.Unmarshal(c.expect("GET", "/api/session", "", 200).Body.Bytes(), &data) != nil {
+		t.Fatal("session unreadable")
+	}
+	return data.BackupFailed != nil && *data.BackupFailed
+}
+
+// A copy is the file `keybash backup` writes: private, named for when it was
+// made, and restored by the offline command with the instance key.
+func TestACopyRestoresWithTheOfflineCommand(t *testing.T) {
+	s, key, _ := bootstrapped(t)
+	now := time.Now()
+	made, e := s.makeCopy(now)
+	if e != nil || made.Name != copyName(now) || made.Size <= 0 {
+		t.Fatalf("makeCopy: %+v %v", made, e)
+	}
+	path := filepath.Join(s.backupPath(), made.Name)
+	info, e := os.Stat(path)
+	if e != nil || info.Size() != made.Size {
+		t.Fatal("the copy is not on disk")
+	}
+	if runtime.GOOS == "linux" {
+		folder, _ := os.Stat(s.backupPath())
+		if info.Mode().Perm() != 0600 || folder.Mode().Perm() != 0700 {
+			t.Fatalf("modes: copy %v, folder %v", info.Mode().Perm(), folder.Mode().Perm())
+		}
+	}
+	data, e := os.ReadFile(path) // #nosec G304 -- the fixture's own copy
+	if e != nil {
+		t.Fatal(e)
+	}
+	dir := filepath.Join(t.TempDir(), "restored")
+	if os.Mkdir(dir, 0700) != nil {
+		t.Fatal("fixture directory failed")
+	}
+	restored, codes, summary, e := restoreStore(dir, key, data, now)
+	if e != nil || len(codes) != 1 || summary.Accounts != 1 || summary.Instance != s.instance {
+		t.Fatalf("restore: %d codes, %+v, %v", len(codes), summary, e)
+	}
+	_ = restored.Close()
+	// The same second makes no second copy over the first.
+	if _, e := s.makeCopy(now); e != whyWrite {
+		t.Fatalf("a second copy in the same second: %v", e)
+	}
+}
+
+// Users and auditors are refused every route, and never told a copy failed.
+func TestOnlyAdministratorsUseBackups(t *testing.T) {
+	f := adminFixture(t)
+	dave, _ := f.person("dave", roleAuditor)
+	bob, _ := f.person("bob", roleUser)
+	backUpNow(t, f, 202)
+	name := backupsOf(t, f.alice).Copies[0].Name
+	for _, c := range []*custodyClient{dave, bob} {
+		c.expect("GET", "/api/backups", "", 403)
+		c.expect("POST", "/api/backups/now", "{}", 403)
+		c.expect("POST", "/api/backups/schedule", inputJSON(map[string]string{"every": "off", "keep": "7"}), 403)
+		c.expect("POST", downloadPath(name), "{}", 403)
+	}
+	(&custodyClient{t: t, l: f.l}).expect("GET", "/api/backups", "", 401)
+	f.l.mu.Lock()
+	f.l.backup.outcome = string(whyRoom)
+	f.l.mu.Unlock()
+	if !backupFailedOf(t, f.alice) || backupFailedOf(t, dave) || backupFailedOf(t, bob) {
+		t.Fatal("a failed copy is told to the wrong people")
+	}
+	if got := len(entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}})); got != 1 {
+		t.Fatalf("%d copies recorded", got)
+	}
+}
+
+// Back up now makes a checked copy at once, at most once a minute, and
+// records who made it.
+func TestBackUpNowIsLimitedAndRecorded(t *testing.T) {
+	f := adminFixture(t)
+	if v := backupsOf(t, f.alice); v.Every != "day" || v.Keep != 14 || len(v.Copies) != 0 || !v.Listed || v.Outcome != "" {
+		t.Fatalf("before any copy: %+v", v)
+	}
+	backUpNow(t, f, 202)
+	v := backupsOf(t, f.alice)
+	if len(v.Copies) != 1 || v.Outcome != "made" || v.Wait <= 0 || v.Wait > 60 || v.Folder != f.store.backupPath() || v.Copies[0].Name != copyName(f.now) {
+		t.Fatalf("after a copy: %+v", v)
+	}
+	backUpNow(t, f, 429)
+	f.advance(backupEvery)
+	backUpNow(t, f, 202)
+	if got := backupsOf(t, f.alice).Copies; len(got) != 2 || got[0].Name != copyName(f.now) {
+		t.Fatalf("copies %+v", got)
+	}
+	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}})
+	alice := mustLookup(t, f.store, "alice").ID
+	if len(found) != 2 || found[0].Actor != alice || found[0].Detail["copy"] != copyName(f.now) || found[0].Detail["removed"] != "0" {
+		t.Fatalf("recorded %+v", found)
+	}
+	if backupFailedOf(t, f.alice) {
+		t.Fatal("a made copy is told as failed")
+	}
+}
+
+// Only the newest copies are kept, and only once the new one is checked and
+// recorded. Files in the folder that are not copies are left alone.
+func TestOnlyTheNewestCopiesAreKept(t *testing.T) {
+	f := adminFixture(t)
+	r, e := f.store.backupRoot(true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	others := []string{"notes.txt", "keybash-2020.backup", "keybash-20200101T000000Z.backup.part"}
+	for _, name := range others {
+		if r.WriteFile(name, []byte("not a copy"), 0600) != nil {
+			t.Fatal("fixture write failed")
+		}
+	}
+	// A folder with a copy's name is not a copy either.
+	if r.Mkdir("keybash-20200101T000000Z.backup", 0700) != nil {
+		t.Fatal("fixture folder failed")
+	}
+	_ = r.Close()
+	var made []string
+	for i := range 9 {
+		at := f.now.Add(time.Duration(i) * time.Hour)
+		c, e := f.store.backupOnce(at, 7, activityEntry{Time: at.Unix(), Kind: "backup-made"})
+		if e != nil {
+			t.Fatalf("copy %d: %v", i, e)
+		}
+		made = append(made, c.Name)
+	}
+	copies, e := f.store.listCopies()
+	if e != nil || len(copies) != 7 || copies[0].Name != made[8] || copies[6].Name != made[2] {
+		t.Fatalf("kept %+v", copies)
+	}
+	names := strings.Join(folderNames(t, f.store), " ")
+	for _, name := range append(others, "keybash-20200101T000000Z.backup") {
+		if !strings.Contains(names, name) {
+			t.Fatalf("%s was removed", name)
+		}
+	}
+	for _, gone := range made[:2] {
+		if strings.Contains(names, gone) {
+			t.Fatalf("%s was kept", gone)
+		}
+	}
+	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}})
+	if len(found) != 9 || found[0].Detail["removed"] != "1" || found[1].Detail["removed"] != "1" || found[2].Detail["removed"] != "0" || found[0].Actor != "" {
+		t.Fatalf("recorded %+v", found)
+	}
+}
+
+// A copy that does not read back as written, that would leave the disk too
+// full, or whose entry cannot be recorded, is not kept, and the failure is
+// told.
+func TestACopyThatFailsIsNotKept(t *testing.T) {
+	f := adminFixture(t)
+	failed := func(why backupWhy) {
+		t.Helper()
+		v := backupsOf(t, f.alice)
+		names := folderNames(t, f.store)
+		if v.Outcome != string(why) || len(v.Copies) != 0 || len(names) != 0 || !backupFailedOf(t, f.alice) {
+			t.Fatalf("after %s: %+v, folder %v", why, v, names)
+		}
+		f.advance(backupEvery)
+	}
+	f.store.backupWritten = func(r *os.Root, name string) {
+		data, e := r.ReadFile(name)
+		if e != nil {
+			t.Error("the copy did not read")
+			return
+		}
+		data[len(data)-1] ^= 1
+		if r.WriteFile(name, data, 0600) != nil {
+			t.Error("the copy could not be changed")
+		}
+	}
+	backUpNow(t, f, 202)
+	failed(whyCheck)
+	f.store.backupWritten = nil
+	// Room for the database to record is kept free.
+	f.store.backupFree = func(*os.Root) (uint64, bool) { return backupReserve, true }
+	backUpNow(t, f, 202)
+	failed(whyRoom)
+	f.store.backupFree = func(*os.Root) (uint64, bool) { return 1 << 40, false }
+	backUpNow(t, f, 202)
+	failed(whyRoom)
+	f.store.backupFree = nil
+	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-failed": true}})
+	alice := mustLookup(t, f.store, "alice").ID
+	if len(found) != 3 || found[2].Detail["why"] != "check" || found[0].Detail["why"] != "room" || found[0].Actor != alice {
+		t.Fatalf("recorded %+v", found)
+	}
+	// An address no entry can hold makes the entry refuse: the copy goes.
+	f.l.mu.Lock()
+	for _, s := range f.l.sessions {
+		s.source = strings.Repeat("9", 100)
+	}
+	f.l.mu.Unlock()
+	backUpNow(t, f, 202)
+	failed(whyRecord)
+	if got := len(entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}})); got != 0 {
+		t.Fatalf("%d copies recorded", got)
+	}
+}
+
+// The schedule makes a copy when the newest is as old as the interval; after
+// a start, 10 to 20 minutes later. A failed one is tried again in an hour.
+// Starting writes nothing.
+func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
+	f := adminFixture(t)
+	tick := func() {
+		f.l.mu.Lock()
+		f.l.scheduledBackupLocked()
+		f.l.mu.Unlock()
+		backupsSettled(t, f.l)
+	}
+	next := func() time.Time {
+		f.l.mu.Lock()
+		defer f.l.mu.Unlock()
+		return f.l.backup.next
+	}
+	f.l.mu.Lock()
+	f.l.planBackupLocked()
+	f.l.mu.Unlock()
+	first := next().Sub(f.now)
+	if first < backupFirstMin || first >= backupFirstMax {
+		t.Fatalf("the first copy in %v", first)
+	}
+	f.advance(first - time.Second)
+	tick()
+	if len(folderNames(t, f.store)) != 0 {
+		t.Fatal("a copy was made early")
+	}
+	f.advance(time.Second)
+	tick()
+	copies, e := f.store.listCopies()
+	if e != nil || len(copies) != 1 || !next().Equal(copies[0].Made.Add(24*time.Hour)) {
+		t.Fatalf("after the first copy: %+v, next %v", copies, next())
+	}
+	if found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}}); len(found) != 1 || found[0].Actor != "" {
+		t.Fatalf("recorded %+v", found)
+	}
+	// A failed copy is tried again in an hour, and told. (The disk is set
+	// before the clock moves: the expirer may start the copy at once.)
+	f.store.backupFree = func(*os.Root) (uint64, bool) { return 0, true }
+	f.advance(24 * time.Hour)
+	tick()
+	// A day on, the administrator's sign-in has ended: the gateway's own
+	// state is read instead.
+	state := func() (string, int) {
+		t.Helper()
+		f.l.mu.Lock()
+		outcome := f.l.backup.outcome
+		f.l.mu.Unlock()
+		copies, e := f.store.listCopies()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return outcome, len(copies)
+	}
+	if outcome, n := state(); outcome != "room" || n != 1 || !next().Equal(f.now.Add(backupRetry)) {
+		t.Fatalf("after a failed copy: %s, %d copies, next %v", outcome, n, next())
+	}
+	f.store.backupFree = nil
+	f.advance(backupRetry)
+	tick()
+	if outcome, n := state(); outcome != "made" || n != 2 {
+		t.Fatalf("after the retry: %s, %d copies", outcome, n)
+	}
+
+	// A gateway started on this store plans from the newest copy, and writes
+	// nothing while it starts.
+	f.store.backupQuiet = false
+	var before, after int
+	_ = f.store.view(func(tx *bolt.Tx) error { before = tx.ID(); return nil })
+	again, e := NewPersistent("https://127.0.0.1:8443", f.store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer again.Close()
+	_ = f.store.view(func(tx *bolt.Tx) error { after = tx.ID(); return nil })
+	newest, _ := f.store.listCopies()
+	again.mu.Lock()
+	planned := again.backup.next
+	again.mu.Unlock()
+	if before != after || !planned.Equal(newest[0].Made.Add(24*time.Hour)) {
+		t.Fatalf("a restart: transactions %d→%d, next %v, newest %v", before, after, planned, newest[0].Made)
+	}
+	// With no copy at all, a start makes one 10 to 20 minutes later.
+	for _, c := range newest {
+		if f.store.removeCopy(c.Name) != nil {
+			t.Fatal("fixture remove failed")
+		}
+	}
+	fresh, e := NewPersistent("https://127.0.0.1:8443", f.store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer fresh.Close()
+	fresh.mu.Lock()
+	in := fresh.backup.next.Sub(fresh.now())
+	fresh.mu.Unlock()
+	if in < backupFirstMin-time.Second || in >= backupFirstMax {
+		t.Fatalf("a start with no copy plans one in %v", in)
+	}
+}
+
+// The schedule is an administrator's choice, made with a fresh factor and
+// recorded with the setting; off makes none.
+func TestTheBackupScheduleIsAnAdministratorsRecordedChoice(t *testing.T) {
+	f := adminFixture(t)
+	set := func(every, keep string, status int) {
+		t.Helper()
+		f.alice.expect("POST", "/api/backups/schedule", inputJSON(map[string]string{"every": every, "keep": keep}), status)
+	}
+	for _, bad := range [][2]string{{"month", "14"}, {"DAY", "14"}, {"", "14"}, {"day", "15"}, {"day", "014"}, {"day", ""}, {"day", "-7"}, {"day", "7.0"}} {
+		set(bad[0], bad[1], 400)
+	}
+	f.alice.expect("POST", "/api/backups/schedule", "{}", 400)
+	set("day", "14", 204) // unchanged: nothing written
+	f.advance(freshProof)
+	set("week", "30", 428)
+	if f.store.currentBackups() != defaultBackups {
+		t.Fatal("changed without the phone")
+	}
+	f.alice.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": f.codes[0]}), 204)
+	set("week", "30", 204)
+	v := backupsOf(t, f.alice)
+	if f.store.currentBackups() != (backupSettings{Every: "week", Keep: 30}) || v.Every != "week" || v.Keep != 30 || v.Next == "" {
+		t.Fatalf("after the change: %+v", v)
+	}
+	set("off", "30", 204)
+	if v := backupsOf(t, f.alice); v.Every != "off" || v.Next != "" {
+		t.Fatalf("off: %+v", v)
+	}
+	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backups-changed": true}})
+	alice := mustLookup(t, f.store, "alice").ID
+	if len(found) != 2 || found[0].Detail["every"] != "off" || found[1].Detail["every"] != "week" || found[1].Detail["keep"] != "30" || found[0].Actor != alice {
+		t.Fatalf("recorded %+v", found)
+	}
+}
+
+// The schedule's record is checked like every record: a backup carries it,
+// and a changed one reads as the default and stops a backup.
+func TestTheBackupScheduleIsCheckedLikeEveryRecord(t *testing.T) {
+	f := adminFixture(t)
+	f.alice.expect("POST", "/api/backups/schedule", inputJSON(map[string]string{"every": "week", "keep": "7"}), 204)
+	verify := func() error {
+		return f.store.view(func(tx *bolt.Tx) error { _, e := f.store.verifyAll(tx); return e })
+	}
+	if e := verify(); e != nil {
+		t.Fatalf("a store with the schedule does not verify: %v", e)
+	}
+	var sealed []byte
+	_ = f.store.view(func(tx *bolt.Tx) error {
+		sealed = append([]byte{}, tx.Bucket(installationBucket).Get(backupsKey)...)
+		return nil
+	})
+	sealed[len(sealed)/2] ^= 1
+	if f.store.update(func(tx *bolt.Tx) error { return tx.Bucket(installationBucket).Put(backupsKey, sealed) }) != nil {
+		t.Fatal("fixture write failed")
+	}
+	if verify() == nil || f.store.currentBackups() != defaultBackups {
+		t.Fatal("a changed schedule verified, or did not read as the default")
+	}
+	if _, e := f.store.makeCopy(f.now); e != whyStore {
+		t.Fatalf("a store that does not verify was copied: %v", e)
+	}
+}
+
+// Downloading a copy needs a fresh factor, is limited, and is recorded before
+// a byte is sent. Nothing but a copy in the folder can be downloaded.
+func TestDownloadingACopyNeedsAFreshFactorAndIsRecordedFirst(t *testing.T) {
+	f := adminFixture(t)
+	backUpNow(t, f, 202)
+	name := backupsOf(t, f.alice).Copies[0].Name
+	want, e := os.ReadFile(filepath.Join(f.store.backupPath(), name)) // #nosec G304 -- the fixture's own copy
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.alice.expect("GET", downloadPath(name), "", 404)
+	f.advance(freshProof)
+	f.alice.expect("POST", downloadPath(name), "{}", 428)
+	if len(entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-downloaded": true}})) != 0 {
+		t.Fatal("a refused download is recorded")
+	}
+	f.alice.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": f.codes[0]}), 204)
+	w := f.alice.expect("POST", downloadPath(name), "{}", 200)
+	if !bytes.Equal(w.Body.Bytes(), want) || w.Header().Get("Content-Type") != "application/octet-stream" ||
+		w.Header().Get("Content-Disposition") != `attachment; filename="`+name+`"` || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("the download: %d bytes, headers %v", w.Body.Len(), w.Header())
+	}
+	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-downloaded": true}})
+	if len(found) != 1 || found[0].Actor != mustLookup(t, f.store, "alice").ID || found[0].Detail["copy"] != name {
+		t.Fatalf("recorded %+v", found)
+	}
+
+	// Only a copy in the folder: no other name, no folder, no link.
+	r, e := f.store.backupRoot(false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	folder := "keybash-20200101T000000Z.backup"
+	if r.Mkdir(folder, 0700) != nil {
+		t.Fatal("fixture folder failed")
+	}
+	_ = r.Close()
+	bad := []string{"custody.db", "../custody.db", "..", "keybash-20261301T000000Z.backup", "keybash-20200102T000000Z.backup", folder, strings.ToUpper(name), name + ".part"}
+	if runtime.GOOS == "linux" {
+		link := "keybash-20200103T000000Z.backup"
+		if os.Symlink(filepath.Join("..", "custody.db"), filepath.Join(f.store.backupPath(), link)) != nil {
+			t.Fatal("fixture link failed")
+		}
+		bad = append(bad, link)
+	}
+	for _, other := range bad {
+		f.alice.expect("POST", downloadPath(other), "{}", 404)
+	}
+
+	// An entry that cannot be written sends nothing.
+	f.l.mu.Lock()
+	for _, s := range f.l.sessions {
+		s.source = strings.Repeat("9", 100)
+	}
+	f.l.mu.Unlock()
+	if w := f.alice.expect("POST", downloadPath(name), "{}", 503); bytes.Contains(w.Body.Bytes(), want[:64]) {
+		t.Fatal("an unrecorded download sent the copy")
+	}
+	if got := len(entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-downloaded": true}})); got != 1 {
+		t.Fatalf("%d downloads recorded", got)
+	}
+}
+
+// Downloading counts against the same limit as every other change.
+func TestDownloadingIsLimitedLikeOtherChanges(t *testing.T) {
+	f := adminFixture(t)
+	backUpNow(t, f, 202)
+	name := backupsOf(t, f.alice).Copies[0].Name
+	limited := false
+	for range userAttempts + 1 {
+		if w := f.alice.call("POST", downloadPath(name), "{}"); w.Code == 429 {
+			limited = true
+			break
+		} else if w.Code != 200 {
+			t.Fatalf("a download got %d", w.Code)
+		}
+	}
+	if !limited {
+		t.Fatal("downloads are not limited")
+	}
+}
+
+// The folder must be private and not a link (Linux, where Keybash runs).
+func TestABackupFolderThatIsNotPrivateIsRefused(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("modes and owners are checked on Linux")
+	}
+	s, _, dir := bootstrapped(t)
+	folder := filepath.Join(dir, backupFolder)
+	if os.Mkdir(folder, 0700) != nil || os.Chmod(folder, 0750) != nil {
+		t.Fatal("fixture folder failed")
+	}
+	if _, e := s.makeCopy(time.Now()); e != whyFolder {
+		t.Fatalf("a shared folder: %v", e)
+	}
+	if _, e := s.listCopies(); e == nil {
+		t.Fatal("a shared folder was listed")
+	}
+	if os.Remove(folder) != nil || os.Symlink(t.TempDir(), folder) != nil {
+		t.Fatal("fixture link failed")
+	}
+	if _, e := s.makeCopy(time.Now()); e != whyFolder {
+		t.Fatalf("a linked folder: %v", e)
+	}
+}

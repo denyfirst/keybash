@@ -128,18 +128,24 @@ func (s *Store) setDailyCheck(on bool, note activityEntry) error {
 	}))
 }
 
-// verifyInstallation is the backup's check of the namespace: the one record,
-// readable.
+// verifyInstallation is the backup's check of the namespace: the update
+// check's record and the backup schedule's (ADR 0015), each readable, and
+// nothing else.
 func (s *Store) verifyInstallation(tx *bolt.Tx) error {
 	b := tx.Bucket(installationBucket)
 	if b == nil {
 		return nil
 	}
 	return b.ForEach(func(k, _ []byte) error {
-		if string(k) != string(updatesKey) {
-			return errRefused
+		var e error
+		switch string(k) {
+		case string(updatesKey):
+			_, _, e = s.updateSettings(tx)
+		case string(backupsKey):
+			_, _, e = s.backupSettings(tx)
+		default:
+			e = errRefused
 		}
-		_, _, e := s.updateSettings(tx)
 		return e
 	})
 }
