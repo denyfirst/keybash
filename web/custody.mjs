@@ -454,7 +454,7 @@ async function loadAccess() {
   if (route.name !== 'access') return;
   nextAccessPoll(rows);
   paintAccess(rows);
-  showFind('access', rows.length);
+  showFind('access', new Set(rows.map(row => row.server)).size);
   if (!rows.length) {
     let start;
     if (role === 'admin') start = pageLink('/servers', 'Open Servers', 'button-link');
@@ -721,26 +721,28 @@ const closedKey = 'keybash-closed-folders';
 function closedFolders() {
   try {
     const kept = JSON.parse(localStorage.getItem(closedKey) ?? '[]');
-    return new Set(Array.isArray(kept) ? kept.filter(key => typeof key === 'string' && key.length <= 300).slice(0, 300) : []);
+    return new Set(Array.isArray(kept) ? kept.filter(key => typeof key === 'string' && key.length <= 300).slice(-300) : []);
   } catch { return new Set(); }
 }
 function setClosed(key, closed) {
+  // The newest choice goes last, and the oldest are the ones let go.
   const kept = closedFolders();
-  if (closed) kept.add(key); else kept.delete(key);
-  try { localStorage.setItem(closedKey, JSON.stringify([...kept])); } catch { /* this browser keeps nothing: every folder opens */ }
+  kept.delete(key);
+  if (closed) kept.add(key);
+  try { localStorage.setItem(closedKey, JSON.stringify([...kept].slice(-300))); } catch { /* this browser keeps nothing: every folder opens */ }
 }
 const serverCount = n => n === 0 ? 'empty' : n === 1 ? '1 server' : `${n} servers`;
 let folderSeq = 0;
 // A folder's section: a head that opens and closes it, its name and how many
 // it holds, an administrator's actions, then its servers.
-function folderSection(key, title, items, { grid = false, other = false, actions, empty } = {}) {
+function folderSection(key, title, items, { grid = false, other = false, actions, empty, count = items.length } = {}) {
   const section = make('section', 'folder'); section.dataset.folder = key;
   if (other) section.dataset.other = '';
   const closed = closedFolders().has(key);
   const head = make('div', 'folder-head'), toggle = make('button', 'folder-toggle ghost'); toggle.type = 'button';
   const body = make('div', grid ? 'folder-body card-grid' : 'folder-body record-list'); body.id = `folder-body-${++folderSeq}`;
   toggle.setAttribute('aria-expanded', String(!closed)); toggle.setAttribute('aria-controls', body.id);
-  toggle.append(glyph('chevron', 'folder-chevron'), glyph('folder', 'folder-glyph'), make('span', 'folder-name', title), make('span', 'folder-count', serverCount(items.length)));
+  toggle.append(glyph('chevron', 'folder-chevron'), glyph('folder', 'folder-glyph'), make('span', 'folder-name', title), make('span', 'folder-count', serverCount(count)));
   head.append(toggle);
   if (actions) head.append(actions);
   body.append(...items);
@@ -778,9 +780,11 @@ function paintAccess(rows) {
   const names = [...new Set(rows.map(row => row.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   $('access').classList.toggle('card-grid', !names.length); $('access').classList.toggle('folder-list', names.length > 0);
   if (!names.length) { $('access').replaceChildren(...rows.map(accessCard)); return; }
-  const sections = names.map(name => folderSection(`a:${name}`, name, rows.filter(row => row.folder === name).map(accessCard), { grid: true }));
+  // A card is an account: a folder counts the servers its cards are on.
+  const serversIn = list => new Set(list.map(row => row.server)).size;
+  const sections = names.map(name => { const inside = rows.filter(row => row.folder === name); return folderSection(`a:${name}`, name, inside.map(accessCard), { grid: true, count: serversIn(inside) }); });
   const others = rows.filter(row => !row.folder);
-  if (others.length) sections.push(folderSection('a:', 'Other servers', others.map(accessCard), { grid: true, other: true }));
+  if (others.length) sections.push(folderSection('a:', 'Other servers', others.map(accessCard), { grid: true, other: true, count: serversIn(others) }));
   $('access').replaceChildren(...sections);
 }
 // Find: past six servers a field filters the page as you type, by server,
@@ -803,12 +807,15 @@ function applyFind(prefix) {
     item.hidden = !hit;
     if (hit) shown++;
   }
+  const closed = closedFolders();
   for (const section of list.querySelectorAll('section.folder')) {
     const any = [...section.querySelectorAll('[data-find]')].some(item => !item.hidden);
     section.hidden = query !== '' && !any;
     // While finding, a folder with a match opens; an empty field puts each
-    // back as its viewer left it.
-    section.querySelector('.folder-body').hidden = query ? !any : section.querySelector('.folder-toggle').getAttribute('aria-expanded') !== 'true';
+    // back as its viewer left it. Its button says what shows.
+    const open = query ? any : !closed.has(section.dataset.folder);
+    section.querySelector('.folder-toggle').setAttribute('aria-expanded', String(open));
+    section.querySelector('.folder-body').hidden = !open;
   }
   none.hidden = !query || shown > 0;
 }

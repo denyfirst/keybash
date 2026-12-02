@@ -203,6 +203,13 @@ func (s *Store) saveServer(tx *bolt.Tx, w webServer) error {
 	if !w.valid() || len(w.Access) != 0 || w.Revision >= 1<<31 {
 		return errRefused
 	}
+	// Its folder must be listed: a server that would not read back is never
+	// written (ADR 0017).
+	if w.Folder != "" {
+		if l, _, e := s.folders(tx); e != nil || l.find(w.Folder) < 0 {
+			return errRefused
+		}
+	}
 	b, e := tx.CreateBucketIfNotExists(serverBucket)
 	if e != nil {
 		return errRefused
@@ -387,7 +394,8 @@ func (s *Store) deleteServer(actor, id string, notes ...activityEntry) error {
 		if !w.FromFile {
 			return tx.Bucket(serverBucket).Delete([]byte(id))
 		}
-		w.Removed, w.Access = true, nil
+		// A removed marker keeps nothing of its place on the pages (ADR 0017).
+		w.Removed, w.Access, w.Folder = true, nil, ""
 		return s.saveServer(tx, w)
 	}, notes...)
 }

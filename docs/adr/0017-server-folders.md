@@ -62,6 +62,8 @@ The changes:
 - **Rename:** `server-folder-renamed`, with the new name.
 - **Delete:** `server-folder-removed`. Its servers move out of it, in the same
   transaction, and they lose nothing.
+- **Removing a server** takes it out of its folder too: a removed marker keeps
+  none.
 - **Move a server** into a folder, or out of one: `server-moved`, with the
   folder's name, or no name when it leaves one.
 

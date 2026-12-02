@@ -343,7 +343,9 @@ try {
   // and past six servers offers Find, which filters as you type and says when
   // nothing matches. A folder closed stays closed after a reload, in this
   // browser only. A folder of another shape is refused whole.
-  const foldered = Array.from({ length: 8 }, (_, i) => ({ ...listed, account: 'a'.repeat(31) + i, name: `Box ${i}`, ...(i < 3 ? { folder: 'Production' } : i < 5 ? { folder: 'Finance' } : {}) }));
+  const foldered = Array.from({ length: 8 }, (_, i) => ({ ...listed, account: 'a'.repeat(31) + i, server: 'c'.repeat(31) + i, name: `Box ${i}`, ...(i < 3 ? { folder: 'Production' } : i < 5 ? { folder: 'Finance' } : {}) }));
+  // A second account on Box 0: four cards in Production, still three servers.
+  foldered.push({ ...listed, account: 'a'.repeat(31) + '8', server: 'c'.repeat(31) + '0', name: 'Box 0', username: 'admin', folder: 'Production' });
   await answerAccess(foldered); await page.reload(); await settled(); await page.locator('#access .folder').first().waitFor();
   assert.deepEqual(await page.locator('#access .folder-name').allTextContents(), ['Finance', 'Production', 'Other servers']);
   assert.deepEqual(await page.locator('#access .folder-count').allTextContents(), ['2 servers', '3 servers', '3 servers']);
@@ -352,7 +354,7 @@ try {
   assert.equal(await page.locator('#access .server-card:not([hidden])').count(), 1);
   assert(await page.locator('#access .folder[data-folder="a:Production"]').isHidden(), 'a folder with no match still shows');
   await page.locator('#access-find').fill('PRODUCTION');
-  assert.equal(await page.locator('#access .server-card:not([hidden])').count(), 3, 'Find does not match a folder name');
+  assert.equal(await page.locator('#access .server-card:not([hidden])').count(), 4, 'Find does not match a folder name');
   await page.locator('#access-find').fill('nothing like it');
   assert(await page.locator('#access-find-none').isVisible(), 'Find says nothing when nothing matches');
   await page.locator('#access-find').fill(''); assert(await page.locator('#access-find-none').isHidden());
@@ -361,6 +363,12 @@ try {
   await page.reload(); await settled(); await page.locator('#access .folder').first().waitFor();
   assert.equal(await financeToggle().getAttribute('aria-expanded'), 'false', 'a closed folder opened again after a reload');
   assert(await page.locator('#access .folder[data-folder="a:Finance"] .folder-body').isHidden());
+  // Finding opens a closed folder that holds a match, and its button says so;
+  // an empty field closes it again.
+  await page.locator('#access-find').fill('box 3');
+  assert.equal(await financeToggle().getAttribute('aria-expanded'), 'true', 'a folder opened by Find says it is closed');
+  await page.locator('#access-find').fill('');
+  assert.equal(await financeToggle().getAttribute('aria-expanded'), 'false');
   await financeToggle().click(); assert(await page.locator('#access .folder[data-folder="a:Finance"] .folder-body').isVisible());
   await page.unroute(config.Origin + '/api/access');
   for (const rows of [[{ ...listed, folder: '' }], [{ ...listed, folder: ' Padded' }], [{ ...listed, folder: 5 }]]) {

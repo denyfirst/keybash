@@ -233,6 +233,8 @@ func TestStoredBadFoldersAreRefused(t *testing.T) {
 		"an empty name":                   {Folders: []serverFolder{{ID: good, Name: "", SetBy: alice, Set: 1}}},
 		"a name too long":                 {Folders: []serverFolder{{ID: good, Name: strings.Repeat("x", 61), SetBy: alice, Set: 1}}},
 		"no one who set it":               {Folders: []serverFolder{{ID: good, Name: "Production", Set: 1}}},
+		"an ID that is no ID":             {Folders: []serverFolder{{ID: "Production", Name: "Production", SetBy: alice, Set: 1}}},
+		"no time set":                     {Folders: []serverFolder{{ID: good, Name: "Production", SetBy: alice}}},
 	} {
 		putRawFolders(t, f.store, l)
 		if _, e := f.store.listFolders(); e == nil {
@@ -242,10 +244,14 @@ func TestStoredBadFoldersAreRefused(t *testing.T) {
 			t.Errorf("a backup's check took a list with %s", name)
 		}
 	}
-	// The server's folder gone from the list: the server does not read.
+	// The server's folder gone from the list: the server does not read, in the
+	// list or alone, and is never written with it.
 	putRawFolders(t, f.store, folderList{})
 	if _, e := f.store.listServers(); e == nil {
 		t.Error("a server in a folder that is not listed reads")
+	}
+	if f.store.view(func(tx *bolt.Tx) error { _, e := f.store.server(tx, f.target.ID); return e }) == nil {
+		t.Error("a server in a folder that is not listed reads alone")
 	}
 	if backupCheck() == nil {
 		t.Error("a backup's check took a server in a folder that is not listed")
@@ -253,6 +259,24 @@ func TestStoredBadFoldersAreRefused(t *testing.T) {
 	putRawFolders(t, f.store, folderList{Folders: []serverFolder{one}})
 	if _, e := f.store.listServers(); e != nil || backupCheck() != nil {
 		t.Fatal("the store does not read once its list is whole again")
+	}
+	// A server is never written into a folder that is not listed: the write
+	// itself refuses, and nothing is stored.
+	if f.store.update(func(tx *bolt.Tx) error {
+		w, e := f.store.server(tx, f.target.ID)
+		if e != nil {
+			return e
+		}
+		w.Folder = strings.Repeat("e", 32)
+		if f.store.saveServer(tx, w) == nil {
+			return errDuplicate // written: roll it back and fail below
+		}
+		return nil
+	}) != nil {
+		t.Error("a server was written into a folder that is not listed")
+	}
+	if got := serverFolderOf(t, f, f.target.ID); got != good {
+		t.Fatalf("the server's folder is %q", got)
 	}
 	// A server record names its folder by ID, and a removed marker none.
 	var w webServer
@@ -276,5 +300,24 @@ func TestStoredBadFoldersAreRefused(t *testing.T) {
 	}
 	if !(folderList{Folders: []serverFolder{one}}).valid() || many.valid() || !(folderList{Folders: many.Folders[:maxFolders]}).valid() {
 		t.Fatal("the list's own check")
+	}
+}
+
+// A server from the server file that is in a folder can still be removed:
+// its marker keeps nothing of the folder.
+func TestARemovedServerLeavesItsFolder(t *testing.T) {
+	f := adminFixture(t)
+	folder := newFolder(t, f, "Production")
+	f.alice.expect("POST", "/api/servers/"+f.target.ID+"/folder", inputJSON(map[string]string{"folder": folder}), 204)
+	f.alice.expect("DELETE", "/api/servers/"+f.target.ID, "{}", 204)
+	var w webServer
+	if f.store.view(func(tx *bolt.Tx) error { var e error; w, e = f.store.server(tx, f.target.ID); return e }) != nil {
+		t.Fatal("the removed marker does not read")
+	}
+	if !w.Removed || w.Folder != "" {
+		t.Fatalf("the marker: removed %v, folder %q", w.Removed, w.Folder)
+	}
+	if v := serversOf(t, f.alice); len(v.Servers) != 0 || len(v.Folders) != 1 {
+		t.Fatalf("after removing it: %d servers, %d folders", len(v.Servers), len(v.Folders))
 	}
 }
