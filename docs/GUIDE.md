@@ -35,6 +35,16 @@ A card's state:
   certificate has ended.
 - **Not checked:** your administrator added this desktop without comparing it
   on its own screen.
+- **Blocked:** an administrator blocked you on this account. It opens nothing
+  until they unblock you.
+
+A card may also show when your access to it ends: **Until Thu 3 Dec, 18:00**,
+in your own time, and in the last hour how many minutes are left. At that
+moment its sessions end and the card goes.
+
+The page follows changes by itself: every 30 seconds while it is shown, when
+you come back to its tab, and right after an end. Looking at it is not use: a
+page left open keeps nobody signed in.
 
 ## Servers
 
@@ -95,6 +105,21 @@ and never see the key or password. A server may have up to 16 accounts.
 
 **Change who** chooses the people who sign in as an account. Taking someone
 off, or removing the account, ends their open sessions through it at once.
+
+**Block, or set an end.** Choose a person's name on an account (ADR 0016):
+- **Block** keeps them out of this account until you **Unblock** them. Their
+  sessions through it end at once, and the page they were on says an
+  administrator blocked them. They stay on the account, marked blocked, so
+  everyone sees that they belong on it.
+- **Access ends** sets when their access to this account ends. Pick a quick
+  choice (in 1 hour, in 8 hours, the end of today, in 7 days) or a moment of
+  your own, up to a year ahead, in your own time. At that moment their
+  sessions through it end and Keybash takes them off it. **Remove end** keeps
+  them on with no end.
+
+Each change needs your phone if you have not confirmed with it in the last ten
+minutes, and each one is in [Activity](#activity). A person's page has the
+same, under **Access…** beside each account they are on.
 
 **This server**
 - **Name:** everyone who signs in to it sees it.
@@ -168,8 +193,12 @@ and the person's page says **An administrator ended this session**. Activity
 records who ended it, and the session's own end says why.
 
 Ending a session takes nothing away: the person can open it again. To keep
-them out, take them off the account on the server's page, or block them on
-People. Both end their open sessions too.
+them out, use **End and block** instead. It asks first like End. It ends the
+session and blocks the person on that account in one step, until you unblock
+them on the server's page. Their page then says **An administrator blocked
+your access to this server**.
+
+To keep them out of everything, block them on People.
 
 ## Activity
 
@@ -243,8 +272,10 @@ Roles:
   themselves.
 
 A change to a person (role, block, reset, delete, or the servers they sign in
-to) ends their open sessions at once. Inviting someone and resetting access
-are described in `INSTALL.md`, under "Adding people".
+to) ends their open sessions at once. Blocking someone here keeps them out of
+Keybash altogether. To keep them out of one account only, block them there,
+under **Access…** (see [A server's page](#a-servers-page)). Inviting someone
+and resetting access are described in `INSTALL.md`, under "Adding people".
 
 ## Installation
 

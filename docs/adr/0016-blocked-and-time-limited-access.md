@@ -44,9 +44,10 @@ account, and the backup's check reads it like every record.
 
 ### Blocking
 
-On a server's page, each person on an account has **Block** and **Unblock**.
-A person's own page has the same beside **Take off**, for each account they
-are on. Like every change to servers:
+On a server's page, each person on an account is a chip an administrator
+opens. Its sheet has **Block** or **Unblock**, and the end below. A person's
+page opens the same sheet from **Access…**, beside **Take off**, for each
+account they are on. Like every change to servers:
 
 - a factor proved within ten minutes;
 - the servers limit;
@@ -61,9 +62,9 @@ are on. Like every change to servers:
   blocked your access to this server** (desktop close code 4015).
 - Nothing new opens through it: the lease, the redeem and the store's own
   record are each checked.
-- The account lists them as **Blocked**. Their own page shows the server's
-  card greyed, saying **Blocked by an administrator**, with no Connect and no
-  Files. They know why, and nobody is asked to guess.
+- The account lists them as **blocked**. Their own page shows the server's
+  card shut, saying **An administrator blocked your access to this server**,
+  with no Connect and no Files. They know why, and nobody is asked to guess.
 
 ### End and block
 
@@ -77,8 +78,9 @@ counts against the same limit as End.
 
 ### Access until a date
 
-On a server's page, each person on an account has **Until…**. Their own page
-has the same. It sets a moment, or removes it:
+The same sheet sets a moment, or removes it. It offers quick choices (in 1
+hour, in 8 hours, the end of today, in 7 days) and any moment of the
+administrator's own:
 
 - The page takes a date and time in the administrator's own time zone and
   sends the moment. The gateway takes one at least a minute ahead and at most

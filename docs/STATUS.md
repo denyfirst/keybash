@@ -55,6 +55,14 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - People never hold a server's key or password, so taking them off an account
   is their whole revocation. Their own keys, passwords and connections are
   gone: the first start of this version erases what earlier ones kept.
+- An administrator blocks someone on one account, or sets when their access
+  to it ends, up to a year ahead (ADR 0016).
+  - Either holds at once: their sessions through it end in their own words,
+    and nothing new opens.
+  - An end that comes takes them off by itself, recorded, even when nothing
+    else changes.
+  - End and block on the Sessions page does both in one step.
+  - Your servers and Files follow by themselves.
 - Administrators add SSH and Windows RDP servers on the Servers page, inside the
   target networks only. Keybash reads the host key or certificate, they check it
   on the server's own console, and it is read again and pinned when added. For a
