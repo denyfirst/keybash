@@ -525,23 +525,60 @@ dialog.systems { width: min(40rem, 94vw); }
    the name. The picture opens the others beneath, in a sunken tray. */
 .name-mark {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  min-height: 3rem;
+  padding: 0.3rem;
   background: var(--card);
   border: 1px solid color-mix(in srgb, var(--ink-faint) 30%, var(--rule));
   border-radius: var(--radius);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .name-mark:has(:focus-visible), .name-mark:has([aria-expanded=true]) { border-color: var(--tool); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tool) 22%, transparent); }
-.name-mark > input { flex: 1; background: transparent; border: 0; border-radius: 0 var(--radius) var(--radius) 0; }
+/* The name takes the rest, its words on the box's own middle line: none of
+   the sheet's space above its other fields. */
+.name-mark > input { flex: 1; align-self: stretch; margin: 0; padding: 0 0.55rem 0 0.75rem; line-height: 1.2; background: transparent; border: 0; border-radius: 0 var(--radius) var(--radius) 0; }
 .name-mark > input:focus { box-shadow: none; }
-button.mark-pick { gap: 0.3rem; margin: 0; padding: 0 0.5rem 0 0.45rem; color: var(--ink-faint); background: transparent; border: 0; border-right: 1px solid var(--rule); border-radius: var(--radius) 0 0 var(--radius); box-shadow: none; }
-button.mark-pick:hover:not(:disabled) { color: var(--ink-soft); background: var(--paper-sunk); border-color: var(--rule); box-shadow: none; }
-button.mark-pick:focus-visible { outline: none; background: var(--paper-sunk); }
-button.mark-pick .server-icon { width: 1.85rem; height: 1.85rem; border-radius: 7px; }
-button.mark-pick .system-mark { width: 1.1rem; height: 1.1rem; }
-button.mark-pick .server-glyph { width: 1.1rem; height: 1.1rem; }
-.mark-chevron { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
+/* The picture and its chevron are one small chip, set apart from the name by
+   a short hairline rather than a wall the box's full height. */
+button.mark-pick {
+  position: relative;
+  flex: none;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  box-shadow: none;
+}
+button.mark-pick::after { content: ""; position: absolute; top: 20%; bottom: 20%; right: -0.3rem; width: 1px; background: var(--rule); }
+button.mark-pick:hover:not(:disabled) { color: var(--tool); background: var(--paper-sunk); border-color: transparent; box-shadow: none; }
+button.mark-pick:focus-visible { outline: 2px solid var(--tool); outline-offset: 1px; }
+button.mark-pick .server-icon { width: 2rem; height: 2rem; border-radius: 8px; }
+button.mark-pick .system-mark { width: 1.15rem; height: 1.15rem; }
+button.mark-pick .server-glyph { width: 1.15rem; height: 1.15rem; }
+.mark-chevron { width: 0.85rem; height: 0.85rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
 button.mark-pick[aria-expanded=true] .mark-chevron { transform: rotate(180deg); }
+/* A choice box draws its own chevron, set in from the edge and in the ink of
+   its words, where the browser's own sat against the border. Drawn from two
+   borders: the pages load no image. */
+.select-box { position: relative; display: block; }
+.select-box > select { appearance: none; padding-right: 2.6rem; cursor: pointer; }
+.select-box::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 1.05rem;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-right: 2px solid var(--ink-soft);
+  border-bottom: 2px solid var(--ink-soft);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+  transition: border-color 0.15s;
+}
+.select-box:is(:hover, :focus-within)::after { border-color: var(--tool); }
 #server-marks { margin-top: 0.6rem; padding: 0.55rem; background: var(--paper-sunk); border-radius: var(--radius); }
 #server-marks .system-option { background: var(--card); }
 
@@ -752,7 +789,7 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
 #backup-next { margin: 0 0 0.2rem; font-size: 0.82rem; }
 .backup-schedule { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem 1rem; margin: 0.4rem 0 0; }
 .backup-schedule .activity-filter { min-width: 10rem; }
-.backup-schedule .activity-filter select { padding: 0.5rem 0.7rem; font-size: 0.92rem; }
+.backup-schedule .activity-filter select { padding: 0.5rem 2.3rem 0.5rem 0.7rem; font-size: 0.92rem; }
 .backup-schedule button { margin: 0; }
 #backup-where { margin: 0 0 0.8rem; }
 #backup-where code { overflow-wrap: anywhere; }
@@ -969,9 +1006,41 @@ dialog .role-option input { width: auto; margin: 0.2rem 0 0; accent-color: var(-
 .person-code { margin: 1rem 0 0.4rem; font-size: 1rem; letter-spacing: 0.02em; user-select: all; }
 
 /* ── A server's and a person's own pages (ADR 0010) ───────────────────── */
-.back-link { display: inline-flex; align-items: center; gap: 0.15rem; margin: 0 0 0.35rem -0.25rem; font-size: 0.86rem; font-weight: 600; color: var(--ink-soft); text-decoration: none; }
-.back-link:hover { color: var(--tool); }
-.back-link .button-glyph { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The way back to the list: a pill of its own above the name, the arrow in a
+   tinted circle that steps back toward the list when pointed at. */
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.85rem;
+  padding: 0.28rem 0.85rem 0.28rem 0.3rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  transition: border-color 0.15s, color 0.15s;
+}
+.back-link:hover { color: var(--tool); border-color: color-mix(in srgb, var(--tool) 45%, var(--rule)); }
+.back-link:focus-visible { outline: 2px solid var(--tool); outline-offset: 2px; }
+.back-link .button-glyph {
+  width: 1.55rem;
+  height: 1.55rem;
+  padding: 0.28rem;
+  fill: none;
+  stroke: var(--tool);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  background: color-mix(in srgb, var(--tool) 12%, var(--card));
+  border-radius: 50%;
+  transition: transform 0.2s ease;
+}
+.back-link:hover .button-glyph { transform: translateX(-2px); }
+@media (prefers-reduced-motion: reduce) { .back-link:hover .button-glyph { transform: none; } }
 .back-link[hidden] { display: none; }
 /* A name that opens its own page reads as the name, and shows it opens. */
 .record-link { color: inherit; text-decoration: none; }
@@ -1074,8 +1143,9 @@ button.secondary.destructive:is(:hover, :focus-visible):not(:disabled) {
 }
 .activity-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem 1rem; margin: 0 0 1.4rem; }
 .activity-filter { display: grid; gap: 0.3rem; margin: 0; min-width: 11rem; }
-.activity-filter span { font-size: 0.78rem; font-weight: 600; color: var(--ink-soft); }
+.activity-filter > span:not(.select-box) { font-size: 0.78rem; font-weight: 600; color: var(--ink-soft); }
 .activity-filter :is(select, input) { padding: 0.5rem 0.7rem; font-size: 0.92rem; }
+.activity-filter select { padding-right: 2.3rem; }
 .activity-filters button { margin: 0; }
 /* With one server chosen, which one, since the lines leave its name out. */
 .activity-scope { margin: -0.6rem 0 0.9rem; }

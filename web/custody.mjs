@@ -154,8 +154,8 @@ function errorMessage(error) {
   if (error.status === 'ended') return 'Too many wrong codes: this session was closed. Sign in again.';
   if (error.status === 'code-shape') return 'That code is incomplete: it has 43 letters, digits, - and _. Paste the whole code again.';
   if (error.status === 'setup') return 'The setup code was not accepted. Use the newest one-time code from your administrator: a new code replaces the old one, and a code expires after 72 hours.';
-  if (error.status === 'reset') return 'That did not match. Check your username, the newest code from your administrator and the current code on your phone (or a recovery code). A code works once and expires after 72 hours.';
-  if (error.status === 'no-phone') return 'They have no phone to confirm a new password with, or they are blocked. Choose “Their phone” or “Both: start over”, or unblock them first.';
+  if (error.status === 'reset') return 'That did not match. Check your username, the newest code from your administrator and your current authentication code (or a recovery code). A code works once and expires after 72 hours.';
+  if (error.status === 'no-phone') return 'They have no authenticator to confirm a new password with, or they are blocked. Choose “Their authenticator” or “Both: start over”, or unblock them first.';
   if (error.status === 'invite') return 'The username or code was not accepted. Check both, and use the newest code: a new code replaces the old one, a code works once and expires after 72 hours. If you already chose your password with it, sign in instead.';
   if (error.status === 'taken') return 'That username is already taken. Choose another.';
   if (error.status === 'server-input') return 'Check the address and port: an IP address such as 192.168.1.20, and a port from 1 to 65535.';
@@ -174,7 +174,7 @@ function errorMessage(error) {
   if (error.status === 'account-full') return 'That was not allowed: a server holds at most 16 accounts, and an auditor signs in to none.';
   if (error.status === 403) return 'That is not allowed. Reload the page and try again.';
   if (error.status === 404) return 'That is not here any more. Reload the page.';
-  if (error.status === 428) return 'This needs confirmation with your phone. Try again.';
+  if (error.status === 428) return 'This needs your authentication code. Try again.';
   if (error.status === 409) return 'The server details changed meanwhile. Reload the page and check again.';
   if (error.status === 429) return 'Too many attempts. Wait a moment.';
   if (error.status === 401) return 'Not accepted, or your session ended. Check the code, and sign in again if needed.';
@@ -1247,21 +1247,21 @@ function pastedCode(id) {
 // invite"; after a reset they sign in as usual and the phone setup asks for
 // the code. Each step is text, with the words they click in bold.
 const codeSteps = {
-  invite: [['Give them the code apart from their username, for example by phone.'], ['On the Keybash sign-in page they choose ', 'I have an invite', ', enter both and choose their own password.'], ['Then they set up their phone. The code works once and expires in 72 hours.']],
-  reset: [['Give them the code by another channel, for example by phone.'], ['They sign in as usual with their own username and password, not with ', 'I have an invite', '.'], ['Keybash then asks for this code and shows a new QR code for their phone. The code works once and expires in 72 hours.']],
-  password: [['Give them the code by another channel, for example by phone.'], ['On the Keybash sign-in page they choose ', 'Forgot password?', ' and enter their username, this code and the current code from their phone.'], ['Then they choose a new password. The code works once and expires in 72 hours.']],
+  invite: [['Give them the code apart from their username, for example by phone.'], ['On the Keybash sign-in page they choose ', 'I have an invite', ', enter both and choose their own password.'], ['Then they set up their authenticator. The code works once and expires in 72 hours.']],
+  reset: [['Give them the code by another channel, for example by phone.'], ['They sign in as usual with their own username and password, not with ', 'I have an invite', '.'], ['Keybash then asks for this code and shows a new QR code for their authenticator. The code works once and expires in 72 hours.']],
+  password: [['Give them the code by another channel, for example by phone.'], ['On the Keybash sign-in page they choose ', 'Forgot password?', ' and enter their username, this code and their current authentication code.'], ['Then they choose a new password. The code works once and expires in 72 hours.']],
 };
 const codeDialogs = {
   invite: { title: name => `Invite for ${name}`, lead: name => `This code is shown only now. With it, ${name} chooses their own password: you never learn it.`, steps: codeSteps.invite },
   newcode: { title: name => `New invite code for ${name}`, lead: name => `This code is shown only now and replaces the earlier one. With it, ${name} chooses their own password: you never learn it.`, steps: codeSteps.invite },
-  reset: { title: name => `New phone code for ${name}`, lead: name => `This code is shown only now. ${name} signs in with their own password, then enters it to set up a new phone. The code alone opens nothing.`, steps: codeSteps.reset },
-  password: { title: name => `Password reset code for ${name}`, lead: name => `This code is shown only now. ${name} needs it with the current code on their phone to choose a new password: the code alone opens nothing.`, steps: codeSteps.password },
-  restart: { title: name => `New invite for ${name}`, lead: name => `${name}’s password and phone stopped working. This code is shown only now; with it, ${name} chooses a new password and sets up a phone. Their servers stay.`, steps: codeSteps.invite },
+  reset: { title: name => `New authenticator code for ${name}`, lead: name => `This code is shown only now. ${name} signs in with their own password, then enters it to set up a new authenticator. The code alone opens nothing.`, steps: codeSteps.reset },
+  password: { title: name => `Password reset code for ${name}`, lead: name => `This code is shown only now. ${name} needs it with their current authentication code to choose a new password: the code alone opens nothing.`, steps: codeSteps.password },
+  restart: { title: name => `New invite for ${name}`, lead: name => `${name}’s password and authenticator stopped working. This code is shown only now; with it, ${name} chooses a new password and sets up an authenticator. Their servers stay.`, steps: codeSteps.invite },
 };
 // What a person lost decides the reset: a phone keeps the password, a
 // password keeps the phone, and losing both starts the account over.
 const resetKinds = {
-  phone: { path: 'reset', word: 'Make phone code', dialog: 'reset', done: name => `${name}’s phone was reset.` },
+  phone: { path: 'reset', word: 'Make authenticator code', dialog: 'reset', done: name => `${name}’s authenticator was reset.` },
   password: { path: 'password', word: 'Make password code', dialog: 'password', done: name => `${name} has a password reset code.` },
   restart: { path: 'restart', word: 'Start over', dialog: 'restart', done: name => `${name} starts over with a new invite. Their servers stay.` },
 };
@@ -2115,7 +2115,7 @@ async function loadAccount() {
   remoteEnabled = data.remote === true;
   setupRequired = data.stage === 'enroll' && data.setup === true; $('setup-proof').hidden = !setupRequired;
   sections.forEach(id => { $(id).hidden = true; });
-  $('heading').textContent = data.stage === 'enroll' ? 'Set up your phone' : 'Confirm it’s you';
+  $('heading').textContent = data.stage === 'enroll' ? 'Set up your authenticator' : 'Confirm it’s you';
   showPage(data.stage === 'ready');
   // A newer release, told to administrators only; the server says it only to them.
   if (data.update !== undefined && !releaseName.test(data.update)) throw new Error('invalid session');
@@ -2140,7 +2140,7 @@ bind('bootstrap', async () => {
   const code = pastedCode('setup-code'), username = $('setup-user').value.trim(), password = $('setup-password').value; clearInputs();
   await request('/api/bootstrap', 'POST', { code, username, password }); location.replace('/');
 });
-// An invited person chooses their password with the code, then sets up their phone.
+// An invited person chooses their password with the code, then sets up their authenticator.
 bind('claim', async () => {
   const code = pastedCode('claim-code'), username = $('claim-user').value.trim(), password = $('claim-password').value, confirm = $('claim-confirm').value; clearInputs();
   if (password !== confirm) { notice('The passwords don’t match.'); return; }
