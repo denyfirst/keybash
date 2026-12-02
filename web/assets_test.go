@@ -483,8 +483,8 @@ func TestEveryPageGuideSectionExists(t *testing.T) {
 		anchors[anchor.String()] = true
 	}
 	named := regexp.MustCompile(`guide: '([a-z0-9-]+)'`).FindAllStringSubmatch(string(script), -1)
-	if len(named) != 10 {
-		t.Fatalf("%d pages name a guide section, want 10", len(named))
+	if len(named) != 11 {
+		t.Fatalf("%d pages name a guide section, want 11", len(named))
 	}
 	for _, section := range named {
 		if !anchors[section[1]] {
