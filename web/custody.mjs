@@ -145,6 +145,7 @@ function errorMessage(error) {
   if (error.status === 'rdp-unfit') return 'An RDP server answered, but Keybash cannot use it: it must require Network Level Authentication and show a current certificate fit for a server.';
   if (error.status === 'print-differs') return 'That is not what the server shows, so nothing changed. Check that you ran the command on this server and copied the whole line. If it still differs, someone may be between Keybash and the server: do not connect.';
   if (error.status === 'print-shape') return 'Paste the whole line the command printed: it starts with SHA256: and has 64 more letters and digits.';
+  if (error.status === 'until-bounds') return 'Choose a moment at least two minutes ahead and at most a year away.';
   if (error.status === 'last-admin') return 'At least one administrator must remain.';
   if (error.status === 'account-taken') return 'This server already has an account with that name. Choose it from the list instead.';
   if (error.status === 'account-full') return 'That was not allowed: a server holds at most 16 accounts, and an auditor signs in to none.';
@@ -220,6 +221,9 @@ const icons = {
   upload: ['M12 19.5v-11', 'M7.5 13L12 8.5l4.5 4.5', 'M5 4.5h14'],
   off: ['M7 12h10'],
   close: ['M7 7l10 10', 'M17 7L7 17'],
+  // A person's term on an account (ADR 0016): blocked, or until a moment.
+  lock: ['M7 10.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z', 'M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5', 'dot:M12 13.6a1.4 1.4 0 0 1 .7 2.6v1.3a.7.7 0 0 1-1.4 0v-1.3a1.4 1.4 0 0 1 .7-2.6z'],
+  clock: ['M12 3.75a8.25 8.25 0 1 1 0 16.5a8.25 8.25 0 1 1 0-16.5z', 'M12 7.5V12l3 2'],
 };
 function glyph(name, className) {
   const svg = document.createElementNS(svgNS, 'svg');
@@ -282,13 +286,46 @@ function emptyState(title, text, picture = 'terminal', action) {
   box.append(heading, body); if (action) box.append(action); return box;
 }
 // Who signs in where, as the prompt it opens to: a terminal's, or a desktop's.
-function serverScreen(who, where, protocol) {
+function serverScreen(who, where, protocol, locked = false) {
   const screen = document.createElement('p'); screen.className = 'server-screen';
   const part = (className, text, hidden) => { const span = document.createElement('span'); span.className = className; span.textContent = text; if (hidden) span.setAttribute('aria-hidden', 'true'); return span; };
   screen.append(part('who', who), part('at', '@'), part('where', where));
+  // A blocked account's line ends in a lock where the cursor would wait.
+  if (locked) { screen.append(part('tail', protocol === 'rdp' ? ' · desktop ' : ' ~ $ ', true), glyph('lock', 'screen-lock')); return screen; }
   if (protocol === 'rdp') screen.append(part('tail', ' · desktop', true));
   else screen.append(part('tail', ' ~ $ ', true), part('cursor', '▍', true));
   return screen;
+}
+// A moment in the viewer's own time, "Thu 3 Dec, 18:00", with the year when
+// it is not this one (ADR 0016).
+function momentWords(seconds) {
+  const when = new Date(seconds * 1000), day = { weekday: 'short', day: 'numeric', month: 'short' };
+  if (when.getFullYear() !== new Date().getFullYear()) day.year = 'numeric';
+  return `${when.toLocaleDateString('en-GB', day)}, ${when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+}
+// How long is left of access that ends within the hour.
+const soon = 3600;
+function leftWords(seconds) {
+  const left = seconds - Math.floor(Date.now() / 1000);
+  return left < 60 ? 'Ends in under a minute' : `Ends in ${Math.ceil(left / 60)} min`;
+}
+// When a person's access to an account ends, as a chip: amber within the hour.
+function untilChip(seconds) {
+  const near = seconds - Math.floor(Date.now() / 1000) < soon;
+  const chip = make('span', 'term-chip'); chip.dataset.term = near ? 'soon' : 'until';
+  chip.title = `Access ends ${momentWords(seconds)}`;
+  chip.append(glyph('clock', 'term-glyph'), make('span', '', near ? leftWords(seconds) : `Until ${momentWords(seconds)}`));
+  return chip;
+}
+// A listed person's term on an account, or none.
+const termOf = (account, person) => account.terms.find(t => t.person === person) ?? {};
+// The same, short, inside a person's chip or beside their account.
+function chipTerm(term) {
+  const tag = make('span', 'chip-term');
+  if (term.blocked) tag.append(glyph('lock', 'chip-glyph'), make('span', '', 'blocked'));
+  else tag.append(glyph('clock', 'chip-glyph'), make('span', '', `until ${new Date(term.until * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`));
+  tag.title = term.blocked ? 'Blocked on this account' : `Access ends ${momentWords(term.until)}`;
+  return tag;
 }
 const make = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
 const buttonIn = (parent, text, style, act) => { const b = make('button', style, text); b.type = 'button'; b.addEventListener('click', act); parent.append(b); return b; };
@@ -305,27 +342,36 @@ const hostPort = (host, port) => `${host.includes(':') ? `[${host}]` : host}:${p
 // ── Your servers: one card per account the person is on ─────────────────
 // A row as the page gets it: the account, its server and whether it opens.
 // Nothing else, and never a secret, so a row with any other field is refused.
-const accessKeys = ['account', 'server', 'name', 'protocol', 'username', 'trust', 'unchecked', 'system', 'files'];
+const accessKeys = ['account', 'server', 'name', 'protocol', 'username', 'trust', 'unchecked', 'system', 'files', 'blocked', 'until'];
+// A person's term on the account (ADR 0016): blocked, and the moment their
+// access ends, each absent when not set.
+const termOK = (blocked, until) => (blocked === undefined || blocked === true) && (until === undefined || Number.isSafeInteger(until) && until > 0);
 // What a server allows of file transfer (ADR 0011): only SSH, and absent when off.
 const filesOK = (files, protocol) => files === undefined || protocol === 'ssh' && (files === 'download' || files === 'both');
 const filesWords = { download: 'Download only', both: 'Upload and download' };
 const accessRowOK = x => typeof x === 'object' && x !== null && Object.keys(x).every(key => accessKeys.includes(key)) && idOK(x.account) && idOK(x.server) &&
   typeof x.name === 'string' && x.name.length >= 1 && x.name.length <= 160 && ['ssh', 'rdp'].includes(x.protocol) && typeof x.username === 'string' && x.username.length >= 1 && x.username.length <= 128 &&
-  ['verified', 'stopped', 'unavailable'].includes(x.trust) && (x.unchecked === undefined || x.unchecked === true && x.protocol === 'rdp') && (x.system === undefined || Object.hasOwn(systems, x.system)) && filesOK(x.files, x.protocol);
+  ['verified', 'stopped', 'unavailable'].includes(x.trust) && (x.unchecked === undefined || x.unchecked === true && x.protocol === 'rdp') && (x.system === undefined || Object.hasOwn(systems, x.system)) && filesOK(x.files, x.protocol) &&
+  termOK(x.blocked, x.until);
 const trustWords = { verified: 'Ready', stopped: 'Server changed', unavailable: 'Unavailable' };
+const blockedHelp = 'An administrator blocked your access to this server. Ask them if you need it again.';
 const trustHelp = {
   stopped: 'This server now shows a different certificate, so Keybash will not connect and sends it no password. Your administrator can see this and has to check it.',
   unavailable: 'This server does not open right now: it is outside the networks Keybash may reach, or its certificate has ended. Your administrator can see this.',
 };
 function accessCard(row) {
   const card = make('article', 'server-card'); card.dataset.account = row.account; card.dataset.trust = row.trust;
+  if (row.blocked) card.dataset.access = 'blocked';
   const head = make('div', 'server-card-head'), titles = make('div', 'server-titles');
   titles.append(make('h3', 'server-name', row.name), make('p', 'server-kind', [kindWords(row.protocol), systems[row.system]?.title].filter(Boolean).join(' · ')));
-  const state = make('span', 'trust-state pill', trustWords[row.trust]); state.dataset.trust = row.trust;
-  head.append(serverTile(row), titles, state); card.append(head, serverScreen(row.username, row.name, row.protocol));
-  const help = [trustHelp[row.trust], row.unchecked ? 'Not checked: your administrator added this desktop without comparing it on its own screen.' : ''].filter(Boolean).join(' ');
+  // A block says so before anything else the card could say.
+  const state = row.blocked ? make('span', 'trust-state pill', 'Blocked') : make('span', 'trust-state pill', trustWords[row.trust]);
+  state.dataset.trust = row.blocked ? 'blocked' : row.trust;
+  head.append(serverTile(row), titles, state); card.append(head, serverScreen(row.username, row.name, row.protocol, row.blocked));
+  if (row.until && !row.blocked) card.append(untilChip(row.until));
+  const help = row.blocked ? blockedHelp : [trustHelp[row.trust], row.unchecked ? 'Not checked: your administrator added this desktop without comparing it on its own screen.' : ''].filter(Boolean).join(' ');
   if (help) card.append(make('p', 'server-help', help));
-  if (row.trust === 'verified') {
+  if (row.trust === 'verified' && !row.blocked) {
     const actions = make('div', 'server-actions');
     // Each session opens in its own tab.
     const link = make('a', 'connect'); link.href = `/remote/${row.protocol}/${row.account}`; link.target = '_blank'; link.rel = 'noopener';
@@ -345,8 +391,31 @@ async function accessRows() {
   if (!Array.isArray(rows) || rows.length > 4096 || !rows.every(accessRowOK) || new Set(rows.map(row => row.account)).size !== rows.length) throw new Error('invalid access');
   return rows;
 }
+// Your servers and Files follow access as it changes (ADR 0016): the list is
+// asked for again every 30 seconds while the page is shown and no sheet is
+// open, when its tab comes back, and just after an end set for one of its
+// cards. Asking is not use, so a page left open keeps nobody signed in. A
+// poll changes only the cards, says nothing when it fails, and stops once the
+// sign-in has ended.
+let accessTimer = 0;
+const accessEvery = 30000;
+function nextAccessPoll(rows) {
+  clearTimeout(accessTimer);
+  const ends = rows.filter(row => row.until).map(row => row.until * 1000 - Date.now() + 1500).filter(wait => wait > 0);
+  accessTimer = setTimeout(pollAccess, Math.min(accessEvery, ...ends));
+}
+function pollAccess() {
+  clearTimeout(accessTimer);
+  if (!['access', 'files'].includes(route.name) || document.visibilityState !== 'visible' || document.body.dataset.stage !== 'ready') return;
+  if (busy || document.querySelector('dialog[open]')) { accessTimer = setTimeout(pollAccess, accessEvery); return; }
+  void (route.name === 'access' ? loadAccess() : loadDrives()).catch(error => { if (![401, 403].includes(error?.status)) accessTimer = setTimeout(pollAccess, accessEvery); });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollAccess(); });
 async function loadAccess() {
+  clearTimeout(accessTimer);
   const rows = await accessRows();
+  if (route.name !== 'access') return;
+  nextAccessPoll(rows);
   $('access').replaceChildren(...rows.map(accessCard));
   if (!rows.length) {
     let start;
@@ -385,11 +454,13 @@ function driveArt(row) {
 }
 function driveCard(row) {
   const card = make('article', 'drive-card'); card.dataset.account = row.account; card.dataset.trust = row.trust; card.dataset.files = row.files;
+  if (row.blocked) card.dataset.access = 'blocked';
   const head = make('div', 'drive-head'), titles = make('div', 'server-titles');
   titles.append(make('h3', 'server-name', row.name));
   if (systems[row.system]) titles.append(make('p', 'server-kind', systems[row.system].title));
   head.append(titles);
-  if (row.trust !== 'verified') { const state = make('span', 'trust-state pill', trustWords[row.trust]); state.dataset.trust = row.trust; head.append(state); }
+  if (row.blocked) { const state = make('span', 'trust-state pill', 'Blocked'); state.dataset.trust = 'blocked'; head.append(state); }
+  else if (row.trust !== 'verified') { const state = make('span', 'trust-state pill', trustWords[row.trust]); state.dataset.trust = row.trust; head.append(state); }
   // Who opens which server's folders, as the line the page opens to.
   const where = make('p', 'server-screen drive-where'), tail = make('span', 'tail', ':~/'); tail.setAttribute('aria-hidden', 'true');
   where.append(make('span', 'who', row.username), make('span', 'at', '@'), make('span', 'where', row.name), tail);
@@ -398,8 +469,10 @@ function driveCard(row) {
     const item = make('li', on ? 'right-on' : 'right-off'); item.append(glyph(name, 'right-glyph'), make('span', '', words)); rights.append(item);
   }
   card.append(driveArt(row), head, where, rights);
-  if (trustHelp[row.trust]) card.append(make('p', 'server-help', trustHelp[row.trust]));
-  if (row.trust === 'verified') {
+  if (row.until && !row.blocked) card.append(untilChip(row.until));
+  if (row.blocked) card.append(make('p', 'server-help', blockedHelp));
+  else if (trustHelp[row.trust]) card.append(make('p', 'server-help', trustHelp[row.trust]));
+  if (row.trust === 'verified' && !row.blocked) {
     const actions = make('div', 'server-actions');
     // Like a session, Files opens in its own tab.
     const open = make('a', 'connect drive-open'); open.href = `/remote/files/${row.account}`; open.target = '_blank'; open.rel = 'noopener';
@@ -408,7 +481,10 @@ function driveCard(row) {
   return card;
 }
 async function loadDrives() {
+  clearTimeout(accessTimer);
   const rows = (await accessRows()).filter(row => row.files);
+  if (route.name !== 'files') return;
+  nextAccessPoll(rows);
   $('drives').replaceChildren(...rows.map(driveCard));
   if (!rows.length) {
     const admin = role === 'admin';
@@ -425,8 +501,13 @@ const sshPrintOK = value => typeof value === 'string' && /^SHA256:[A-Za-z0-9+/]{
 const fingerprintOK = value => typeof value === 'string' && (sshPrintOK(value) || /^SHA256:[a-f0-9]{64}$/.test(value));
 // A key's line for the account's authorized_keys, as Keybash writes it.
 const lineOK = value => typeof value === 'string' && value.length < 240 && /^restrict,pty ssh-ed25519 [A-Za-z0-9+/]+={0,2} keybash$/.test(value);
+// The terms of people on an account (ADR 0016): each for someone listed, one
+// each, in order, and with something set.
+const termsOK = (terms, people) => Array.isArray(terms) && terms.length <= people.length && terms.every((t, i) => typeof t === 'object' && t !== null &&
+  Object.keys(t).every(key => ['person', 'blocked', 'until'].includes(key)) && people.includes(t.person) && termOK(t.blocked, t.until) &&
+  (t.blocked || t.until) && (i === 0 || terms[i - 1].person < t.person));
 const accountOK = (a, protocol) => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
-  Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && idOK(a.set_by) && Number.isInteger(a.set) &&
+  Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && termsOK(a.terms, a.people) && idOK(a.set_by) && Number.isInteger(a.set) &&
   (a.kind === 'ssh-key' ? protocol === 'ssh' && lineOK(a.line) && sshPrintOK(a.fingerprint) && (a.used === undefined || a.used === true) &&
     (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint)
     : a.kind === 'password' && [a.line, a.fingerprint, a.used, a.next, a.next_fingerprint].every(value => value === undefined));
@@ -648,11 +729,21 @@ function accountCard(server, account) {
     const pill = make('span', 'pill account-state', { next: 'New key waiting', set: 'Set up', waiting: 'Not set up yet' }[state]); pill.dataset.state = state; head.append(pill);
   }
   card.append(head);
-  const who = make('div', 'people-chips'); who.append(make('span', 'chips-label', 'Signs in with it'));
+  const who = make('div', 'people-chips'), label = make('span', 'chips-label', 'Signs in with it');
+  // Administrators open a name to block it here or set when it ends.
+  if (role === 'admin' && account.people.length) label.append(make('span', 'chips-hint', ' · choose a name to block them or set an end'));
+  who.append(label);
   if (!account.people.length) who.append(make('span', 'chips-none', 'Nobody yet'));
   for (const id of [...account.people].sort((a, b) => nameOf(a).localeCompare(nameOf(b)))) {
-    const chip = make('span', 'person-chip'); chip.dataset.person = id;
+    // An administrator opens a person's chip to block them on this account,
+    // or to set when their access ends (ADR 0016).
+    const term = termOf(account, id), admin = role === 'admin';
+    const chip = make(admin ? 'button' : 'span', 'person-chip'); chip.dataset.person = id;
+    if (term.blocked) chip.dataset.term = 'blocked';
+    else if (term.until) chip.dataset.term = term.until - Math.floor(Date.now() / 1000) < soon ? 'soon' : 'until';
     chip.append(make('span', 'chip-avatar', (names.get(id) ?? '?')[0]), make('span', 'chip-name', nameOf(id)));
+    if (term.blocked || term.until) chip.append(chipTerm(term));
+    if (admin) { chip.type = 'button'; chip.title = 'Block, or set when their access ends'; chip.addEventListener('click', () => openTerm(server, account, id)); }
     who.append(chip);
   }
   card.append(who, make('p', 'server-account-set', `Set by ${nameOf(account.set_by)} on ${dayOf(account.set)}`));
@@ -852,6 +943,86 @@ bind('people-form', async () => {
   for (const id of chosen) if (!at.had.includes(id)) await request(`${base}/grant`, 'POST', { person: id });
   for (const id of at.had) if (!chosen.has(id)) await request(`${base}/revoke`, 'POST', { person: id });
   $('people-dialog').close(); await refreshServer(at.server); notice(`Saved who signs in as ${at.name}.`);
+});
+
+// ── One person on one account: blocked, and when it ends (ADR 0016) ─────
+// The sheet reads the account as the list has it now, and follows it after
+// each change; it closes when the person is no longer on it.
+let termAt = null;
+const termGlyphs = () => { $('term-block-icon')?.replaceChildren(glyph('lock', 'term-icon-glyph')); $('term-until-icon')?.replaceChildren(glyph('clock', 'term-icon-glyph')); };
+termGlyphs();
+// A moment as a datetime-local field takes it: the viewer's own time, to the minute.
+function localField(seconds) {
+  const d = new Date(seconds * 1000), pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+// The bounds the gateway takes: at least a minute ahead, at most 366 days. The
+// page asks for two minutes, so a moment chosen slowly still arrives in time.
+const untilBounds = () => { const now = Math.floor(Date.now() / 1000); return [now + 120, now + 366 * 86400 - 60]; };
+function termAccount() {
+  const server = termAt && serverById(termAt.server), account = server?.accounts.find(a => a.id === termAt.account);
+  return account?.people.includes(termAt.person) ? { server, account } : null;
+}
+function paintTerm() {
+  const found = termAccount();
+  if (!found) { if ($('term-dialog').open) $('term-dialog').close(); return; }
+  const { server, account } = found, term = termOf(account, termAt.person);
+  $('term-title').textContent = `${nameOf(termAt.person)} on ${account.username}`;
+  $('term-where').textContent = `${server.name} · ${kindWords(server.protocol)}`;
+  $('term-block-part').dataset.term = term.blocked ? 'blocked' : 'open';
+  $('term-block-state').textContent = term.blocked ? 'Blocked' : 'Can connect';
+  $('term-block').textContent = term.blocked ? 'Unblock' : 'Block';
+  $('term-block').className = term.blocked ? 'secondary' : 'secondary destructive';
+  $('term-until-part').dataset.term = term.until ? 'until' : 'none';
+  $('term-until-state').textContent = term.until ? `Until ${momentWords(term.until)}` : 'No end set';
+  $('term-clear').hidden = !term.until;
+  const [soonest, latest] = untilBounds();
+  $('term-until').min = localField(soonest); $('term-until').max = localField(latest);
+  $('term-until').value = term.until ? localField(term.until) : '';
+  $('term-set').textContent = term.until ? 'Change end' : 'Set end';
+}
+function openTerm(server, account, person) {
+  if (busy) return;
+  termAt = { server: server.id, account: account.id, person }; dialogNotice('');
+  paintTerm(); $('term-dialog').showModal();
+}
+$('term-cancel')?.addEventListener('click', () => $('term-dialog').close());
+$('term-dialog')?.addEventListener('close', () => { termAt = null; });
+async function changeTerm(action, body, words) {
+  const at = termAt;
+  if (!at || !termAccount()) return;
+  try { await request(`/api/servers/${at.server}/accounts/${at.account}/${action}`, 'POST', { person: at.person, ...body }); }
+  catch (error) { if (error?.status === 400 && action === 'until') error.status = 'until-bounds'; throw error; }
+  await refreshServer(at.server);
+  if (termAt === at) paintTerm();
+  notice(words);
+}
+click('term-block', async () => {
+  const found = termAccount();
+  if (!found) return;
+  const blocked = termOf(found.account, termAt.person).blocked, who = nameOf(termAt.person), as = found.account.username;
+  await changeTerm(blocked ? 'unblock' : 'block', {}, blocked ? `${who} can connect as ${as} again.` : `${who} is blocked on ${as}. Their sessions through it ended.`);
+});
+click('term-clear', async () => {
+  if (!termAt) return;
+  await changeTerm('until', { until: '' }, `${nameOf(termAt.person)}’s access no longer ends by itself.`);
+});
+// A quick choice fills the field; Set end sends it.
+document.querySelectorAll('#term-presets button').forEach(button => button.addEventListener('click', () => {
+  let at = Date.now() + Number(button.dataset.hours ?? 0) * 3600000;
+  if (button.dataset.today !== undefined) {
+    const end = new Date(); end.setHours(23, 59, 0, 0);
+    if (end.getTime() - Date.now() < 180000) end.setDate(end.getDate() + 1);
+    at = end.getTime();
+  }
+  $('term-until').value = localField(Math.floor(at / 1000));
+  dialogNotice('');
+}));
+bind('term-form', async () => {
+  if (!termAt) return;
+  const chosen = Math.floor(new Date($('term-until').value).getTime() / 1000), [soonest, latest] = untilBounds();
+  if (!Number.isSafeInteger(chosen) || chosen < soonest - 30 || chosen > latest) { notice(errorMessage({ status: 'until-bounds' })); return; }
+  await changeTerm('until', { until: String(chosen) }, `${nameOf(termAt.person)} can use it until ${momentWords(chosen)}.`);
 });
 
 // ── What runs on a server: the mark on its cards ─────────────────────────
@@ -1145,7 +1316,11 @@ function paintPerson(person) {
     const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
     name.append(pageLink(`/servers/${server.id}`, server.name, 'record-link'));
     titles.append(name, make('p', 'record-meta', `as ${account.username} · ${account.kind === 'password' ? 'password kept by Keybash' : 'key kept by Keybash'}`));
+    // Blocked here, or until when (ADR 0016), beside the account it is on.
+    const term = termOf(account, person.id);
+    if (term.blocked || term.until) { const tag = chipTerm(term); tag.dataset.term = term.blocked ? 'blocked' : term.until - Math.floor(Date.now() / 1000) < soon ? 'soon' : 'until'; name.append(tag); }
     const actions = make('div', 'record-actions');
+    buttonIn(actions, 'Access…', 'secondary', () => openTerm(server, account, person.id));
     buttonIn(actions, 'Take off', 'ghost destructive', () => askConfirm('revoke', { id: account.id, name: `${person.username} as ${account.username} on ${server.name}`, server: server.id, person: person.id }));
     item.append(serverTile(server), titles, actions);
     $('person-access').append(item);
@@ -1202,7 +1377,8 @@ const confirmKinds = {
   newcode: { title: 'Make a new invite code?', hint: 'The earlier code stops working at once. You get a new one to give them.', path: x => `/api/users/${x.id}/reset`, method: 'POST', word: 'Make new code' },
   server: { title: 'Remove this server?', hint: 'Open sessions to it end at once, and its accounts go with it: their keys are destroyed and their passwords forgotten. This cannot be undone.', path: x => `/api/servers/${x.id}`, word: 'Remove' },
   account: { title: 'Remove this account?', hint: 'Nobody can sign in as it any more, and open sessions through it end at once. A key is destroyed: take its line off the server too. This cannot be undone.', path: x => `/api/servers/${x.server}/accounts/${x.id}`, word: 'Remove' },
-  endsession: { title: 'End this session?', hint: 'It closes at once, and their page says an administrator ended it. They can open it again: to keep them out, take them off the account or block them.', path: x => `/api/sessions/${x.id}/end`, method: 'POST', word: 'End session' },
+  endsession: { title: 'End this session?', hint: 'It closes at once, and their page says an administrator ended it. They can open it again: to keep them out, use End and block.', path: x => `/api/sessions/${x.id}/end`, method: 'POST', word: 'End session' },
+  endblock: { title: 'End this session and block them?', hint: 'It closes at once, and they cannot connect through this account until you unblock them. They stay on it, marked blocked.', path: x => `/api/sessions/${x.id}/block`, method: 'POST', word: 'End and block' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once. You can put them on again later.', path: x => `/api/servers/${x.server}/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
 };
 function askConfirm(kind, record) {
@@ -1215,9 +1391,9 @@ click('confirm-delete', async () => {
   const pending = pendingDelete ?? {}; pendingDelete = null; $('delete-dialog').close();
   const kind = confirmKinds[pending.kind];
   if (!kind || !idOK(pending.id) || ['account', 'revoke'].includes(pending.kind) && !idOK(pending.server) || pending.kind === 'revoke' && !idOK(pending.person)) return;
-  if (pending.kind === 'endsession') {
+  if (pending.kind === 'endsession' || pending.kind === 'endblock') {
     // A session that ended while the sheet was open is not an error.
-    try { await request(kind.path(pending), 'POST', {}); notice(`Ended: ${pending.name}.`); }
+    try { await request(kind.path(pending), 'POST', {}); notice(pending.kind === 'endblock' ? `Ended and blocked: ${pending.name}.` : `Ended: ${pending.name}.`); }
     catch (error) { if (error?.status !== 404) throw error; notice('That session had already ended.'); }
     await loadSessions();
     return;
@@ -1248,7 +1424,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
   'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
-  'account-key-used', 'account-removed', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
+  'account-key-used', 'account-removed', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
   'updates-daily', 'release-unverified']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
@@ -1270,6 +1446,7 @@ const endWords = {
   key: ': the server refused the key', account: ': the server refused the account', 'taken-over': ': another connection took it over',
   'remote-ended': ': the remote computer ended it', unreachable: ': the server could not be reached', 'not-responding': ': the remote side stopped responding',
   refused: ': the server sent something Keybash does not accept', unrecorded: ': Keybash could not write its record', 'identity-changed': ': the server showed another certificate', 'admin-ended': ', when an administrator ended it',
+  blocked: ', when an administrator blocked them on it', 'access-ended': ', when their access ended at the time set',
 };
 const outcomeWords = { cancelled: 'cancelled', exists: 'refused: the name is taken', missing: 'refused: it is not there', denied: 'refused: the server account may not', 'not-empty': 'refused: the folder is not empty', 'too-large': 'refused: too large', 'not-allowed': 'refused: the server allows downloads only', failed: 'failed' };
 function duration(seconds) {
@@ -1341,6 +1518,12 @@ function sentence(e, oneServer = false) {
     case 'account-key-switched': return [who, ' switched ', ...at, ' to its new key'];
     case 'account-key-used': return ['The key of ', ...at, ' opened its first session'];
     case 'account-removed': return [who, ' removed the account ', ...at];
+    // A person's term on an account (ADR 0016). The end passing has no actor:
+    // the gateway took them off at the moment set.
+    case 'access-blocked': return [who, ' blocked ', person, ' on ', ...at];
+    case 'access-unblocked': return [who, ' unblocked ', person, ' on ', ...at];
+    case 'access-until': return Number(d.until) > 0 ? [who, ' let ', person, ' use ', ...at, ` until ${momentWords(Number(d.until))}`] : [who, ' removed the end of ', person, '’s access to ', ...at];
+    case 'access-expired': return [person, '’s access to ', ...at, ` ended${Number(d.until) > 0 ? ` at ${momentWords(Number(d.until))}` : ''}, as set`];
     case 'session-started': return [who, ` opened ${sessionWords[d.session] ?? 'a session'} on `, ...at, d.mode === 'download' ? ' (download only)' : ''];
     case 'session-ended': return [who, `’s ${d.session === 'files' ? 'Files page' : d.session ?? 'session'} on `, ...at, ` ended after ${duration(d.seconds)}${endWords[d.why] ?? ''}`];
     case 'session-stopped': return [who, ' ended ', person, `’s ${d.session === 'files' ? 'Files page' : d.session ?? 'session'} on `, ...at];
@@ -1372,13 +1555,15 @@ function sentence(e, oneServer = false) {
   }
   return [e.kind];
 }
-const activityGroupOf = kind => kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server'
+const activityGroupOf = kind => kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
   : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates' : 'sign';
 const activityIcons = {
   sign: ['M10 7.5 14.5 12 10 16.5', 'M14.5 12H4', 'M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14'],
   session: ['M4 5.5h16v11H4z', 'M8 20h8', 'M7.5 9.5l2 1.5-2 1.5'],
   files: ['M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z'],
   server: ['M4 4.5h16v6H4z', 'M4 13.5h16v6H4z', 'M8 7.5h.01', 'M8 16.5h.01'],
+  // A person's term on an account (ADR 0016): blocked, or until a moment.
+  access: ['M7 10.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z', 'M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5', 'M12 14.5v2.5'],
   people: ['M9 8.5a3.2 3.2 0 1 0 0 .01', 'M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6', 'M16 11.5h5M18.5 9v5'],
   console: ['M4 5h16v14H4z', 'M7.5 9l3 3-3 3', 'M12.5 15h4'],
   commands: ['M5 7l4.5 4.5L5 16', 'M11.5 17H19'],
@@ -1518,7 +1703,12 @@ function liveRow(row) {
   where.append(`${what} on `, pageLink(`/servers/${row.server.id}`, server, 'record-link'), row.account.name ? ` as ${row.account.name}` : '');
   titles.append(name, where, make('p', 'record-meta', `${row.from ? `From ${row.from}, ` : ''}${since(row.started)}`));
   const actions = make('div', 'record-actions');
-  if (role === 'admin') buttonIn(actions, 'End', 'ghost destructive', () => askConfirm('endsession', { id: row.id, name: `${person}: ${what.toLowerCase()} on ${server}` }));
+  if (role === 'admin') {
+    const record = { id: row.id, name: `${person}: ${what.toLowerCase()} on ${server}` };
+    buttonIn(actions, 'End', 'ghost destructive', () => askConfirm('endsession', record));
+    // Ends it, and keeps them out of this account until unblocked (ADR 0016).
+    buttonIn(actions, 'End and block', 'ghost destructive', () => askConfirm('endblock', record));
+  }
   item.append(tile, titles, make('span', 'pill live-pill', 'Open'), actions);
   return item;
 }
@@ -1682,7 +1872,7 @@ const guideHome = 'https://github.com/denyfirst/keybash/blob/main/docs/GUIDE.md'
 // One document, a page per path: the path picks what a ready session sees.
 // A server's and a person's own pages sit under their lists.
 const pages = {
-  access: { path: '/', panel: 'access-panel', title: 'Your servers', lead: 'Open one, and Keybash signs you in. Keybash records who connects where and when, what is changed, and the command lines typed in a terminal.', guide: 'your-servers' },
+  access: { path: '/', panel: 'access-panel', title: 'Your servers', lead: 'Open one, and Keybash signs you in. Sessions and typed commands are recorded.', guide: 'your-servers' },
   files: { path: '/files', panel: 'files-panel', title: 'Files', lead: 'Move files to and from your servers, in the browser. Each server shows what it allows.', guide: 'files' },
   servers: { path: '/servers', panel: 'servers-panel', title: 'Servers', lead: 'Each server and its accounts.', guide: 'servers' },
   server: { under: 'servers', panel: 'server-panel', title: 'Server', lead: '', guide: 'a-servers-page' },
