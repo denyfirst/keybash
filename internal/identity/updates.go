@@ -129,8 +129,8 @@ func (s *Store) setDailyCheck(on bool, note activityEntry) error {
 }
 
 // verifyInstallation is the backup's check of the namespace: the update
-// check's record and the backup schedule's (ADR 0015), each readable, and
-// nothing else.
+// check's record, the backup schedule's (ADR 0015) and the server folders
+// (ADR 0017), each readable, and nothing else.
 func (s *Store) verifyInstallation(tx *bolt.Tx) error {
 	b := tx.Bucket(installationBucket)
 	if b == nil {
@@ -143,6 +143,8 @@ func (s *Store) verifyInstallation(tx *bolt.Tx) error {
 			_, _, e = s.updateSettings(tx)
 		case string(backupsKey):
 			_, _, e = s.backupSettings(tx)
+		case string(foldersKey):
+			_, _, e = s.folders(tx)
 		default:
 			e = errRefused
 		}

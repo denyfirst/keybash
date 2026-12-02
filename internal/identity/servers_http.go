@@ -133,6 +133,9 @@ func (l *Lab) reloadServersLocked() error {
 		}
 	}
 	var untilFirst int64
+	// A folder's name goes on its servers' cards (ADR 0017); a list that does
+	// not read names none.
+	folders, _ := l.store.listFolders()
 	for _, a := range accounts {
 		w, ok := listed[a.Server]
 		if !ok {
@@ -147,7 +150,11 @@ func (l *Lab) reloadServersLocked() error {
 				untilFirst = t.Until
 			}
 		}
-		infos[a.ID] = accountInfo{server: w.ID, name: w.Name, protocol: w.Protocol, system: w.System, files: w.Files, username: a.Current.Username, kind: a.Current.Kind, people: people}
+		folder := ""
+		if at := folders.find(w.Folder); w.Folder != "" && at >= 0 {
+			folder = folders.Folders[at].Name
+		}
+		infos[a.ID] = accountInfo{server: w.ID, name: w.Name, protocol: w.Protocol, system: w.System, files: w.Files, folder: folder, username: a.Current.Username, kind: a.Current.Kind, people: people}
 	}
 	l.remote.targets, l.remote.unchecked, l.remote.accounts, l.remote.untilFirst = targets, unchecked, infos, untilFirst
 	for id := range l.remote.seen {
@@ -174,6 +181,7 @@ type serverView struct {
 	Unchecked   bool     `json:"unchecked,omitempty"`   // RDP: pinned without the console check
 	System      string   `json:"system,omitempty"`      // the mark its cards show
 	Files       string   `json:"files,omitempty"`       // SSH: what it allows of file transfer, absent when off
+	Folder      string   `json:"folder,omitempty"`      // the folder it is in on the pages (ADR 0017), absent when none
 	AddedBy     string   `json:"added_by,omitempty"`    // empty when it came from the server file
 	Added       int64    `json:"added"`
 	// Accounts are the server's accounts as an administrator or auditor may
@@ -186,7 +194,8 @@ type serversView struct {
 	SSH      bool              `json:"ssh"`    // this installation serves SSH
 	RDP      bool              `json:"rdp"`    // this installation serves RDP
 	Servers  []serverView      `json:"servers"`
-	Names    map[string]string `json:"names"` // username of everyone on an account, and of whoever added a server or set an account
+	Folders  []folderView      `json:"folders"` // in name order (ADR 0017)
+	Names    map[string]string `json:"names"`   // username of everyone on an account, and of whoever added a server or set an account
 }
 
 // serversViewLocked is what an administrator manages and an auditor reads.
@@ -221,7 +230,7 @@ func (l *Lab) serversViewLocked(admin bool) (serversView, error) {
 		_, reachable := l.remote.targets[w.ID]
 		row := serverView{ID: w.ID, Name: w.Name, Protocol: w.Protocol, Hostname: w.Hostname, Port: w.Port, Addresses: slices.Clone(w.Pins),
 			Fingerprint: identityFingerprint(RemoteTarget{Protocol: w.Protocol, Identity: w.identity()}), Available: reachable && usableTarget(l.remote.targets[w.ID], l.now()),
-			Unchecked: w.Unchecked, System: w.System, Files: w.Files, Accounts: make([]accountView, 0), AddedBy: w.AddedBy, Added: w.Added}
+			Unchecked: w.Unchecked, System: w.System, Files: w.Files, Folder: w.Folder, Accounts: make([]accountView, 0), AddedBy: w.AddedBy, Added: w.Added}
 		row.Certificate, row.Expires = l.certificateStateLocked(w)
 		if w.Hostname == "" {
 			row.Hostname, row.Addresses = w.Address, []string{w.Address}
@@ -250,7 +259,21 @@ func (l *Lab) serversViewLocked(admin bool) (serversView, error) {
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+	folders, e := l.store.listFolders()
+	if e != nil {
+		return serversView{}, e
+	}
+	view.Folders = make([]folderView, 0, len(folders.Folders))
+	for _, f := range folders.sorted() {
+		view.Folders = append(view.Folders, folderView{ID: f.ID, Name: f.Name})
+	}
 	return view, nil
+}
+
+// folderView is one folder on the Servers page (ADR 0017).
+type folderView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 func serverPort(value string) (uint16, bool) {
@@ -384,10 +407,22 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 	// "/api/servers/{id}/accounts" adds an account to it, and
 	// "/api/servers/{id}/accounts/{account}" with an optional "/{action}"
 	// changes one.
-	var server, account, action string
+	var server, account, action, folder string
 	if rest := strings.TrimPrefix(r.URL.Path, "/api/servers"); rest == "" || rest == "/scan" {
 		action = strings.TrimPrefix(rest, "/")
 		if r.Method != "POST" {
+			status = 404
+			return
+		}
+	} else if f, isFolder := strings.CutPrefix(rest, "/folders"); isFolder {
+		// Folders (ADR 0017): "/api/servers/folders" makes one, and
+		// "/api/servers/folders/{id}" renames or removes it.
+		switch {
+		case f == "" && r.Method == "POST":
+			action = "folder-new"
+		case strings.HasPrefix(f, "/") && validID(f[1:]) && (r.Method == "POST" || r.Method == "DELETE"):
+			folder, action = f[1:], "folder-change"
+		default:
 			status = 404
 			return
 		}
@@ -693,6 +728,45 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			note.Detail = map[string]string{"until": fields["until"]}
 		}
 		e = l.store.setAccessTerm(actor, server, account, fields["person"], func(t *accessTerm) { t.Until = until }, l.now(), note)
+	// Folders (ADR 0017) arrange servers on the pages and change nothing
+	// else. Each change is recorded with it; the old name, and the name a
+	// server moves into, are read in the store's own transaction.
+	case action == "folder-new":
+		fields, ok := readFields(w, r, 1024, "name")
+		if !ok || !folderName(fields["name"]) {
+			status = 400
+			return
+		}
+		note := l.noteLocked(s, "server-folder-made")
+		note.Detail = map[string]string{"name": fields["name"]}
+		var made string
+		if made, e = l.store.addFolder(actor, fields["name"], l.now(), note); e == nil {
+			result = struct {
+				ID string `json:"id"`
+			}{made}
+		}
+	case action == "folder-change" && r.Method == "POST":
+		fields, ok := readFields(w, r, 1024, "name")
+		if !ok || !folderName(fields["name"]) {
+			status = 400
+			return
+		}
+		note := l.noteLocked(s, "server-folder-renamed")
+		note.Detail = map[string]string{"to": fields["name"]}
+		e = l.store.renameFolder(actor, folder, fields["name"], l.now(), note)
+	case action == "folder-change" && r.Method == "DELETE":
+		if _, ok := readFields(w, r, 1024); !ok {
+			status = 400
+			return
+		}
+		e = l.store.removeFolder(actor, folder, l.noteLocked(s, "server-folder-removed"))
+	case action == "folder" && r.Method == "POST":
+		fields, ok := readFields(w, r, 1024, "folder")
+		if !ok || fields["folder"] != "" && !validID(fields["folder"]) {
+			status = 400
+			return
+		}
+		e = l.store.setServerFolder(actor, server, fields["folder"], l.serverNoteLocked(s, "server-moved", server, ""))
 	case action == "account-password" && r.Method == "POST":
 		fields, ok := readFields(w, r, 8192, "secret")
 		defer clear(fields)

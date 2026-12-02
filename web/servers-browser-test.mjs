@@ -202,14 +202,15 @@ try {
   await page.unroute(config.Origin + '/api/servers'); await page.reload(); await card('deploy').waitFor(); await settled();
 
   stage = 'this server';
-  // The identity card offers only its check; the name, the picture and
-  // removing the server sit under This server.
+  // The identity card offers only its check; the name, the picture, its
+  // folder (ADR 0017) and removing the server sit under This server.
   assert.deepEqual(await page.locator('#server-card button').allTextContents(), ['Check identity'], 'the identity card offered more than its check');
   assert.equal(await page.locator('#server-card .record-name').textContent(), 'Server identity');
   assert.equal(await page.locator('#server-name-now').textContent(), 'Build box');
   assert.equal(await page.locator('#server-system-now').textContent(), 'Not chosen');
   assert.equal(await page.locator('#guide').getAttribute('href'), 'https://github.com/denyfirst/keybash/blob/main/docs/GUIDE.md#a-servers-page');
-  assert.deepEqual(await page.locator('#server-settings button').allTextContents(), ['Rename', 'Choose', 'Change', 'Remove server']);
+  assert.deepEqual(await page.locator('#server-settings button').allTextContents(), ['Rename', 'Choose', 'Choose', 'Change', 'Remove server']);
+  assert.equal(await page.locator('#server-folder-now').textContent(), 'None');
   // File transfer starts off on every server (ADR 0011).
   assert.equal(await page.locator('#server-files-now').textContent(), 'Off');
   await page.locator('#server-rename').click(); await page.locator('#rename-dialog').waitFor({ state: 'visible' });
@@ -333,6 +334,56 @@ try {
     await page.goto(`${config.Origin}/servers/${buildID}`); await settled();
     await page.locator('#notice').filter({ hasText: /./ }).waitFor();
     assert.equal(await page.locator('.server-account').count(), 0, `the page showed a term it should refuse: ${JSON.stringify(bad)}`);
+    await page.unroute(config.Origin + '/api/servers');
+  }
+  await page.goto(config.Origin + '/'); await accessCard.waitFor(); await settled();
+
+  stage = 'folders on the page';
+  // ADR 0017. Your servers groups the cards by folder name, the others last,
+  // and past six servers offers Find, which filters as you type and says when
+  // nothing matches. A folder closed stays closed after a reload, in this
+  // browser only. A folder of another shape is refused whole.
+  const foldered = Array.from({ length: 8 }, (_, i) => ({ ...listed, account: 'a'.repeat(31) + i, name: `Box ${i}`, ...(i < 3 ? { folder: 'Production' } : i < 5 ? { folder: 'Finance' } : {}) }));
+  await answerAccess(foldered); await page.reload(); await settled(); await page.locator('#access .folder').first().waitFor();
+  assert.deepEqual(await page.locator('#access .folder-name').allTextContents(), ['Finance', 'Production', 'Other servers']);
+  assert.deepEqual(await page.locator('#access .folder-count').allTextContents(), ['2 servers', '3 servers', '3 servers']);
+  assert(await page.locator('#access-find-row').isVisible(), 'eight servers and no Find');
+  await page.locator('#access-find').fill('box 6');
+  assert.equal(await page.locator('#access .server-card:not([hidden])').count(), 1);
+  assert(await page.locator('#access .folder[data-folder="a:Production"]').isHidden(), 'a folder with no match still shows');
+  await page.locator('#access-find').fill('PRODUCTION');
+  assert.equal(await page.locator('#access .server-card:not([hidden])').count(), 3, 'Find does not match a folder name');
+  await page.locator('#access-find').fill('nothing like it');
+  assert(await page.locator('#access-find-none').isVisible(), 'Find says nothing when nothing matches');
+  await page.locator('#access-find').fill(''); assert(await page.locator('#access-find-none').isHidden());
+  const financeToggle = () => page.locator('#access .folder-toggle', { hasText: 'Finance' });
+  await financeToggle().click(); assert.equal(await financeToggle().getAttribute('aria-expanded'), 'false');
+  await page.reload(); await settled(); await page.locator('#access .folder').first().waitFor();
+  assert.equal(await financeToggle().getAttribute('aria-expanded'), 'false', 'a closed folder opened again after a reload');
+  assert(await page.locator('#access .folder[data-folder="a:Finance"] .folder-body').isHidden());
+  await financeToggle().click(); assert(await page.locator('#access .folder[data-folder="a:Finance"] .folder-body').isVisible());
+  await page.unroute(config.Origin + '/api/access');
+  for (const rows of [[{ ...listed, folder: '' }], [{ ...listed, folder: ' Padded' }], [{ ...listed, folder: 5 }]]) {
+    await answerAccess(rows); await page.reload(); await settled();
+    await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await accessCard.count(), 0, `the page showed a folder it should refuse: ${JSON.stringify(rows[0].folder)}`);
+    await page.unroute(config.Origin + '/api/access');
+  }
+  // The Servers page groups the same way; a list whose folders do not fit is
+  // refused, and so is a server in a folder the list does not hold.
+  const withFolders = structuredClone(list); const productionID = 'b'.repeat(32);
+  withFolders.folders = [{ id: productionID, name: 'Production' }]; withFolders.servers.find(s => s.id === buildID).folder = productionID;
+  await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(withFolders) }));
+  await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
+  assert.equal(await page.locator('#servers .folder-name').first().textContent(), 'Production');
+  assert.equal(await page.locator(`#servers .folder[data-folder="s:${productionID}"] .server-row[data-server="${buildID}"]`).count(), 1, 'the server is not in its folder');
+  await page.unroute(config.Origin + '/api/servers');
+  for (const change of [l => { l.folders.push({ id: productionID, name: 'Again' }); }, l => { l.folders = []; }, l => { l.folders[0].extra = 'x'; }]) {
+    const bad = structuredClone(withFolders); change(bad);
+    await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(bad) }));
+    await page.goto(config.Origin + '/servers'); await settled();
+    await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await page.locator('#servers .server-row').count(), 0, `the page showed folders it should refuse: ${JSON.stringify(bad.folders)}`);
     await page.unroute(config.Origin + '/api/servers');
   }
   await page.goto(config.Origin + '/'); await accessCard.waitFor(); await settled();

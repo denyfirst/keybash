@@ -16,6 +16,7 @@ type accountInfo struct {
 	server, name, protocol string // the server's ID, name and protocol
 	system                 string // the mark its cards show
 	files                  string // what the server allows of file transfer, "" when off
+	folder                 string // the name of the folder its server is in, "" for none (ADR 0017)
 	username, kind         string
 	// people is everyone listed, each with their term: the zero term when
 	// they have none (ADR 0016).
@@ -212,6 +213,9 @@ type accessRow struct {
 	// seconds (ADR 0016).
 	Blocked bool  `json:"blocked,omitempty"`
 	Until   int64 `json:"until,omitempty"`
+	// Folder is the name of the folder its server is in, absent when none
+	// (ADR 0017): a heading on the page, and nothing more.
+	Folder string `json:"folder,omitempty"`
 }
 
 // accessLocked lists them for s's person: every account that lists them,
@@ -234,7 +238,7 @@ func (l *Lab) accessLocked(s *session) []accessRow {
 			}
 		}
 		rows = append(rows, accessRow{Account: account, Server: info.server, Name: info.name, Protocol: info.protocol, Username: info.username, Trust: trust, Unchecked: l.remote.unchecked[info.server], System: info.system, Files: string(l.filesModeLocked(account)),
-			Blocked: term.Blocked, Until: term.Until})
+			Blocked: term.Blocked, Until: term.Until, Folder: info.folder})
 	}
 	slices.SortFunc(rows, func(a, b accessRow) int {
 		for _, order := range []int{strings.Compare(a.Name, b.Name), strings.Compare(a.Server, b.Server), strings.Compare(strings.ToLower(a.Username), strings.ToLower(b.Username))} {

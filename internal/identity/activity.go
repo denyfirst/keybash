@@ -104,6 +104,12 @@ var activityKinds = map[string][]string{
 	"access-unblocked": nil,
 	"access-until":     {"until"},
 	"access-expired":   {"until"},
+	// Server folders (ADR 0017): made, renamed (with the old name), removed,
+	// and a server moved into one ("to") or out of one (no detail).
+	"server-folder-made":    {"name"},
+	"server-folder-renamed": {"name", "to"},
+	"server-folder-removed": {"name"},
+	"server-moved":          {"to"},
 	// Sessions and files.
 	"session-started": {"session", "mode"},
 	"session-ended":   {"session", "seconds", "why"},
