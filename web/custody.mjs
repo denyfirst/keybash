@@ -63,6 +63,7 @@ function clearAll() {
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   if ($('recovery-codes')) $('recovery-codes').value = '';
   if ($('update-notice')) { $('update-notice').hidden = true; $('rail-update').hidden = true; $('update-notice-text').textContent = ''; knownUpdate = ''; }
+  if ($('backup-notice')) { $('backup-notice').hidden = true; $('rail-backup').hidden = true; backupFailed = false; }
   for (const id of sections) if ($(id)) $(id).hidden = true;
   delete document.body.dataset.stage; delete document.body.dataset.loaded;
 }
@@ -88,6 +89,28 @@ async function request(path, method = 'GET', value, retried = false) {
     const bytes = new Uint8Array(size); let offset = 0;
     for (const part of chunks) { bytes.set(part, offset); offset += part.length; }
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } finally { clearTimeout(timer); }
+}
+// A file the server sends after a change's checks (a backup's copy, ADR
+// 0015): asked like a change, with the same headers and a code first when
+// the server wants one, and taken only as bytes, up to limit.
+async function requestFile(path, limit, retried = false) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120000);
+  try {
+    const headers = { 'X-Keybash-Request': '1', 'Content-Type': 'application/json', 'X-Keybash-CSRF': csrf };
+    const response = await fetch(path, { method: 'POST', headers, body: '{}', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
+    if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(); return requestFile(path, limit, true); }
+    if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status });
+    if (response.headers.get('Content-Type') !== 'application/octet-stream') throw new Error('invalid response');
+    const reader = response.body.getReader(); const chunks = []; let size = 0;
+    while (true) {
+      const { value: part, done } = await reader.read(); if (done) break;
+      size += part.byteLength; if (size > limit) { await reader.cancel(); throw new Error('response too large'); }
+      chunks.push(part);
+    }
+    if (size === 0) throw new Error('invalid response');
+    return new Blob(chunks, { type: 'application/octet-stream' });
   } finally { clearTimeout(timer); }
 }
 // The step-up dialog: the second factor alone renews the fresh window. It
@@ -224,6 +247,8 @@ const icons = {
   // A person's term on an account (ADR 0016): blocked, or until a moment.
   lock: ['M7 10.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z', 'M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5', 'dot:M12 13.6a1.4 1.4 0 0 1 .7 2.6v1.3a.7.7 0 0 1-1.4 0v-1.3a1.4 1.4 0 0 1 .7-2.6z'],
   clock: ['M12 3.75a8.25 8.25 0 1 1 0 16.5a8.25 8.25 0 1 1 0-16.5z', 'M12 7.5V12l3 2'],
+  // A backup's copy: a box that keeps.
+  archive: ['M4.7 4.5h14.6a1.2 1.2 0 0 1 1.2 1.2v2.1a1.2 1.2 0 0 1-1.2 1.2H4.7a1.2 1.2 0 0 1-1.2-1.2V5.7a1.2 1.2 0 0 1 1.2-1.2z', 'M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9', 'M10 13h4'],
 };
 function glyph(name, className) {
   const svg = document.createElementNS(svgNS, 'svg');
@@ -1433,7 +1458,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
   'account-key-used', 'account-removed', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
-  'updates-daily', 'release-unverified']);
+  'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
@@ -1559,11 +1584,23 @@ function sentence(e, oneServer = false) {
     case 'record-trimmed': return [`${d.count ?? 'Some'} older entries, up to ${d.until ? new Date(Number(d.until) * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, left the record: it keeps a year and about 90,000 entries`];
     case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
     case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
+    case 'backup-made': {
+      // How many older copies it replaces: they go once it is kept.
+      const n = Number(d.replaces) || 0, replaces = n === 0 ? '' : n === 1 ? ', replacing the oldest copy' : `, replacing the ${n} oldest copies`;
+      return [...(e.actor ? [who, ' made a backup, '] : ['The schedule made a backup, ']), { code: d.copy ?? '' }, replaces];
+    }
+    case 'backup-failed': return [...(e.actor ? [who, '’s backup failed: '] : ['A scheduled backup failed: ']), backupWhyShort[d.why] ?? 'it could not be made'];
+    case 'backup-downloaded': return [who, ' downloaded the backup ', { code: d.copy ?? '' }];
+    case 'backups-changed': return d.every === 'off' ? [who, ' turned off scheduled backups'] : [who, ` set backups to every ${d.every === 'week' ? 'week' : 'day'}, keeping the newest ${d.keep ?? ''}`];
   }
   return [e.kind];
 }
+// Why a copy failed, as Activity says it in a line.
+const backupWhyShort = { folder: 'the backup folder could not be used', room: 'not enough free disk space', write: 'the copy could not be written',
+  check: 'the copy did not read back as it was written, so it was removed', store: 'the database could not be read whole', record: 'it could not be recorded, so the copy was removed' };
 const activityGroupOf = kind => kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
-  : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates' : 'sign';
+  : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates'
+  : kind.startsWith('backup') ? 'backups' : 'sign';
 const activityIcons = {
   sign: ['M10 7.5 14.5 12 10 16.5', 'M14.5 12H4', 'M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14'],
   session: ['M4 5.5h16v11H4z', 'M8 20h8', 'M7.5 9.5l2 1.5-2 1.5'],
@@ -1575,6 +1612,7 @@ const activityIcons = {
   console: ['M4 5h16v14H4z', 'M7.5 9l3 3-3 3', 'M12.5 15h4'],
   commands: ['M5 7l4.5 4.5L5 16', 'M11.5 17H19'],
   updates: ['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'M19.5 4.5v4h-4'],
+  backups: ['M4.7 4.5h14.6a1.2 1.2 0 0 1 1.2 1.2v2.1a1.2 1.2 0 0 1-1.2 1.2H4.7a1.2 1.2 0 0 1-1.2-1.2V5.7a1.2 1.2 0 0 1 1.2-1.2z', 'M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9', 'M10 13h4'],
 };
 function activityIcon(group) {
   const svg = document.createElementNS(svgNS, 'svg');
@@ -1872,6 +1910,113 @@ function showUpdate(v) {
   $('update-notice').hidden = !knownUpdate || route.name !== 'access';
 }
 
+// ── Backups (ADR 0015) ──────────────────────────────────────────────────
+// The gateway makes a copy on a schedule and when asked, reads each back
+// before it counts, and keeps the newest few in its data directory. This
+// page says how the last one went, changes the schedule, and downloads one.
+const backupWhyWords = {
+  folder: 'Keybash could not use its backup folder. It must be a folder, not a link, owned by Keybash’s service and private to it.',
+  room: 'There is not enough free space on this server’s disk. Keybash leaves 512 MB free so it can always record; make some room.',
+  write: 'The copy could not be written to the disk. Check the server’s disk.',
+  check: 'The copy did not read back as it was written, so it was removed. Check the server’s disk.',
+  store: 'Keybash could not read its database whole. Activity says what changed lately.',
+  record: 'The copy could not be recorded in Activity, so it was removed. Nothing is kept unrecorded.',
+};
+const backupName = /^keybash-\d{8}T\d{6}Z\.backup$/;
+// The largest file a restore reads (MaxBackupFile).
+const maxBackupFile = 96 * 1024 * 1024 + 4096;
+let backupTimer = 0, backupFailed = false, scheduleTouched = false;
+const isoOK = value => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+function backupsOK(d) {
+  return typeof d === 'object' && d !== null && ['day', 'week', 'off'].includes(d.every) && [7, 14, 30, 90].includes(d.keep) &&
+    typeof d.folder === 'string' && d.folder.length <= 4096 && typeof d.listed === 'boolean' && typeof d.making === 'boolean' &&
+    (d.outcome === '' || d.outcome === 'made' || Object.hasOwn(backupWhyWords, d.outcome)) && (d.ended === '' || isoOK(d.ended)) &&
+    (d.next === '' || isoOK(d.next)) && Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 60 && Array.isArray(d.copies) && d.copies.length <= 4096 &&
+    d.copies.every(c => typeof c === 'object' && c !== null && backupName.test(c.name) && isoOK(c.made) && Number.isSafeInteger(c.size) && c.size >= 0);
+}
+const backupWhen = value => new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+// The pill and the line under the title: how the last copy went.
+function backupWords(d) {
+  if (d.making) return ['checking', 'Making a copy…', 'Making a copy, then reading it back to check it.'];
+  if (d.outcome === 'made') return ['current', 'Checked', `Made ${backupWhen(d.ended)}, read back and opened with this installation’s key.`];
+  // Amber, as the menu's dot and the notice: red is for a release not to take.
+  if (d.outcome) return ['warn', 'Failed', `The last copy failed, ${backupWhen(d.ended)}. ${backupWhyWords[d.outcome]}`];
+  if (d.copies.length) return ['current', 'Kept', `The newest copy was made ${backupWhen(d.copies[0].made)}.`];
+  return ['unknown', 'No copy yet', 'No copy has been made yet.'];
+}
+function copyRow(copy) {
+  const item = make('article', 'record backup-copy'); item.dataset.copy = copy.name;
+  const tile = make('span', 'record-icon'); tile.append(glyph('archive', 'server-glyph'));
+  const titles = make('div', 'record-titles');
+  titles.append(make('h3', 'record-name', backupWhen(copy.made)), make('p', 'record-meta', `${copy.name} · ${bytesWord(copy.size)}`));
+  const actions = make('div', 'record-actions'), button = make('button', 'ghost');
+  button.type = 'button'; button.append(glyph('download', 'button-glyph'), 'Download');
+  button.setAttribute('aria-label', `Download the copy of ${backupWhen(copy.made)}`);
+  button.addEventListener('click', () => void run(() => downloadCopy(copy.name)));
+  actions.append(button);
+  item.append(tile, titles, actions);
+  return item;
+}
+function showBackups(d) {
+  const [state, pill, words] = backupWords(d);
+  $('backup-pill').dataset.state = state; $('backup-pill').textContent = pill;
+  $('backup-state').textContent = words;
+  const next = d.every === 'off' ? 'Copies are not made on a schedule: they are off below. Back up now still makes one.' : d.next ? `The next copy is due ${backupWhen(d.next)}.` : '';
+  $('backup-next').textContent = next; $('backup-next').hidden = !next;
+  // aria-disabled, which run() leaves alone: it frees every button when an
+  // action ends, and this one waits for the copy and the minute.
+  $('backup-now').setAttribute('aria-disabled', String(d.making || d.wait > 0));
+  $('backup-now-label').textContent = d.making ? 'Making a copy…' : d.wait > 0 ? `Back up again in ${d.wait} s` : 'Back up now';
+  // A choice being made is not taken back by the page following a copy.
+  if (!scheduleTouched) { $('backup-every').value = d.every; $('backup-keep').value = String(d.keep); }
+  $('backup-folder').textContent = d.folder; $('backup-where').hidden = !d.folder || !d.listed;
+  $('backup-unlisted').hidden = d.listed;
+  $('backup-copies').replaceChildren(...d.copies.map(copyRow));
+  $('backup-copies-empty').hidden = !d.listed || d.copies.length > 0;
+  showBackupFailed(Boolean(d.outcome) && d.outcome !== 'made');
+}
+async function loadBackups() {
+  clearTimeout(backupTimer);
+  const data = await request('/api/backups');
+  if (!backupsOK(data)) throw new Error('invalid backups');
+  if (route.name !== 'backups') return;
+  showBackups(data);
+  // While a copy is made, and while Back up now waits, the card follows it.
+  if (data.making || data.wait > 0) backupTimer = setTimeout(() => { if (route.name === 'backups') loadBackups().catch(() => {}); }, data.making ? 1500 : 1000);
+}
+$('backup-now')?.addEventListener('click', () => $('backup-now').getAttribute('aria-disabled') !== 'true' && void run(async () => {
+  try { await request('/api/backups/now', 'POST', {}); }
+  catch (error) { if (error.status !== 429) throw error; notice('A copy was made less than a minute ago. Wait a moment.'); }
+  await loadBackups();
+}));
+for (const id of ['backup-every', 'backup-keep']) $(id)?.addEventListener('change', () => { scheduleTouched = true; });
+bind('backup-schedule', async () => {
+  const every = $('backup-every').value, keep = $('backup-keep').value;
+  await request('/api/backups/schedule', 'POST', { every, keep });
+  scheduleTouched = false;
+  notice(every === 'off' ? 'Scheduled backups are off. Back up now still makes a copy.' : `Saved: a copy every ${every}, keeping the newest ${keep}.`);
+  await loadBackups();
+});
+// A copy is downloaded as the file it is: it opens only with the
+// installation's recovery code.
+async function downloadCopy(name) {
+  if (!backupName.test(name)) throw new Error('invalid copy');
+  const blob = await requestFile(`/api/backups/${name}/download`, maxBackupFile);
+  const url = URL.createObjectURL(blob), link = document.createElement('a');
+  link.href = url; link.download = name; link.rel = 'noopener';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  notice(`Downloaded ${name} (${bytesWord(blob.size)}). Keep it on another disk, apart from the recovery code.`);
+}
+// A failed copy is told to administrators on Your servers and by a mark on
+// Backups in the menu, as a newer release is.
+function showBackupFailed(failed) {
+  backupFailed = role === 'admin' && failed === true;
+  if (!$('rail-backup')) return;
+  $('rail-backup').hidden = !backupFailed;
+  $('backup-notice').hidden = !backupFailed || route.name !== 'access';
+}
+
 // ── Pages ────────────────────────────────────────────────────────────────
 // What each page leaves unsaid is in docs/GUIDE.md; the bar links to the
 // page's own section.
@@ -1887,12 +2032,13 @@ const pages = {
   person: { under: 'users', panel: 'person-panel', title: 'Person', lead: '', guide: 'people' },
   account: { path: '/account', panel: 'account-panel', title: 'Account', lead: 'Your password, phone authenticator and recovery codes.', guide: 'account' },
   installation: { path: '/installation', panel: 'installation-panel', title: 'Installation', lead: 'What this copy runs, and how to update it.', guide: 'installation' },
+  backups: { path: '/backups', panel: 'backups-panel', title: 'Backups', lead: 'Copies of everything Keybash keeps, made on this server and checked.', guide: 'backups' },
   sessions: { path: '/sessions', panel: 'sessions-panel', title: 'Sessions', lead: 'Who is connected now, and to what.', guide: 'sessions' },
   activity: { path: '/activity', panel: 'activity-panel', title: 'Activity', lead: 'Who did what, where and when. Nobody can change or remove it here.', guide: 'activity' },
 };
 // Which pages each role sees; the first is where a role lands. The server
 // refuses the rest whatever the page shows.
-const access = { user: ['access', 'files', 'account'], admin: ['access', 'files', 'servers', 'server', 'users', 'person', 'sessions', 'activity', 'installation', 'account'], auditor: ['servers', 'server', 'sessions', 'activity', 'account'] };
+const access = { user: ['access', 'files', 'account'], admin: ['access', 'files', 'servers', 'server', 'users', 'person', 'sessions', 'activity', 'backups', 'installation', 'account'], auditor: ['servers', 'server', 'sessions', 'activity', 'account'] };
 const route = { name: '', id: '' };
 function pageOf(path) {
   for (const [name, page] of Object.entries(pages)) if (page.path === path) return { name, id: '' };
@@ -1911,6 +2057,8 @@ function showPage(ready) {
   // every other page as soon as that page does.
   $('attention-open').hidden = rail === 'servers';
   if ($('update-notice')) $('update-notice').hidden = !ready || !knownUpdate || name !== 'access';
+  if ($('backup-notice')) $('backup-notice').hidden = !ready || !backupFailed || name !== 'access';
+  if (name !== 'backups') scheduleTouched = false;
   for (const [key, each] of Object.entries(pages)) $(each.panel).hidden = !ready || key !== name;
   document.querySelectorAll('.rail-item').forEach(item => {
     if (item.dataset.page === rail) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
@@ -1937,6 +2085,7 @@ async function loadPage() {
   else if (page === 'users') await loadUsers();
   else if (page === 'person') await loadPersonPage(route.id);
   else if (page === 'installation') await loadInstallation();
+  else if (page === 'backups') await loadBackups();
   else if (page === 'sessions') await loadSessions();
   else if (page === 'activity') await loadActivity();
   if (!['servers', 'server'].includes(page) && role === 'admin' && remoteEnabled) void checkAttention();
@@ -1971,6 +2120,9 @@ async function loadAccount() {
   // A newer release, told to administrators only; the server says it only to them.
   if (data.update !== undefined && !releaseName.test(data.update)) throw new Error('invalid session');
   showUpdate(data.stage === 'ready' ? data.update ?? '' : '');
+  // The last backup failed, told to administrators only (ADR 0015).
+  if (data.backup_failed !== undefined && data.backup_failed !== true) throw new Error('invalid session');
+  showBackupFailed(data.stage === 'ready' && data.backup_failed === true);
   $(data.stage === 'ready' ? 'vault' : data.stage).hidden = false; document.body.dataset.loaded = '';
   // The code is typed at once, with no click into the field first.
   if (data.stage === 'challenge') { codeMode($('challenge'), 'phone'); $('factor-code').focus(); }

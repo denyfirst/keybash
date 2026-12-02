@@ -4,6 +4,47 @@ Keybash keeps two things that only together open the stored credentials: the
 custody database in the data directory, and the 32-byte instance key in its own
 directory. A backup copies the first; the key is written down once, separately.
 
+There are two ways to make one, and both write the same file:
+
+- **The Backups page** (ADR 0015): the running gateway makes a copy every day
+  by default, and when an administrator presses Back up now. Nobody is
+  disconnected. This is the way to use.
+- **The `keybash backup` command**, offline, with the service stopped (below).
+
+## Backups from the page
+
+Administrators only (`GUIDE.md`, "Backups").
+
+- **What:** the file `keybash backup` writes, its records verified and copied
+  out in one read transaction of the running database, so `keybash restore`
+  restores it unchanged.
+- **Where:** `/var/lib/keybash/backups`, a private folder (0700) in the data
+  directory; each copy is a new 0600 file named for the time it was made, such
+  as `keybash-20261201T031500Z.backup`. A folder that is a link, or is not
+  private, is refused. Files in it that are not copies are left alone.
+- **When:** every day (the default), every week, or never. The next copy is due
+  when the newest in the folder is as old as that; after a start, a copy that
+  is due is made 10 to 20 minutes later. Back up now runs at most once a
+  minute, and needs the phone confirmed in the last ten minutes, since a new
+  copy can replace the oldest. A scheduled copy that fails is tried again an
+  hour later.
+- **Checked:** after it is written and synced, the copy is read back. It must
+  open with this installation's key, name this instance, parse, and hold
+  exactly what was sealed. Otherwise it is removed. Until then it has a
+  temporary name no copy has (`.keybash-partial-…`), and it takes its own
+  only after its entry is written: a copy cut short is never listed, and the
+  next start sweeps what it left.
+- **Room:** no copy is made that would leave less than 512 MiB and twice its
+  own size free, so the database can always record.
+- **Kept:** the newest 7, 14 (the default), 30 or 90. Older copies are removed
+  only after a new one is checked and recorded.
+- **Recorded:** `backup-made`, `backup-failed`, `backup-downloaded` and
+  `backups-changed` in Activity. A copy whose entry cannot be written is
+  removed, so every copy on disk has its entry.
+- **Downloaded** from the page, to keep one elsewhere: administrators only,
+  with the phone confirmed in the last ten minutes, recorded before a byte is
+  sent, with up to 20 minutes to arrive on a slow link.
+
 ## Step by step on an installed server
 
 The database has one owner at a time, so each command runs as the gateway's
@@ -51,6 +92,29 @@ service at a restored directory is not scripted yet.
 **Check your backups.** From time to time, restore one into a spare empty
 directory, check that it opens, then delete that directory. Making backups
 alone is not enough.
+
+## Restoring a copy
+
+A copy from the Backups page restores the same way. Use one you downloaded,
+or one from `/var/lib/keybash/backups` on the old server's disk. You need the
+installation's recovery code (`KB1-…`); without it no copy opens.
+
+1. Copy the file to the machine that will run Keybash.
+2. As the account that will own the data, write the key from the recovery code
+   and restore into a new, empty private directory:
+
+   ```sh
+   mkdir -m 700 restored-data restored-keys
+   keybash key-import --data=restored-data --key-file=restored-keys/instance.key
+   keybash restore --data=restored-data --key-file=restored-keys/instance.key --in=keybash-20261201T031500Z.backup
+   ```
+
+3. Give each person the setup code printed for them. Everyone sets up their
+   phone again; passwords stay.
+
+Restore refuses a copy that does not open with that key, one changed by even a
+byte, and a directory that already holds a database. Pointing an installed
+service at the restored directory is not scripted yet.
 
 ## Commands
 
@@ -134,9 +198,12 @@ entry from their authenticator app and enroll anew.
   changed after the backup.
 - Restore replaces an instance, it does not fork one. Running the restored
   instance beside the original with the same key is not supported.
-- Backups need a stopped service for now; there is no online or scheduled
-  backup, no backup rotation and no off-host transport. Copying a live
-  `custody.db` is still not a backup.
+- `keybash backup` needs a stopped service; the gateway's own copies do not.
+  Those copies stay on the server, and are lost with its disk, unless one is
+  downloaded or another disk is mounted at the folder: nothing copies them off
+  the server by itself yet. Copying a live `custody.db` is still not a backup.
+- Restoring is offline, onto a new data directory; the web pages cannot
+  restore, since a restore replaces the installation they run in.
 - There is no optional passphrase on the backup file itself yet; its secrecy
   rests on the instance key alone.
 - Key rotation is not implemented: a key that may have leaked cannot yet be
@@ -150,3 +217,16 @@ entry from their authenticator app and enroll anew.
 `TestBackupRefusesWhatItCouldNotRestore`, `TestBackupHoldsTheWriteQuotas`,
 `TestInstanceKeyCodeRoundTripAndTypos`, `FuzzBackupFile` and, on Linux, the
 whole operator path in `TestOperatorLinuxBackupKeyRecoveryAndRestore`.
+
+The page's copies (ADR 0015): `TestACopyRestoresWithTheOfflineCommand`,
+`TestACopyThatFailsIsNotKept`, `TestOnlyTheNewestCopiesAreKept`,
+`TestTheScheduleMakesACopyWhenOneIsDue`,
+`TestTheBackupScheduleIsAnAdministratorsRecordedChoice`,
+`TestTheBackupScheduleIsCheckedLikeEveryRecord`,
+`TestDownloadingACopyNeedsAFreshFactorAndIsRecordedFirst`,
+`TestDownloadingIsLimitedLikeOtherChanges`, `TestOnlyAdministratorsUseBackups`,
+`TestBackUpNowIsLimitedAndRecorded`, `TestACopyIsNamedOnlyOnceCheckedAndRecorded`,
+`TestAFailedCopyRemovesNoOlderOne`, `TestACopyFromTheFutureDoesNotHoldTheScheduleBack`,
+`TestALargeCopyDownloadsWholeOverASlowLink`,
+`TestABackupFolderThatIsNotPrivateIsRefused` (Linux), and the Backups stage of
+`TestBrowserDurableCustody`.

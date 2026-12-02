@@ -743,6 +743,30 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
 .release-actions > button { flex: none; margin: 0; }
 /* Waiting for a check or the minute: drawn as every disabled button is. */
 #release-check[aria-disabled=true], #release-check[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
+/* ── Backups (ADR 0015): the last copy and the schedule side by side, the
+   copies under them, each row a copy with its Download. ─────────────────── */
+#backups-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr)); align-items: start; gap: 1rem; }
+.backups-copies { grid-column: 1 / -1; }
+#backup-now[aria-disabled=true], #backup-now[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
+.backup-now-hint { flex: 1 1 16rem; margin: 0; font-size: 0.84rem; }
+#backup-next { margin: 0 0 0.2rem; font-size: 0.82rem; }
+.backup-schedule { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem 1rem; margin: 0.4rem 0 0; }
+.backup-schedule .activity-filter { min-width: 10rem; }
+.backup-schedule .activity-filter select { padding: 0.5rem 0.7rem; font-size: 0.92rem; }
+.backup-schedule button { margin: 0; }
+#backup-where { margin: 0 0 0.8rem; }
+#backup-where code { overflow-wrap: anywhere; }
+.backup-unlisted { color: var(--weak); }
+#backup-copies:not(:empty) { margin: 0 0 0.4rem; }
+/* Inside a card a copy is a quiet row, not a second card. */
+.backup-copy { box-shadow: none; }
+.backup-copy .record-actions { min-width: 0; }
+.backup-copy .record-meta { flex-basis: 100%; overflow-wrap: anywhere; }
+.backup-facts { margin-top: 1.1rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+@media (max-width: 480px) {
+  .facts.backup-facts { grid-template-columns: minmax(0, 1fr); gap: 0.2rem; }
+  .facts.backup-facts dd { margin-bottom: 0.6rem; }
+}
 /* A switch, not a box to tick: on is the accent, and it slides. */
 .switch-row { display: flex; flex: 1 1 18rem; align-items: flex-start; gap: 0.7rem; margin: 0; cursor: pointer; }
 .switch-row input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -769,6 +793,10 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
    Installation, in the accent, never the red of an alarm. */
 .rail-dot { flex: none; width: 0.5rem; height: 0.5rem; margin-left: auto; background: var(--tool); border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--tool) 22%, transparent); }
 .rail-dot[hidden] { display: none; }
+/* A failed backup: the same calm line and dot, in the amber of a warning. */
+.rail-dot-warn { background: var(--weak); box-shadow: 0 0 0 3px color-mix(in srgb, var(--weak) 22%, transparent); }
+.update-notice.backup-notice { background: color-mix(in srgb, var(--weak) 8%, var(--card)); border-color: color-mix(in srgb, var(--weak) 40%, var(--rule)); }
+.backup-notice .update-glyph { stroke: var(--weak); }
 .update-notice {
   display: flex;
   align-items: center;

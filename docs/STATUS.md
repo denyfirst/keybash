@@ -125,6 +125,12 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - Offline encrypted backups, the instance key's recovery code, and restore to
   an empty directory. Restore resets every account's MFA
   (`BACKUP-RESTORE.md`).
+- A Backups page (ADR 0015): the running gateway makes the same sealed copy
+  every day by default (or every week, or never), and when an administrator
+  presses Back up now. Each copy is read back and opened with this
+  installation's key before it counts, only the newest few are kept, and every
+  copy kept is in Activity. Administrators download one, with their phone
+  confirmed in the last ten minutes, to keep it elsewhere.
 
 **Engineering**
 - Signed commits checked in CI, CodeQL, staticcheck, gosec and govulncheck.
@@ -148,8 +154,8 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - **Adding RDP to an installation built without it:** `upgrade.sh` keeps the mode
   it finds, so this needs a reinstall.
 - An SSH bastion or jump host, and an RDP domain field.
-- **Online or scheduled backups**, a passphrase on the backup file, and instance
-  key rotation.
+- **Copying backups off the server by itself**, restoring from the web pages,
+  a passphrase on the backup file, and instance key rotation.
 - **Public internet ingress**, measured server sizing, long-session and load
   results.
 - **Real Windows acceptance**, and the full browser, keyboard and clipboard

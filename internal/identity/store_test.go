@@ -47,6 +47,9 @@ func custodyFixture(t *testing.T) (*Store, []byte, string, string) {
 	if e != nil {
 		t.Fatal("valid custody initialization refused")
 	}
+	// A gateway started on a fixture plans no copy (ADR 0015); the backups
+	// tests plan their own.
+	s.backupQuiet = true
 	t.Cleanup(func() { _ = s.Close() })
 	return s, key, dir, code
 }

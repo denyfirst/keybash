@@ -24,6 +24,7 @@ var activityGroups = map[string][]string{
 	"files":    {"file-downloaded", "file-uploaded", "file-replaced", "folder-made", "renamed", "file-deleted", "folder-deleted"},
 	"console":  {"console-account-added", "console-account-recovered", "console-setup-code", "restored", "record-trimmed"},
 	"updates":  {"updates-daily", "release-unverified"},
+	"backups":  {"backup-made", "backup-failed", "backup-downloaded", "backups-changed"},
 }
 
 // The whole chain is checked when Keybash starts and, when the Activity page

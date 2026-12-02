@@ -58,6 +58,15 @@ type Store struct {
 	backupKey          [32]byte
 	activityKey        [32]byte // chains the activity record (ADR 0012)
 	closed             bool
+	// Tests only (ADR 0015): the free space a copy sees, a change to a copy
+	// between writing it and reading it back (nil: the disk's own), a look
+	// at the folder just before a copy's entry is written, and a gateway
+	// started on this store planning no copy, so tests that move their clock
+	// far are not written to behind their backs.
+	backupFree      func(*os.Root) (uint64, bool)
+	backupWritten   func(*os.Root, string)
+	backupRecording func()
+	backupQuiet     bool
 }
 
 func (*Store) Format(w fmt.State, _ rune) { _, _ = io.WriteString(w, "[custody store redacted]") }

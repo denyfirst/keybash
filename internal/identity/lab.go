@@ -98,7 +98,9 @@ type Lab struct {
 	networks, protected []netip.Prefix
 	watchEvery          time.Duration // see WatchCertificates; 0: never
 	// The update check (ADR 0013); see CheckReleases.
-	release    releaseCheck
+	release releaseCheck
+	// Copies on this server (ADR 0015).
+	backup     backupState
 	background sync.WaitGroup
 	// Where a refused desktop's line goes; see Journal. nil: nowhere.
 	journal   io.Writer
@@ -218,6 +220,7 @@ func (l *Lab) expirer() {
 			// Access that reached its end (ADR 0016): its sessions end now,
 			// and its people are taken off the account.
 			l.accessEndsLocked()
+			l.scheduledBackupLocked()
 			l.mu.Unlock()
 		}
 	}
