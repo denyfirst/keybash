@@ -158,6 +158,11 @@ recorded (ADR 0012).
   - it takes nobody off before their moment, or after it moved;
   - a block written to the store alone, before the gateway reads it again,
     already refuses opening.
+- **Size:** the largest account the rules allow, with every person listed and
+  a term for each, is written and read back whole. A stored term that does
+  not belong is refused when read and stops a backup's check.
+- **Two ends:** the expirer waits for the earlier one. Forty people sharing
+  one end are taken off 32 in the first second and the rest in the next.
 - **Sabotage:** each check above is broken on purpose, both ways (too loose
   and too strict), and its test must fail on its own assertion.
 - **The person's page:** a blocked card, an end time, and the card going when
@@ -173,3 +178,11 @@ recorded (ADR 0012).
   Folders of servers, later, may set them for many at once.
 - **Unblocking does not reopen anything.** The person connects again
   themselves.
+- **An account record is at most 64 KiB, written and read.** The largest the
+  rules allow is about 56 KiB: the longest password, every person listed and
+  a term for each. Nothing larger is ever stored, so no record is written
+  that every later read would refuse.
+- **The expirer takes 32 people off a second.** Each removal is its own
+  written transaction while the gateway's lock is held. The access of the
+  rest ended at the moment all the same; only their removal from the list
+  waits a second or more.

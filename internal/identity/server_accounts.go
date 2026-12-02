@@ -26,6 +26,11 @@ const (
 	maxServerAccounts = 16   // on one server
 	maxAllAccounts    = 2048 // on every server together
 	maxAccountPeople  = 256
+	// maxAccountRecord is the largest account record written and read, the
+	// same limit both ways. The largest the rules allow, the longest password
+	// escaped in full with every person listed and a term for each, is about
+	// 56 KiB (TestTheLargestAccountRecordReadsBack).
+	maxAccountRecord = 64 * 1024
 )
 
 // accountOptions go before a key's line on the server: no forwarding of
@@ -190,7 +195,7 @@ func (s *Store) serverAccount(tx *bolt.Tx, server, id string) (serverAccount, ui
 		return a, 0, e
 	}
 	defer clear(plain)
-	if decodeRecord(plain, &a, 24*1024) != nil || a.ID != id || !a.valid(w) {
+	if decodeRecord(plain, &a, maxAccountRecord) != nil || a.ID != id || !a.valid(w) {
 		return serverAccount{}, 0, errRefused
 	}
 	return a, revision, nil
@@ -263,6 +268,10 @@ func (s *Store) putServerAccount(tx *bolt.Tx, a serverAccount, revision uint64) 
 		return errRefused
 	}
 	defer clear(plain)
+	// Nothing is stored that could not be read back.
+	if len(plain) > maxAccountRecord {
+		return errRefused
+	}
 	sealed, e := s.seal(tx, "server-account", a.Server, a.ID, revision+1, plain)
 	if e != nil {
 		return errRefused

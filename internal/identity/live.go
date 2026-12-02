@@ -173,6 +173,12 @@ func (l *Lab) sessionsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 			// Already blocked: the session should not be open; it ends as blocked.
 			e = l.store.record(l.now(), note)
 		}
+		if e == errMissing {
+			// Its account or server went meanwhile, and the session with it.
+			l.mu.Unlock()
+			refuse(w, 404)
+			return
+		}
 		if e != nil {
 			l.mu.Unlock()
 			refuse(w, 503)

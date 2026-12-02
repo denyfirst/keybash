@@ -107,6 +107,11 @@ func (l *Lab) cutLeasesLocked() {
 // whose end has passed, after a removal it could not write.
 const expiryRetry = time.Minute
 
+// expiryBatch is how many people past their end the expirer takes off in one
+// second, so a shared end ("End of today" for many) never holds every
+// request for long.
+const expiryBatch = 32
+
 // accessEndsLocked runs every second. Once the earliest end set for anyone
 // has come, it ends the sessions of everyone past their end and takes them
 // off; until then it costs one comparison, however many accounts and people
@@ -128,12 +133,19 @@ func (l *Lab) expireAccessLocked() {
 	if l.remote == nil || l.store == nil || l.now().Before(l.remote.expiryNext) {
 		return
 	}
-	now, changed, failed := l.now(), false, false
+	now, changed, failed, written := l.now(), false, false, 0
 	for account, info := range l.remote.accounts {
 		for person, term := range info.people {
 			if term.Until == 0 || now.Unix() < term.Until {
 				continue
 			}
+			// Each removal is a written transaction while l.mu is held: a
+			// second takes at most expiryBatch, and the rest follow in the
+			// next ones. Their access already ended at the moment.
+			if written >= expiryBatch {
+				break
+			}
+			written++
 			note := activityEntry{Time: now.Unix(), Kind: "access-expired", Person: person, Server: info.server, Account: account,
 				Detail: map[string]string{"until": strconv.FormatInt(term.Until, 10)}}
 			switch e := l.store.expireAccess(info.server, account, person, term.Until, now, note); e {

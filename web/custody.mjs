@@ -408,12 +408,19 @@ function pollAccess() {
   clearTimeout(accessTimer);
   if (!['access', 'files'].includes(route.name) || document.visibilityState !== 'visible' || document.body.dataset.stage !== 'ready') return;
   if (busy || document.querySelector('dialog[open]')) { accessTimer = setTimeout(pollAccess, accessEvery); return; }
-  void (route.name === 'access' ? loadAccess() : loadDrives()).catch(error => { if (![401, 403].includes(error?.status)) accessTimer = setTimeout(pollAccess, accessEvery); });
+  // polledRows has set the next poll already when this one failed.
+  void (route.name === 'access' ? loadAccess() : loadDrives()).catch(() => {});
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollAccess(); });
+// The list for a poll or a page: a failure says nothing new here, and the
+// next poll is set all the same, unless the sign-in has ended.
+async function polledRows() {
+  try { return await accessRows(); }
+  catch (error) { if (![401, 403].includes(error?.status)) accessTimer = setTimeout(pollAccess, accessEvery); throw error; }
+}
 async function loadAccess() {
   clearTimeout(accessTimer);
-  const rows = await accessRows();
+  const rows = await polledRows();
   if (route.name !== 'access') return;
   nextAccessPoll(rows);
   $('access').replaceChildren(...rows.map(accessCard));
@@ -482,7 +489,7 @@ function driveCard(row) {
 }
 async function loadDrives() {
   clearTimeout(accessTimer);
-  const rows = (await accessRows()).filter(row => row.files);
+  const rows = (await polledRows()).filter(row => row.files);
   if (route.name !== 'files') return;
   nextAccessPoll(rows);
   $('drives').replaceChildren(...rows.map(driveCard));

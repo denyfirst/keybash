@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/keybash/internal/terminalweb"
+	bolt "go.etcd.io/bbolt"
 )
 
 // termPath is a server account's action on one listed person (ADR 0016).
@@ -384,6 +386,21 @@ func TestTheStoreChecksTermsItself(t *testing.T) {
 	if got := entries(t, f.store, activityFilter{Kinds: map[string]bool{"access-expired": true}}); len(got) != 0 {
 		t.Fatalf("a refused removal was recorded: %+v", got)
 	}
+	// An end in the store alone, which the gateway has not read: once it has
+	// come, nothing opens all the same.
+	soonEnd := f.now.Add(2 * time.Minute).Unix()
+	if setUntil(soonEnd) != nil {
+		t.Fatal("the store refused an end in bounds")
+	}
+	bob.expect("POST", "/api/remote/open", inputJSON(map[string]string{"account": account}), 200)
+	f.advance(2*time.Minute + time.Second)
+	if !mayUse(f, bobID, account) {
+		t.Fatal("the gateway already knew of the end: this proves nothing")
+	}
+	bob.expect("POST", "/api/remote/open", inputJSON(map[string]string{"account": account}), 401)
+	if setUntil(0) != nil {
+		t.Fatal("the store kept the end")
+	}
 	// Blocked in the store alone, before the gateway reads it again: nothing
 	// opens all the same.
 	if f.store.setAccessTerm(alice, f.target.ID, account, bobID, func(t *accessTerm) { t.Blocked = true }, f.now) != nil {
@@ -393,4 +410,200 @@ func TestTheStoreChecksTermsItself(t *testing.T) {
 		t.Fatal("the gateway already knew of the block: this proves nothing")
 	}
 	bob.expect("POST", "/api/remote/open", inputJSON(map[string]string{"account": account}), 401)
+}
+
+// putRawAccount stores a record as it is, past every check a write makes: as
+// a fault or someone with the file could leave it.
+func putRawAccount(t *testing.T, s *Store, a serverAccount) {
+	t.Helper()
+	if s.update(func(tx *bolt.Tx) error {
+		// The revision as stored, whether or not the record reads.
+		old, revision, e := s.unseal("server-account", a.Server, a.ID, tx.Bucket(serverAccountBucket).Get(accountKey(a.Server, a.ID)))
+		if e != nil {
+			return e
+		}
+		clear(old)
+		plain, e := json.Marshal(a)
+		if e != nil {
+			return e
+		}
+		sealed, e := s.seal(tx, "server-account", a.Server, a.ID, revision+1, plain)
+		if e != nil {
+			return e
+		}
+		return tx.Bucket(serverAccountBucket).Put(accountKey(a.Server, a.ID), sealed)
+	}) != nil {
+		t.Fatal("raw account write failed")
+	}
+}
+
+// The largest account the rules allow is written and read back whole: the
+// longest password, escaped in full, with every person listed and a term
+// for each. A record that does not fit is never stored.
+func TestTheLargestAccountRecordReadsBack(t *testing.T) {
+	f := adminFixture(t)
+	alice := mustLookup(t, f.store, "alice").ID
+	id, e := f.store.addServerAccount(alice, f.target.ID, "password", "big", strings.Repeat("\x01", 4096), []string{alice}, f.now)
+	if e != nil {
+		t.Fatalf("the longest password was refused: %v", e)
+	}
+	people := []string{alice}
+	for i := 1; len(people) < maxAccountPeople; i++ {
+		person := fmt.Sprintf("%032x", i)
+		if person != alice {
+			people = append(people, person)
+		}
+	}
+	slices.Sort(people)
+	if f.store.update(func(tx *bolt.Tx) error {
+		a, revision, e := f.store.serverAccount(tx, f.target.ID, id)
+		if e != nil {
+			return e
+		}
+		a.People, a.Terms = people, nil
+		for _, person := range people {
+			a.Terms = append(a.Terms, accessTerm{Person: person, Blocked: true, Until: 1<<40 - 1})
+		}
+		return f.store.putServerAccount(tx, a, revision)
+	}) != nil {
+		t.Fatal("the largest account was refused")
+	}
+	read, e := f.store.readServerAccount(f.target.ID, id)
+	if e != nil || len(read.People) != maxAccountPeople || len(read.Terms) != maxAccountPeople {
+		t.Fatalf("the largest account does not read back: %v", e)
+	}
+	if list, e := f.store.listServerAccounts(); e != nil || len(list) != 2 {
+		t.Fatalf("the list does not read with the largest account: %v", e)
+	}
+	plain, _ := json.Marshal(read)
+	if len(plain) > maxAccountRecord {
+		t.Fatalf("the largest account is %d bytes, past the limit", len(plain))
+	}
+}
+
+// A stored record holding a term that does not belong is refused when read,
+// stops a backup's check, and leaves nobody through it.
+func TestAStoredBadTermIsRefused(t *testing.T) {
+	f, _, bob, account, bobID := liveFixture(t)
+	good, e := f.store.readServerAccount(f.target.ID, account)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for name, terms := range map[string][]accessTerm{
+		"for someone not listed": {{Person: strings.Repeat("f", 32), Blocked: true}},
+		"with nothing set":       {{Person: bobID}},
+	} {
+		bad := good
+		bad.Terms = terms
+		putRawAccount(t, f.store, bad)
+		if _, e := f.store.readServerAccount(f.target.ID, account); e == nil {
+			t.Errorf("a record with a term %s reads", name)
+		}
+		if e := f.store.view(func(tx *bolt.Tx) error { _, e := f.store.verifyAll(tx); return e }); e == nil {
+			t.Errorf("a backup's check took a term %s", name)
+		}
+		f.l.mu.Lock()
+		_ = f.l.reloadServersLocked()
+		f.l.mu.Unlock()
+		if mayUse(f, bobID, account) {
+			t.Errorf("a record with a term %s let its person through", name)
+		}
+		putRawAccount(t, f.store, good)
+	}
+	f.l.mu.Lock()
+	_ = f.l.reloadServersLocked()
+	f.l.mu.Unlock()
+	grantFixture(t, bob, account)
+}
+
+// With two ends set, the expirer waits for the earlier one: the person whose
+// access ends first is cut at their moment, not at the other's.
+func TestTheEarlierOfTwoEndsComesFirst(t *testing.T) {
+	f, _, bob, account, bobID := liveFixture(t)
+	_, sam := f.person("sam", roleUser)
+	f.alice.expect("POST", termPath(f, account, "grant"), inputJSON(map[string]string{"person": sam.ID}), 204)
+	later, earlier := f.now.Add(12*time.Minute).Unix(), f.now.Add(6*time.Minute).Unix()
+	f.alice.expect("POST", termPath(f, account, "until"), inputJSON(map[string]string{"person": sam.ID, "until": strconv.FormatInt(later, 10)}), 204)
+	f.alice.expect("POST", termPath(f, account, "until"), inputJSON(map[string]string{"person": bobID, "until": strconv.FormatInt(earlier, 10)}), 204)
+	if first := untilFirst(f); first != earlier {
+		t.Fatalf("the expirer waits for %d, not the earlier %d", first, earlier)
+	}
+	lease, raw, ctx, started := openLive(t, f.l, bob, account, "terminal")
+	defer closeLive(f.l, lease, raw, ctx, started)
+	f.advance(6 * time.Minute)
+	expire(f)
+	endedWith(t, ctx, terminalweb.ReasonAccessEnded)
+	if _, listed := termOf(t, f, account, bobID); listed {
+		t.Fatal("the earlier end did not take its person off")
+	}
+	if term, listed := termOf(t, f, account, sam.ID); !listed || term.Until != later {
+		t.Fatalf("the later end moved: listed %v, %+v", listed, term)
+	}
+	if first := untilFirst(f); first != later {
+		t.Fatalf("after the earlier end the expirer waits for %d, not %d", first, later)
+	}
+}
+
+// End and block on a session whose account went meanwhile finds nothing.
+func TestEndAndBlockOnAGoneAccountFindsNothing(t *testing.T) {
+	f, _, bob, account, _ := liveFixture(t)
+	lease, raw, ctx, started := openLive(t, f.l, bob, account, "terminal")
+	defer closeLive(f.l, lease, raw, ctx, started)
+	id := liveOf(t, f.alice)[0].ID
+	// Removed in the store alone, before the gateway reads it again.
+	if f.store.removeServerAccount(mustLookup(t, f.store, "alice").ID, f.target.ID, account) != nil {
+		t.Fatal("fixture removal failed")
+	}
+	f.alice.expect("POST", "/api/sessions/"+id+"/block", "{}", 404)
+}
+
+// Many people sharing one end are taken off a batch a second, so the
+// expirer never holds every request for long; their access ended at the
+// moment all the same.
+func TestASharedEndIsTakenOffInBatches(t *testing.T) {
+	f, _, _, account, bobID := liveFixture(t)
+	at := f.now.Add(time.Minute).Unix()
+	people := []string{bobID}
+	for i := 1; len(people) < 40; i++ {
+		people = append(people, fmt.Sprintf("%032x", i))
+	}
+	slices.Sort(people)
+	if f.store.update(func(tx *bolt.Tx) error {
+		a, revision, e := f.store.serverAccount(tx, f.target.ID, account)
+		if e != nil {
+			return e
+		}
+		a.People, a.Terms = people, nil
+		for _, person := range people {
+			a.Terms = append(a.Terms, accessTerm{Person: person, Until: at})
+		}
+		return f.store.putServerAccount(tx, a, revision)
+	}) != nil {
+		t.Fatal("fixture account failed")
+	}
+	f.l.mu.Lock()
+	_ = f.l.reloadServersLocked()
+	f.l.mu.Unlock()
+	f.advance(time.Minute)
+	if mayUse(f, bobID, account) {
+		t.Fatal("the shared end did not refuse at its moment")
+	}
+	left := func() int {
+		a, e := f.store.readServerAccount(f.target.ID, account)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return len(a.People)
+	}
+	expire(f)
+	if got := left(); got != 40-expiryBatch {
+		t.Fatalf("after one second %d are left, want %d", got, 40-expiryBatch)
+	}
+	expire(f)
+	if got := left(); got != 0 {
+		t.Fatalf("after two seconds %d are left", got)
+	}
+	if got := len(entries(t, f.store, activityFilter{Kinds: map[string]bool{"access-expired": true}})); got != 40 {
+		t.Fatalf("%d removals recorded, want 40", got)
+	}
 }

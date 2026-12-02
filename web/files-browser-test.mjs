@@ -217,6 +217,16 @@ try {
   assert(sentences.some(line => /^alice let alice use deploy on .+ until [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/.test(line)), 'the end set is not in the record');
   assert(sentences.some(line => /Files page on deploy on .+, when an administrator blocked them on it$/.test(line)), 'the Files page ending is not in the record');
 
+  stage = 'a failed first load';
+  // A first load that fails says so, and still sets the next poll: the page
+  // comes back by itself, with no reload.
+  await page.route(config.Origin + '/api/access', route => route.fulfill({ status: 503, body: '' }));
+  await page.goto(config.Origin + '/files'); await settled();
+  await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+  assert.equal(await page.locator('.drive-card').count(), 0);
+  await page.unroute(config.Origin + '/api/access');
+  await page.locator(`.drive-card[data-account="${account}"]`).waitFor({ timeout: 40000 });
+
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log('Files page browser: the Files page, the card, hidden and unreadable names, a quiet folder name, moving around, a refused name, a new folder, upload and download, replace, rename, delete, download only with the server mark, and disconnect passed');
 } catch (error) {
