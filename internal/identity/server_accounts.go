@@ -3,6 +3,7 @@ package identity
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -46,8 +47,77 @@ type serverAccount struct {
 	Next       *Credential `json:"next,omitempty"`
 	Generation uint64      `json:"generation"`
 	People     []string    `json:"people,omitempty"`
-	SetBy      string      `json:"set_by"`
-	Set        int64       `json:"set"`
+	// Terms are the terms of listed people who have one (ADR 0016), sorted
+	// by person: blocked, or reaching it only until a moment.
+	Terms []accessTerm `json:"terms,omitempty"`
+	SetBy string       `json:"set_by"`
+	Set   int64        `json:"set"`
+}
+
+// accessTerm is one listed person's term on an account. One with nothing
+// set is not kept.
+type accessTerm struct {
+	Person  string `json:"person"`
+	Blocked bool   `json:"blocked,omitempty"`
+	Until   int64  `json:"until,omitempty"` // Unix seconds; 0: no end
+}
+
+// The moments an end may be set to: at least a minute ahead, at most 366
+// days.
+const (
+	untilSoonest = time.Minute
+	untilLatest  = 366 * 24 * time.Hour
+)
+
+// term is person's term on the account; the zero term when they have none.
+func (a serverAccount) term(person string) accessTerm {
+	at, found := slices.BinarySearchFunc(a.Terms, person, func(t accessTerm, p string) int { return strings.Compare(t.Person, p) })
+	if !found {
+		return accessTerm{Person: person}
+	}
+	return a.Terms[at]
+}
+
+// reaches reports whether a listed person's term lets them through now:
+// not blocked, and not past its end.
+func (t accessTerm) reaches(now time.Time) bool {
+	return !t.Blocked && (t.Until == 0 || now.Unix() < t.Until)
+}
+
+// mayReach reports whether person may use the account now: listed, and
+// their term lets them through.
+func (a serverAccount) mayReach(person string, now time.Time) bool {
+	_, listed := slices.BinarySearch(a.People, person)
+	return listed && a.term(person).reaches(now)
+}
+
+// setTerm stores person's term, or drops it when nothing is set.
+func (a *serverAccount) setTerm(t accessTerm) {
+	at, found := slices.BinarySearchFunc(a.Terms, t.Person, func(x accessTerm, p string) int { return strings.Compare(x.Person, p) })
+	switch {
+	case !t.Blocked && t.Until == 0 && found:
+		a.Terms = slices.Delete(a.Terms, at, at+1)
+	case !t.Blocked && t.Until == 0:
+	case found:
+		a.Terms[at] = t
+	default:
+		a.Terms = slices.Insert(a.Terms, at, t)
+	}
+	if len(a.Terms) == 0 {
+		a.Terms = nil
+	}
+}
+
+// termsValid: each term for a listed person, at most one each, in order, and
+// with something set.
+func (a serverAccount) termsValid() bool {
+	for i, t := range a.Terms {
+		if _, listed := slices.BinarySearch(a.People, t.Person); !listed || !t.Blocked && t.Until == 0 || t.Until < 0 || t.Until >= 1<<40 ||
+			i > 0 && strings.Compare(a.Terms[i-1].Person, t.Person) >= 0 {
+			return false
+		}
+	}
+	return len(a.Terms) <= len(a.People)
 }
 
 func (serverAccount) Format(w fmt.State, _ rune) {
@@ -84,7 +154,8 @@ func accountSecret(protocol string, c Credential) bool {
 // valid checks an account against its server.
 func (a serverAccount) valid(w webServer) bool {
 	if !validID(a.ID) || a.Server != w.ID || w.Removed || !validID(a.SetBy) || a.Set <= 0 || a.Generation == 0 || a.Generation >= 1<<31 ||
-		!accountSecret(w.Protocol, a.Current) || len(a.People) > maxAccountPeople || !increasing(a.People) || slices.ContainsFunc(a.People, func(id string) bool { return !validID(id) }) {
+		!accountSecret(w.Protocol, a.Current) || len(a.People) > maxAccountPeople || !increasing(a.People) || slices.ContainsFunc(a.People, func(id string) bool { return !validID(id) }) ||
+		!a.termsValid() {
 		return false
 	}
 	if a.Next == nil {
@@ -353,9 +424,58 @@ func (s *Store) setAccountPerson(actor, server, id, person string, allowed bool,
 			a.People = slices.Insert(a.People, at, person)
 		case !allowed && listed:
 			a.People = slices.Delete(a.People, at, at+1)
+			a.setTerm(accessTerm{Person: person}) // their term goes with them
 		}
 		return nil
 	}, notes...)
+}
+
+// setAccessTerm blocks or unblocks a listed person on an account, or sets or
+// removes the moment their access ends (ADR 0016). errMissing: they are not
+// on it. An end must be at least a minute and at most 366 days ahead.
+func (s *Store) setAccessTerm(actor, server, id, person string, change func(*accessTerm), now time.Time, notes ...activityEntry) error {
+	if !validID(person) {
+		return errRefused
+	}
+	return s.changeServerAccount(actor, server, id, now, false, func(_ *bolt.Tx, _ webServer, a *serverAccount) error {
+		if _, listed := slices.BinarySearch(a.People, person); !listed {
+			return errMissing
+		}
+		t := a.term(person)
+		before := t
+		change(&t)
+		if t == before {
+			return errUnchanged
+		}
+		if t.Until != before.Until && t.Until != 0 && (t.Until < now.Add(untilSoonest).Unix() || t.Until > now.Add(untilLatest).Unix()) {
+			return errRefused
+		}
+		a.setTerm(t)
+		return nil
+	}, notes...)
+}
+
+// errUnchanged: the change asked for is already so. Nothing is written and
+// nothing recorded.
+var errUnchanged = errors.New("already so")
+
+// expireAccess takes a person off an account once the end set for them has
+// passed (ADR 0016), recorded with no administrator. It does nothing when
+// their end moved or went since it was seen: until must be the one stored.
+func (s *Store) expireAccess(server, id, person string, until int64, now time.Time, note activityEntry) error {
+	return s.updateWhyRecorded([]activityEntry{note}, func(tx *bolt.Tx) error {
+		a, revision, e := s.serverAccount(tx, server, id)
+		if e != nil {
+			return e
+		}
+		at, listed := slices.BinarySearch(a.People, person)
+		if t := a.term(person); !listed || t.Until != until || until == 0 || now.Unix() < until {
+			return errMissing
+		}
+		a.People = slices.Delete(a.People, at, at+1)
+		a.setTerm(accessTerm{Person: person})
+		return s.putServerAccount(tx, a, revision)
+	})
 }
 
 // replaceAccountPassword takes a new password at once: the administrator
@@ -469,6 +589,7 @@ func (s *Store) dropPerson(tx *bolt.Tx, person string) error {
 			return errRefused
 		}
 		a.People = slices.Delete(a.People, at, at+1)
+		a.setTerm(accessTerm{Person: person})
 		if s.putServerAccount(tx, a, revision) != nil {
 			return errRefused
 		}
@@ -510,13 +631,15 @@ type accountView struct {
 	Next            string   `json:"next,omitempty"`        // the line of a key waiting for the switch
 	NextFingerprint string   `json:"next_fingerprint,omitempty"`
 	People          []string `json:"people"`
-	SetBy           string   `json:"set_by"`
-	Set             int64    `json:"set"`
+	// Terms of the people who have one (ADR 0016).
+	Terms []accessTerm `json:"terms"`
+	SetBy string       `json:"set_by"`
+	Set   int64        `json:"set"`
 }
 
 func (a serverAccount) view() accountView {
 	v := accountView{ID: a.ID, Kind: a.Current.Kind, Username: a.Current.Username, Line: accountLine(a.Current), Fingerprint: a.Current.Fingerprint,
-		Used: a.Current.Used, People: append([]string{}, a.People...), SetBy: a.SetBy, Set: a.Set}
+		Used: a.Current.Used, People: append([]string{}, a.People...), Terms: append([]accessTerm{}, a.Terms...), SetBy: a.SetBy, Set: a.Set}
 	if a.Next != nil {
 		v.Next, v.NextFingerprint = accountLine(*a.Next), a.Next.Fingerprint
 	}

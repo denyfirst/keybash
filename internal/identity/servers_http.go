@@ -14,7 +14,6 @@ import (
 
 	"github.com/denyfirst/keybash/internal/rdpcert"
 	"github.com/denyfirst/keybash/internal/targetguard"
-	"github.com/denyfirst/keybash/internal/terminalweb"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -133,32 +132,30 @@ func (l *Lab) reloadServersLocked() error {
 			}
 		}
 	}
+	var untilFirst int64
 	for _, a := range accounts {
 		w, ok := listed[a.Server]
 		if !ok {
 			continue
 		}
-		people := make(map[string]bool, len(a.People))
+		people := make(map[string]accessTerm, len(a.People))
 		for _, person := range a.People {
-			people[person] = true
+			people[person] = a.term(person)
+		}
+		for _, t := range a.Terms {
+			if t.Until != 0 && (untilFirst == 0 || t.Until < untilFirst) {
+				untilFirst = t.Until
+			}
 		}
 		infos[a.ID] = accountInfo{server: w.ID, name: w.Name, protocol: w.Protocol, system: w.System, files: w.Files, username: a.Current.Username, kind: a.Current.Kind, people: people}
 	}
-	l.remote.targets, l.remote.unchecked, l.remote.accounts = targets, unchecked, infos
+	l.remote.targets, l.remote.unchecked, l.remote.accounts, l.remote.untilFirst = targets, unchecked, infos, untilFirst
 	for id := range l.remote.seen {
 		if _, listed := targets[id]; !listed {
 			delete(l.remote.seen, id)
 		}
 	}
-	for key, lease := range l.remote.leases {
-		// A Files session also ends when its server no longer allows what it was granted.
-		if t, ok := l.mayUseLocked(lease.owner, lease.account); !ok || t.ID != lease.target || approvalFingerprint(t) != lease.approval || lease.files != "" && l.filesModeLocked(lease.account) != lease.files {
-			if lease.cancel != nil {
-				lease.cancel(terminalweb.ReasonAccessChanged)
-			}
-			delete(l.remote.leases, key)
-		}
-	}
+	l.cutLeasesLocked()
 	return e
 }
 
@@ -662,6 +659,40 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			note.Person = fields["person"]
 		}
 		e = l.store.setAccountPerson(actor, server, account, fields["person"], action == "account-grant", l.now(), note)
+	// A listed person's term (ADR 0016): blocked or not, and the moment their
+	// access ends. Their sessions through the account end at the reload below.
+	case (action == "account-block" || action == "account-unblock") && r.Method == "POST":
+		fields, ok := readFields(w, r, 1024, "person")
+		if !ok || !validID(fields["person"]) {
+			status = 400
+			return
+		}
+		blocked := action == "account-block"
+		note := l.serverNoteLocked(s, "access-unblocked", server, account)
+		if blocked {
+			note.Kind = "access-blocked"
+		}
+		note.Person = fields["person"]
+		e = l.store.setAccessTerm(actor, server, account, fields["person"], func(t *accessTerm) { t.Blocked = blocked }, l.now(), note)
+	case action == "account-until" && r.Method == "POST":
+		fields, ok := readFields(w, r, 1024, "person", "until")
+		if !ok || !validID(fields["person"]) {
+			status = 400
+			return
+		}
+		var until int64
+		note := l.serverNoteLocked(s, "access-until", server, account)
+		note.Person = fields["person"]
+		if fields["until"] != "" {
+			var pe error
+			until, pe = strconv.ParseInt(fields["until"], 10, 64)
+			if pe != nil || strconv.FormatInt(until, 10) != fields["until"] || until < l.now().Add(untilSoonest).Unix() || until > l.now().Add(untilLatest).Unix() {
+				status = 400
+				return
+			}
+			note.Detail = map[string]string{"until": fields["until"]}
+		}
+		e = l.store.setAccessTerm(actor, server, account, fields["person"], func(t *accessTerm) { t.Until = until }, l.now(), note)
 	case action == "account-password" && r.Method == "POST":
 		fields, ok := readFields(w, r, 8192, "secret")
 		defer clear(fields)
@@ -705,6 +736,8 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		return
 	}
 	switch {
+	case e == errUnchanged: // nothing to write, and nothing was recorded
+		e = nil
 	case e == errMissing:
 		status = 404
 	case e == errDuplicate:

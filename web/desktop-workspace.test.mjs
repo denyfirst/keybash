@@ -95,8 +95,8 @@ test('a desktop Windows ended before any picture opens again once, then says so'
   assert.equal(endWithoutPicture(true, 'remote-ended', true), 'end');
   // Any other ending is never retried: a lost connection, a refusal,
   // sign-out, a changed access or server, another connection taking over,
-  // an administrator ending it.
-  for (const word of [null, '', 'refused', 'signed-out', 'idle', 'expired', 'access-changed', 'credentials', 'account', 'taken-over', 'unreachable', 'not-responding', 'identity-changed', 'admin-ended']) {
+  // an administrator ending it, a block, an end that came.
+  for (const word of [null, '', 'refused', 'signed-out', 'idle', 'expired', 'access-changed', 'credentials', 'account', 'taken-over', 'unreachable', 'not-responding', 'identity-changed', 'admin-ended', 'blocked', 'access-ended']) {
     assert.equal(endWithoutPicture(false, word, false), 'end', String(word));
   }
   // Long enough for a slow first picture; the limit past Windows' own minute.

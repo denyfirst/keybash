@@ -2,7 +2,11 @@ package identity
 
 import (
 	"slices"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/denyfirst/keybash/internal/terminalweb"
 )
 
 // accountInfo is what the gateway keeps of an account between changes, to
@@ -13,7 +17,9 @@ type accountInfo struct {
 	system                 string // the mark its cards show
 	files                  string // what the server allows of file transfer, "" when off
 	username, kind         string
-	people                 map[string]bool
+	// people is everyone listed, each with their term: the zero term when
+	// they have none (ADR 0016).
+	people map[string]accessTerm
 }
 
 // kindFits says whether a server of this protocol takes a secret of this
@@ -29,11 +35,15 @@ func compatible(t RemoteTarget, c Credential) bool {
 }
 
 // mayUseLocked is the server owner reaches through account: a reachable server
-// whose account lists owner. Administrators manage every server but connect
-// only through accounts that list them.
+// whose account lists owner, who is not blocked on it and not past the end
+// set for them. Administrators manage every server but connect only through
+// accounts that list them.
 func (l *Lab) mayUseLocked(owner, account string) (RemoteTarget, bool) {
 	info, ok := l.remote.accounts[account]
-	if !ok || !info.people[owner] {
+	if !ok {
+		return RemoteTarget{}, false
+	}
+	if term, listed := info.people[owner]; !listed || !term.reaches(l.now()) {
 		return RemoteTarget{}, false
 	}
 	t, ok := l.remote.targets[info.server]
@@ -52,10 +62,96 @@ func (l *Lab) accountLocked(s *session, account string) (RemoteTarget, serverAcc
 		return RemoteTarget{}, serverAccount{}, false
 	}
 	a, e := l.store.readServerAccount(t.ID, account)
-	if _, listed := slices.BinarySearch(a.People, s.owner); e != nil || !listed || !compatible(t, a.Current) {
+	if e != nil || !a.mayReach(s.owner, l.now()) || !compatible(t, a.Current) {
 		return RemoteTarget{}, serverAccount{}, false
 	}
 	return t, a, true
+}
+
+// leaseCutLocked says whether a lease must end now, and why: its person was
+// blocked on the account or reached the end set for them (ADR 0016), or was
+// taken off, or the server's identity or what it allows of files changed.
+func (l *Lab) leaseCutLocked(lease *remoteLease) (terminalweb.Reason, bool) {
+	if info, ok := l.remote.accounts[lease.account]; ok {
+		if term, listed := info.people[lease.owner]; listed && term.Blocked {
+			return terminalweb.ReasonBlocked, true
+		} else if listed && !term.reaches(l.now()) {
+			return terminalweb.ReasonAccessEnded, true
+		}
+	}
+	// A Files session also ends when its server no longer allows what it was granted.
+	if t, ok := l.mayUseLocked(lease.owner, lease.account); !ok || t.ID != lease.target || approvalFingerprint(t) != lease.approval || lease.files != "" && l.filesModeLocked(lease.account) != lease.files {
+		return terminalweb.ReasonAccessChanged, true
+	}
+	return "", false
+}
+
+// cutLeasesLocked ends every lease that may not go on, each with its reason.
+// Every change to servers calls it, and so does the expirer every second: a
+// session past the end set for its person ends within a second.
+func (l *Lab) cutLeasesLocked() {
+	if l.remote == nil {
+		return
+	}
+	for key, lease := range l.remote.leases {
+		if why, cut := l.leaseCutLocked(lease); cut {
+			if lease.cancel != nil {
+				lease.cancel(why)
+			}
+			delete(l.remote.leases, key)
+		}
+	}
+}
+
+// expiryRetry is how long the gateway waits to try again to take people off
+// whose end has passed, after a removal it could not write.
+const expiryRetry = time.Minute
+
+// accessEndsLocked runs every second. Once the earliest end set for anyone
+// has come, it ends the sessions of everyone past their end and takes them
+// off; until then it costs one comparison, however many accounts and people
+// there are.
+func (l *Lab) accessEndsLocked() {
+	if l.remote == nil || l.remote.untilFirst == 0 || l.now().Unix() < l.remote.untilFirst {
+		return
+	}
+	l.cutLeasesLocked()
+	l.expireAccessLocked()
+}
+
+// expireAccessLocked takes off every person whose end has passed, each in a
+// transaction recorded with no administrator (ADR 0016), then reloads the
+// accounts. Their access already ended at that moment: mayUseLocked refuses
+// it and cutLeasesLocked ends their sessions, written or not. A removal that
+// fails is tried again a minute later.
+func (l *Lab) expireAccessLocked() {
+	if l.remote == nil || l.store == nil || l.now().Before(l.remote.expiryNext) {
+		return
+	}
+	now, changed, failed := l.now(), false, false
+	for account, info := range l.remote.accounts {
+		for person, term := range info.people {
+			if term.Until == 0 || now.Unix() < term.Until {
+				continue
+			}
+			note := activityEntry{Time: now.Unix(), Kind: "access-expired", Person: person, Server: info.server, Account: account,
+				Detail: map[string]string{"until": strconv.FormatInt(term.Until, 10)}}
+			switch e := l.store.expireAccess(info.server, account, person, term.Until, now, note); e {
+			case nil:
+				changed = true
+			case errMissing: // its end moved or went since: the reload below reads it again
+				changed = true
+			default:
+				failed = true
+			}
+		}
+	}
+	if failed {
+		l.remote.expiryNext = now.Add(expiryRetry)
+	}
+	if changed {
+		_ = l.reloadServersLocked()
+	}
 }
 
 // Opening an account needs a ready MFA session, not a fresh password and new
@@ -99,16 +195,23 @@ type accessRow struct {
 	Files string `json:"files,omitempty"`
 	// System is the mark the server's card shows, chosen by an administrator.
 	System string `json:"system,omitempty"`
+	// Blocked: an administrator blocked this person on the account; the card
+	// says so and opens nothing. Until: the moment their access ends, Unix
+	// seconds (ADR 0016).
+	Blocked bool  `json:"blocked,omitempty"`
+	Until   int64 `json:"until,omitempty"`
 }
 
-// accessLocked lists them for s's person: every account that lists them.
+// accessLocked lists them for s's person: every account that lists them,
+// blocked ones included, and none whose end has passed.
 func (l *Lab) accessLocked(s *session) []accessRow {
 	rows := make([]accessRow, 0)
 	if !l.serversLocked(s) {
 		return rows
 	}
 	for account, info := range l.remote.accounts {
-		if !info.people[s.owner] {
+		term, listed := info.people[s.owner]
+		if !listed || term.Until != 0 && l.now().Unix() >= term.Until {
 			continue
 		}
 		trust := "unavailable"
@@ -118,7 +221,8 @@ func (l *Lab) accessLocked(s *session) []accessRow {
 				trust = "stopped"
 			}
 		}
-		rows = append(rows, accessRow{Account: account, Server: info.server, Name: info.name, Protocol: info.protocol, Username: info.username, Trust: trust, Unchecked: l.remote.unchecked[info.server], System: info.system, Files: string(l.filesModeLocked(account))})
+		rows = append(rows, accessRow{Account: account, Server: info.server, Name: info.name, Protocol: info.protocol, Username: info.username, Trust: trust, Unchecked: l.remote.unchecked[info.server], System: info.system, Files: string(l.filesModeLocked(account)),
+			Blocked: term.Blocked, Until: term.Until})
 	}
 	slices.SortFunc(rows, func(a, b accessRow) int {
 		for _, order := range []int{strings.Compare(a.Name, b.Name), strings.Compare(a.Server, b.Server), strings.Compare(strings.ToLower(a.Username), strings.ToLower(b.Username))} {

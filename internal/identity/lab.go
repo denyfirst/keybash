@@ -215,6 +215,9 @@ func (l *Lab) expirer() {
 			l.sweepLocked()
 			l.flushRefusalsLocked(false)
 			l.dailyReleaseLocked()
+			// Access that reached its end (ADR 0016): its sessions end now,
+			// and its people are taken off the account.
+			l.accessEndsLocked()
 			l.mu.Unlock()
 		}
 	}

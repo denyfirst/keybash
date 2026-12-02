@@ -116,7 +116,13 @@ func (l *Lab) sessionsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 	}
 	rest, under := strings.CutPrefix(r.URL.Path, "/api/sessions/")
 	live, end := strings.CutSuffix(rest, "/end")
-	if !under || !end || !validID(live) || r.Method != "POST" {
+	// End and block (ADR 0016): the session ends, and its person is blocked
+	// on its account.
+	block := false
+	if !end {
+		live, block = strings.CutSuffix(rest, "/block")
+	}
+	if !under || !end && !block || !validID(live) || r.Method != "POST" {
 		l.mu.Unlock()
 		refuse(w, 404)
 		return
@@ -156,6 +162,31 @@ func (l *Lab) sessionsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 	note := l.personNoteLocked(s, "session-stopped", lease.owner)
 	note.Server, note.Account = lease.target, lease.account
 	note.Detail = map[string]string{"session": lease.kind}
+	if block {
+		// One transaction blocks the person and records both entries; the
+		// reload then ends every session of theirs through the account, this
+		// one included, with the reason "blocked".
+		blocked := l.personNoteLocked(s, "access-blocked", lease.owner)
+		blocked.Server, blocked.Account = lease.target, lease.account
+		e := l.store.setAccessTerm(s.owner, lease.target, lease.account, lease.owner, func(t *accessTerm) { t.Blocked = true }, l.now(), note, blocked)
+		if e == errUnchanged {
+			// Already blocked: the session should not be open; it ends as blocked.
+			e = l.store.record(l.now(), note)
+		}
+		if e != nil {
+			l.mu.Unlock()
+			refuse(w, 503)
+			return
+		}
+		_ = l.reloadServersLocked()
+		if lease.cancel != nil {
+			lease.cancel(terminalweb.ReasonBlocked)
+		}
+		lease.live = ""
+		l.mu.Unlock()
+		w.WriteHeader(204)
+		return
+	}
 	// The record is written with the lock held, so the lease cannot leave the
 	// list between being found and being ended.
 	if l.store.record(l.now(), note) != nil {
