@@ -106,6 +106,11 @@ test('an ending says why only when its code and word agree', () => {
   assert.equal(closeReason(4013, 'unrecorded'), 'unrecorded');
   assert.equal(closeReason(4014, 'admin-ended'), 'admin-ended');
   assert.equal(closeReason(4014, 'unrecorded'), null);
+  // A block and an end that came (ADR 0016) each have their own code.
+  assert.equal(closeReason(4015, 'blocked'), 'blocked');
+  assert.equal(closeReason(4016, 'access-ended'), 'access-ended');
+  assert.equal(closeReason(4015, 'access-ended'), null);
+  assert.equal(closeReason(4016, 'blocked'), null);
   assert.equal(closeReason(4013, 'refused'), null);
   assert.equal(closeReason(4005, 'idle'), null);
   assert.equal(closeReason(4012, 'refused'), null);

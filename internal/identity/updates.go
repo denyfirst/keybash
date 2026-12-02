@@ -218,10 +218,17 @@ func (l *Lab) startReleaseCheckLocked(by *session) bool {
 // finishReleaseCheck keeps what a check found. A list that does not verify
 // is recorded in the activity record, with whoever asked, and drops what was
 // known: nothing from that channel is believed until it verifies again. A
-// check that fails otherwise keeps the last release known.
+// check that fails otherwise keeps the last release known. The entry is
+// written before the check ends, so whoever sees it ended finds it recorded.
 func (l *Lab) finishReleaseCheck(latest string, e error, note activityEntry) {
 	l.mu.Lock()
-	now := l.now()
+	now, store := l.now(), l.store
+	l.mu.Unlock()
+	if errors.Is(e, updates.ErrNotVerified) && store != nil {
+		note.Time = now.Unix()
+		_ = store.record(now, note)
+	}
+	l.mu.Lock()
 	l.release.checking, l.release.checked = false, now
 	l.release.outcome = outcomeOf(e)
 	switch {
@@ -230,12 +237,7 @@ func (l *Lab) finishReleaseCheck(latest string, e error, note activityEntry) {
 	case errors.Is(e, updates.ErrNotVerified), errors.Is(e, updates.ErrNoRelease):
 		l.release.latest = ""
 	}
-	store := l.store
 	l.mu.Unlock()
-	if errors.Is(e, updates.ErrNotVerified) && store != nil {
-		note.Time = now.Unix()
-		_ = store.record(now, note)
-	}
 }
 
 // outcomeOf names how a check ended, in the words the page knows.

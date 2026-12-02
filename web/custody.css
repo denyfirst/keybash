@@ -1238,3 +1238,72 @@ button.secondary.destructive:is(:hover, :focus-visible):not(:disabled) {
 .right-off .right-glyph { background: var(--paper-sunk); }
 /* No server for files yet: an empty folder, waiting. */
 .empty-drive { display: block; width: 11rem; margin: 0 auto 1.3rem; }
+
+/* ── A person's term on an account (ADR 0016) ─────────────────────────── */
+/* Blocked: the card stays where it was, plainly shut. The line it would
+   open to sits flat in the warning tint inside a dashed edge, and ends in a
+   lock where the cursor would blink; nothing lifts or tilts, since nothing on
+   it can be done. */
+.server-card[data-access=blocked], .drive-card[data-access=blocked] { background: color-mix(in srgb, var(--insecure) 3%, var(--card)); border-color: color-mix(in srgb, var(--insecure) 22%, var(--rule)); }
+.server-card[data-access=blocked]:hover { transform: none; box-shadow: var(--shadow); border-color: color-mix(in srgb, var(--insecure) 30%, var(--rule)); }
+.server-card[data-access=blocked]:hover::before { transform: scaleX(0); }
+.server-card[data-access=blocked] .server-icon { color: var(--insecure); background: color-mix(in srgb, var(--insecure) 12%, var(--card)); }
+.server-card[data-access=blocked]:hover .server-icon { transform: none; }
+.server-card[data-access=blocked] .server-screen { background: color-mix(in srgb, var(--insecure) 6%, var(--paper-sunk)); outline: 1px dashed color-mix(in srgb, var(--insecure) 45%, transparent); outline-offset: -1px; }
+.server-card[data-access=blocked] .server-screen :is(.who, .where) { color: var(--ink-faint); }
+.screen-lock { width: 0.95em; height: 0.95em; vertical-align: -0.14em; fill: none; stroke: var(--insecure); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.screen-lock .g-dot { fill: var(--insecure); }
+.trust-state[data-trust=blocked] { color: var(--insecure); }
+/* Until a moment: a chip under the head, amber within the last hour. */
+.term-chip {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.65rem 0.25rem 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  background: var(--paper-sunk);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+}
+.term-chip[data-term=soon] { color: var(--weak); background: color-mix(in srgb, var(--weak) 10%, var(--card)); border-color: color-mix(in srgb, var(--weak) 35%, var(--rule)); }
+.term-glyph, .chip-glyph { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.term-glyph { width: 0.95rem; height: 0.95rem; }
+.chip-glyph { width: 0.8rem; height: 0.8rem; }
+/* The same, short, inside a person's chip on an account, after a hairline. */
+.chip-term { display: inline-flex; align-items: center; gap: 0.25rem; margin-left: 0.1rem; padding-left: 0.45rem; font-size: 0.76rem; font-weight: 600; color: var(--ink-soft); border-left: 1px solid var(--rule); }
+[data-term=blocked] .chip-term, .chip-term[data-term=blocked] { color: var(--insecure); }
+[data-term=soon] .chip-term, .chip-term[data-term=soon] { color: var(--weak); }
+/* Beside an account on a person's page, it stands as its own small pill. */
+.record-name .chip-term { margin-left: 0.5rem; padding: 0.1rem 0.5rem; vertical-align: 0.1em; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: 999px; }
+/* An administrator opens a person's chip: it is a button, drawn as the chip. */
+button.person-chip { margin: 0; color: var(--ink); font-weight: 500; line-height: inherit; background: var(--paper-sunk); border-color: var(--rule); box-shadow: none; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+button.person-chip:hover:not(:disabled) { color: var(--ink); background: var(--card); border-color: color-mix(in srgb, var(--tool) 45%, var(--rule)); }
+button.person-chip:focus-visible { outline: 2px solid var(--tool); outline-offset: 2px; }
+.person-chip[data-term=blocked] { background: color-mix(in srgb, var(--insecure) 6%, var(--paper-sunk)); border-color: color-mix(in srgb, var(--insecure) 35%, var(--rule)); }
+.person-chip[data-term=blocked] .chip-name { color: var(--ink-soft); }
+.person-chip[data-term=blocked] .chip-avatar { color: var(--insecure); background: color-mix(in srgb, var(--insecure) 14%, var(--card)); }
+.person-chip[data-term=soon] { border-color: color-mix(in srgb, var(--weak) 40%, var(--rule)); }
+/* The sheet: two parts, each with its tile, what holds now and its button. */
+.term-part { margin-top: 1rem; padding: 0.85rem 0.95rem 0.95rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: var(--radius-lg); }
+.term-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; }
+.term-icon { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; color: var(--tool); background: color-mix(in srgb, var(--tool) 12%, var(--card)); border-radius: var(--radius); }
+.term-icon-glyph { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#term-block-part[data-term=blocked] .term-icon { color: var(--insecure); background: color-mix(in srgb, var(--insecure) 12%, var(--card)); }
+#term-until-part[data-term=none] .term-icon { color: var(--ink-faint); background: var(--card); }
+.term-says .field-label { margin: 0; }
+.term-state { margin: 0.1rem 0 0; font-size: 0.92rem; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+#term-block-part[data-term=blocked] .term-state { color: var(--insecure); }
+.term-head button { margin: 0; padding: 0.45rem 0.8rem; font-size: 0.85rem; white-space: nowrap; }
+.term-part > .hint { margin: 0.65rem 0 0; }
+.term-presets { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.9rem 0 0.15rem; }
+.term-presets button { margin: 0; padding: 0.35rem 0.75rem; font-size: 0.82rem; color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 999px; box-shadow: none; }
+.term-presets button:hover:not(:disabled) { color: var(--tool); background: var(--card); border-color: var(--tool); }
+#term-until { width: 100%; }
+@media (max-width: 520px) {
+  .term-head { grid-template-columns: auto minmax(0, 1fr); }
+  .term-head button { grid-column: 1 / -1; justify-self: start; }
+}
+.chips-hint { font-weight: 400; color: var(--ink-faint); }

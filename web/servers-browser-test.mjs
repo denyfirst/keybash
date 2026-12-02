@@ -287,6 +287,56 @@ try {
   }
   await page.reload(); await accessCard.waitFor(); await settled();
 
+  stage = 'blocked and until';
+  // ADR 0016. A blocked card says so and why, offers nothing, and its line
+  // ends in a lock; an end shows as a chip, amber within the last hour. A
+  // term of any other shape is refused whole.
+  const at = Math.floor(Date.now() / 1000);
+  await answerAccess([{ ...listed, blocked: true }]); await page.reload(); await accessCard.waitFor(); await settled();
+  assert.equal(await accessCard.getAttribute('data-access'), 'blocked');
+  assert.equal(await accessCard.locator('.trust-state').textContent(), 'Blocked');
+  assert.match(await accessCard.locator('.server-help').textContent(), /^An administrator blocked your access to this server\./);
+  assert.equal(await accessCard.getByRole('link').count(), 0, 'a blocked card offered to connect');
+  assert.equal(await accessCard.locator('.screen-lock').count(), 1, 'the blocked line has no lock');
+  assert.equal(await accessCard.locator('.cursor').count(), 0, 'the blocked line still waits with a cursor');
+  await page.unroute(config.Origin + '/api/access');
+  await answerAccess([{ ...listed, until: at + 3 * 86400 }]); await page.reload(); await accessCard.waitFor(); await settled();
+  assert.match(await accessCard.locator('.term-chip').textContent(), /^Until [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
+  assert.equal(await accessCard.locator('.term-chip').getAttribute('data-term'), 'until');
+  assert.equal(await accessCard.getByRole('link', { name: 'Connect', exact: true }).count(), 1, 'a card with an end does not connect');
+  await page.unroute(config.Origin + '/api/access');
+  await answerAccess([{ ...listed, until: at + 20 * 60 }]); await page.reload(); await accessCard.waitFor(); await settled();
+  assert.match(await accessCard.locator('.term-chip').textContent(), /^Ends in (19|20|21) min$/);
+  assert.equal(await accessCard.locator('.term-chip').getAttribute('data-term'), 'soon');
+  await page.unroute(config.Origin + '/api/access');
+  for (const rows of [[{ ...listed, blocked: false }], [{ ...listed, until: -5 }], [{ ...listed, until: String(at + 600) }], [{ ...listed, until: at + 0.5 }]]) {
+    await answerAccess(rows); await page.reload(); await settled();
+    await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await accessCard.count(), 0, `the page showed a term it should refuse: ${JSON.stringify(rows[0])}`);
+    await page.unroute(config.Origin + '/api/access');
+  }
+  // The page follows access with no reload: it asks again just after an end
+  // set for a card, which then goes, and when its tab comes back.
+  await answerAccess([{ ...listed, until: at + 4 }]); await page.reload(); await accessCard.waitFor(); await settled();
+  await page.unroute(config.Origin + '/api/access'); await answerAccess([]);
+  await accessCard.waitFor({ state: 'detached', timeout: 15000 });
+  await page.unroute(config.Origin + '/api/access'); await answerAccess([{ ...listed, blocked: true }]);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#access .server-card[data-access=blocked]').waitFor({ timeout: 5000 });
+  await page.unroute(config.Origin + '/api/access');
+  // The server list's terms are checked whole as well: one for someone not on
+  // the account, or one with nothing set, is refused, and no account shows.
+  const list = await (await page.request.get(config.Origin + '/api/servers', { headers: { 'X-Keybash-Request': '1' } })).json();
+  for (const bad of [{ person: 'f'.repeat(32), blocked: true }, { person: list.servers.find(s => s.id === buildID).accounts[0].people[0] }]) {
+    const changed = structuredClone(list); changed.servers.find(s => s.id === buildID).accounts[0].terms = [bad];
+    await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(changed) }));
+    await page.goto(`${config.Origin}/servers/${buildID}`); await settled();
+    await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await page.locator('.server-account').count(), 0, `the page showed a term it should refuse: ${JSON.stringify(bad)}`);
+    await page.unroute(config.Origin + '/api/servers');
+  }
+  await page.goto(config.Origin + '/'); await accessCard.waitFor(); await settled();
+
   stage = 'a refused key';
   // A server that does not take the key: the session page says why, in words
   // that point at its line, rather than only that it closed.

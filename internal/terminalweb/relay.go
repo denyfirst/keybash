@@ -31,11 +31,14 @@ const (
 	ReasonRefused       Reason = "refused"        // Keybash ended a stream that sent what it does not accept
 	ReasonUnrecorded    Reason = "unrecorded"     // Keybash could not write its activity record (ADR 0012)
 	ReasonAdminEnded    Reason = "admin-ended"    // an administrator ended this session on the Sessions page (ADR 0014)
+	ReasonBlocked       Reason = "blocked"        // an administrator blocked the person on this account (ADR 0016)
+	ReasonAccessEnded   Reason = "access-ended"   // the person's access to this account reached the end an administrator set (ADR 0016)
 )
 
 var reasons = map[Reason]bool{ReasonIdle: true, ReasonExpired: true, ReasonSignedOut: true, ReasonAccessChanged: true,
 	ReasonCredentials: true, ReasonAccount: true, ReasonTakenOver: true, ReasonRemoteEnded: true,
-	ReasonUnreachable: true, ReasonNotResponding: true, ReasonRefused: true, ReasonKey: true, ReasonUnrecorded: true, ReasonAdminEnded: true}
+	ReasonUnreachable: true, ReasonNotResponding: true, ReasonRefused: true, ReasonKey: true, ReasonUnrecorded: true, ReasonAdminEnded: true,
+	ReasonBlocked: true, ReasonAccessEnded: true}
 
 // A Reasoned stream can say why it ended by itself.
 type Reasoned interface{ Reason() Reason }

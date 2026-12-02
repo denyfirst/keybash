@@ -165,6 +165,68 @@ try {
   assert.deepEqual(await files.locator('.drive-card .drive-rights li').allTextContents(), ['Download files', 'Upload is off on this server']);
   assert.equal(await files.locator('.drive-card .drive-arrow').count(), 1, 'the folder shows an upload arrow on a download-only server');
 
+  stage = 'block and end';
+  // ADR 0016. An administrator opens a person's chip on an account: a sheet
+  // blocks and unblocks them there, and sets or removes when their access
+  // ends. An open Files page ends in the block's own words; the chip, the
+  // Files card and Activity show each change.
+  await files.goto(config.Origin + `/remote/files/${account}`); await files.waitForFunction(() => document.body.dataset.stage === 'ready');
+  await page.bringToFront(); await page.goto(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('.server-row').first().getByRole('link').first().click(); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  const chip = page.locator('.server-account', { hasText: 'deploy' }).locator('button.person-chip');
+  assert.equal(await chip.count(), 1);
+  assert.match(await page.locator('.server-account', { hasText: 'deploy' }).locator('.chips-label').textContent(), /choose a name to block them or set an end$/);
+  await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#term-title').textContent(), 'alice (you) on deploy');
+  assert.equal(await page.locator('#term-block-state').textContent(), 'Can connect');
+  assert.equal(await page.locator('#term-until-state').textContent(), 'No end set');
+  assert(await page.locator('#term-clear').isHidden(), 'Remove end shows with no end');
+  await page.locator('#term-block').click(); await page.locator('#term-block-state').filter({ hasText: /^Blocked$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#term-block').textContent(), 'Unblock');
+  assert.match(await page.locator('#term-dialog .dialog-notice').textContent(), /is blocked on deploy\. Their sessions through it ended\.$/);
+  assert.equal(await chip.getAttribute('data-term'), 'blocked');
+  assert.equal(await chip.locator('.chip-term').textContent(), 'blocked');
+  await files.locator('#ended').waitFor({ state: 'visible' });
+  assert.equal(await files.locator('#notice').textContent(), 'An administrator blocked your access to this server.');
+  await page.locator('#term-cancel').click();
+  // The Files card says so, and opens nothing.
+  await page.locator('.rail-item[data-page=files]').click(); await page.waitForURL(config.Origin + '/files'); await settled();
+  const blocked = page.locator(`.drive-card[data-account="${account}"]`);
+  await blocked.waitFor(); assert.equal(await blocked.getAttribute('data-access'), 'blocked');
+  assert.equal(await blocked.locator('.trust-state').textContent(), 'Blocked');
+  assert.equal(await blocked.locator('a.drive-open').count(), 0, 'a blocked folder opens');
+  await page.goBack(); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
+  await page.locator('#term-block').click(); await page.locator('#term-block-state').filter({ hasText: 'Can connect' }).waitFor(); await settled();
+  assert.equal(await chip.getAttribute('data-term'), null);
+  // A quick choice fills the field, and Set end sends it.
+  await page.locator('#term-presets button', { hasText: 'In 7 days' }).click();
+  assert.match(await page.locator('#term-until').inputValue(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+  await page.locator('#term-set').click(); await page.locator('#term-until-state').filter({ hasText: /^Until / }).waitFor(); await settled();
+  assert.equal(await page.locator('#term-set').textContent(), 'Change end');
+  assert.match(await chip.locator('.chip-term').textContent(), /^until \d{1,2} [A-Z][a-z]{2}$/);
+  await page.locator('#term-clear').click(); await page.locator('#term-until-state').filter({ hasText: 'No end set' }).waitFor(); await settled();
+  assert.equal(await chip.locator('.chip-term').count(), 0, 'the chip keeps a removed end');
+  await page.locator('#term-cancel').click();
+  // Each change is in the record, in plain words.
+  await page.goto(config.Origin + '/activity'); await page.locator('.activity-entry').first().waitFor(); await settled();
+  const sentences = await page.locator('.activity-sentence').allTextContents();
+  for (const text of ['alice blocked alice on deploy', 'alice unblocked alice on deploy', 'alice removed the end of alice’s access to deploy']) {
+    assert(sentences.some(line => line.startsWith(text)), `not in the record: ${text}`);
+  }
+  assert(sentences.some(line => /^alice let alice use deploy on .+ until [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/.test(line)), 'the end set is not in the record');
+  assert(sentences.some(line => /Files page on deploy on .+, when an administrator blocked them on it$/.test(line)), 'the Files page ending is not in the record');
+
+  stage = 'a failed first load';
+  // A first load that fails says so, and still sets the next poll: the page
+  // comes back by itself, with no reload.
+  await page.route(config.Origin + '/api/access', route => route.fulfill({ status: 503, body: '' }));
+  await page.goto(config.Origin + '/files'); await settled();
+  await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+  assert.equal(await page.locator('.drive-card').count(), 0);
+  await page.unroute(config.Origin + '/api/access');
+  await page.locator(`.drive-card[data-account="${account}"]`).waitFor({ timeout: 40000 });
+
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log('Files page browser: the Files page, the card, hidden and unreadable names, a quiet folder name, moving around, a refused name, a new folder, upload and download, replace, rename, delete, download only with the server mark, and disconnect passed');
 } catch (error) {

@@ -85,6 +85,15 @@ try{
  stage="ended in activity";let recorded=false;for(let i=0;i<20&&!recorded;i++){await account.goto(config.Origin+'/activity');await account.locator('#activity-panel').waitFor({state:'visible'});await settle();const text=await account.locator('#activity-list').textContent();recorded=text.includes(`alice ended alice’s terminal on ${username} on ${serverName}`)&&text.includes('when an administrator ended it');if(!recorded)await account.waitForTimeout(250);}
  assert(recorded,'Activity does not say who ended the session and why it ended');
  stage="open again";await page.goto(config.Origin+href);await page.locator('#status').filter({hasText:/^Connected$/}).waitFor();
+ // End and block (ADR 0016): the session ends in its own words, the account shows whom it blocks until they are unblocked, and then it opens again.
+ stage="end and block";await account.bringToFront();await account.goto(config.Origin+'/sessions');await account.locator('#sessions-panel').waitFor({state:'visible'});await settle();await live.waitFor();
+ await live.getByRole('button',{name:'End and block',exact:true}).click();await account.locator('#delete-dialog').waitFor();assert.equal(await account.locator('#delete-title').textContent(),'End this session and block them?');assert.equal(await account.locator('#confirm-delete').textContent(),'End and block');
+ await account.locator('#confirm-delete').click();await account.locator('#notice').filter({hasText:`Ended and blocked: alice: terminal on ${serverName}.`}).waitFor();await settle();
+ await page.locator('#notice').filter({hasText:/^An administrator blocked your access to this server\.$/}).waitFor();
+ stage="unblock";await account.goto(config.Origin+'/servers/'+config.Target);await account.locator('#server-panel').waitFor({state:'visible'});await settle();
+ const blockedChip=account.locator('button.person-chip[data-term=blocked]');await blockedChip.waitFor();await blockedChip.click();await account.locator('#term-dialog').waitFor({state:'visible'});assert.equal(await account.locator('#term-block-state').textContent(),'Blocked');
+ await account.locator('#term-block').click();await account.locator('#term-block-state').filter({hasText:'Can connect'}).waitFor();await settle();await account.locator('#term-cancel').click();
+ stage="open after unblock";await page.goto(config.Origin+href);await page.locator('#status').filter({hasText:/^Connected$/}).waitFor();
  // Taking yourself off the account ends the open session, and its page says why in fixed words.
  stage='taken off';await account.bringToFront();await account.goto(config.Origin+'/servers/'+config.Target);await account.locator('#server-panel').waitFor({state:'visible'});await settle();
  await card.getByRole('button',{name:'Change who',exact:true}).click();await account.locator('#people-dialog').waitFor({state:'visible'});await account.locator('#people-choices input').uncheck();await account.locator('#people-form button[type=submit]').click();

@@ -76,6 +76,12 @@ type remoteConfig struct {
 	// (see settleDesktopLocked).
 	desktopEnds   map[string]time.Time
 	desktopSettle time.Duration
+	// untilFirst is the earliest end set for anyone on any account, Unix
+	// seconds, 0 when none; the expirer does nothing before it. expiryNext:
+	// before it, the expirer takes nobody off whose end has passed, after a
+	// removal it could not write (ADR 0016).
+	untilFirst int64
+	expiryNext time.Time
 }
 
 // desktopSettle is how long Windows needs after a desktop to one account

@@ -98,6 +98,12 @@ var activityKinds = map[string][]string{
 	"account-key-switched":   nil,
 	"account-key-used":       nil,
 	"account-removed":        nil,
+	// A listed person's term on an account (ADR 0016): blocked, unblocked,
+	// their end set or removed, and taken off when it passed (no actor).
+	"access-blocked":   nil,
+	"access-unblocked": nil,
+	"access-until":     {"until"},
+	"access-expired":   {"until"},
 	// Sessions and files.
 	"session-started": {"session", "mode"},
 	"session-ended":   {"session", "seconds", "why"},
