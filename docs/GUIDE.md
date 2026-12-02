@@ -46,6 +46,11 @@ The page follows changes by itself: every 30 seconds while it is shown, when
 you come back to its tab, and right after an end. Looking at it is not use: a
 page left open keeps nobody signed in.
 
+When your administrator keeps servers in folders, your cards are grouped by
+them. You see only the folders that hold servers you reach, and the others are
+under **Other servers**. A click on a folder's name closes or opens it. Past
+six servers, **Find** above the cards filters them as you type.
+
 ## Servers
 
 Administrators add servers here; auditors read the page.
@@ -58,6 +63,22 @@ people on it, and each person signs in only as the accounts they are on.
 Its identity (an SSH host key or an RDP certificate) is pinned when it is
 added. If it changes, Keybash refuses the server until an administrator
 compares the new one on the server's own screen and accepts it.
+
+**Folders** (ADR 0017) keep many servers apart, for example "Production" and
+"Finance".
+- **Making them:** **New folder** makes one (administrators). Each folder has
+  **Rename** and **Delete**. A name is up to 60 characters, and no two folders
+  share one, whatever the case.
+- **Moving a server:** from its page, under **This server**, **Folder**.
+- **Deleting a folder:** its servers move under **Other servers** and lose
+  nothing.
+- **What they change:** only where servers show. Nobody's access changes, and
+  no session ends.
+- **Opening and closing:** a click on a folder's name. Your browser remembers
+  which ones you closed.
+
+**Find:** past six servers, a field above the list filters it as you type, by
+server name, address, account or folder.
 
 **Adding a server.** Choose Terminal (SSH) or Desktop (RDP), a name and, with
 the picture at the start of the name field, the picture on its cards (a
@@ -123,6 +144,8 @@ same, under **Access…** beside each account they are on.
 
 **This server**
 - **Name:** everyone who signs in to it sees it.
+- **Folder:** where it shows on the Servers page and on Your servers, or no
+  folder. It changes nothing else.
 - **What runs on it:** only the picture on its cards. Keybash connects the
   same way whatever it is.
 - **File transfer** (SSH servers): **Off**, the default; **Download only**; or

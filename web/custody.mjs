@@ -170,6 +170,9 @@ function errorMessage(error) {
   if (error.status === 'print-shape') return 'Paste the whole line the command printed: it starts with SHA256: and has 64 more letters and digits.';
   if (error.status === 'until-bounds') return 'Choose a moment at least two minutes ahead and at most a year away.';
   if (error.status === 'last-admin') return 'At least one administrator must remain.';
+  if (error.status === 'folder-taken') return 'A folder already has that name. Choose another.';
+  if (error.status === 'folder-name') return 'A folder’s name is 1 to 60 characters, with no space at either end.';
+  if (error.status === 'folder-full') return 'There are 64 folders already, the most Keybash keeps. Delete one first.';
   if (error.status === 'account-taken') return 'This server already has an account with that name. Choose it from the list instead.';
   if (error.status === 'account-full') return 'That was not allowed: a server holds at most 16 accounts, and an auditor signs in to none.';
   if (error.status === 403) return 'That is not allowed. Reload the page and try again.';
@@ -244,6 +247,7 @@ const icons = {
   upload: ['M12 19.5v-11', 'M7.5 13L12 8.5l4.5 4.5', 'M5 4.5h14'],
   off: ['M7 12h10'],
   close: ['M7 7l10 10', 'M17 7L7 17'],
+  chevron: ['M7.5 10l4.5 4.5 4.5-4.5'],
   // A person's term on an account (ADR 0016): blocked, or until a moment.
   lock: ['M7 10.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z', 'M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5', 'dot:M12 13.6a1.4 1.4 0 0 1 .7 2.6v1.3a.7.7 0 0 1-1.4 0v-1.3a1.4 1.4 0 0 1 .7-2.6z'],
   clock: ['M12 3.75a8.25 8.25 0 1 1 0 16.5a8.25 8.25 0 1 1 0-16.5z', 'M12 7.5V12l3 2'],
@@ -367,7 +371,7 @@ const hostPort = (host, port) => `${host.includes(':') ? `[${host}]` : host}:${p
 // ── Your servers: one card per account the person is on ─────────────────
 // A row as the page gets it: the account, its server and whether it opens.
 // Nothing else, and never a secret, so a row with any other field is refused.
-const accessKeys = ['account', 'server', 'name', 'protocol', 'username', 'trust', 'unchecked', 'system', 'files', 'blocked', 'until'];
+const accessKeys = ['account', 'server', 'name', 'protocol', 'username', 'trust', 'unchecked', 'system', 'files', 'blocked', 'until', 'folder'];
 // A person's term on the account (ADR 0016): blocked, and the moment their
 // access ends, each absent when not set.
 const termOK = (blocked, until) => (blocked === undefined || blocked === true) && (until === undefined || Number.isSafeInteger(until) && until > 0);
@@ -377,7 +381,7 @@ const filesWords = { download: 'Download only', both: 'Upload and download' };
 const accessRowOK = x => typeof x === 'object' && x !== null && Object.keys(x).every(key => accessKeys.includes(key)) && idOK(x.account) && idOK(x.server) &&
   typeof x.name === 'string' && x.name.length >= 1 && x.name.length <= 160 && ['ssh', 'rdp'].includes(x.protocol) && typeof x.username === 'string' && x.username.length >= 1 && x.username.length <= 128 &&
   ['verified', 'stopped', 'unavailable'].includes(x.trust) && (x.unchecked === undefined || x.unchecked === true && x.protocol === 'rdp') && (x.system === undefined || Object.hasOwn(systems, x.system)) && filesOK(x.files, x.protocol) &&
-  termOK(x.blocked, x.until);
+  termOK(x.blocked, x.until) && (x.folder === undefined || folderNameOK(x.folder));
 const trustWords = { verified: 'Ready', stopped: 'Server changed', unavailable: 'Unavailable' };
 const blockedHelp = 'An administrator blocked your access to this server. Ask them if you need it again.';
 const trustHelp = {
@@ -386,6 +390,7 @@ const trustHelp = {
 };
 function accessCard(row) {
   const card = make('article', 'server-card'); card.dataset.account = row.account; card.dataset.trust = row.trust;
+  card.dataset.find = [row.name, row.username, row.folder ?? ''].join(' ').toLowerCase();
   if (row.blocked) card.dataset.access = 'blocked';
   const head = make('div', 'server-card-head'), titles = make('div', 'server-titles');
   titles.append(make('h3', 'server-name', row.name), make('p', 'server-kind', [kindWords(row.protocol), systems[row.system]?.title].filter(Boolean).join(' · ')));
@@ -448,7 +453,8 @@ async function loadAccess() {
   const rows = await polledRows();
   if (route.name !== 'access') return;
   nextAccessPoll(rows);
-  $('access').replaceChildren(...rows.map(accessCard));
+  paintAccess(rows);
+  showFind('access', new Set(rows.map(row => row.server)).size);
   if (!rows.length) {
     let start;
     if (role === 'admin') start = pageLink('/servers', 'Open Servers', 'button-link');
@@ -549,10 +555,16 @@ const serverOK = s => idOK(s?.id) && typeof s.name === 'string' && s.name.length
   (s.certificate === undefined || ['current', 'soon', 'expired', 'changed'].includes(s.certificate)) && (s.expires === undefined || Number.isInteger(s.expires)) &&
   (s.unchecked === undefined || s.unchecked === true && s.protocol === 'rdp') && (s.system === undefined || Object.hasOwn(systems, s.system)) && filesOK(s.files, s.protocol) &&
   Array.isArray(s.accounts) && s.accounts.length <= 16 && s.accounts.every(a => accountOK(a, s.protocol)) && new Set(s.accounts.map(a => a.id)).size === s.accounts.length &&
-  (s.added_by === undefined || idOK(s.added_by)) && Number.isInteger(s.added);
+  (s.added_by === undefined || idOK(s.added_by)) && Number.isInteger(s.added) && (s.folder === undefined || idOK(s.folder));
 const serversOK = data => Array.isArray(data?.networks) && data.networks.length <= 64 && data.networks.every(n => typeof n === 'string' && /^[a-f0-9:.]{2,45}\/[0-9]{1,3}$/.test(n)) && typeof data.adding === 'boolean' && typeof data.ssh === 'boolean' && typeof data.rdp === 'boolean' &&
   Array.isArray(data.servers) && data.servers.length <= 256 && data.servers.every(serverOK) && typeof data.names === 'object' && data.names !== null &&
-  Object.entries(data.names).every(([id, name]) => idOK(id) && typeof name === 'string' && /^[a-z0-9._-]{1,64}$/.test(name));
+  Object.entries(data.names).every(([id, name]) => idOK(id) && typeof name === 'string' && /^[a-z0-9._-]{1,64}$/.test(name)) &&
+  foldersOK(data.folders) && data.servers.every(s => s.folder === undefined || data.folders.some(f => f.id === s.folder));
+// Folders (ADR 0017): at most 64, each an ID and a name of its own, in the
+// order the gateway sorts them. A server names one of them, or none.
+const folderNameOK = name => typeof name === 'string' && name.length >= 1 && name.length <= 240 && name.trim() === name;
+const foldersOK = list => Array.isArray(list) && list.length <= 64 && new Set(list.map(f => f?.id)).size === list.length &&
+  list.every(f => typeof f === 'object' && f !== null && Object.keys(f).every(key => key === 'id' || key === 'name') && idOK(f.id) && folderNameOK(f.name));
 // What an administrator runs once on the server, as the account people sign in
 // as. The line goes after a break of its own: a file whose last line has none,
 // as an editor may leave it, would otherwise run the two lines together. The
@@ -618,7 +630,7 @@ function paintAttention(servers) {
 async function checkAttention() {
   try { const data = await request('/api/servers'); if (serversOK(data)) paintAttention(data.servers); } catch { /* the Servers page itself reports this */ }
 }
-let people = new Map(), names = new Map(), serverKinds = { ssh: true, rdp: false }, serverProtocol = 'ssh', serverList = [], networks = [], adding = false;
+let people = new Map(), names = new Map(), serverKinds = { ssh: true, rdp: false }, serverProtocol = 'ssh', serverList = [], folderList = [], networks = [], adding = false;
 const nameOf = id => id === self ? `${names.get(id) ?? 'you'} (you)` : names.get(id) ?? 'someone since deleted';
 // Everyone on this installation, as the People page lists them. Only an
 // administrator reads it.
@@ -638,7 +650,7 @@ async function loadServerList() {
   const data = await request('/api/servers');
   if (!serversOK(data)) throw new Error('invalid servers');
   names = new Map(Object.entries(data.names));
-  serverKinds = { ssh: data.ssh, rdp: data.rdp }; networks = data.networks; adding = data.adding; serverList = data.servers;
+  serverKinds = { ssh: data.ssh, rdp: data.rdp }; networks = data.networks; adding = data.adding; serverList = data.servers; folderList = data.folders;
   // Only an administrator chooses people, so only they need the full list.
   if (role === 'admin') await loadPeople();
   paintAttention(data.servers);
@@ -670,6 +682,8 @@ function serverNote(server) {
 // The Servers page: one row per server, with what matters at a glance.
 function serverRow(server) {
   const row = make('article', 'record server-row'); row.dataset.server = server.id;
+  // What Find matches: its name, address, accounts and folder (ADR 0017).
+  row.dataset.find = [server.name, server.hostname, ...server.addresses, ...server.accounts.map(a => a.username), folderOf(server.folder)?.name ?? ''].join(' ').toLowerCase();
   const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
   name.append(pageLink(`/servers/${server.id}`, server.name, 'record-link'));
   const where = server.addresses.length === 1 && server.addresses[0] === server.hostname ? '' : ` (${server.addresses.join(', ')})`;
@@ -693,10 +707,179 @@ async function loadServers() {
   // speaks only when nothing can be added at all.
   $('server-networks').replaceChildren('This installation names no networks for servers, so none can be added. On the Keybash server, run ', option, ' (see Installation).');
   $('server-networks').hidden = role !== 'admin' || networks.length > 0;
-  $('servers').replaceChildren(...servers.map(serverRow));
-  if (!servers.length) $('servers').append(emptyState('No servers yet', role === 'admin' ? 'Add one, then the account people sign in as.' : 'An administrator adds servers here.', 'terminal'));
+  $('new-folder').hidden = role !== 'admin';
+  paintServerList(servers);
+  if (!servers.length && !folderList.length) $('servers').append(emptyState('No servers yet', role === 'admin' ? 'Add one, then the account people sign in as.' : 'An administrator adds servers here.', 'terminal'));
+  showFind('server', servers.length);
   return servers;
 }
+
+// ── Folders: servers arranged on the pages (ADR 0017) ───────────────────
+// A folder changes no target, account or access: only where a server shows.
+// Each viewer's open and closed folders stay in their own browser.
+const closedKey = 'keybash-closed-folders';
+function closedFolders() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(closedKey) ?? '[]');
+    return new Set(Array.isArray(kept) ? kept.filter(key => typeof key === 'string' && key.length <= 300).slice(-300) : []);
+  } catch { return new Set(); }
+}
+function setClosed(key, closed) {
+  // The newest choice goes last, and the oldest are the ones let go.
+  const kept = closedFolders();
+  kept.delete(key);
+  if (closed) kept.add(key);
+  try { localStorage.setItem(closedKey, JSON.stringify([...kept].slice(-300))); } catch { /* this browser keeps nothing: every folder opens */ }
+}
+const serverCount = n => n === 0 ? 'empty' : n === 1 ? '1 server' : `${n} servers`;
+let folderSeq = 0;
+// A folder's section: a head that opens and closes it, its name and how many
+// it holds, an administrator's actions, then its servers.
+function folderSection(key, title, items, { grid = false, other = false, actions, empty, count = items.length } = {}) {
+  const section = make('section', 'folder'); section.dataset.folder = key;
+  if (other) section.dataset.other = '';
+  const closed = closedFolders().has(key);
+  const head = make('div', 'folder-head'), toggle = make('button', 'folder-toggle ghost'); toggle.type = 'button';
+  const body = make('div', grid ? 'folder-body card-grid' : 'folder-body record-list'); body.id = `folder-body-${++folderSeq}`;
+  toggle.setAttribute('aria-expanded', String(!closed)); toggle.setAttribute('aria-controls', body.id);
+  toggle.append(glyph('chevron', 'folder-chevron'), glyph('folder', 'folder-glyph'), make('span', 'folder-name', title), make('span', 'folder-count', serverCount(count)));
+  head.append(toggle);
+  if (actions) head.append(actions);
+  body.append(...items);
+  if (!items.length && empty) body.append(make('p', 'hint folder-empty', empty));
+  body.hidden = closed;
+  toggle.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(open)); body.hidden = !open; setClosed(key, !open);
+  });
+  section.append(head, body);
+  return section;
+}
+const folderOf = id => folderList.find(folder => folder.id === id);
+// The Servers page: every folder in name order, the empty ones too, then the
+// servers in none. With no folders at all it is the list it always was.
+function paintServerList(servers) {
+  if (!folderList.length) { $('servers').replaceChildren(...servers.map(serverRow)); return; }
+  const sections = folderList.map(folder => {
+    let actions;
+    if (role === 'admin') {
+      actions = make('div', 'folder-actions');
+      buttonIn(actions, 'Rename', 'ghost', () => openFolder(folder));
+      buttonIn(actions, 'Delete', 'ghost destructive', () => askConfirm('folder', { id: folder.id, name: folder.name }));
+    }
+    return folderSection(`s:${folder.id}`, folder.name, servers.filter(server => server.folder === folder.id).map(serverRow),
+      { actions, empty: role === 'admin' ? 'No servers here yet. Move one in from its page, under This server.' : 'No servers here yet.' });
+  });
+  const others = servers.filter(server => !server.folder);
+  if (others.length) sections.push(folderSection('s:', 'Other servers', others.map(serverRow), { other: true }));
+  $('servers').replaceChildren(...sections);
+}
+// Your servers: the folders that hold the servers you reach, by name; the
+// others after them. A person sees no folder of anyone else's servers.
+function paintAccess(rows) {
+  const names = [...new Set(rows.map(row => row.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  $('access').classList.toggle('card-grid', !names.length); $('access').classList.toggle('folder-list', names.length > 0);
+  if (!names.length) { $('access').replaceChildren(...rows.map(accessCard)); return; }
+  // A card is an account: a folder counts the servers its cards are on.
+  const serversIn = list => new Set(list.map(row => row.server)).size;
+  const sections = names.map(name => { const inside = rows.filter(row => row.folder === name); return folderSection(`a:${name}`, name, inside.map(accessCard), { grid: true, count: serversIn(inside) }); });
+  const others = rows.filter(row => !row.folder);
+  if (others.length) sections.push(folderSection('a:', 'Other servers', others.map(accessCard), { grid: true, other: true, count: serversIn(others) }));
+  $('access').replaceChildren(...sections);
+}
+// Find: past six servers a field filters the page as you type, by server,
+// account and folder. Nothing is sent: it reads what the page holds.
+const findAfter = 6;
+function showFind(prefix, count) {
+  const row = $(`${prefix}-find-row`);
+  if (!row) return;
+  row.hidden = count <= findAfter;
+  if (row.hidden) $(`${prefix}-find`).value = '';
+  applyFind(prefix);
+}
+function applyFind(prefix) {
+  const list = $(prefix === 'server' ? 'servers' : 'access'), input = $(`${prefix}-find`), none = $(`${prefix}-find-none`);
+  if (!list || !input || !none) return;
+  const query = input.value.trim().toLowerCase();
+  let shown = 0;
+  for (const item of list.querySelectorAll('[data-find]')) {
+    const hit = !query || item.dataset.find.includes(query);
+    item.hidden = !hit;
+    if (hit) shown++;
+  }
+  const closed = closedFolders();
+  for (const section of list.querySelectorAll('section.folder')) {
+    const any = [...section.querySelectorAll('[data-find]')].some(item => !item.hidden);
+    section.hidden = query !== '' && !any;
+    // While finding, a folder with a match opens; an empty field puts each
+    // back as its viewer left it. Its button says what shows.
+    const open = query ? any : !closed.has(section.dataset.folder);
+    section.querySelector('.folder-toggle').setAttribute('aria-expanded', String(open));
+    section.querySelector('.folder-body').hidden = !open;
+  }
+  none.hidden = !query || shown > 0;
+}
+$('server-find')?.addEventListener('input', () => applyFind('server'));
+$('access-find')?.addEventListener('input', () => applyFind('access'));
+// New folder and Rename share one sheet; the name is the folders' own,
+// ignoring case.
+let folderEdit = null;
+function openFolder(folder = null) {
+  if (busy) return;
+  folderEdit = folder; dialogNotice('');
+  $('folder-title').textContent = folder ? `Rename ${folder.name}` : 'New folder';
+  $('folder-submit').textContent = folder ? 'Rename' : 'Make folder';
+  $('folder-name').value = folder?.name ?? '';
+  $('folder-dialog').showModal(); $('folder-name').focus();
+}
+$('new-folder')?.addEventListener('click', () => openFolder());
+$('folder-cancel')?.addEventListener('click', () => $('folder-dialog').close());
+$('folder-dialog')?.addEventListener('close', () => { folderEdit = null; });
+bind('folder-form', async () => {
+  const name = $('folder-name').value.trim(), editing = folderEdit;
+  if (!name) return;
+  try {
+    if (editing) await request(`/api/servers/folders/${editing.id}`, 'POST', { name });
+    else await request('/api/servers/folders', 'POST', { name });
+  } catch (error) {
+    if (error?.status === 409) error.status = 'folder-taken';
+    else if (error?.status === 400) error.status = 'folder-name';
+    else if (error?.status === 403 && !editing && folderList.length >= 64) error.status = 'folder-full';
+    throw error;
+  }
+  $('folder-dialog').close(); await loadServers();
+  notice(editing ? `Renamed to ${name}.` : `Made the folder ${name}. Move servers into it from their pages, under This server.`);
+});
+// A server's folder, from its own page: one of the folders, or none.
+let folderMove = null;
+function openFolderMove(server) {
+  if (busy || !server) return;
+  folderMove = { server: server.id, name: server.name, had: server.folder ?? '' }; dialogNotice('');
+  $('folder-move-title').textContent = `Which folder for ${server.name}?`;
+  const choices = $('folder-choices'); choices.replaceChildren(make('legend', 'visually-hidden', 'Folder'));
+  for (const [id, title, hint] of [['', 'No folder', 'It shows under Other servers.'], ...folderList.map(folder => [folder.id, folder.name, ''])]) {
+    const option = make('label', 'role-option'), input = document.createElement('input');
+    input.type = 'radio'; input.name = 'folder-choice'; input.value = id; input.checked = id === folderMove.had;
+    const text = make('span', 'role-text'); text.append(make('strong', '', title));
+    if (hint) text.append(make('span', '', hint));
+    option.append(input, text); choices.append(option);
+  }
+  if (!folderList.length) choices.append(make('p', 'hint', 'There are no folders yet. Make one on the Servers page, with New folder.'));
+  $('folder-move-dialog').showModal();
+}
+$('server-folder')?.addEventListener('click', () => openFolderMove(shownServer));
+$('folder-move-cancel')?.addEventListener('click', () => $('folder-move-dialog').close());
+$('folder-move-dialog')?.addEventListener('close', () => { folderMove = null; });
+bind('folder-move-form', async () => {
+  const at = folderMove;
+  if (!at) return;
+  const chosen = document.querySelector('#folder-choices input:checked')?.value ?? '';
+  if (chosen !== '' && !idOK(chosen)) return;
+  const into = folderOf(chosen)?.name;
+  await request(`/api/servers/${at.server}/folder`, 'POST', { folder: chosen });
+  $('folder-move-dialog').close(); await refreshServer(at.server);
+  notice(chosen ? `${at.name} is in ${into ?? 'its folder'} now.` : `${at.name} is in no folder now.`);
+});
 
 // ── One server's own page ────────────────────────────────────────────────
 let shownServer = null;
@@ -729,6 +912,9 @@ function paintSettings(server) {
   // File transfer is an SSH server's (ADR 0011).
   $('server-files-setting').hidden = server.protocol !== 'ssh';
   $('server-files-now').textContent = filesWords[server.files] ?? 'Off';
+  // Its folder on the pages (ADR 0017).
+  $('server-folder-now').textContent = folderOf(server.folder)?.name ?? 'None';
+  $('server-folder').textContent = server.folder ? 'Change' : 'Choose';
 }
 $('server-rename')?.addEventListener('click', () => { if (shownServer) openRename(shownServer); });
 $('server-system')?.addEventListener('click', () => { if (shownServer) openSystemPicker(shownServer); });
@@ -1411,6 +1597,7 @@ const confirmKinds = {
   account: { title: 'Remove this account?', hint: 'Nobody can sign in as it any more, and open sessions through it end at once. A key is destroyed: take its line off the server too. This cannot be undone.', path: x => `/api/servers/${x.server}/accounts/${x.id}`, word: 'Remove' },
   endsession: { title: 'End this session?', hint: 'It closes at once, and their page says an administrator ended it. They can open it again: to keep them out, use End and block.', path: x => `/api/sessions/${x.id}/end`, method: 'POST', word: 'End session' },
   endblock: { title: 'End this session and block them?', hint: 'It closes at once, and they cannot connect through this account until you unblock them. They stay on it, marked blocked.', path: x => `/api/sessions/${x.id}/block`, method: 'POST', word: 'End and block' },
+  folder: { title: 'Delete this folder?', hint: 'Its servers move out of it, to Other servers. They keep their accounts, and everyone keeps their access.', path: x => `/api/servers/folders/${x.id}`, word: 'Delete folder' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once. You can put them on again later.', path: x => `/api/servers/${x.server}/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
 };
 function askConfirm(kind, record) {
@@ -1434,6 +1621,7 @@ click('confirm-delete', async () => {
   if (pending.kind === 'server') { await go('/servers'); notice(`${pending.name} was removed.`); }
   else if (pending.kind === 'account') { await refreshServer(pending.server); notice(`${pending.name} was removed.`); }
   else if (pending.kind === 'revoke') { await refreshServer(pending.server); notice(`Taken off: ${pending.name}.`); }
+  else if (pending.kind === 'folder') { await loadServers(); notice(`Deleted ${pending.name}. Its servers are under Other servers now.`); }
   else if (pending.kind === 'person') { await go('/users'); notice(`${pending.name} was deleted.`); }
   else {
     await reloadPersonOrList(pending.id);
@@ -1456,7 +1644,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
   'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
-  'account-key-used', 'account-removed', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
+  'account-key-used', 'account-removed', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
   'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
@@ -1556,6 +1744,11 @@ function sentence(e, oneServer = false) {
     case 'access-unblocked': return [who, ' unblocked ', person, ' on ', ...at];
     case 'access-until': return Number(d.until) > 0 ? [who, ' let ', person, ' use ', ...at, ` until ${momentWords(Number(d.until))}`] : [who, ' removed the end of ', person, '’s access to ', ...at];
     case 'access-expired': return [person, '’s access to ', ...at, ` ended${Number(d.until) > 0 ? ` at ${momentWords(Number(d.until))}` : ''}, as set`];
+    // Server folders (ADR 0017): they arrange the pages and grant nothing.
+    case 'server-folder-made': return [who, ' made the folder ', { b: d.name ?? '' }];
+    case 'server-folder-renamed': return [who, ' renamed the folder ', { b: d.name ?? '' }, ' to ', { b: d.to ?? '' }];
+    case 'server-folder-removed': return [who, ' deleted the folder ', { b: d.name ?? '' }, ': its servers moved out of it'];
+    case 'server-moved': return d.to ? [who, ' moved ', server, ' into the folder ', { b: d.to }] : [who, ' moved ', server, ' out of its folder'];
     case 'session-started': return [who, ` opened ${sessionWords[d.session] ?? 'a session'} on `, ...at, d.mode === 'download' ? ' (download only)' : ''];
     case 'session-ended': return [who, `’s ${d.session === 'files' ? 'Files page' : d.session ?? 'session'} on `, ...at, ` ended after ${duration(d.seconds)}${endWords[d.why] ?? ''}`];
     case 'session-stopped': return [who, ' ended ', person, `’s ${d.session === 'files' ? 'Files page' : d.session ?? 'session'} on `, ...at];
@@ -2064,7 +2257,7 @@ function showPage(ready) {
     if (item.dataset.page === rail) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
     item.hidden = !allowed.includes(item.dataset.page);
   });
-  $('invite-person').hidden = !ready || name !== 'users'; $('add-server').hidden = true; /* shown once the page knows it can add */
+  $('invite-person').hidden = !ready || name !== 'users'; $('add-server').hidden = true; $('new-folder').hidden = true; /* shown once the page knows it can add */
   const back = $('back-link');
   back.hidden = !ready || !page.under;
   if (page.under) { back.replaceChildren(glyph('back', 'button-glyph'), pages[page.under].title); back.href = pages[page.under].path; back.dataset.page = ''; }

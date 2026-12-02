@@ -227,6 +227,42 @@ try {
   await page.unroute(config.Origin + '/api/access');
   await page.locator(`.drive-card[data-account="${account}"]`).waitFor({ timeout: 40000 });
 
+  stage = 'folders';
+  // ADR 0017 through the gateway: New folder, a name taken in another case
+  // refused in words, the server moved in from its page, Your servers and
+  // the Servers page grouped, a rename, and the folder deleted with its
+  // server back in none; each in Activity.
+  await page.goto(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#new-folder').click(); await page.locator('#folder-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#folder-submit').textContent(), 'Make folder');
+  await page.locator('#folder-name').fill('Production'); await page.locator('#folder-submit').click();
+  await page.locator('#servers .folder-name', { hasText: 'Production' }).waitFor(); await settled();
+  assert.equal(await page.locator('#servers .folder', { hasText: 'Production' }).locator('.folder-count').textContent(), 'empty');
+  await page.locator('#new-folder').click(); await page.locator('#folder-name').fill('production'); await page.locator('#folder-submit').click();
+  await page.locator('#folder-dialog .dialog-notice').filter({ hasText: /already has that name/ }).waitFor(); await settled();
+  await page.locator('#folder-cancel').click();
+  await page.locator('#servers .folder', { hasText: 'Other servers' }).locator('.server-row').first().getByRole('link').first().click();
+  await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#server-folder-now').textContent(), 'None');
+  await page.locator('#server-folder').click(); await page.locator('#folder-move-dialog').waitFor({ state: 'visible' });
+  await page.locator('#folder-choices label', { hasText: 'Production' }).click(); await page.locator('#folder-move-submit').click();
+  await page.locator('#server-folder-now').filter({ hasText: 'Production' }).waitFor(); await settled();
+  assert.equal(await page.locator('#server-folder').textContent(), 'Change');
+  await page.goto(config.Origin + '/'); await settled(); await page.locator('#access .folder-name', { hasText: 'Production' }).waitFor();
+  await page.goto(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#servers .folder', { hasText: 'Production' }).getByRole('button', { name: 'Rename', exact: true }).click();
+  await page.locator('#folder-dialog').waitFor({ state: 'visible' }); assert.equal(await page.locator('#folder-name').inputValue(), 'Production');
+  await page.locator('#folder-name').fill('Live'); await page.locator('#folder-submit').click();
+  await page.locator('#servers .folder-name', { hasText: 'Live' }).waitFor(); await settled();
+  await page.locator('#servers .folder', { hasText: 'Live' }).getByRole('button', { name: 'Delete', exact: true }).click(); await page.locator('#delete-dialog').waitFor();
+  assert.equal(await page.locator('#delete-title').textContent(), 'Delete this folder?');
+  await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Deleted Live\./ }).waitFor(); await settled();
+  assert.equal(await page.locator('#servers .folder').count(), 0, 'with no folders the list is still grouped');
+  await page.goto(config.Origin + '/activity'); await page.locator('.activity-entry').first().waitFor(); await settled();
+  const folderLines = await page.locator('.activity-sentence').allTextContents();
+  for (const text of ['alice made the folder Production', 'alice renamed the folder Production to Live', 'alice deleted the folder Live: its servers moved out of it']) assert(folderLines.includes(text), `not in the record: ${text}`);
+  assert(folderLines.some(line => /^alice moved .+ into the folder Production$/.test(line)), 'the move is not in the record');
+
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log('Files page browser: the Files page, the card, hidden and unreadable names, a quiet folder name, moving around, a refused name, a new folder, upload and download, replace, rename, delete, download only with the server mark, and disconnect passed');
 } catch (error) {

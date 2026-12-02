@@ -1377,3 +1377,56 @@ button.person-chip:focus-visible { outline: 2px solid var(--tool); outline-offse
   .term-head button { grid-column: 1 / -1; justify-self: start; }
 }
 .chips-hint { font-weight: 400; color: var(--ink-faint); }
+
+/* ── Folders (ADR 0017): servers arranged on the pages ───────────────── */
+/* Each folder is a section: a head that opens and closes it, then its
+   servers. On the Servers page the section and its body pass the list's
+   columns down, so every row lines up with every other, in any folder. */
+#servers > .folder { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: 0.6rem; }
+#servers > .folder + .folder { margin-top: 0.9rem; }
+#servers .folder-head, #servers .folder-body { grid-column: 1 / -1; }
+#servers .folder-body { display: grid; grid-template-columns: subgrid; gap: 0.6rem; }
+#access.folder-list { display: grid; gap: 1.6rem; }
+.folder { display: grid; gap: 0.85rem; }
+.folder-head { display: flex; align-items: center; gap: 0.75rem; min-width: 0; padding-bottom: 0.5rem; border-bottom: 1px solid var(--rule); }
+button.folder-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.3rem 0.6rem 0.3rem 0.25rem;
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+button.folder-toggle:hover:not(:disabled) { color: var(--ink); background: var(--paper-sunk); border-color: transparent; }
+button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-offset: 2px; }
+.folder-chevron { flex: none; width: 1rem; height: 1rem; fill: none; stroke: var(--ink-soft); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s ease; }
+.folder-toggle[aria-expanded=false] .folder-chevron { transform: rotate(-90deg); }
+.folder-glyph { flex: none; width: 1.75rem; height: 1.75rem; padding: 0.32rem; fill: none; stroke: var(--tool); stroke-width: 1.8; stroke-linejoin: round; background: color-mix(in srgb, var(--tool) 11%, var(--card)); border-radius: 8px; }
+.folder[data-other] .folder-glyph { stroke: var(--ink-faint); background: var(--paper-sunk); }
+.folder-name { min-width: 0; overflow-wrap: anywhere; }
+.folder-count { flex: none; padding: 0.12rem 0.55rem; font-size: 0.76rem; font-weight: 600; color: var(--ink-soft); background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: 999px; }
+.folder-actions { display: flex; flex: none; gap: 0.2rem; margin-left: auto; }
+.folder-actions button { margin: 0; padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+/* It spans the whole row, so it never widens the list's first column. */
+.folder-empty { grid-column: 1 / -1; justify-self: start; margin: 0; padding: 0.85rem 1rem; font-size: 0.88rem; border: 1px dashed var(--rule); border-radius: var(--radius-lg); }
+.folder-body[hidden], .folder[hidden], [data-find][hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .folder-chevron { transition: none; } }
+@media (max-width: 520px) {
+  .folder-head { flex-wrap: wrap; }
+  .folder-actions { margin-left: 0; }
+}
+/* Find: one field above the list, its glyph inside it. */
+.find-row { margin: 0 0 1.1rem; }
+.find-box { position: relative; display: block; max-width: 30rem; }
+.find-box input { padding-left: 2.6rem; }
+.find-glyph { position: absolute; top: 50%; left: 0.9rem; width: 1.1rem; height: 1.1rem; fill: none; stroke: var(--ink-faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transform: translateY(-50%); pointer-events: none; }
+.find-box:focus-within .find-glyph { stroke: var(--tool); }
+.find-none { margin: 0.6rem 0 0; }

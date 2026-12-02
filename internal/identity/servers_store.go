@@ -53,6 +53,9 @@ type webServer struct {
 	// Files is what an administrator allows of file transfer on an SSH
 	// server (ADR 0011): "" (off, the default), "download" or "both".
 	Files string `json:"files,omitempty"`
+	// Folder is the folder it is in on the pages, "" for none (ADR 0017). It
+	// changes no target, identity or access, and must be in the list.
+	Folder string `json:"folder,omitempty"`
 	// Access is an earlier version's access list, read only to be erased
 	// (eraseRetired): a record is never written with one.
 	Access   []string `json:"access,omitempty"`
@@ -101,7 +104,8 @@ func (w webServer) endpoints() []netip.AddrPort {
 
 func (w webServer) valid() bool {
 	if !validID(w.ID) || !serverName(w.Name) || w.Port == 0 || w.Added <= 0 || len(w.Access) > 256 || w.System != "" && !systemNames[w.System] || !validFilesSetting(w.Protocol, w.Files) ||
-		w.FromFile != (w.AddedBy == "") || w.AddedBy != "" && !validID(w.AddedBy) || w.Removed && (!w.FromFile || len(w.Access) != 0) {
+		w.FromFile != (w.AddedBy == "") || w.AddedBy != "" && !validID(w.AddedBy) || w.Removed && (!w.FromFile || len(w.Access) != 0) ||
+		w.Folder != "" && (!validID(w.Folder) || w.Removed) {
 		return false
 	}
 	if !increasing(w.Access) || slices.ContainsFunc(w.Access, func(id string) bool { return !validID(id) }) {
@@ -157,7 +161,11 @@ func (w webServer) identity() []byte {
 	return w.HostKey
 }
 
-func (s *Store) server(tx *bolt.Tx, id string) (webServer, error) {
+func (s *Store) server(tx *bolt.Tx, id string) (webServer, error) { return s.serverWith(tx, id, nil) }
+
+// serverWith reads one server. Its folder must be in the folder list (ADR
+// 0017): known is that list when the caller has read it already.
+func (s *Store) serverWith(tx *bolt.Tx, id string, known *folderList) (webServer, error) {
 	var w webServer
 	if _, e := s.meta(tx); e != nil {
 		return w, e
@@ -174,6 +182,18 @@ func (s *Store) server(tx *bolt.Tx, id string) (webServer, error) {
 	if decodeRecord(plain, &w, 64*1024) != nil || w.ID != id || !w.valid() {
 		return webServer{}, errRefused
 	}
+	if w.Folder != "" {
+		if known == nil {
+			l, _, e := s.folders(tx)
+			if e != nil {
+				return webServer{}, errRefused
+			}
+			known = &l
+		}
+		if known.find(w.Folder) < 0 {
+			return webServer{}, errRefused
+		}
+	}
 	w.Revision = revision
 	return w, nil
 }
@@ -182,6 +202,13 @@ func (s *Store) server(tx *bolt.Tx, id string) (webServer, error) {
 func (s *Store) saveServer(tx *bolt.Tx, w webServer) error {
 	if !w.valid() || len(w.Access) != 0 || w.Revision >= 1<<31 {
 		return errRefused
+	}
+	// Its folder must be listed: a server that would not read back is never
+	// written (ADR 0017).
+	if w.Folder != "" {
+		if l, _, e := s.folders(tx); e != nil || l.find(w.Folder) < 0 {
+			return errRefused
+		}
 	}
 	b, e := tx.CreateBucketIfNotExists(serverBucket)
 	if e != nil {
@@ -206,8 +233,12 @@ func (s *Store) servers(tx *bolt.Tx) ([]webServer, error) {
 	if b == nil {
 		return list, nil
 	}
-	e := b.ForEach(func(k, _ []byte) error {
-		w, e := s.server(tx, string(k))
+	folders, _, e := s.folders(tx)
+	if e != nil {
+		return list, errRefused
+	}
+	e = b.ForEach(func(k, _ []byte) error {
+		w, e := s.serverWith(tx, string(k), &folders)
 		if e != nil || len(list) >= maxServers {
 			return errRefused
 		}
@@ -363,7 +394,8 @@ func (s *Store) deleteServer(actor, id string, notes ...activityEntry) error {
 		if !w.FromFile {
 			return tx.Bucket(serverBucket).Delete([]byte(id))
 		}
-		w.Removed, w.Access = true, nil
+		// A removed marker keeps nothing of its place on the pages (ADR 0017).
+		w.Removed, w.Access, w.Folder = true, nil, ""
 		return s.saveServer(tx, w)
 	}, notes...)
 }
