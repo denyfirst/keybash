@@ -259,9 +259,9 @@ try {
   await page.locator('.rail-item[data-page=users]').click(); await page.waitForURL(config.Origin + '/users'); await page.locator('#users-panel').waitFor({ state: 'visible' }); await settled();
   await page.locator('.person', { hasText: 'invitee' }).getByRole('link', { name: 'invitee', exact: true }).click(); await page.locator('#person-panel').waitFor({ state: 'visible' }); await settled();
   await page.locator('#person-card').getByRole('button', { name: 'Reset access…', exact: true }).click(); await page.locator('#reset-dialog').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#reset-dialog input[value=phone]').isChecked(), true); assert.equal(await page.locator('#reset-submit').textContent(), 'Make phone code');
+  assert.equal(await page.locator('#reset-dialog input[value=phone]').isChecked(), true); assert.equal(await page.locator('#reset-submit').textContent(), 'Make authenticator code');
   await page.locator('#reset-submit').click(); await page.locator('#code-dialog').waitFor({ state: 'visible' }); await settled();
-  assert.equal(await page.locator('#code-title').textContent(), 'New phone code for invitee'); assert.match(await page.locator('#code-steps').textContent(), /sign in as usual/);
+  assert.equal(await page.locator('#code-title').textContent(), 'New authenticator code for invitee'); assert.match(await page.locator('#code-steps').textContent(), /sign in as usual/);
   resetCode = await page.locator('#person-code').textContent(); assert.match(resetCode, /^[A-Za-z0-9_-]{43}$/); await page.locator('#close-code').click();
   await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login');
   await page.locator('#username').fill('invitee'); await page.locator('#password').fill(inviteePassword); await page.locator('#signin button').click();
