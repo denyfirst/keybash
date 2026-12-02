@@ -246,41 +246,63 @@ func readCopies(r *os.Root) ([]backupCopy, error) {
 	return out, nil
 }
 
-// makeCopy writes one copy, made now, and reads it back: it must open with
-// this installation's backup key, name this instance, parse, and hold the
-// body that was sealed. A copy that fails is removed.
-func (s *Store) makeCopy(now time.Time) (backupCopy, error) {
+// partialPattern is a copy still being written or checked: a name no copy
+// ever has, so a copy cut short (a crash, a kill, a power cut) is never
+// listed, kept, counted or downloaded. A start sweeps what one left.
+var partialPattern = regexp.MustCompile(`^\.keybash-partial-[0-9a-f]{32}$`)
+
+// pendingCopy is a copy written and checked under a temporary name, waiting
+// for its entry before it takes its own.
+type pendingCopy struct {
+	r       *os.Root
+	temp    string
+	created os.FileInfo
+	copy    backupCopy
+}
+
+// prepareCopy writes one copy, made now, under a temporary name, and reads
+// it back after it was written: it must open with this installation's
+// backup key, name this instance, parse, and hold the body that was sealed.
+// A copy that fails is removed.
+func (s *Store) prepareCopy(now time.Time) (*pendingCopy, error) {
 	out, digest, _, e := s.sealBackup(now)
 	if e != nil {
-		return backupCopy{}, whyStore
+		return nil, whyStore
 	}
 	r, e := s.backupRoot(true)
 	if e != nil {
-		return backupCopy{}, whyFolder
+		return nil, whyFolder
 	}
-	defer r.Close()
 	size := int64(len(out))
 	free, known := s.freeSpace(r)
 	if !known || free < uint64(backupReserve)+2*uint64(size) { // #nosec G115 -- size is a slice length, never negative
-		return backupCopy{}, whyRoom
+		_ = r.Close()
+		return nil, whyRoom
 	}
-	name := copyName(now)
-	f, e := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	suffix, e := randomID()
 	if e != nil {
-		return backupCopy{}, whyWrite
+		_ = r.Close()
+		return nil, whyWrite
+	}
+	temp := ".keybash-partial-" + suffix
+	f, e := r.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		_ = r.Close()
+		return nil, whyWrite
 	}
 	created, se := f.Stat()
 	n, we := f.Write(out)
 	ye := f.Sync()
 	ce := f.Close()
 	if se != nil || we != nil || n != len(out) || ye != nil || ce != nil || syncRoot(r) != nil {
-		removeOwnCopy(r, name, created, se)
-		return backupCopy{}, whyWrite
+		removeOwnCopy(r, temp, created, se)
+		_ = r.Close()
+		return nil, whyWrite
 	}
 	if s.backupWritten != nil {
-		s.backupWritten(r, name)
+		s.backupWritten(r, temp)
 	}
-	back, e := readCopy(r, name, created)
+	back, e := readCopy(r, temp, created)
 	if e == nil {
 		var got [32]byte
 		got, e = s.openBackupCopy(back)
@@ -289,10 +311,67 @@ func (s *Store) makeCopy(now time.Time) (backupCopy, error) {
 		}
 	}
 	if e != nil {
-		removeOwnCopy(r, name, created, nil)
-		return backupCopy{}, whyCheck
+		removeOwnCopy(r, temp, created, nil)
+		_ = r.Close()
+		return nil, whyCheck
 	}
-	return backupCopy{Name: name, Made: now.UTC().Truncate(time.Second), Size: size}, nil
+	return &pendingCopy{r: r, temp: temp, created: created, copy: backupCopy{Name: copyName(now), Made: now.UTC().Truncate(time.Second), Size: size}}, nil
+}
+
+// keep gives a checked copy its own name. A link never replaces a copy that
+// already has that name; the temporary name then goes.
+func (p *pendingCopy) keep() error {
+	defer p.r.Close()
+	if p.r.Link(p.temp, p.copy.Name) != nil {
+		removeOwnCopy(p.r, p.temp, p.created, nil)
+		return whyWrite
+	}
+	removeOwnCopy(p.r, p.temp, p.created, nil)
+	return nil
+}
+
+// drop removes a checked copy that will not be kept.
+func (p *pendingCopy) drop() {
+	removeOwnCopy(p.r, p.temp, p.created, nil)
+	_ = p.r.Close()
+}
+
+// sweepPartials removes what copies cut short left: regular files with a
+// temporary copy's name, and nothing else.
+func (s *Store) sweepPartials() {
+	r, e := s.backupRoot(false)
+	if e != nil {
+		return
+	}
+	defer r.Close()
+	d, e := r.Open(".")
+	if e != nil {
+		return
+	}
+	entries, _ := d.ReadDir(maxFolderEntries)
+	_ = d.Close()
+	removed := false
+	for _, entry := range entries {
+		if !partialPattern.MatchString(entry.Name()) || !entry.Type().IsRegular() {
+			continue
+		}
+		if info, e := r.Lstat(entry.Name()); e == nil && info.Mode().IsRegular() && r.Remove(entry.Name()) == nil {
+			removed = true
+		}
+	}
+	if removed {
+		_ = syncRoot(r)
+	}
+}
+
+// newestCopy is when the newest copy in the folder was made; zero when there
+// is none, or the folder cannot be read.
+func (s *Store) newestCopy() time.Time {
+	copies, e := s.listCopies()
+	if e != nil || len(copies) == 0 {
+		return time.Time{}
+	}
+	return copies[0].Made
 }
 
 // freeSpace is the room left on the folder's disk; tests may say less.

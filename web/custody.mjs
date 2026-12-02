@@ -1395,8 +1395,9 @@ function sentence(e, oneServer = false) {
     case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
     case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
     case 'backup-made': {
-      const n = Number(d.removed) || 0, removed = n === 0 ? '' : n === 1 ? '; the oldest copy was removed' : `; the ${n} oldest copies were removed`;
-      return [...(e.actor ? [who, ' made a backup, '] : ['The schedule made a backup, ']), { code: d.copy ?? '' }, removed];
+      // How many older copies it replaces: they go once it is kept.
+      const n = Number(d.replaces) || 0, replaces = n === 0 ? '' : n === 1 ? ', replacing the oldest copy' : `, replacing the ${n} oldest copies`;
+      return [...(e.actor ? [who, ' made a backup, '] : ['The schedule made a backup, ']), { code: d.copy ?? '' }, replaces];
     }
     case 'backup-failed': return [...(e.actor ? [who, '’s backup failed: '] : ['A scheduled backup failed: ']), backupWhyShort[d.why] ?? 'it could not be made'];
     case 'backup-downloaded': return [who, ' downloaded the backup ', { code: d.copy ?? '' }];

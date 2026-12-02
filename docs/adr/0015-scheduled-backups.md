@@ -27,8 +27,10 @@ Keybash manages, and one mistake or one damaged disk loses all of them.
 Exactly the file `keybash backup` writes, in the same format (version 1).
 `keybash restore` restores it unchanged, MFA reset included.
 
-- **Made by the running gateway,** from one read transaction of the
-  database. Sessions and changes go on while it is made.
+- **Made by the running gateway.** Its records are verified and copied out
+  in one read transaction of the database, which ends before they are
+  sealed: a writer that must grow the database's map waits only for the
+  copying. Sessions and changes go on while a copy is made.
 - **Sealed** with AES-256-GCM, under a key derived from the instance key for
   that one file. It holds no key and no plaintext secret.
 
@@ -42,6 +44,13 @@ installed server.
   refused.
 - Each copy is a new file, mode 0600, named for the time it was made:
   `keybash-20261201T031500Z.backup`. It is never replaced.
+- **A copy is written and checked under a temporary name** that no copy has
+  (`.keybash-partial-` and 32 random hex digits). It takes its own name, by a
+  link that never replaces a copy, only once it is checked and its entry is
+  written. A copy cut short at any point (a crash, a kill, a power cut)
+  leaves at most a temporary file, never listed, kept, counted or
+  downloaded, and swept at the next start; or an entry whose copy is not
+  there. Never a copy without its entry.
 - No path from a request reaches the disk. The only name a request may give
   is a copy's, matching that exact pattern, and the copy must be a regular
   file in the folder.
@@ -61,15 +70,23 @@ copies. A separate disk can be mounted at the folder.
 - **The next copy is due** when the newest copy in the folder is as old as the
   interval. Restarts therefore neither skip nor repeat one.
 - **After a start,** if a copy is due, it is made 10 to 20 minutes later.
-  Starting writes nothing, so an upgrade that fails and rolls back leaves the
-  database exactly as it was.
+  Starting writes nothing to the database, so an upgrade that fails and rolls
+  back leaves it exactly as it was.
+- **A copy named after now** (the clock once ran ahead) counts as made now:
+  it cannot hold the schedule back past one interval.
 - **Back up now,** by an administrator, at most once a minute for everyone.
+  A copy may replace the oldest, so it is a change like any other: it needs
+  a factor proved within ten minutes and counts against the administrators'
+  change limit. Pressed again and again, it would otherwise replace every
+  copy.
 - **Never two at once.** A copy that fails on the schedule is tried again an
   hour later.
 
 ### Each copy is checked
 
-After it is written and synced, the copy is read back from the disk. It must:
+After it is written and synced, the copy is read back. (After the sync this
+read is most likely served from the page cache: it proves what the file
+holds, not the platter.) It must:
 
 - open with this installation's backup key;
 - name this instance;
@@ -97,13 +114,16 @@ Four new kinds of entry in Activity, in a Backups group:
 
 | Kind | Details | Who |
 |---|---|---|
-| `backup-made` | the copy; how many older ones it removed | the administrator, or none for the schedule |
+| `backup-made` | the copy; how many older ones it replaces | the administrator, or none for the schedule |
 | `backup-failed` | why: folder, room, write, check, store or record | the same |
 | `backup-downloaded` | the copy | the administrator |
 | `backups-changed` | how often; how many are kept | the administrator |
 
-**A copy stays only once its entry is written.** If `backup-made` cannot be
-recorded, the copy is removed. So every copy on disk has its entry.
+**A copy takes its name only once its entry is written.** If `backup-made`
+cannot be recorded, the copy is removed. So every copy on disk has its entry.
+If the copy then cannot take its name, a `backup-failed` entry follows. The
+entry counts the older copies the new one replaces, before they go: one
+whose removal fails is past keep at the next copy, which removes it.
 
 `backups-changed` and the setting are saved in one transaction (ADR 0012).
 `backup-failed` is recorded when it can be: a disk that cannot record is one
@@ -120,6 +140,10 @@ To keep one elsewhere: on another disk, or at another site.
 - **Limited** like those changes: 20 a minute for each administrator.
 - **Recorded first.** If `backup-downloaded` cannot be written, the answer is
   503 and nothing is sent.
+- **Time to send it.** The server allows any answer ten seconds. A download
+  gets a write limit sized to the copy instead: a minute, and a second for
+  every 128 KiB (one megabit a second), at most 20 minutes. A reader that
+  stalls is still cut off.
 - `POST /api/backups/{copy}/download`, with the request headers every change
   carries, so another site cannot start one. The answer is the file as
   `application/octet-stream`, an attachment, never cached.
@@ -157,12 +181,18 @@ Backups is marked in the menu, as a newer release is (ADR 0013).
 - **Checked:** a copy that does not read back as written is removed and
   reported.
 - **Recorded:** made, failed, downloaded and changed, with who. A copy whose
-  entry cannot be written is removed.
+  entry cannot be written is removed, and removes no older one.
+- **Named last:** while a copy is written and checked nothing in the folder
+  has a copy's name; a temporary file left behind is not listed or counted,
+  and a start sweeps it and nothing else.
 - **Due:** a fresh copy defers the schedule; an old one or none makes it due
-  10 to 20 minutes after a start; off makes none.
+  10 to 20 minutes after a start; a copy named in the future counts as made
+  now; off makes none.
+- **Back up now** needs a fresh factor: 428, and no copy, without one.
 - **Downloading:** administrators only; a fresh factor; the limit; recorded
   first, and nothing sent when it cannot be; names outside the list, links,
-  and anything that is not a copy are refused.
+  and anything that is not a copy are refused; a copy larger than the
+  server's ten seconds allow arrives whole over a slow link.
 - **Who sees it:** users and auditors are refused every route.
 - **The page:** the browser test makes a copy, changes the schedule and
   downloads a copy.

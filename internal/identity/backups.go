@@ -36,30 +36,31 @@ type backupState struct {
 }
 
 // startBackupsLocked reads the schedule once the store is open and plans the
-// next copy from the newest in the folder. It writes nothing.
-func (l *Lab) startBackupsLocked() {
+// next copy from newest, the newest copy in the folder, which the caller read
+// without l.mu. It writes nothing to the database.
+func (l *Lab) startBackupsLocked(newest time.Time) {
 	if l.store == nil {
 		return
 	}
 	l.backup.settings = l.store.currentBackups()
 	if !l.store.backupQuiet {
-		l.planBackupLocked()
+		l.planBackupLocked(newest)
 	}
 }
 
-// planBackupLocked sets when the schedule makes its next copy: when the
-// newest copy is as old as the interval, and not sooner than 10 to 20
-// minutes from now if one is already due.
-func (l *Lab) planBackupLocked() {
+// planBackupLocked sets when the schedule makes its next copy: when newest,
+// the newest copy, is as old as the interval, and not sooner than 10 to 20
+// minutes from now if one is already due. A copy named after now (the clock
+// once ran ahead) counts as made now, so it cannot hold the schedule back.
+func (l *Lab) planBackupLocked(newest time.Time) {
 	l.backup.next = time.Time{}
 	interval := backupInterval(l.backup.settings.Every)
 	if interval <= 0 || l.store == nil {
 		return
 	}
 	now := l.now()
-	var newest time.Time
-	if copies, e := l.store.listCopies(); e == nil && len(copies) > 0 {
-		newest = copies[0].Made
+	if newest.After(now) {
+		newest = now
 	}
 	if newest.IsZero() || !now.Before(newest.Add(interval)) {
 		l.backup.next = now.Add(jitter(backupFirstMin, backupFirstMax))
@@ -99,18 +100,25 @@ func (l *Lab) startBackupLocked(by *session) bool {
 	return true
 }
 
-// backupOnce makes a copy, records it, and only then removes the copies past
-// keep. A copy whose entry cannot be recorded is removed: every copy kept
-// has its entry. A failure is recorded when it can be.
+// backupOnce makes a checked copy under a temporary name, records it, gives
+// it its own name, and only then removes the copies past keep. The entry
+// comes before the name: a copy cut short at any point leaves at most a
+// temporary file, swept at the next start, or an entry whose copy is not
+// there; never a copy without its entry. A failure is recorded when it can
+// be. The entry says how many older copies the new one replaces; a removal
+// that fails is tried again at the next copy, which finds them past keep.
 func (s *Store) backupOnce(now time.Time, keep int, note activityEntry) (backupCopy, error) {
-	made, e := s.makeCopy(now)
+	pending, e := s.prepareCopy(now)
+	var made backupCopy
 	var old []string
 	if e == nil {
+		made = pending.copy
 		copies, le := s.listCopies()
-		if le != nil {
-			_ = s.removeCopy(made.Name)
+		switch {
+		case le != nil:
+			pending.drop()
 			e = whyFolder
-		} else {
+		default:
 			kept := 0
 			for _, c := range copies {
 				if c.Name == made.Name {
@@ -120,10 +128,15 @@ func (s *Store) backupOnce(now time.Time, keep int, note activityEntry) (backupC
 					old = append(old, c.Name)
 				}
 			}
-			note.Detail = map[string]string{"copy": made.Name, "removed": strconv.Itoa(len(old))}
+			note.Detail = map[string]string{"copy": made.Name, "replaces": strconv.Itoa(len(old))}
+			if s.backupRecording != nil {
+				s.backupRecording()
+			}
 			if s.record(now, note) != nil {
-				_ = s.removeCopy(made.Name)
+				pending.drop()
 				e = whyRecord
+			} else if ke := pending.keep(); ke != nil {
+				e = ke
 			}
 		}
 	}
@@ -242,12 +255,22 @@ func (l *Lab) backupsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		l.mu.Unlock()
 		jsonReply(w, store.withCopies(view))
 	case r.URL.Path == "/api/backups/now" && r.Method == "POST":
+		// A copy may replace the oldest one, so making one is a change like
+		// any other: pressed again and again it would replace every copy.
+		if !l.freshChangeLocked(w, id, s) {
+			return
+		}
 		l.mu.Unlock()
 		if _, ok := readFields(w, r, 1024); !ok {
 			refuse(w, 400)
 			return
 		}
 		l.mu.Lock()
+		if l.readyLocked(id, true) != s {
+			l.mu.Unlock()
+			refuse(w, http.StatusPreconditionRequired)
+			return
+		}
 		if !l.backup.making {
 			if !l.backup.asked.IsZero() && l.now().Sub(l.backup.asked) < backupEvery {
 				l.mu.Unlock()
@@ -274,6 +297,8 @@ func (l *Lab) backupsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			refuse(w, 400)
 			return
 		}
+		// The folder is read before l.mu is taken again.
+		newest := store.newestCopy()
 		l.mu.Lock()
 		if l.readyLocked(id, true) != s {
 			l.mu.Unlock()
@@ -293,7 +318,7 @@ func (l *Lab) backupsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		}
 		l.backup.settings = next
 		if !l.backup.making {
-			l.planBackupLocked()
+			l.planBackupLocked(newest)
 		}
 		l.mu.Unlock()
 		w.WriteHeader(204)
@@ -325,6 +350,10 @@ func (l *Lab) backupsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			refuse(w, 503)
 			return
 		}
+		// The server's own write limit is ten seconds for any answer, which
+		// would cut a large copy on a slow link: this answer gets a limit
+		// sized to the copy, which still ends a reader that stalls.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(downloadTime(size)))
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
@@ -334,6 +363,13 @@ func (l *Lab) backupsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		l.mu.Unlock()
 		refuse(w, 404)
 	}
+}
+
+// downloadTime is how long a copy of size bytes may take to send: a minute,
+// and a second for every 128 KiB (one megabit a second), at most 20 minutes.
+func downloadTime(size int64) time.Duration {
+	limit := time.Minute + time.Duration(size/(128<<10))*time.Second
+	return min(limit, 20*time.Minute)
 }
 
 // freshChangeLocked admits a change that needs a factor proved within

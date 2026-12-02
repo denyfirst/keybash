@@ -237,12 +237,16 @@ Copies are made while Keybash runs: nobody is disconnected.
 
 - **On a schedule:** every day, unless an administrator chooses every week,
   or off. After Keybash starts, a copy that is due is made within twenty
-  minutes. **Back up now** makes one at once, at most once a minute.
-- **Checked:** each copy is read back from the disk and opened with this
-  installation's key before it counts. A copy that does not read back as it
-  was written is removed.
+  minutes. **Back up now** makes one at once, at most once a minute. A new
+  copy can replace the oldest, so, like every change, it asks for your phone
+  if you have not confirmed with it in the last ten minutes.
+- **Checked:** each copy is read back after it is written, and opened with
+  this installation's key, before it counts. A copy that does not read back
+  as it was written is removed. Until then it has a temporary name, so a
+  copy cut short (the server stopped, the power cut) is never listed; the
+  next start clears it away.
 - **Kept:** the newest 14, unless you choose 7, 30 or 90. Older ones are
-  removed only after a new one is made and checked.
+  removed only after a new one is made, checked and recorded.
 - **Where:** in `/var/lib/keybash/backups` on the server; the page shows the
   folder. Keybash always leaves 512 MB free on that disk, so it can go on
   recording: it makes no copy that would leave less.

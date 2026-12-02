@@ -39,11 +39,15 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	if e != nil {
 		return nil, e
 	}
+	// Backups (ADR 0015): what a copy cut short left is swept, and the folder
+	// read for the newest copy, before l.mu is taken.
+	store.sweepPartials()
+	newest := store.newestCopy()
 	l.mu.Lock()
 	clear(l.accounts)
 	l.store = store
 	l.startReleasesLocked()
-	l.startBackupsLocked()
+	l.startBackupsLocked(newest)
 	l.mu.Unlock()
 	return l, nil
 }

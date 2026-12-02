@@ -15,8 +15,9 @@ There are two ways to make one, and both write the same file:
 
 Administrators only (`GUIDE.md`, "Backups").
 
-- **What:** the file `keybash backup` writes, read from one transaction of the
-  running database, so `keybash restore` restores it unchanged.
+- **What:** the file `keybash backup` writes, its records verified and copied
+  out in one read transaction of the running database, so `keybash restore`
+  restores it unchanged.
 - **Where:** `/var/lib/keybash/backups`, a private folder (0700) in the data
   directory; each copy is a new 0600 file named for the time it was made, such
   as `keybash-20261201T031500Z.backup`. A folder that is a link, or is not
@@ -24,10 +25,15 @@ Administrators only (`GUIDE.md`, "Backups").
 - **When:** every day (the default), every week, or never. The next copy is due
   when the newest in the folder is as old as that; after a start, a copy that
   is due is made 10 to 20 minutes later. Back up now runs at most once a
-  minute. A scheduled copy that fails is tried again an hour later.
-- **Checked:** after it is written and synced, the copy is read back from the
-  disk. It must open with this installation's key, name this instance, parse,
-  and hold exactly what was sealed. Otherwise it is removed.
+  minute, and needs the phone confirmed in the last ten minutes, since a new
+  copy can replace the oldest. A scheduled copy that fails is tried again an
+  hour later.
+- **Checked:** after it is written and synced, the copy is read back. It must
+  open with this installation's key, name this instance, parse, and hold
+  exactly what was sealed. Otherwise it is removed. Until then it has a
+  temporary name no copy has (`.keybash-partial-…`), and it takes its own
+  only after its entry is written: a copy cut short is never listed, and the
+  next start sweeps what it left.
 - **Room:** no copy is made that would leave less than 512 MiB and twice its
   own size free, so the database can always record.
 - **Kept:** the newest 7, 14 (the default), 30 or 90. Older copies are removed
@@ -37,7 +43,7 @@ Administrators only (`GUIDE.md`, "Backups").
   removed, so every copy on disk has its entry.
 - **Downloaded** from the page, to keep one elsewhere: administrators only,
   with the phone confirmed in the last ten minutes, recorded before a byte is
-  sent.
+  sent, with up to 20 minutes to arrive on a slow link.
 
 ## Step by step on an installed server
 
@@ -219,5 +225,8 @@ The page's copies (ADR 0015): `TestACopyRestoresWithTheOfflineCommand`,
 `TestTheBackupScheduleIsCheckedLikeEveryRecord`,
 `TestDownloadingACopyNeedsAFreshFactorAndIsRecordedFirst`,
 `TestDownloadingIsLimitedLikeOtherChanges`, `TestOnlyAdministratorsUseBackups`,
-`TestBackUpNowIsLimitedAndRecorded`, `TestABackupFolderThatIsNotPrivateIsRefused`
-(Linux), and the Backups stage of `TestBrowserDurableCustody`.
+`TestBackUpNowIsLimitedAndRecorded`, `TestACopyIsNamedOnlyOnceCheckedAndRecorded`,
+`TestAFailedCopyRemovesNoOlderOne`, `TestACopyFromTheFutureDoesNotHoldTheScheduleBack`,
+`TestALargeCopyDownloadsWholeOverASlowLink`,
+`TestABackupFolderThatIsNotPrivateIsRefused` (Linux), and the Backups stage of
+`TestBrowserDurableCustody`.

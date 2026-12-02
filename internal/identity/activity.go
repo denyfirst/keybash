@@ -126,7 +126,7 @@ var activityKinds = map[string][]string{
 	"release-unverified": nil,
 	// Copies on this server (ADR 0015): made by the schedule (no actor) or by
 	// an administrator, failed and why, downloaded, and the schedule changed.
-	"backup-made":       {"copy", "removed"},
+	"backup-made":       {"copy", "replaces"},
 	"backup-failed":     {"why"},
 	"backup-downloaded": {"copy"},
 	"backups-changed":   {"every", "keep"},

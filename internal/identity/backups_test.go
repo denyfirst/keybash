@@ -2,7 +2,12 @@ package identity
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +17,19 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 )
+
+// makeCopy writes, checks and names one copy without recording it, as the
+// tests of the copy itself need.
+func (s *Store) makeCopy(now time.Time) (backupCopy, error) {
+	pending, e := s.prepareCopy(now)
+	if e != nil {
+		return backupCopy{}, e
+	}
+	if e := pending.keep(); e != nil {
+		return backupCopy{}, e
+	}
+	return pending.copy, nil
+}
 
 func backupsOf(t *testing.T, c *custodyClient) backupsView {
 	t.Helper()
@@ -156,11 +174,23 @@ func TestBackUpNowIsLimitedAndRecorded(t *testing.T) {
 	}
 	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}})
 	alice := mustLookup(t, f.store, "alice").ID
-	if len(found) != 2 || found[0].Actor != alice || found[0].Detail["copy"] != copyName(f.now) || found[0].Detail["removed"] != "0" {
+	if len(found) != 2 || found[0].Actor != alice || found[0].Detail["copy"] != copyName(f.now) || found[0].Detail["replaces"] != "0" {
 		t.Fatalf("recorded %+v", found)
 	}
 	if backupFailedOf(t, f.alice) {
 		t.Fatal("a made copy is told as failed")
+	}
+	// A copy may replace the oldest, so making one needs the phone like any
+	// change: pressed again and again it would otherwise replace them all.
+	f.advance(freshProof)
+	backUpNow(t, f, 428)
+	if got := backupsOf(t, f.alice).Copies; len(got) != 2 {
+		t.Fatalf("a copy was made without the phone: %+v", got)
+	}
+	f.alice.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": f.codes[0]}), 204)
+	backUpNow(t, f, 202)
+	if got := backupsOf(t, f.alice).Copies; len(got) != 3 {
+		t.Fatalf("no copy after the phone: %+v", got)
 	}
 }
 
@@ -209,7 +239,7 @@ func TestOnlyTheNewestCopiesAreKept(t *testing.T) {
 		}
 	}
 	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}})
-	if len(found) != 9 || found[0].Detail["removed"] != "1" || found[1].Detail["removed"] != "1" || found[2].Detail["removed"] != "0" || found[0].Actor != "" {
+	if len(found) != 9 || found[0].Detail["replaces"] != "1" || found[1].Detail["replaces"] != "1" || found[2].Detail["replaces"] != "0" || found[0].Actor != "" {
 		t.Fatalf("recorded %+v", found)
 	}
 }
@@ -332,7 +362,7 @@ func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
 		t.Fatal("a quiet fixture planned a copy")
 	}
 	f.l.mu.Lock()
-	f.l.planBackupLocked()
+	f.l.planBackupLocked(f.store.newestCopy())
 	f.l.mu.Unlock()
 	first := next().Sub(f.now)
 	if first < backupFirstMin || first >= backupFirstMax {
@@ -381,8 +411,24 @@ func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
 	}
 
 	// A gateway started on this store plans from the newest copy, and writes
-	// nothing while it starts.
+	// nothing while it starts. It runs on the real clock, which the
+	// fixture's has run ahead of, so the newest copy is made two hours ago
+	// by the real one.
+	if copies, e := f.store.listCopies(); e == nil {
+		for _, c := range copies {
+			if f.store.removeCopy(c.Name) != nil {
+				t.Fatal("fixture remove failed")
+			}
+		}
+	}
+	earlier := time.Now().Add(-2 * time.Hour)
+	if _, e := f.store.backupOnce(earlier, 14, activityEntry{Time: earlier.Unix(), Kind: "backup-made"}); e != nil {
+		t.Fatal(e)
+	}
 	f.store.backupQuiet = false
+	// The first gateway stops first: a day on, its expirer would record the
+	// end of alice's sign-in in the middle of the measurement.
+	_ = f.l.Close()
 	var before, after int
 	_ = f.store.view(func(tx *bolt.Tx) error { before = tx.ID(); return nil })
 	again, e := NewPersistent("https://127.0.0.1:8443", f.store)
@@ -583,5 +629,144 @@ func TestABackupFolderThatIsNotPrivateIsRefused(t *testing.T) {
 	}
 	if _, e := s.makeCopy(time.Now()); e != whyFolder {
 		t.Fatalf("a linked folder: %v", e)
+	}
+}
+
+// A copy has its name only once it is checked and its entry written. What a
+// copy cut short leaves is never listed, kept or counted, and a start sweeps
+// it, and nothing else.
+func TestACopyIsNamedOnlyOnceCheckedAndRecorded(t *testing.T) {
+	f := adminFixture(t)
+	var partial string
+	var during []backupCopy
+	f.store.backupWritten = func(r *os.Root, name string) {
+		partial = name
+		during, _ = readCopies(r)
+	}
+	// Just before its entry is written, it has no copy's name yet either.
+	var recording []backupCopy
+	f.store.backupRecording = func() { recording, _ = f.store.listCopies() }
+	backUpNow(t, f, 202)
+	f.store.backupWritten, f.store.backupRecording = nil, nil
+	if !partialPattern.MatchString(partial) || copyPattern.MatchString(partial) || len(during) != 0 || len(recording) != 0 {
+		t.Fatalf("while it was checked: %q, listed %+v, then %+v", partial, during, recording)
+	}
+	if names := folderNames(t, f.store); len(names) != 1 || !copyPattern.MatchString(names[0]) {
+		t.Fatalf("after a copy the folder holds %v", names)
+	}
+	r, e := f.store.backupRoot(false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	left := ".keybash-partial-" + strings.Repeat("a", 32)
+	others := []string{".keybash-partial-x", ".keybash-partial-" + strings.Repeat("g", 32), "notes.txt"}
+	for _, name := range append([]string{left}, others...) {
+		if r.WriteFile(name, []byte("cut short"), 0600) != nil {
+			t.Fatal("fixture write failed")
+		}
+	}
+	_ = r.Close()
+	if copies, e := f.store.listCopies(); e != nil || len(copies) != 1 {
+		t.Fatalf("a copy cut short was listed: %+v", copies)
+	}
+	// Keeping one, the next copy replaces the one copy, not the one cut short.
+	at := f.now.Add(time.Hour)
+	made, e := f.store.backupOnce(at, 1, activityEntry{Time: at.Unix(), Kind: "backup-made"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-made": true}})
+	if len(found) != 2 || found[0].Detail["replaces"] != "1" {
+		t.Fatalf("recorded %+v", found)
+	}
+	again, e := NewPersistent("https://127.0.0.1:8443", f.store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer again.Close()
+	names := strings.Join(folderNames(t, f.store), " ")
+	if strings.Contains(names, left) || !strings.Contains(names, made.Name) {
+		t.Fatalf("after a start the folder holds %s", names)
+	}
+	for _, name := range others {
+		if !strings.Contains(names, name) {
+			t.Fatalf("%s was swept", name)
+		}
+	}
+}
+
+// A copy named after now (the clock once ran ahead) counts as made now: it
+// cannot hold the schedule back past one interval.
+func TestACopyFromTheFutureDoesNotHoldTheScheduleBack(t *testing.T) {
+	f := adminFixture(t)
+	r, e := f.store.backupRoot(true)
+	if e != nil || r.WriteFile(copyName(f.now.Add(30*24*time.Hour)), []byte("from the future"), 0600) != nil {
+		t.Fatal("fixture copy failed")
+	}
+	_ = r.Close()
+	f.l.mu.Lock()
+	f.l.planBackupLocked(f.store.newestCopy())
+	next := f.l.backup.next
+	f.l.mu.Unlock()
+	if next.IsZero() || next.After(f.now.Add(24*time.Hour)) {
+		t.Fatalf("the next copy is planned for %v", next)
+	}
+}
+
+// A large copy downloads whole over a slow link: the server's short write
+// limit for an answer is lifted for it, sized to the copy.
+func TestALargeCopyDownloadsWholeOverASlowLink(t *testing.T) {
+	server := httptest.NewUnstartedServer(nil)
+	f := adminFixtureAt(t, "https://"+server.Listener.Addr().String())
+	server.Config.Handler = f.l
+	server.Config.WriteTimeout = 300 * time.Millisecond
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	server.StartTLS()
+	defer server.Close()
+	// A large file with a copy's name: a download sends its bytes as they are.
+	name := copyName(f.now.Add(-time.Hour))
+	big := make([]byte, 24<<20)
+	if _, e := rand.Read(big); e != nil {
+		t.Fatal(e)
+	}
+	r, e := f.store.backupRoot(true)
+	if e != nil || r.WriteFile(name, big, 0600) != nil {
+		t.Fatal("fixture copy failed")
+	}
+	_ = r.Close()
+	request, e := http.NewRequest("POST", server.URL+downloadPath(name), strings.NewReader("{}"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	request.Header.Set("Origin", f.l.origin)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Keybash-Request", "1")
+	request.Header.Set("X-Keybash-CSRF", f.alice.csrf)
+	request.AddCookie(f.alice.cookie)
+	response, e := server.Client().Do(request)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		t.Fatalf("download: %d", response.StatusCode)
+	}
+	// Read at about 12 MB a second, 256 KiB at a time: two seconds for the
+	// whole copy, past the server's 300 ms.
+	var got bytes.Buffer
+	part := make([]byte, 256<<10)
+	for {
+		n, e := io.ReadFull(response.Body, part)
+		got.Write(part[:n])
+		if e != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !bytes.Equal(got.Bytes(), big) {
+		t.Fatalf("the download was cut at %d of %d bytes", got.Len(), len(big))
+	}
+	if downloadTime(int64(len(big))) != time.Minute+192*time.Second || downloadTime(MaxBackupFile) > 20*time.Minute || downloadTime(0) != time.Minute {
+		t.Fatal("the download's limit is not sized to the copy")
 	}
 }

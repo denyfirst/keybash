@@ -139,43 +139,45 @@ func (s *Store) Backup(w io.Writer, now time.Time) (BackupSummary, error) {
 	return summary, nil
 }
 
-// sealBackup is a backup file of the whole store, read in one transaction,
-// with the SHA-256 of the body it sealed: a copy read back is checked
-// against it (ADR 0015).
+// sealBackup is a backup file of the whole store, with the SHA-256 of the
+// body it sealed: a copy read back is checked against it (ADR 0015). The
+// records are verified and copied out in one read transaction, which ends
+// before they are sealed: a writer that must grow the database's map waits
+// for that transaction, and the gateway with it.
 func (s *Store) sealBackup(now time.Time) ([]byte, [32]byte, BackupSummary, error) {
-	var out []byte
 	var digest [32]byte
 	var summary BackupSummary
+	var entries []byte
 	e := s.view(func(tx *bolt.Tx) error {
 		var e error
 		if summary, e = s.verifyAll(tx); e != nil {
 			return e
 		}
-		entries, e := snapshotBuckets(tx)
-		if e != nil {
-			return e
-		}
-		salt := make([]byte, 32)
-		if _, e = rand.Read(salt); e != nil {
-			return errRefused
-		}
-		aead, e := backupAEAD(s.backupKey[:], salt)
-		if e != nil {
-			return e
-		}
-		created := now.UTC().Truncate(time.Second)
-		header := ssh.Marshal(&backupHeader{Magic: backupMagic, Instance: s.instance, Created: created.Format(time.RFC3339), Salt: salt})
-		summary.Instance, summary.Created, summary.Program = s.instance, created, programVersion()
-		body := ssh.Marshal(&backupBody{Schema: backupSchema, Program: summary.Program, Entries: entries})
-		digest = sha256.Sum256(body)
-		// NewGCMWithRandomNonce requires a nil nonce and generates its own.
-		out = ssh.Marshal(&backupFile{Header: header, Sealed: aead.Seal(nil, nil, body, header)}) // #nosec G407 -- required random-nonce GCM API, never a fixed IV.
-		clear(body)
-		return nil
+		// Every key and value is copied into entries: none points into the
+		// map once the transaction ends.
+		entries, e = snapshotBuckets(tx)
+		return e
 	})
 	if e != nil {
 		return nil, digest, BackupSummary{}, errRefused
 	}
+	salt := make([]byte, 32)
+	if _, e = rand.Read(salt); e != nil {
+		return nil, digest, BackupSummary{}, errRefused
+	}
+	aead, e := backupAEAD(s.backupKey[:], salt)
+	if e != nil {
+		return nil, digest, BackupSummary{}, errRefused
+	}
+	created := now.UTC().Truncate(time.Second)
+	header := ssh.Marshal(&backupHeader{Magic: backupMagic, Instance: s.instance, Created: created.Format(time.RFC3339), Salt: salt})
+	summary.Instance, summary.Created, summary.Program = s.instance, created, programVersion()
+	body := ssh.Marshal(&backupBody{Schema: backupSchema, Program: summary.Program, Entries: entries})
+	clear(entries)
+	digest = sha256.Sum256(body)
+	// NewGCMWithRandomNonce requires a nil nonce and generates its own.
+	out := ssh.Marshal(&backupFile{Header: header, Sealed: aead.Seal(nil, nil, body, header)}) // #nosec G407 -- required random-nonce GCM API, never a fixed IV.
+	clear(body)
 	return out, digest, summary, nil
 }
 
