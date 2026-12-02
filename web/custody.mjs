@@ -1,4 +1,5 @@
 import { systems } from '/systems.mjs';
+import { clockGap, clockWords, sixDigits } from '/clock.mjs';
 const $ = id => document.getElementById(id);
 let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '';
 // The page's answer goes where the person is looking: into the open sheet
@@ -67,29 +68,15 @@ function clearAll() {
   for (const id of sections) if ($(id)) $(id).hidden = true;
   delete document.body.dataset.stage; delete document.body.dataset.loaded;
 }
-// The server's clock against this device's, from the Date of the server's
-// latest answer: nothing more is asked or sent. An authenticator code is
-// checked against the server's clock, one 30-second step either side
-// (factor.go), so when a six-digit code is refused and the clocks differ by
-// 30 seconds or more, the refusal says so: a code cannot pass until they agree.
-let clockGap = 0;
-function noteClock(response) {
-  const at = Date.parse(response.headers.get('Date') ?? '');
-  if (Number.isFinite(at)) clockGap = Math.round((at - Date.now()) / 1000);
-}
-function clockWords() {
-  const size = Math.abs(clockGap);
-  if (!(size >= 30)) return '';
-  const amount = size < 90 ? `${size} seconds` : size < 90 * 60 ? `${Math.round(size / 60)} minutes` : size < 36 * 3600 ? `${Math.round(size / 3600)} hours` : `${Math.round(size / 86400)} days`;
-  return `This server’s clock is ${amount} ${clockGap < 0 ? 'behind' : 'ahead of'} this device’s, and authenticator codes work only when the two agree. If this device’s time is right, the server’s administrator needs to set the server’s clock.`;
-}
-const sixDigits = code => /^\d{6}$/.test(code);
-// A refused six-digit code is said with the clocks; a recovery code needs no clock.
+// The gap between the Keybash server's clock and this device's, from the
+// server's latest answer (clock.mjs). A refused six-digit code is said with
+// it; a recovery code does not follow the time, so it blames no clock.
+let serverGap = 0;
 function codeRefused(error, code) {
   if (error?.status === 401 && sixDigits(code)) error.clock = true;
   return error;
 }
-const withClock = (words, error) => error?.clock ? [words, clockWords()].filter(Boolean).join(' ') : words;
+const withClock = (words, error) => error?.clock ? [words, clockWords(serverGap)].filter(Boolean).join(' ') : words;
 async function request(path, method = 'GET', value, retried = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
@@ -97,7 +84,7 @@ async function request(path, method = 'GET', value, retried = false) {
     const headers = { 'X-Keybash-Request': '1' };
     if (method !== 'GET') { headers['Content-Type'] = 'application/json'; headers['X-Keybash-CSRF'] = csrf; }
     const response = await fetch(path, { method, headers, body: value === undefined ? undefined : JSON.stringify(value), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
-    noteClock(response);
+    serverGap = clockGap(response.headers.get('Date'), Date.now());
     // 428: this action needs a factor proved in the last ten minutes. Ask for
     // the code once, then send the same request again.
     if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(); return request(path, method, value, true); }

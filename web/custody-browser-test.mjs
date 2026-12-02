@@ -38,7 +38,7 @@ async function skew(shift) {
   if (shift !== null) await page.route(config.Origin + '/api/**', async route => { const response = await route.fetch(); await route.fulfill({ response, headers: { ...response.headers(), date: new Date(Date.now() + shift * 1000).toUTCString() } }); });
 }
 // What a refusal says of the clocks: '' when nothing.
-const clockSays = async (id = 'notice') => (await page.locator('#' + id).textContent()).match(/This server’s clock is (.+?) this device’s, and authenticator codes work only when the two agree\. If this device’s time is right, the server’s administrator needs to set the server’s clock\.$/)?.[1] ?? '';
+const clockSays = async (id = 'notice') => (await page.locator('#' + id).textContent()).match(/The Keybash server’s clock is (.+?) this device’s\. Authentication codes follow the time, so while the clocks are this far apart, right codes can be refused\. If this device’s time is right, an administrator needs to set the Keybash server’s clock\.$/)?.[1] ?? '';
 try {
   await page.goto(config.Origin + '/'); await page.waitForURL(config.Origin + '/login');
   await page.locator('#bootstrap').waitFor({ state: 'visible' });
@@ -188,9 +188,11 @@ try {
   await lapse();
   assert.equal((await api('/api/mfa/recovery', {})).status(), 428, 'fresh factor bypass');
   await page.locator('#regenerate-recovery').click();
-  // Clocks 25 seconds apart are not blamed; 45 seconds are, said in seconds.
-  await skew(25); await stepUp(otp(Math.floor(seconds / 30) + 7)); await page.locator('#stepup-error').filter({ hasText: 'not accepted' }).waitFor(); assert.equal(await clockSays('stepup-error'), '');
-  await skew(45); await stepUp(otp(Math.floor(seconds / 30) + 8)); await page.locator('#stepup-error').filter({ hasText: '45 seconds ahead of' }).waitFor(); assert.equal(await clockSays('stepup-error'), '45 seconds ahead of'); await skew(null);
+  // Clocks 28 seconds apart are not blamed; 32 and 45 seconds are, by fives.
+  // The amounts and their edges are pinned in clock.test.mjs.
+  await skew(28); await stepUp(otp(Math.floor(seconds / 30) + 7)); await page.locator('#stepup-error').filter({ hasText: 'not accepted' }).waitFor(); assert.equal(await clockSays('stepup-error'), '');
+  await skew(32); await stepUp(otp(Math.floor(seconds / 30) + 8)); await page.locator('#stepup-error').filter({ hasText: '30 seconds ahead of' }).waitFor(); assert.equal(await clockSays('stepup-error'), '30 seconds ahead of');
+  await skew(45); await stepUp(otp(Math.floor(seconds / 30) + 9)); await page.locator('#stepup-error').filter({ hasText: '45 seconds ahead of' }).waitFor(); assert.equal(await clockSays('stepup-error'), '45 seconds ahead of'); await skew(null);
   assert.equal(await page.locator('#stepup-dialog input').count(), 1, 'step-up asked for more than the code'); assert(!(await page.locator('#recovery').isVisible()));
   await stepUp(otp()); await page.locator('#recovery').waitFor({ state: 'visible' }); await settled();
   assert.equal(await page.locator('#stepup-dialog').evaluate(el => el.open), false); assert.equal(await page.locator('#stepup-code').inputValue(), '');
@@ -219,12 +221,13 @@ try {
   await fixture('restart'); assert.equal((await page.request.get(config.Origin + '/api/session')).status(), 401, 'restart retained session');
   await page.goto(config.Origin + '/login'); await login(); await page.locator('#factor-code').fill(otp()); await page.locator('#notice').filter({ hasText: 'Not accepted' }).waitFor(); await settled();
   // The gateway dates every answer, and with clocks that agree a refusal
-  // blames no clock. Four minutes behind, as the maintainer's test VM was
-  // after its host slept, it says so.
+  // blames no clock. About four minutes behind, as the maintainer's test VM
+  // was (269 s) after its host slept, it says so; 250 s keeps clear of the
+  // half minute where four minutes round to five.
   assert.match((await page.request.get(config.Origin + '/api/session')).headers().date ?? '', /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/, 'the gateway sent no Date');
   assert.equal(await clockSays(), '', 'agreeing clocks were blamed');
-  await skew(-269); await page.locator('#factor-code').fill(otp(Math.floor(seconds / 30) + 7)); await page.locator('#notice').filter({ hasText: '4 minutes behind' }).waitFor(); await settled();
-  assert.match(await page.locator('#notice').textContent(), /^Not accepted, or your session ended\. Check the code, and sign in again if needed\. This server’s clock/); assert.equal(await clockSays(), '4 minutes behind'); await skew(null);
+  await skew(-250); await page.locator('#factor-code').fill(otp(Math.floor(seconds / 30) + 7)); await page.locator('#notice').filter({ hasText: '4 minutes behind' }).waitFor(); await settled();
+  assert.match(await page.locator('#notice').textContent(), /^Not accepted, or your session ended\. Check the code, and sign in again if needed\. The Keybash server’s clock/); assert.equal(await clockSays(), '4 minutes behind'); await skew(null);
   // A recovery code pasted into the boxes turns them into one plain field, and
   // waits for Continue.
   await page.locator('#factor-code').fill(codes[0]); assert.equal(await page.locator('#challenge').getAttribute('data-code'), 'recovery', 'a recovery code stayed in the boxes');
@@ -308,8 +311,9 @@ try {
   await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login');
   await page.locator('#show-recover').click(); await page.locator('#recover').waitFor({ state: 'visible' }); assert(!(await page.locator('#signin').isVisible()));
   const recover = async factor => { await page.locator('#recover-user').fill('invitee'); await page.locator('#recover-code').fill(' ' + passwordCode + ' '); await page.locator('#recover-phone-code').fill(factor); await page.locator('#recover-password').fill(inviteeNewPassword); await page.locator('#recover-confirm').fill(inviteeNewPassword); await page.locator('#recover button').click(); };
-  await recover('not-a-code'); await page.locator('#notice').filter({ hasText: 'did not match' }).waitFor(); await settled();
-  await skew(-3 * 3600); await recover(otp(Math.floor(seconds / 30) + 7, resetSeed)); await page.locator('#notice').filter({ hasText: '3 hours behind' }).waitFor(); await settled();
+  // A refused reset blames the clocks only for a six-digit code.
+  await skew(-3 * 3600); await recover('not-a-code'); await page.locator('#notice').filter({ hasText: 'did not match' }).waitFor(); await settled(); assert.equal(await clockSays(), '', 'a code that is no code blamed the clocks');
+  await recover(otp(Math.floor(seconds / 30) + 7, resetSeed)); await page.locator('#notice').filter({ hasText: '3 hours behind' }).waitFor(); await settled();
   assert.match(await page.locator('#notice').textContent(), /^That did not match\./); assert.equal(await clockSays(), '3 hours behind'); await skew(null);
   await fixture('tick'); await recover(otp(Math.floor(seconds / 30), resetSeed));
   await page.waitForURL(config.Origin + '/'); await page.locator('#vault').waitFor({ state: 'visible' }); await settled(); assert.equal(await page.locator('h1').textContent(), 'Activity');
@@ -319,10 +323,10 @@ try {
   await login(); const challenge = page.locator('#challenge'); await challenge.locator('.code-switch').click();
   assert.deepEqual(await challenge.evaluate(card => [card.dataset.code, document.activeElement.id, document.getElementById('factor-code').inputMode]), ['recovery', 'factor-code', 'text']);
   // A refused recovery code does not depend on the time, so the clocks are not blamed.
-  await skew(-269); await page.keyboard.type(codes[0]); await page.locator('#factor button').click(); await page.locator('#notice').filter({ hasText: 'Not accepted' }).waitFor(); await settled();
+  await skew(-250); await page.keyboard.type(codes[0]); await page.locator('#factor button').click(); await page.locator('#notice').filter({ hasText: 'Not accepted' }).waitFor(); await settled();
   assert.equal(await clockSays(), '', 'a recovery code blamed the clocks'); await skew(null);
   await challenge.locator('.code-switch').click(); assert.deepEqual(await challenge.evaluate(card => [card.dataset.code, document.getElementById('factor-code').inputMode]), ['phone', 'numeric']);
   assert.deepEqual(errors, []); assert.deepEqual(external, []); assert.deepEqual(secretURLs, []);
   console.log('Browser custody: bootstrap, mandatory MFA, phone navigation, code-only step-up, invites and each person\'s own page, roles and resets, forgotten password, restart, replay refusal and failure handling passed');
-} catch (error) { console.log(error.code === 'ERR_ASSERTION' ? error.message : error.name); throw new Error('browser custody checks failed'); }
+} catch (error) { console.log(error.code === 'ERR_ASSERTION' ? error.message : error.name, 'at line', (error.stack ?? '').match(/custody-browser-test\.mjs:(\d+)/)?.[1] ?? '?'); throw new Error('browser custody checks failed'); }
 finally { await context.close(); await browser.close(); }

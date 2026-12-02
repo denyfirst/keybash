@@ -325,8 +325,8 @@ again; passwords stay.
 
 ## People
 
-Each person signs in to Keybash with their own password and their
-authenticator app. Nobody else ever sees either. They reach servers only through
+Each person signs in to Keybash with their own password and the authenticator
+on their phone. Nobody else ever sees either. They reach servers only through
 the accounts an administrator puts them on, and never see those accounts'
 keys or passwords.
 
@@ -398,18 +398,18 @@ release by hand.
 
 - **Password:** the one you sign in to Keybash with. Changing it closes all
   your open sessions.
-- **Authenticator:** the 6-digit code from your authenticator app, on a
-  phone or a computer. Replace it when you change devices: the old one keeps
-  working until the new one is confirmed. When Keybash asks for the code,
-  type it at once: it goes by itself as the sixth digit arrives. **Use a
-  recovery code** under the boxes takes one of those instead.
-- **When a right code is refused:** the code depends on the time, and
-  Keybash checks it against the server's clock, allowing 30 seconds either
-  way. When a six-digit code is refused and the server's clock differs from
-  your device's by 30 seconds or more, the refusal says by how much and which
-  way. If your device's time is right, the server's administrator sets the
-  server's clock (`INSTALL.md`, "The server's clock"). A recovery code does
-  not depend on the time, but works only once.
+- **Authenticator:** the 6-digit code on your phone. Replace it when you
+  change phones: the old one keeps working until the new one is confirmed.
+  When Keybash asks for the code, type it at once: it goes by itself as the
+  sixth digit arrives. **Use a recovery code** under the boxes takes one of
+  those instead.
+- **When a right code is refused:** the 6-digit code follows the time, and
+  Keybash checks it against the Keybash server's clock, one 30-second step
+  either way. When such a code is refused and the Keybash server's clock
+  differs from your device's by 30 seconds or more, the refusal says by how
+  much and which way. If your device's time is right, an administrator sets
+  the Keybash server's clock (`INSTALL.md`, "The server's clock"). A recovery
+  code does not follow the time, but works only once.
 - **Recovery codes:** one-time codes for signing in when your phone is lost.
   Making new ones stops the old ones at once.
 

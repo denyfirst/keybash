@@ -191,20 +191,20 @@ only. Production uses the organization's own CA or a public one.
 
 ## The server's clock
 
-Authenticator codes depend on the time. Keybash checks each six-digit code
+Authentication codes follow the time. Keybash checks each 6-digit code
 against the server's clock, one 30-second step either way. When the server's
 clock is off by a minute or more, every right code is refused; between 30
 seconds and a minute, some are. The refusal on the page then says how far
 the server's clock is from the device's, and which way (`GUIDE.md`,
 "Account").
 
-Keep the clock set from the network. On Ubuntu, `timedatectl` shows
+Keep the clock set from the network. On Ubuntu 24.04, `timedatectl` shows
 `System clock synchronized: yes`, and `timedatectl timesync-status` shows the
 time server and the last offset.
 
 A virtual machine that its host pauses, for example while the host PC sleeps,
 wakes with its clock behind. `systemd-timesyncd` corrects it only at its next
-check, by default up to 34 minutes later. To check at least every two minutes:
+check, by default up to 34 minutes later. To check about every two minutes:
 
 ```sh
 sudo mkdir -p /etc/systemd/timesyncd.conf.d
@@ -212,7 +212,7 @@ printf '[Time]\nPollIntervalMaxSec=128\n' | sudo tee /etc/systemd/timesyncd.conf
 sudo systemctl restart systemd-timesyncd
 ```
 
-The restart also corrects a clock that is behind right away.
+The restart also corrects a clock that is off right away.
 
 ## Adding people
 
