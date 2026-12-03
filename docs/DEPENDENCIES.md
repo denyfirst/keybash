@@ -64,15 +64,18 @@ uses the build from step 3.
     pixels, and H.264 and alpha updates go to the handler undecoded;
   - `ironrdp-web` gains a renderer that hands each frame's surface commands to
     the page in one batch;
-  - 607 lines added, 14 removed (597 and 7 before the move to `abfc97b`,
+  - 609 lines added, 16 removed (597 and 7 before the move to `abfc97b`,
     where the web session's dynamic channels also take upstream's camera
-    channels). IronRDP's clippy lints pass for the browser target, and
+    channels; two of each since 3 December move `pin-project-lite` in the
+    lock). IronRDP's clippy lints pass for the browser target, and
     `ironrdp-egfx`'s 68 tests pass.
 - The built module is vendored in `web/vendor/ironrdp/`
   (`scripts/vendor-ironrdp-web.py`), with IronRDP's licences, the crate list
   and a manifest of the pin. CI rebuilds it and fails unless the vendored
-  bytes are that build's. On 19 November `ironrdp_web_bg.wasm` is 6,355,712
-  bytes (SHA-256 `ee732622…`, as CI builds it) and `ironrdp_web.js` 71,831 bytes.
+  bytes are that build's. On 3 December `ironrdp_web_bg.wasm` is 6,358,085
+  bytes (SHA-256 `49dda193…`, as CI builds it) and `ironrdp_web.js` 71,831
+  bytes; on 19 November, before `pin-project-lite` moved, the wasm was
+  6,355,712 bytes (`ee732622…`).
 - Toolchain: Rust 1.94.1, which IronRDP's `rust-toolchain.toml` names, and
   wasm-bindgen 0.2.129, which its `Cargo.lock` holds. The script refuses any
   other version of either. Its flags are IronRDP's own release flags for the
@@ -132,6 +135,21 @@ uses the build from step 3.
     - The browser module is built from IronRDP's lock at the pinned commit,
       which holds 5.0.0. The module is wasm32, where the backend does not
       exist. It is reviewed in the script until IronRDP's lock moves on.
+  - On 2 December `pin-project-lite` 0.2.16 to 0.2.18 were yanked. 0.2.19
+    makes its macro reject declarations that `pin-project` rejects; one of
+    them could break the drop guarantee of pinned data. Code that was valid
+    before compiles as before. A yanked crate is not reviewed away: every lock
+    moves to 0.2.19, the one change in each.
+    - The proxy's lock and the test peer's take it directly.
+    - IronRDP's lock at the pinned commit holds 0.2.17, so Keybash's patch
+      also moves that entry: two lines, the version and its checksum, which
+      cargo checks when it fetches. The module's crate list names 0.2.19.
+    - The module is not byte for byte the old one. Rebuilt on the test VM
+      as CI builds it, it is CI's exact module. Its 142 imports are the
+      same. Its 98 exports are the same apart from the names of seven
+      closure shims, which carry crate hashes, and the JavaScript glue
+      changes only those names and their shim numbers. The wasm has 13 more
+      functions, 982 more bytes of code and 320 more of data.
   - The proxy in step 2 compiles other crates, so it gets its own list and
     its own review.
 - Weighed and left: npm's web-client packages and wasm-pack. Keybash writes
