@@ -72,8 +72,10 @@ uses the build from step 3.
 - The built module is vendored in `web/vendor/ironrdp/`
   (`scripts/vendor-ironrdp-web.py`), with IronRDP's licences, the crate list
   and a manifest of the pin. CI rebuilds it and fails unless the vendored
-  bytes are that build's. On 19 November `ironrdp_web_bg.wasm` is 6,355,712
-  bytes (SHA-256 `ee732622…`, as CI builds it) and `ironrdp_web.js` 71,831 bytes.
+  bytes are that build's. On 3 December `ironrdp_web_bg.wasm` is 6,358,085
+  bytes (SHA-256 `49dda193…`, as CI builds it) and `ironrdp_web.js` 71,831
+  bytes; on 19 November, before `pin-project-lite` moved, the wasm was
+  6,355,712 bytes (`ee732622…`).
 - Toolchain: Rust 1.94.1, which IronRDP's `rust-toolchain.toml` names, and
   wasm-bindgen 0.2.129, which its `Cargo.lock` holds. The script refuses any
   other version of either. Its flags are IronRDP's own release flags for the
@@ -142,6 +144,12 @@ uses the build from step 3.
     - IronRDP's lock at the pinned commit holds 0.2.17, so Keybash's patch
       also moves that entry: two lines, the version and its checksum, which
       cargo checks when it fetches. The module's crate list names 0.2.19.
+    - The module is not byte for byte the old one. Rebuilt on the test VM
+      as CI builds it, it is CI's exact module. Its 142 imports are the
+      same. Its 98 exports are the same apart from the names of seven
+      closure shims, which carry crate hashes, and the JavaScript glue
+      changes only those names and their shim numbers. The wasm has 13 more
+      functions, 982 more bytes of code and 320 more of data.
   - The proxy in step 2 compiles other crates, so it gets its own list and
     its own review.
 - Weighed and left: npm's web-client packages and wasm-pack. Keybash writes
