@@ -1,4 +1,5 @@
 import { systems } from '/systems.mjs';
+import { clockGap, clockWords, sixDigits } from '/clock.mjs';
 const $ = id => document.getElementById(id);
 let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '';
 // The page's answer goes where the person is looking: into the open sheet
@@ -67,6 +68,15 @@ function clearAll() {
   for (const id of sections) if ($(id)) $(id).hidden = true;
   delete document.body.dataset.stage; delete document.body.dataset.loaded;
 }
+// The gap between the Keybash server's clock and this device's, from the
+// server's latest answer (clock.mjs). A refused six-digit code is said with
+// it; a recovery code does not follow the time, so it blames no clock.
+let serverGap = 0;
+function codeRefused(error, code) {
+  if (error?.status === 401 && sixDigits(code)) error.clock = true;
+  return error;
+}
+const withClock = (words, error) => error?.clock ? [words, clockWords(serverGap)].filter(Boolean).join(' ') : words;
 async function request(path, method = 'GET', value, retried = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
@@ -74,6 +84,7 @@ async function request(path, method = 'GET', value, retried = false) {
     const headers = { 'X-Keybash-Request': '1' };
     if (method !== 'GET') { headers['Content-Type'] = 'application/json'; headers['X-Keybash-CSRF'] = csrf; }
     const response = await fetch(path, { method, headers, body: value === undefined ? undefined : JSON.stringify(value), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
+    serverGap = clockGap(response.headers.get('Date'), Date.now());
     // 428: this action needs a factor proved in the last ten minutes. Ask for
     // the code once, then send the same request again.
     if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(); return request(path, method, value, true); }
@@ -138,7 +149,7 @@ function stepUp() {
         if (error.status === 401) {
           try { await request('/api/session'); }
           catch { finish(Object.assign(new Error('session ended'), { status: 'ended' })); clearAll(); location.replace('/login'); return; }
-          $('stepup-error').textContent = 'That code was not accepted. Enter the current code from the app: a code works only once.';
+          $('stepup-error').textContent = withClock('That code was not accepted. Enter the current code from the app: a code works only once.', codeRefused(error, code));
         } else $('stepup-error').textContent = error.status === 429 ? 'Too many attempts. Wait a minute and try again.' : 'The code could not be checked. Check your connection and try again.';
       } finally { sending = false; submit.disabled = false; }
       input.focus();
@@ -154,7 +165,7 @@ function errorMessage(error) {
   if (error.status === 'ended') return 'Too many wrong codes: this session was closed. Sign in again.';
   if (error.status === 'code-shape') return 'That code is incomplete: it has 43 letters, digits, - and _. Paste the whole code again.';
   if (error.status === 'setup') return 'The setup code was not accepted. Use the newest one-time code from your administrator: a new code replaces the old one, and a code expires after 72 hours.';
-  if (error.status === 'reset') return 'That did not match. Check your username, the newest code from your administrator and your current authentication code (or a recovery code). A code works once and expires after 72 hours.';
+  if (error.status === 'reset') return withClock('That did not match. Check your username, the newest code from your administrator and your current authentication code (or a recovery code). A code works once and expires after 72 hours.', error);
   if (error.status === 'no-phone') return 'They have no authenticator to confirm a new password with, or they are blocked. Choose “Their authenticator” or “Both: start over”, or unblock them first.';
   if (error.status === 'invite') return 'The username or code was not accepted. Check both, and use the newest code: a new code replaces the old one, a code works once and expires after 72 hours. If you already chose your password with it, sign in instead.';
   if (error.status === 'taken') return 'That username is already taken. Choose another.';
@@ -180,7 +191,7 @@ function errorMessage(error) {
   if (error.status === 428) return 'This needs your authentication code. Try again.';
   if (error.status === 409) return 'The server details changed meanwhile. Reload the page and check again.';
   if (error.status === 429) return 'Too many attempts. Wait a moment.';
-  if (error.status === 401) return 'Not accepted, or your session ended. Check the code, and sign in again if needed.';
+  if (error.status === 401) return withClock('Not accepted, or your session ended. Check the code, and sign in again if needed.', error);
   if (error.status === 400) return 'That input was not accepted. Check the name and the password.';
   return 'That did not go through. Check your connection and reload the page.';
 }
@@ -2347,7 +2358,7 @@ bind('recover', async () => {
   const code = pastedCode('recover-code'), factor = $('recover-phone-code').value.replace(/\s/g, ''), username = $('recover-user').value.trim(), password = $('recover-password').value, confirm = $('recover-confirm').value; clearInputs();
   if (password !== confirm) { notice('The passwords don’t match.'); return; }
   try { await request('/api/password-reset', 'POST', { username, code, factor, password }); }
-  catch (error) { throw error.status === 401 ? Object.assign(new Error('reset'), { status: 'reset' }) : error; }
+  catch (error) { throw error.status === 401 ? Object.assign(new Error('reset'), { status: 'reset', clock: sixDigits(factor) }) : error; }
   location.replace('/');
 });
 // The sign-in page shows one form at a time: sign in, accept an invite, or
@@ -2459,8 +2470,16 @@ click('begin-enroll', async () => {
   // keyboard would cover the QR code, so a finger taps the boxes itself.
   if (matchMedia('(pointer: fine)').matches) $('enrollment-code').focus({ preventScroll: true });
 });
-bind('enrollment', async () => { const code = $('enrollment-code').value; clearInputs(); showCodes(await request('/api/mfa/confirm', 'POST', { code })); });
-bind('factor', async () => { const code = $('factor-code').value.trim(); clearInputs(); await request('/api/mfa/verify', 'POST', { code }); await loadAccount(); });
+bind('enrollment', async () => {
+  const code = $('enrollment-code').value; clearInputs(); let codes;
+  try { codes = await request('/api/mfa/confirm', 'POST', { code }); } catch (error) { throw codeRefused(error, code); }
+  showCodes(codes);
+});
+bind('factor', async () => {
+  const code = $('factor-code').value.trim(); clearInputs();
+  try { await request('/api/mfa/verify', 'POST', { code }); } catch (error) { throw codeRefused(error, code); }
+  await loadAccount();
+});
 $('change-password')?.addEventListener('click', () => { if (busy) return; clearInputs(); dialogNotice(''); $('password-dialog').showModal(); $('current-password').focus(); });
 $('password-cancel')?.addEventListener('click', () => $('password-dialog').close());
 $('password-dialog')?.addEventListener('close', clearInputs);
