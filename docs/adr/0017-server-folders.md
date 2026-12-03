@@ -171,12 +171,16 @@ Tests:
   - into none;
   - the field missing;
   - a value of the wrong shape or type;
-  - a folder never made, and one deleted.
+  - a folder never made;
+  - one deleted before the request;
+  - one deleted while the server is being read.
 - **Refusals leave nothing:** no server and no entry.
 - **The entry:** one `server-added` entry with the folder's name, and no
   `server-moved`.
 - **A desktop added unchecked into a folder:** its entry carries five details,
   and the page reads it.
+- **The page's limits:** a test holds them to the most details, and the
+  longest key, that any kind of entry carries.
 - **The browser:**
   - the field hidden with no folders;
   - each way of opening the sheet, and the folder it chooses;

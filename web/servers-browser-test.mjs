@@ -410,7 +410,7 @@ try {
   assert.deepEqual(await page.locator('#server-folder-pick option').allTextContents(), ['No folder', 'Production', 'Staging']);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'server-name', 'the sheet did not start at the name');
   await page.locator('#server-cancel').click();
-  await page.locator(`#servers .folder[data-folder="s:${stagingID}"] .folder-empty`).getByRole('button', { name: 'Add one here', exact: true }).click();
+  await page.locator(`#servers .folder[data-folder="s:${stagingID}"] .folder-empty`).getByRole('button', { name: 'Add one here, in Staging', exact: true }).click();
   await page.locator('#server-dialog').waitFor({ state: 'visible' }); assert.equal(await chosenFolder(), 'Staging'); await page.locator('#server-cancel').click();
   const productionToggle = page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-toggle`);
   await productionToggle.click(); assert.equal(await productionToggle.getAttribute('aria-expanded'), 'false');

@@ -1461,7 +1461,6 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
 /* Adding is what a folder is for, so it leads, in the colour of making. */
 .folder-actions button.folder-add { color: var(--tool); }
 .folder-actions button.folder-add:hover:not(:disabled) { color: var(--tool); background: color-mix(in srgb, var(--tool) 10%, transparent); }
-.folder-empty .link-button { font-size: inherit; }
 /* It spans the whole row, so it never widens the list's first column. */
 .folder-empty { grid-column: 1 / -1; justify-self: start; margin: 0; padding: 0.85rem 1rem; font-size: 0.88rem; border: 1px dashed var(--rule); border-radius: var(--radius-lg); }
 .folder-body[hidden], .folder[hidden], [data-find][hidden] { display: none; }

@@ -769,7 +769,8 @@ function paintServerList(servers) {
       if (adding) buttonIn(actions, 'Add server', 'ghost folder-add', () => openAddServer(folder.id)).setAttribute('aria-label', `Add server to ${folder.name}`);
       buttonIn(actions, 'Rename', 'ghost', () => openFolder(folder));
       buttonIn(actions, 'Delete', 'ghost destructive', () => askConfirm('folder', { id: folder.id, name: folder.name }));
-      const here = make('button', 'link-button', 'Add one here'); here.type = 'button'; here.addEventListener('click', () => openAddServer(folder.id));
+      const here = make('button', 'link-button', 'Add one here'); here.type = 'button'; here.setAttribute('aria-label', `Add one here, in ${folder.name}`);
+      here.addEventListener('click', () => openAddServer(folder.id));
       empty = adding ? ['No servers here yet. ', here, ', or move one in from its page, under This server.'] : 'No servers here yet. Move one in from its page, under This server.';
     }
     return folderSection(`s:${folder.id}`, folder.name, servers.filter(server => server.folder === folder.id).map(serverRow), { actions, empty });
@@ -1410,14 +1411,13 @@ bind('server-form', async () => {
     // The folder was deleted since the sheet showed it: say so, and offer the
     // folders there are now. Everything else typed stays.
     if (error.status === 404 && folder) {
-      try { await loadServers(); } catch { /* the words below say enough */ }
+      try { await loadServers(); } catch { folderList = folderList.filter(item => item.id !== folder); }
       fillServerFolder('');
       throw Object.assign(new Error('folder gone'), { status: 'folder-gone' });
     }
     throw serverError(error, !unchecked, protocol);
   }
   if (!idOK(made?.id)) throw new Error('invalid server');
-  const into = folderOf(folder)?.name ?? '';
   // On the Servers page its folder shows open, with the new server in it.
   if (folder) setClosed(`s:${folder}`, false);
   // Its picture next. It changes nothing about how Keybash connects, so a
@@ -1427,7 +1427,9 @@ bind('server-form', async () => {
   $('server-dialog').close();
   // Straight on to the server's own page and its first account.
   await go(`/servers/${made.id}`);
-  const added = serverById(made.id), said = `${name} was added${into ? ` to ${into}` : ''}${unchecked ? ', not checked' : ''}.`;
+  // The folder it went into, by its name now, as the gateway keeps it.
+  const added = serverById(made.id), into = folderOf(added ? added.folder : folder)?.name ?? '';
+  const said = `${name} was added${into ? ` to ${into}` : ''}${unchecked ? ', not checked' : ''}.`;
   const lost = marked ? '' : 'Its picture was not saved; choose it under This server.';
   // The sheet that opens says it in its first line; its notice holds only
   // what that line leaves out.

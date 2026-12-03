@@ -395,12 +395,26 @@ func TestANewServerGoesStraightIntoAFolder(t *testing.T) {
 // A desktop goes into a folder the same way, checked or not.
 func TestANewDesktopGoesStraightIntoAFolder(t *testing.T) {
 	f, reads, _ := desktopFixture(t)
-	production := newFolder(t, f, "Production")
+	production, listed := newFolder(t, f, "Production"), len(serversOf(t, f.alice).Servers)
 	cert := windowsLeaf(t, nil)
 	reads.set("10.20.0.8:3389", cert)
 	f.alice.expect("POST", "/api/servers/scan", rdpFields("", "10.20.0.8", "3389", ""), 200)
 	fields := map[string]string{"protocol": "rdp", "name": "Desk", "address": "10.20.0.8", "port": "3389", "fingerprint": uncheckedPrint, "folder": strings.Repeat("b", 32)}
 	f.alice.expect("POST", "/api/servers", inputJSON(fields), 404)
+	// A folder deleted while the server is being read refuses the add too:
+	// it is checked in the transaction that would write the server.
+	doomed, alice, deleted := newFolder(t, f, "Doomed"), mustLookup(t, f.store, "alice").ID, false
+	reads.mu.Lock()
+	reads.onRead = func() { reads.onRead, deleted = nil, f.store.removeFolder(alice, doomed) == nil }
+	reads.mu.Unlock()
+	fields["folder"] = doomed
+	f.alice.expect("POST", "/api/servers", inputJSON(fields), 404)
+	reads.mu.Lock()
+	gone := deleted
+	reads.mu.Unlock()
+	if !gone || len(serversOf(t, f.alice).Servers) != listed || len(recordedOf(t, f, "server-added")) != 0 {
+		t.Fatalf("deleted during the read: %v; the refused add left a server or an entry", gone)
+	}
 	fields["folder"] = production
 	var made struct{ ID string }
 	if json.Unmarshal(f.alice.expect("POST", "/api/servers", inputJSON(fields), 200).Body.Bytes(), &made) != nil || !validID(made.ID) {
