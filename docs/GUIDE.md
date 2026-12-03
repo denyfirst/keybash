@@ -42,6 +42,15 @@ A card may also show when your access to it ends: **Until Thu 3 Dec, 18:00**,
 in your own time, and in the last hour how many minutes are left. At that
 moment its sessions end and the card goes.
 
+An open terminal, desktop or Files shows the same on its bar, counted in
+Keybash's own time, so a wrong clock on your device does not move it:
+**Until 18:00**, then in the last hour **Ends in 23 min** in amber, and the
+seconds in the last minute. Ten minutes before, it says when and asks you to
+save your work, and it says so again in the last minute; the tab's title then
+starts with the minutes left. When an administrator sets, moves or removes
+the end while it is open, it says that too. A narrow screen shows the short
+form, **10 min**, or the clock alone; its title has the whole moment.
+
 The page follows changes by itself: every 30 seconds while it is shown, when
 you come back to its tab, and right after an end. Looking at it is not use: a
 page left open keeps nobody signed in.

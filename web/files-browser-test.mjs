@@ -199,12 +199,61 @@ try {
   await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
   await page.locator('#term-block').click(); await page.locator('#term-block-state').filter({ hasText: 'Can connect' }).waitFor(); await settled();
   assert.equal(await chip.getAttribute('data-term'), null);
+  // Files opened again, with no end set, shows no clock.
+  const firstRead = files.waitForResponse(config.Origin + '/api/access');
+  await files.goto(config.Origin + `/remote/files/${account}`); await files.waitForFunction(() => document.body.dataset.stage === 'ready');
+  const ends = files.locator('#session-ends'), reread = () => files.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await firstRead; await files.waitForTimeout(300);
+  assert(await ends.isHidden(), 'a clock shows with no end');
   // A quick choice fills the field, and Set end sends it.
   await page.locator('#term-presets button', { hasText: 'In 7 days' }).click();
   assert.match(await page.locator('#term-until').inputValue(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
   await page.locator('#term-set').click(); await page.locator('#term-until-state').filter({ hasText: /^Until / }).waitFor(); await settled();
   assert.equal(await page.locator('#term-set').textContent(), 'Change end');
   assert.match(await chip.locator('.chip-term').textContent(), /^until \d{1,2} [A-Z][a-z]{2}$/);
+
+  stage = 'the end on an open page';
+  // ADR 0016, 2026-12-03. The open Files page learns of the end on its next
+  // read, says so, and shows it on its bar: the day, with the whole moment in
+  // its title, and nothing before the tab's title yet.
+  await files.bringToFront(); await reread();
+  const day = '[A-Z][a-z]{2} \\d{1,2} [A-Z][a-z]{2}(?: \\d{4})?';
+  await files.locator('#message').filter({ hasText: new RegExp(`^An administrator set an end to your access to this server: ${day}, \\d{2}:\\d{2}\\.$`) }).waitFor();
+  assert.equal(await ends.getAttribute('data-phase'), 'until');
+  const words = ends.locator('.session-ends-text'), short = ends.locator('.session-ends-short');
+  assert.match(await words.textContent(), new RegExp(`^Until ${day}$`));
+  assert.match(await short.textContent(), /^\d{1,2} [A-Z][a-z]{2}(?: \d{4})?$/);
+  assert.match(await ends.getAttribute('title'), new RegExp(`^Your access to this server ends ${day}, \\d{2}:\\d{2}, as an administrator set\\.$`));
+  assert.match(await files.title(), /^Keybash · Files · /);
+  // The rest counts in the gateway's time: its answers here say an hour
+  // earlier than this browser's clock, and the account's end moves with them.
+  // A page counting by this browser's clock would say the end has come.
+  let shift = 0;
+  await files.route(config.Origin + '/api/access', async route => {
+    const response = await route.fetch(), rows = await response.json(), date = Date.parse(response.headers().date) - 3600e3;
+    for (const row of rows) if (row.account === account) { if (shift) row.until = Math.floor(date / 1000) + shift; else delete row.until; }
+    await route.fulfill({ response, headers: { ...response.headers(), date: new Date(date).toUTCString() }, body: JSON.stringify(rows) });
+  });
+  shift = 9 * 60 + 30; await reread();
+  await files.locator('#message').filter({ hasText: new RegExp(`^An administrator moved the end of your access to this server to (?:${day}, )?\\d{2}:\\d{2}\\. Save your work\\.$`) }).waitFor();
+  assert.equal(await ends.getAttribute('data-phase'), 'soon');
+  assert.equal(await words.textContent(), 'Ends in 10 min');
+  assert.equal(await short.textContent(), '10 min');
+  assert.match(await files.title(), /^10 min left · Keybash · Files · /);
+  // The last minute is said once, and counted by the second.
+  shift = 64; await reread();
+  await files.locator('#message').filter({ hasText: /^Your access to this server ends in under a minute\.$/ }).waitFor({ timeout: 15000 });
+  assert.equal(await ends.getAttribute('data-phase'), 'last');
+  assert.match(await words.textContent(), /^Ends in [1-5]?\d s$/);
+  assert.match(await short.textContent(), /^[1-5]?\d s$/);
+  assert.match(await files.title(), /^1 min left · /);
+  // Removed: said, and the clock and the title's lead go.
+  shift = 0; await reread();
+  await files.locator('#message').filter({ hasText: /^An administrator removed the end of your access to this server\.$/ }).waitFor();
+  assert(await ends.isHidden(), 'the clock stayed with no end');
+  assert.match(await files.title(), /^Keybash · Files · /);
+  await files.unroute(config.Origin + '/api/access');
+  await page.bringToFront();
   await page.locator('#term-clear').click(); await page.locator('#term-until-state').filter({ hasText: 'No end set' }).waitFor(); await settled();
   assert.equal(await chip.locator('.chip-term').count(), 0, 'the chip keeps a removed end');
   await page.locator('#term-cancel').click();

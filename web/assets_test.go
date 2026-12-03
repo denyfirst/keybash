@@ -262,7 +262,7 @@ func TestNoRestingStateIsFadedOut(t *testing.T) {
 // reads from is drawn with a gradient: tiles, avatars and buttons are flat. The
 // only gradients light the page itself, behind everything.
 func TestIconsTilesAndButtonsAreFlat(t *testing.T) {
-	for _, name := range []string{"custody-workspace.html", "custody-login.html", "index.html", "remote-desktop.html", "remote-closed.html", "files.html", "custody.mjs", "app.mjs", "remote-desktop.mjs", "files.mjs", "files-socket.mjs"} {
+	for _, name := range []string{"custody-workspace.html", "custody-login.html", "index.html", "remote-desktop.html", "remote-closed.html", "files.html", "custody.mjs", "app.mjs", "remote-desktop.mjs", "files.mjs", "files-socket.mjs", "session-ends.mjs"} {
 		if text := sheet(t, name); strings.Contains(text, "g-soft") || strings.Contains(text, "'soft:") {
 			t.Errorf("%s draws an icon with a shaded body", name)
 		}
@@ -500,7 +500,7 @@ func TestEveryPageGuideSectionExists(t *testing.T) {
 // markup or evaluate code, and never open what they download: a file is only
 // ever saved (ADR 0011).
 func TestTheFilesPageNeverParsesMarkupOrOpensAFile(t *testing.T) {
-	for _, name := range []string{"files.mjs", "files-socket.mjs"} {
+	for _, name := range []string{"files.mjs", "files-socket.mjs", "session-ends.mjs"} {
 		text := sheet(t, name)
 		for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "createContextualFragment", "srcdoc", "eval(", "new Function", "window.open", "location.href =", "location.assign", "setAttribute('href'", ".src ="} {
 			if strings.Contains(text, banned) {

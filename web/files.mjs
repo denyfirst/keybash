@@ -5,6 +5,7 @@
 
 import { openFiles } from './files-socket.mjs';
 import { systems } from './systems.mjs';
+import { followEnd } from './session-ends.mjs';
 
 const $ = id => document.getElementById(id);
 const MAX_NAME = 255;
@@ -354,7 +355,7 @@ async function go(path, keep = false) {
     else for (const name of [...state.selected]) if (!listing.entries.some(entry => entry.name === name)) state.selected.delete(name);
     if (!same) { state.filter = ''; $('filter').value = ''; say(''); }
     $('drop-path').replaceChildren(nameNodes(state.path));
-    document.title = `Keybash · Files · ${state.session.server.name}`;
+    paintTitle();
     paintCrumbs();
     paint();
   } catch (error) {
@@ -652,6 +653,13 @@ function paintServer(name) {
   if (!tile.dataset.tone) document.body.style.setProperty('--folder', mark.color);
 }
 
+// The tab says which server, and in the last ten minutes of access with an
+// end, how long is left (ADR 0016).
+let titleLead = '';
+function paintTitle() {
+  document.title = `${titleLead}Keybash · Files${state.session ? ` · ${state.session.server.name}` : ''}`;
+}
+
 // ── Starting ───────────────────────────────────────────────────────────────
 function ended(reason) {
   document.body.dataset.stage = 'ended';
@@ -696,6 +704,9 @@ async function start() {
   $('disconnect').addEventListener('click', () => { void disconnect(); });
   document.addEventListener('keydown', keys);
   drops();
+  // When access to this account ends, on the bar, said ten minutes and one
+  // minute before, and when an administrator changes it (ADR 0016).
+  followEnd({ account: document.body.dataset.account ?? '', pill: $('session-ends'), say, lead: text => { titleLead = text; paintTitle(); }, ended: () => document.body.dataset.stage === 'ended' });
 
   try {
     state.session = await openFiles(document.body.dataset.account ?? '', { ended });

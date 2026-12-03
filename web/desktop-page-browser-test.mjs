@@ -44,12 +44,30 @@ try {
   assert.equal(await page.evaluate(() => typeof WebAssembly === 'object' && performance.getEntriesByType('resource').some(e => e.name.endsWith('/vendor/ironrdp/ironrdp_web_bg.wasm'))), true);
 
   // 2. A desktop that never answers: the page says so after 20 seconds.
+  //    Meanwhile its bar counts down to an end set four and a half minutes
+  //    away (ADR 0016, 2026-12-03): it says so once, the tab's title starts
+  //    with what is left, and both go when the session ends.
   stage = 'the start limit';
+  let matched = 0;
+  await page.route(config.Origin + '/api/access', async route => {
+    const response = await route.fetch(), rows = await response.json(), until = Math.floor(Date.parse(response.headers().date) / 1000) + 270;
+    for (const row of rows) if (row.account === config.Record) { row.until = until; matched++; }
+    await route.fulfill({ response, body: JSON.stringify(rows) });
+  });
   const opened = Date.now();
   await page.locator('#reconnect').click();
   await page.locator('#status').filter({ hasText: 'Connecting' }).waitFor();
+  const ends = page.locator('#session-ends');
+  await page.locator('#notice').filter({ hasText: /^Your access to this server ends in 5 minutes, at \d{2}:\d{2}\. Save your work\.$/ }).waitFor();
+  assert.equal(matched, 1, 'the account was not in the list once');
+  assert.equal(await ends.getAttribute('data-phase'), 'soon');
+  assert.equal(await ends.locator('.session-ends-text').textContent(), 'Ends in 5 min');
+  assert.equal(await ends.locator('.session-ends-short').textContent(), '5 min');
+  assert.equal(await page.title(), '5 min left · Desk · Keybash');
   await notice('The desktop did not start within 20 seconds. Connect again to try once more.');
   assert.ok(Date.now() - opened >= 19000, 'the page gave up early');
+  await page.waitForFunction(() => document.getElementById('session-ends').hidden && document.title === 'Desk · Keybash', null, { timeout: 3000 });
+  await page.unroute(config.Origin + '/api/access');
 
   // 3. The server now shows another certificate: nothing starts, and the page says why.
   stage = 'a changed server';

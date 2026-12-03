@@ -72,6 +72,39 @@ body.files-page { --folder: var(--tool); min-height: 100vh; }
 body[data-stage="ready"] .files-status::before { background: var(--strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--strong) 20%, transparent); }
 body[data-stage="ended"] .files-status::before { background: var(--insecure); }
 .files-mode[hidden] { display: none; }
+/* When access to this account ends (ADR 0016), as on a terminal's bar and
+   on the card it was opened from: quiet past the hour, amber within it, and
+   in the last minute its ring beats with the seconds. */
+.files-ends {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.4rem;
+  height: 1.9rem;
+  padding: 0 0.75rem 0 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink-soft);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  cursor: help;
+}
+.files-ends[hidden] { display: none; }
+.files-ends .session-ends-short { display: none; }
+.ends-glyph { flex: none; width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.files-ends:is([data-phase=soon], [data-phase=last]) {
+  color: var(--weak);
+  background: color-mix(in srgb, var(--weak) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--weak) 35%, var(--rule));
+}
+.files-ends[data-phase=last] { animation: files-ends-beat 1s ease-out infinite; }
+@keyframes files-ends-beat {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--weak) 45%, transparent); }
+  100% { box-shadow: 0 0 0 0.35rem color-mix(in srgb, var(--weak) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .files-ends[data-phase=last] { animation: none; } }
 /* Its arrows: one way, or both. */
 .mode-glyph { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 body:not([data-mode="both"]) .mode-both, body[data-mode="both"] .mode-down { display: none; }
@@ -400,6 +433,11 @@ dialog h2 { margin-bottom: 0.4rem; }
   /* The arrows say it here; the words stay for screen readers. */
   .files-mode { padding: 0 0.5rem; }
   .files-mode span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* The clock keeps its face and the short form, 10 min or 18:00; its words
+     stay for screen readers and in its title. */
+  .files-ends { gap: 0.3rem; padding: 0 0.6rem 0 0.5rem; }
+  .files-ends .session-ends-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .files-ends .session-ends-short { display: inline; }
   button.files-disconnect { width: 2.25rem; padding: 0; justify-content: center; }
   button.files-disconnect span { display: none; }
   .files-main { padding: 1rem 0.6rem 4rem; }

@@ -101,6 +101,39 @@ body.session-page main { padding: 0; }
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--term-brand) 55%, transparent); }
   50% { box-shadow: 0 0 0 0.3rem color-mix(in srgb, var(--term-brand) 0%, transparent); }
 }
+/* When access to this account ends, once an administrator set an end
+   (ADR 0016): a clock face and the time, quiet past the hour, amber within
+   it, and in the last minute its ring beats with the seconds. Its digits keep
+   one width, so the count never jostles the bar. It is a timer, read when
+   reached rather than each second; the notices say the moments that matter. */
+.session-ends {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.18rem 0.65rem 0.18rem 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--term-faint);
+  border: 1px solid var(--term-rule);
+  border-radius: 999px;
+  cursor: help;
+}
+.session-ends[hidden] { display: none; }
+.session-ends svg { flex: none; width: 0.9rem; height: 0.9rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.session-ends:is([data-phase=soon], [data-phase=last]) {
+  color: var(--term-weak);
+  background: color-mix(in srgb, var(--term-weak) 10%, transparent);
+  border-color: color-mix(in srgb, var(--term-weak) 40%, var(--term-rule));
+}
+.session-ends[data-phase=last] { animation: ends-beat 1s ease-out infinite; }
+@keyframes ends-beat {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--term-weak) 50%, transparent); }
+  100% { box-shadow: 0 0 0 0.35rem color-mix(in srgb, var(--term-weak) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .session-ends[data-phase=last] { animation: none; } }
 /* The connection's state as a terminal would print it: a dot and a word. */
 #status {
   display: inline-flex;
@@ -159,6 +192,28 @@ body.session-page main { padding: 0; }
 .bar.fit-5 #status { font-size: 0; gap: 0; }
 .bar.fit-4 .session-recorded,
 .bar.fit-5 .session-kind { display: none; }
+/* Then the clock: its words give way to the short form. Past the hour that
+   stands beside its face, 18:00; within it the minutes stand alone, as their
+   amber says what they are. Next, within the hour, where the minutes matter
+   most, a name left shorter than its few letters gives way to them, as the
+   tab's title still says it; past the hour the name stays, and the clock
+   keeps its face alone. Then the other of the two. The face keeps its
+   phase's colour and beat, and the words stay for screen readers and in its
+   title. Last, and only when the face has no room at all, the clock steps
+   out; the notices still say both moments. */
+.session-ends-short { display: none; }
+.bar.fit-6 .session-ends-text { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
+.bar.fit-6 .session-ends-short { display: inline; }
+.bar.fit-6 .session-ends:not([data-phase=until]) { padding: 0.18rem 0.55rem; }
+.bar.fit-6 .session-ends:not([data-phase=until]) svg { display: none; }
+.bar.fit-7 .session-ends[data-phase=until] .session-ends-short,
+.bar.fit-8 .session-ends .session-ends-short { display: none; }
+.bar.fit-7 .session-ends[data-phase=until],
+.bar.fit-8 .session-ends:not([hidden]) { padding: 0.22rem 0.32rem; }
+.bar.fit-8 .session-ends:not([hidden]) svg { display: block; }
+.bar.fit-7 .bar-start:has(.session-ends:not([hidden]):not([data-phase=until])) .session-name,
+.bar.fit-8 .bar-start:has(.session-ends:not([hidden])) .session-name,
+.bar.fit-9 .session-ends { display: none; }
 
 /* What is open fills the rest of the window. */
 .work { position: relative; display: flex; flex: 1; min-height: 0; }
