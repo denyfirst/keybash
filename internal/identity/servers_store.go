@@ -275,14 +275,24 @@ func overlaps(list []webServer, w webServer) bool {
 // addServer stores a new SSH server at a literal address, with no accounts. A
 // listed server at the same address and port is refused.
 func (s *Store) addServer(actor, name, address string, port uint16, hostKey []byte, now time.Time, notes ...activityEntry) (string, error) {
-	return s.addWebServer(actor, webServer{Name: name, Protocol: "ssh", Address: address, Port: port, HostKey: bytes.Clone(hostKey)}, now, notes...)
+	return s.addServerTo(actor, "", name, address, port, hostKey, now, notes...)
+}
+
+// addServerTo is addServer straight into a listed folder, or into none.
+func (s *Store) addServerTo(actor, folder, name, address string, port uint16, hostKey []byte, now time.Time, notes ...activityEntry) (string, error) {
+	return s.addWebServer(actor, webServer{Name: name, Protocol: "ssh", Address: address, Port: port, HostKey: bytes.Clone(hostKey), Folder: folder}, now, notes...)
 }
 
 // addRDPServer stores a new RDP server at a literal address, identified by its
 // exact certificate, with no accounts. Unchecked records that the
 // administrator chose not to compare it on the server's own screen.
 func (s *Store) addRDPServer(actor, name, address string, port uint16, certificate []byte, unchecked bool, now time.Time, notes ...activityEntry) (string, error) {
-	return s.addWebServer(actor, webServer{Name: name, Protocol: "rdp", Address: address, Port: port, Certificate: bytes.Clone(certificate), Unchecked: unchecked}, now, notes...)
+	return s.addRDPServerTo(actor, "", name, address, port, certificate, unchecked, now, notes...)
+}
+
+// addRDPServerTo is addRDPServer straight into a listed folder, or into none.
+func (s *Store) addRDPServerTo(actor, folder, name, address string, port uint16, certificate []byte, unchecked bool, now time.Time, notes ...activityEntry) (string, error) {
+	return s.addWebServer(actor, webServer{Name: name, Protocol: "rdp", Address: address, Port: port, Certificate: bytes.Clone(certificate), Unchecked: unchecked, Folder: folder}, now, notes...)
 }
 
 func (s *Store) addWebServer(actor string, w webServer, now time.Time, notes ...activityEntry) (string, error) {
@@ -301,6 +311,19 @@ func (s *Store) addWebServer(actor string, w webServer, now time.Time, notes ...
 		}
 		if overlaps(list, w) {
 			return errDuplicate
+		}
+		// Into a folder listed now, named in its entry as it is called now
+		// (ADR 0017); errMissing: deleted since the page showed it.
+		if w.Folder != "" {
+			folders, _, e := s.folders(tx)
+			if e != nil {
+				return errRefused
+			}
+			at := folders.find(w.Folder)
+			if at < 0 {
+				return errMissing
+			}
+			noteDetail(notes, "folder", folders.Folders[at].Name)
 		}
 		for i := range notes {
 			notes[i].Server, notes[i].ServerName = id, w.Name

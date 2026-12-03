@@ -78,6 +78,9 @@ compares the new one on the server's own screen and accepts it.
 - **Making them:** **New folder** makes one (administrators). Each folder has
   **Rename** and **Delete**. A name is up to 60 characters, and no two folders
   share one, whatever the case.
+- **Adding straight into one:** **Add server** on a folder's heading, or
+  **Add one here** in an empty folder, opens Add a server with that folder
+  chosen. The sheet's **Folder** field changes it, or chooses **No folder**.
 - **Moving a server:** from its page, under **This server**, **Folder**.
 - **Deleting a folder:** its servers move under **Other servers** and lose
   nothing.
@@ -91,7 +94,8 @@ server name, address, account or folder.
 
 **Adding a server.** Choose Terminal (SSH) or Desktop (RDP), a name and, with
 the picture at the start of the name field, the picture on its cards (a
-desktop starts as Windows), then its IP address and port. The address must be
+desktop starts as Windows), then its IP address and port. Once there are
+folders, **Folder** chooses where it shows, or no folder. The address must be
 inside the networks this Keybash may reach; if it is not, Keybash says so and
 names them. Keybash reads the server's identity, and you compare it on the
 server's own console before it is added; `INSTALL.md` has the commands. Next

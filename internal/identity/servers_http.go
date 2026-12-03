@@ -511,9 +511,11 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		result = identity{ssh.FingerprintSHA256(key), key.Type()}
 		return
 	case server == "" && action == "":
-		fields, ok := readFields(w, r, 2048, "protocol", "name", "address", "port", "fingerprint")
+		// folder, when not empty, puts the new server straight into that listed
+		// folder, in the same transaction and entry (ADR 0017).
+		fields, ok := readFields(w, r, 2048, "protocol", "name", "address", "port", "fingerprint", "folder")
 		unchecked := fields["protocol"] == "rdp" && fields["fingerprint"] == uncheckedPrint
-		if !ok || !serverName(fields["name"]) || !validFingerprint(fields["fingerprint"]) && !unchecked {
+		if !ok || !serverName(fields["name"]) || !validFingerprint(fields["fingerprint"]) && !unchecked || fields["folder"] != "" && !validID(fields["folder"]) {
 			status = 400
 			return
 		}
@@ -545,7 +547,7 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			if unchecked {
 				note.Detail["unchecked"] = "yes"
 			}
-			made, e = l.store.addRDPServer(actor, fields["name"], endpoint.Addr().String(), endpoint.Port(), cert.Raw, unchecked, l.now(), note)
+			made, e = l.store.addRDPServerTo(actor, fields["folder"], fields["name"], endpoint.Addr().String(), endpoint.Port(), cert.Raw, unchecked, l.now(), note)
 		} else {
 			key, refused := l.scanLocked(r.Context(), id, s, target)
 			if refused != 0 {
@@ -558,7 +560,7 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			}
 			note := l.noteLocked(s, "server-added")
 			note.Detail = map[string]string{"protocol": "ssh", "fingerprint": ssh.FingerprintSHA256(key), "address": endpoint.String()}
-			made, e = l.store.addServer(actor, fields["name"], endpoint.Addr().String(), endpoint.Port(), key.Marshal(), l.now(), note)
+			made, e = l.store.addServerTo(actor, fields["folder"], fields["name"], endpoint.Addr().String(), endpoint.Port(), key.Marshal(), l.now(), note)
 		}
 		if e == nil {
 			result = struct {

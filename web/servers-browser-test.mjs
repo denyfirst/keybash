@@ -57,6 +57,7 @@ try {
 
   stage = 'refused addresses';
   await page.locator('#add-server').click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
+  assert(await page.locator('#server-folder-field').isHidden(), 'a folder choice with no folders');
   await page.locator('#server-name').fill('Elsewhere'); await page.locator('#server-address').fill('10.21.0.7'); await page.locator('#server-submit').click();
   await sheetNotice('server-dialog').filter({ hasText: /outside the networks this Keybash may reach: 10\.20\.0\.0\/24\. To allow it/ }).waitFor(); await settled();
   assert(await page.locator('#server-check').isHidden(), 'a refused address moved on to comparing');
@@ -88,6 +89,7 @@ try {
   assert.equal(await page.locator('h1').textContent(), 'Build box'); assert.equal(await page.locator('#back-link').textContent(), 'Servers');
   assert.equal(await page.locator('#account-title').textContent(), 'Add an account on Build box');
   assert.match(await page.locator('#account-lead').textContent(), /^Build box was added\. Now the account people sign in as: until it has one, nobody can connect\.$/);
+  assert.equal(await sheetNotice('account-dialog').textContent(), '', 'the sheet says twice that the server was added');
   assert.match(await page.locator('#account-user-hint').textContent(), /^The name you type to sign in on Build box, for example root or deploy\. It must already exist there\.$/);
   // alice is the only person who may be put on it, so she is ticked already.
   assert.deepEqual(await page.locator('#account-people .role-option strong').allTextContents(), ['alice (you)']); assert(await page.locator('#account-people input').isChecked());
@@ -385,6 +387,55 @@ try {
   await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
   assert.equal(await page.locator('#servers .folder-name').first().textContent(), 'Production');
   assert.equal(await page.locator(`#servers .folder[data-folder="s:${productionID}"] .server-row[data-server="${buildID}"]`).count(), 1, 'the server is not in its folder');
+  // A server added from a folder goes straight in. A folder's head and its
+  // empty note open Add a server with it chosen, the page's button with none;
+  // the folder goes with the add; a folder deleted meanwhile is said in words,
+  // with the choices fetched again and what was typed kept; and the folder
+  // added to shows open afterwards.
+  await page.unroute(config.Origin + '/api/servers');
+  const stagingID = 'e'.repeat(32), gateID = 'f'.repeat(32), adding = structuredClone(withFolders), sent = [], replies = [];
+  adding.folders.push({ id: stagingID, name: 'Staging' });
+  const print = 'SHA256:' + 'A'.repeat(43);
+  await page.route(config.Origin + '/api/servers', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(adding) });
+    sent.push(route.request().postDataJSON()); return route.fulfill(replies.shift());
+  });
+  await page.route(config.Origin + '/api/servers/scan', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ fingerprint: print, algorithm: 'ssh-ed25519' }) }));
+  await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
+  const chosenFolder = () => page.locator('#server-folder-pick option:checked').textContent();
+  const quiet = () => page.locator('#server-folder-box').getAttribute('data-none');
+  assert.deepEqual(await page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-actions button`).allTextContents(), ['Add server', 'Rename', 'Delete']);
+  await page.getByRole('button', { name: 'Add server to Production', exact: true }).click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
+  assert.equal(await chosenFolder(), 'Production'); assert.equal(await quiet(), null, 'a chosen folder looks like none');
+  assert.deepEqual(await page.locator('#server-folder-pick option').allTextContents(), ['No folder', 'Production', 'Staging']);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'server-name', 'the sheet did not start at the name');
+  await page.locator('#server-cancel').click();
+  await page.locator(`#servers .folder[data-folder="s:${stagingID}"] .folder-empty`).getByRole('button', { name: 'Add one here, in Staging', exact: true }).click();
+  await page.locator('#server-dialog').waitFor({ state: 'visible' }); assert.equal(await chosenFolder(), 'Staging'); await page.locator('#server-cancel').click();
+  const productionToggle = page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-toggle`);
+  await productionToggle.click(); assert.equal(await productionToggle.getAttribute('aria-expanded'), 'false');
+  await page.locator('#add-server').click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
+  assert.equal(await chosenFolder(), 'No folder'); assert.equal(await quiet(), '', 'no folder does not look like none');
+  await page.locator('#server-folder-pick').selectOption({ label: 'Staging' }); assert.equal(await quiet(), null);
+  await page.locator('#server-name').fill('Gate'); await page.locator('#server-address').fill('10.20.0.30'); await page.locator('#server-submit').click();
+  await page.locator('#server-check').waitFor({ state: 'visible' }); await settled(); await page.locator('#server-same').check();
+  adding.folders = adding.folders.filter(folder => folder.id !== stagingID); replies.push({ status: 404, body: '' });
+  await page.locator('#server-submit').click(); await sheetNotice('server-dialog').filter({ hasText: /./ }).waitFor(); await settled();
+  assert.deepEqual(sent.at(-1), { protocol: 'ssh', name: 'Gate', address: '10.20.0.30', port: '22', fingerprint: print, folder: stagingID });
+  assert.equal(await sheetNotice('server-dialog').textContent(), 'That folder was deleted meanwhile. Choose another, or No folder.', 'a folder deleted meanwhile is not said');
+  assert.deepEqual(await page.locator('#server-folder-pick option').allTextContents(), ['No folder', 'Production']);
+  assert.equal(await chosenFolder(), 'No folder'); assert.equal(await page.locator('#server-name').inputValue(), 'Gate', 'the refusal lost what was typed');
+  adding.servers.push({ ...structuredClone(adding.servers.find(s => s.id === buildID)), id: gateID, name: 'Gate', accounts: [] });
+  replies.push({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ id: gateID }) });
+  await page.locator('#server-folder-pick').selectOption({ label: 'Production' }); await page.locator('#server-submit').click();
+  await page.locator('#account-dialog').waitFor({ state: 'visible' }); await settled();
+  assert.match(await page.locator('#account-lead').textContent(), /^Gate was added to Production\. Now the account people sign in as: /);
+  assert.equal(await sheetNotice('account-dialog').textContent(), '', 'the sheet says twice that the server was added');
+  assert.equal(sent.length, 2); assert.equal(sent[1].folder, productionID);
+  if (await page.locator('#account-dialog').isVisible()) await page.locator('#account-cancel').click();
+  await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
+  assert.equal(await productionToggle.getAttribute('aria-expanded'), 'true', 'the folder a server went into stayed closed');
+  await page.unroute(config.Origin + '/api/servers/scan');
   await page.unroute(config.Origin + '/api/servers');
   for (const change of [l => { l.folders.push({ id: productionID, name: 'Again' }); }, l => { l.folders = []; }, l => { l.folders[0].extra = 'x'; }]) {
     const bad = structuredClone(withFolders); change(bad);
@@ -674,6 +725,20 @@ try {
   const sentences = await page.locator('.activity-sentence').allTextContents();
   assert.equal(sentences[0], 'alice took bob off kbtest on Desk', 'the newest entry is not the last change');
   assert(sentences.includes('alice added Build box (terminal at 10.20.0.7:22)'), 'the added server is not in the record');
+  // Added straight into a folder, the line says which; a desktop added
+  // unchecked into one carries five details, the most of any kind, and reads.
+  await page.route(config.Origin + '/api/activity', async route => {
+    const response = await route.fetch(), data = await response.json();
+    const added = data.entries.find(e => e.kind === 'server-added' && e.server_name === 'Build box'), seq = Math.max(...data.entries.map(e => e.seq));
+    data.entries.unshift({ ...added, seq: seq + 2, detail: { ...added.detail, folder: 'Production' } },
+      { ...added, seq: seq + 1, server_name: 'Desk', detail: { protocol: 'rdp', fingerprint: added.detail.fingerprint, address: '10.20.0.8:3389', unchecked: 'yes', folder: 'Finance' } });
+    data.entries = data.entries.slice(0, 50);
+    await route.fulfill({ response, body: JSON.stringify(data) });
+  });
+  await page.reload(); await page.locator('.activity-entry, #notice:not(:empty)').first().waitFor(); await settled();
+  assert.equal(await page.locator('#notice').textContent(), '', 'the page refused an entry with five details');
+  assert.deepEqual((await page.locator('.activity-sentence').allTextContents()).slice(0, 2), ['alice added Build box (terminal at 10.20.0.7:22) into the folder Production', 'alice added Desk (desktop at 10.20.0.8:3389) into the folder Finance, without checking it on its own screen']);
+  await page.unroute(config.Origin + '/api/activity'); await page.reload(); await page.locator('.activity-entry').first().waitFor(); await settled();
   assert(sentences.some(text => /^alice signed in/.test(text)), 'the sign-in is not in the record');
   assert(await page.locator('#activity-broken').isHidden(), 'the record says it broke');
   assert.equal(await page.locator('.activity-day').first().textContent(), 'Today');

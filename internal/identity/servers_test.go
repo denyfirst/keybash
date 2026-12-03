@@ -138,7 +138,7 @@ func addServerFixture(t *testing.T, c *custodyClient, scans *fixtureScans, name,
 	if json.Unmarshal(c.expect("POST", "/api/servers/scan", inputJSON(fields), 200).Body.Bytes(), &shown) != nil || shown.Fingerprint != ssh.FingerprintSHA256(key) || shown.Algorithm != ssh.KeyAlgoED25519 {
 		t.Fatal("scan did not show the server's fingerprint")
 	}
-	fields["name"], fields["fingerprint"] = name, shown.Fingerprint
+	fields["name"], fields["fingerprint"], fields["folder"] = name, shown.Fingerprint, ""
 	var made struct{ ID string }
 	if json.Unmarshal(c.expect("POST", "/api/servers", inputJSON(fields), 200).Body.Bytes(), &made) != nil || !validID(made.ID) {
 		t.Fatal("server was not added")
@@ -301,7 +301,7 @@ func TestServersPageIsForFreshAdministrators(t *testing.T) {
 	}
 	for _, c := range []*custodyClient{bob, dave} {
 		c.expect("POST", "/api/servers/scan", scan, 403)
-		c.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": "ssh", "name": "x", "address": "10.20.0.7", "port": "22", "fingerprint": "SHA256:" + strings.Repeat("A", 43)}), 403)
+		c.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": "ssh", "name": "x", "address": "10.20.0.7", "port": "22", "fingerprint": "SHA256:" + strings.Repeat("A", 43), "folder": ""}), 403)
 		c.expect("POST", "/api/servers/"+f.target.ID+"/name", inputJSON(map[string]string{"name": "x"}), 403)
 		c.expect("POST", "/api/servers/"+f.target.ID+"/revoke", inputJSON(map[string]string{"account": b.ID}), 403)
 		c.expect("DELETE", "/api/servers/"+f.target.ID, "{}", 403)
@@ -324,8 +324,8 @@ func TestServersPageIsForFreshAdministrators(t *testing.T) {
 		{"POST", "/api/servers/scan", `{"protocol":"telnet","address":"10.20.0.7","port":"22"}`},
 		{"POST", "/api/servers/scan", `{"address":"10.20.0.7","port":"22"}`},
 		{"POST", "/api/servers/scan", `{"protocol":"ssh","address":"server.invalid","port":"22"}`},
-		{"POST", "/api/servers", `{"protocol":"ssh","name":" x","address":"10.20.0.7","port":"22","fingerprint":"SHA256:` + strings.Repeat("A", 43) + `"}`},
-		{"POST", "/api/servers", `{"protocol":"ssh","name":"x","address":"10.20.0.7","port":"22","fingerprint":"MD5:00"}`},
+		{"POST", "/api/servers", `{"protocol":"ssh","name":" x","address":"10.20.0.7","port":"22","fingerprint":"SHA256:` + strings.Repeat("A", 43) + `","folder":""}`},
+		{"POST", "/api/servers", `{"protocol":"ssh","name":"x","address":"10.20.0.7","port":"22","fingerprint":"MD5:00","folder":""}`},
 	} {
 		f.alice.expect(malformed[0], malformed[1], malformed[2], 400)
 	}
@@ -421,14 +421,14 @@ func TestServersAreAddedComparedRenamedRepinnedAndRemoved(t *testing.T) {
 	scans.set("10.20.0.7:22", first)
 	add := func(fingerprint string, status int) {
 		t.Helper()
-		f.alice.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": "ssh", "name": "Web", "address": "10.20.0.7", "port": "22", "fingerprint": fingerprint}), status)
+		f.alice.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": "ssh", "name": "Web", "address": "10.20.0.7", "port": "22", "fingerprint": fingerprint, "folder": ""}), status)
 	}
 	// The key the server shows when it is added must be the one compared.
 	add(ssh.FingerprintSHA256(hostKeyFixture(t)), 409)
 	if list, _ := f.store.listServers(); len(list) != 1 {
 		t.Fatal("a server whose key did not match was stored")
 	}
-	f.alice.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": "ssh", "name": "Web", "address": "10.21.0.7", "port": "22", "fingerprint": ssh.FingerprintSHA256(first)}), 403)
+	f.alice.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": "ssh", "name": "Web", "address": "10.21.0.7", "port": "22", "fingerprint": ssh.FingerprintSHA256(first), "folder": ""}), 403)
 	id, key := addServerFixture(t, f.alice, scans, "Web", "10.20.0.8:22")
 	add(ssh.FingerprintSHA256(first), 200)
 	add(ssh.FingerprintSHA256(first), 409) // already listed

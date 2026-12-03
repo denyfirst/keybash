@@ -83,7 +83,7 @@ var activityKinds = map[string][]string{
 	"person-restarted": nil,
 	"person-deleted":   nil,
 	// Servers and their accounts.
-	"server-added":           {"protocol", "fingerprint", "address", "unchecked"},
+	"server-added":           {"protocol", "fingerprint", "address", "unchecked", "folder"},
 	"server-renamed":         {"to"},
 	"server-picture":         {"system"},
 	"server-files":           {"files"},
