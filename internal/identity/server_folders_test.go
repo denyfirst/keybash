@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	bolt "go.etcd.io/bbolt"
+	"golang.org/x/crypto/ssh"
 )
 
 const foldersPath = "/api/servers/folders"
@@ -319,5 +320,97 @@ func TestARemovedServerLeavesItsFolder(t *testing.T) {
 	}
 	if v := serversOf(t, f.alice); len(v.Servers) != 0 || len(v.Folders) != 1 {
 		t.Fatalf("after removing it: %d servers, %d folders", len(v.Servers), len(v.Folders))
+	}
+}
+
+// Adding a server may put it straight into a listed folder: one change, one
+// entry naming the folder as it is called then. A malformed folder is refused
+// as input; one that is not listed, or was deleted since the page showed it,
+// adds nothing and records nothing. An empty one is none.
+func TestANewServerGoesStraightIntoAFolder(t *testing.T) {
+	f, scans := serversFixture(t)
+	production := newFolder(t, f, "Production")
+	listed := len(serversOf(t, f.alice).Servers)
+	key := hostKeyFixture(t)
+	scans.set("10.20.0.15:22", key)
+	add := func(address, folder string, want int) string {
+		t.Helper()
+		// The add reads the server again and compares it, as for any add.
+		fields := map[string]string{"protocol": "ssh", "name": "Web " + address, "address": address, "port": "22", "fingerprint": ssh.FingerprintSHA256(key)}
+		if folder != "-" {
+			fields["folder"] = folder
+		}
+		answer := f.alice.expect("POST", "/api/servers", inputJSON(fields), want)
+		var made struct{ ID string }
+		if want == 200 && (json.Unmarshal(answer.Body.Bytes(), &made) != nil || !validID(made.ID)) {
+			t.Fatal("no server made")
+		}
+		return made.ID
+	}
+	// The field is always sent, empty for none, like every other field.
+	for _, bad := range []string{"-", "x", strings.Repeat("A", 32), strings.Repeat("a", 31), strings.Repeat("a", 33)} {
+		add("10.20.0.15", bad, 400)
+	}
+	f.alice.expect("POST", "/api/servers", `{"protocol":"ssh","name":"Web","address":"10.20.0.15","port":"22","fingerprint":"`+ssh.FingerprintSHA256(key)+`","folder":1}`, 400)
+	add("10.20.0.15", strings.Repeat("a", 32), 404)
+	gone := newFolder(t, f, "Gone")
+	f.alice.expect("DELETE", folderPath(gone), "{}", 204)
+	add("10.20.0.15", gone, 404)
+	if v := serversOf(t, f.alice); len(v.Servers) != listed || len(recordedOf(t, f, "server-added")) != 0 {
+		t.Fatalf("a refused add left %d servers (was %d) or an entry", len(v.Servers), listed)
+	}
+	// Into Production: the server is there, and one entry says so.
+	web := add("10.20.0.15", production, 200)
+	if got := serverFolderOf(t, f, web); got != production {
+		t.Fatalf("the new server is in %q", got)
+	}
+	added := recordedOf(t, f, "server-added")
+	if len(added) != 1 || added[0].Server != web || added[0].Detail["folder"] != "Production" || added[0].Detail["protocol"] != "ssh" {
+		t.Fatalf("recorded %+v", added)
+	}
+	if moved := recordedOf(t, f, "server-moved"); len(moved) != 0 {
+		t.Fatalf("adding into a folder also recorded a move: %+v", moved)
+	}
+	var shown serverView
+	for _, server := range serversOf(t, f.alice).Servers {
+		if server.ID == web {
+			shown = server
+		}
+	}
+	if shown.Folder != production {
+		t.Fatalf("the server list says %q", shown.Folder)
+	}
+	// An empty folder is none, and its entry names none.
+	scans.set("10.20.0.16:22", key)
+	other := add("10.20.0.16", "", 200)
+	if got := serverFolderOf(t, f, other); got != "" {
+		t.Fatalf("added with no folder, it is in %q", got)
+	}
+	entry := recordedOf(t, f, "server-added")[0]
+	if _, named := entry.Detail["folder"]; named || entry.Server != other {
+		t.Fatalf("recorded %+v", entry)
+	}
+}
+
+// A desktop goes into a folder the same way, checked or not.
+func TestANewDesktopGoesStraightIntoAFolder(t *testing.T) {
+	f, reads, _ := desktopFixture(t)
+	production := newFolder(t, f, "Production")
+	cert := windowsLeaf(t, nil)
+	reads.set("10.20.0.8:3389", cert)
+	f.alice.expect("POST", "/api/servers/scan", rdpFields("", "10.20.0.8", "3389", ""), 200)
+	fields := map[string]string{"protocol": "rdp", "name": "Desk", "address": "10.20.0.8", "port": "3389", "fingerprint": uncheckedPrint, "folder": strings.Repeat("b", 32)}
+	f.alice.expect("POST", "/api/servers", inputJSON(fields), 404)
+	fields["folder"] = production
+	var made struct{ ID string }
+	if json.Unmarshal(f.alice.expect("POST", "/api/servers", inputJSON(fields), 200).Body.Bytes(), &made) != nil || !validID(made.ID) {
+		t.Fatal("no desktop made")
+	}
+	if got := serverFolderOf(t, f, made.ID); got != production {
+		t.Fatalf("the new desktop is in %q", got)
+	}
+	added := recordedOf(t, f, "server-added")
+	if len(added) != 1 || added[0].Detail["folder"] != "Production" || added[0].Detail["protocol"] != "rdp" || added[0].Detail["unchecked"] != "yes" {
+		t.Fatalf("recorded %+v", added)
 	}
 }

@@ -173,6 +173,7 @@ function errorMessage(error) {
   if (error.status === 'folder-taken') return 'A folder already has that name. Choose another.';
   if (error.status === 'folder-name') return 'A folder’s name is 1 to 60 characters, with no space at either end.';
   if (error.status === 'folder-full') return 'There are 64 folders already, the most Keybash keeps. Delete one first.';
+  if (error.status === 'folder-gone') return 'That folder was deleted meanwhile. Choose another, or No folder.';
   if (error.status === 'account-taken') return 'This server already has an account with that name. Choose it from the list instead.';
   if (error.status === 'account-full') return 'That was not allowed: a server holds at most 16 accounts, and an auditor signs in to none.';
   if (error.status === 403) return 'That is not allowed. Reload the page and try again.';
@@ -746,7 +747,7 @@ function folderSection(key, title, items, { grid = false, other = false, actions
   head.append(toggle);
   if (actions) head.append(actions);
   body.append(...items);
-  if (!items.length && empty) body.append(make('p', 'hint folder-empty', empty));
+  if (!items.length && empty) { const note = make('p', 'hint folder-empty'); note.append(...[empty].flat()); body.append(note); }
   body.hidden = closed;
   toggle.addEventListener('click', () => {
     const open = toggle.getAttribute('aria-expanded') !== 'true';
@@ -761,14 +762,17 @@ const folderOf = id => folderList.find(folder => folder.id === id);
 function paintServerList(servers) {
   if (!folderList.length) { $('servers').replaceChildren(...servers.map(serverRow)); return; }
   const sections = folderList.map(folder => {
-    let actions;
+    let actions, empty = 'No servers here yet.';
     if (role === 'admin') {
       actions = make('div', 'folder-actions');
+      // A server added here goes straight in: the sheet opens with this folder chosen.
+      if (adding) buttonIn(actions, 'Add server', 'ghost folder-add', () => openAddServer(folder.id)).setAttribute('aria-label', `Add server to ${folder.name}`);
       buttonIn(actions, 'Rename', 'ghost', () => openFolder(folder));
       buttonIn(actions, 'Delete', 'ghost destructive', () => askConfirm('folder', { id: folder.id, name: folder.name }));
+      const here = make('button', 'link-button', 'Add one here'); here.type = 'button'; here.addEventListener('click', () => openAddServer(folder.id));
+      empty = adding ? ['No servers here yet. ', here, ', or move one in from its page, under This server.'] : 'No servers here yet. Move one in from its page, under This server.';
     }
-    return folderSection(`s:${folder.id}`, folder.name, servers.filter(server => server.folder === folder.id).map(serverRow),
-      { actions, empty: role === 'admin' ? 'No servers here yet. Move one in from its page, under This server.' : 'No servers here yet.' });
+    return folderSection(`s:${folder.id}`, folder.name, servers.filter(server => server.folder === folder.id).map(serverRow), { actions, empty });
   });
   const others = servers.filter(server => !server.folder);
   if (others.length) sections.push(folderSection('s:', 'Other servers', others.map(serverRow), { other: true }));
@@ -1029,11 +1033,13 @@ function peopleChoices(container, legend, chosen) {
   });
   container.replaceChildren(make('legend', '', legend), ...choices);
 }
-function openAccountForm(server, afterAdding = false) {
+function openAccountForm(server, added = '') {
   if (busy || role !== 'admin') return;
   accountServer = server; dialogNotice(''); $('account-form').reset();
   $('account-title').textContent = `Add an account on ${server.name}`;
-  $('account-lead').textContent = afterAdding ? `${server.name} was added. Now the account people sign in as: until it has one, nobody can connect.` :
+  // Straight after adding, the first line says once what happened, then what
+  // comes next.
+  $('account-lead').textContent = added ? `${added} Now the account people sign in as: until it has one, nobody can connect.` :
     'Each account is one way in. People ticked here sign in as it, and never see its key or password.';
   $('account-user-hint').textContent = `The name you type to sign in on ${server.name}, for example ${server.protocol === 'rdp' ? 'Administrator' : 'root or deploy'}. It must already exist there.`;
   $('account-kind').hidden = server.protocol !== 'ssh';
@@ -1352,14 +1358,30 @@ async function openIdentity(server) {
   scanned = { id: server.id, fingerprint: data.fingerprint };
   $('identity-now').textContent = data.fingerprint; $('identity-change').hidden = false; $('identity-submit').textContent = 'Accept new identity'; $('identity-submit').hidden = false;
 }
-$('add-server')?.addEventListener('click', () => {
-  if (busy) return;
+// A new server's folder: the folders in name order, or none, shown only when
+// there are folders. Its tile is the folder heads' own, and goes quiet for
+// none, as Other servers' does.
+function fillServerFolder(chosen) {
+  const pick = $('server-folder-pick');
+  pick.replaceChildren(new Option('No folder', ''), ...folderList.map(folder => new Option(folder.name, folder.id)));
+  pick.value = folderOf(chosen) ? chosen : '';
+  $('server-folder-field').hidden = !folderList.length;
+  markServerFolder();
+}
+function markServerFolder() { $('server-folder-box').toggleAttribute('data-none', !$('server-folder-pick').value); }
+$('server-folder-pick')?.addEventListener('change', markServerFolder);
+// Add a server: from the page's button into no folder, or from a folder's own
+// head or its empty note, into that folder.
+function openAddServer(folder = '') {
+  if (busy || !adding) return;
   $('server-form').reset(); dialogNotice('');
   serverMark = null; serverMarkChosen = false; showServerMarks(false);
   $('server-kind').hidden = !(serverKinds.ssh && serverKinds.rdp); $('server-no-rdp').hidden = serverKinds.rdp;
   chooseServerKind(serverKinds.ssh ? 'ssh' : 'rdp');
+  fillServerFolder(folder);
   $('server-dialog').showModal(); $('server-name').focus();
-});
+}
+$('add-server')?.addEventListener('click', () => openAddServer());
 // Changing where the server is after it was read starts the comparison over.
 for (const id of ['server-address', 'server-port']) $(id)?.addEventListener('input', () => { if (scanned) serverStep(false); });
 $('server-cancel')?.addEventListener('click', () => $('server-dialog').close());
@@ -1379,10 +1401,25 @@ bind('server-form', async () => {
   const unchecked = rdp && !$('server-verify').checked;
   if (rdp) fingerprint = unchecked ? 'unchecked' : pastedPrint('server-answer');
   else if (!$('server-same').checked) { notice('Compare the fingerprint on the server’s console first, then tick “It is the same”.'); return; }
+  const folder = $('server-folder-field').hidden ? '' : $('server-folder-pick').value;
+  if (folder && !idOK(folder)) return;
   let made;
-  try { made = await request('/api/servers', 'POST', { protocol, name, address, port, fingerprint }); }
-  catch (error) { if (error.status === 409 && !rdp) serverStep(false); throw serverError(error, !unchecked, protocol); }
+  try { made = await request('/api/servers', 'POST', { protocol, name, address, port, fingerprint, folder }); }
+  catch (error) {
+    if (error.status === 409 && !rdp) serverStep(false);
+    // The folder was deleted since the sheet showed it: say so, and offer the
+    // folders there are now. Everything else typed stays.
+    if (error.status === 404 && folder) {
+      try { await loadServers(); } catch { /* the words below say enough */ }
+      fillServerFolder('');
+      throw Object.assign(new Error('folder gone'), { status: 'folder-gone' });
+    }
+    throw serverError(error, !unchecked, protocol);
+  }
   if (!idOK(made?.id)) throw new Error('invalid server');
+  const into = folderOf(folder)?.name ?? '';
+  // On the Servers page its folder shows open, with the new server in it.
+  if (folder) setClosed(`s:${folder}`, false);
   // Its picture next. It changes nothing about how Keybash connects, so a
   // refusal leaves the server added without one, to choose on its page.
   let marked = true;
@@ -1390,9 +1427,12 @@ bind('server-form', async () => {
   $('server-dialog').close();
   // Straight on to the server's own page and its first account.
   await go(`/servers/${made.id}`);
-  const added = serverById(made.id);
-  if (added) { busy = false; openAccountForm(added, true); busy = true; }
-  notice(`${name} was added${unchecked ? ', not checked' : ''}.${marked ? '' : ' Its picture was not saved; choose it under This server.'}`);
+  const added = serverById(made.id), said = `${name} was added${into ? ` to ${into}` : ''}${unchecked ? ', not checked' : ''}.`;
+  const lost = marked ? '' : 'Its picture was not saved; choose it under This server.';
+  // The sheet that opens says it in its first line; its notice holds only
+  // what that line leaves out.
+  if (added) { busy = false; openAccountForm(added, said); busy = true; notice(lost); }
+  else notice([said, lost].filter(Boolean).join(' '));
 });
 $('rename-cancel')?.addEventListener('click', () => $('rename-dialog').close());
 $('rename-dialog')?.addEventListener('close', () => { pendingServer = null; });
@@ -1651,7 +1691,8 @@ const textOK = (value, limit) => value === undefined || typeof value === 'string
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
   ['actor_name', 'person_name', 'server_name', 'account_name'].every(key => textOK(e[key], 160)) && textOK(e.source, 64) &&
-  (e.detail === undefined || typeof e.detail === 'object' && e.detail !== null && Object.entries(e.detail).length <= 4 &&
+  // At most the most details any kind carries: five, a desktop added unchecked into a folder.
+  (e.detail === undefined || typeof e.detail === 'object' && e.detail !== null && Object.entries(e.detail).length <= 5 &&
     Object.entries(e.detail).every(([key, value]) => typeof key === 'string' && key.length <= 16 && textOK(value, 4096)));
 const nameListOK = list => Array.isArray(list) && list.length <= 4096 && list.every(item => idOK(item?.id) && typeof item.name === 'string' && item.name.length >= 1 && item.name.length <= 160);
 const activityPageOK = data => typeof data === 'object' && data !== null && Array.isArray(data.entries) && data.entries.length <= 50 && data.entries.every(activityOK) &&
@@ -1723,7 +1764,7 @@ function sentence(e, oneServer = false) {
     case 'password-reset': return [who, ' gave ', person, ' a password reset code'];
     case 'person-restarted': return [who, ' started ', person, ' over with a new invitation'];
     case 'person-deleted': return [who, ' deleted ', person];
-    case 'server-added': return [who, ' added ', server, ` (${d.protocol === 'rdp' ? 'desktop' : 'terminal'} at ${d.address ?? '?'})${d.unchecked ? ', without checking it on its own screen' : ''}`];
+    case 'server-added': return [who, ' added ', server, ` (${d.protocol === 'rdp' ? 'desktop' : 'terminal'} at ${d.address ?? '?'})`, ...(d.folder ? [' into the folder ', { b: d.folder }] : []), d.unchecked ? ', without checking it on its own screen' : ''];
     case 'server-renamed': return [who, ' renamed ', server, ' to ', { b: d.to ?? '' }];
     case 'server-picture': return [who, ' set what runs on ', server, `: ${systems[d.system]?.title ?? 'none'}`];
     case 'server-files': return [who, ' set file transfer on ', server, ` to ${filesWordsLong[d.files] ?? d.files}`];

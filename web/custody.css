@@ -579,6 +579,49 @@ button.mark-pick[aria-expanded=true] .mark-chevron { transform: rotate(180deg); 
   transition: border-color 0.15s;
 }
 .select-box:is(:hover, :focus-within)::after { border-color: var(--tool); }
+/* A new server's folder sits under its name and reads the same way: the
+   folder heads' own tile where the picture is, its chevron, the same
+   hairline, then the folder's name on the name's line above. The choice
+   itself spans the whole box, so a click anywhere opens it; the tile and the
+   chevron are drawn over it and take no click. With no folder the tile goes
+   quiet, as Other servers' does on the page. */
+.folder-pick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 3rem;
+  padding: 0.3rem;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--ink-faint) 30%, var(--rule));
+  border-radius: var(--radius);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.folder-pick:has(select:focus) { border-color: var(--tool); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tool) 22%, transparent); }
+.folder-pick > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  /* Box padding, the lead's 4rem, then the name field's own 0.75rem. */
+  padding: 0 0.75rem 0 5.05rem;
+  line-height: 1.2;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+}
+.folder-pick > select:focus { box-shadow: none; }
+/* As wide as the picture's chip above, with the same insides: both tiles,
+   both chevrons and both lines of words stand one under the other. */
+.pick-lead { position: relative; display: flex; flex: none; align-items: center; gap: 0.4rem; width: 4rem; padding: 0.25rem 0.5rem 0.25rem 0.25rem; color: var(--ink-soft); pointer-events: none; transition: color 0.15s; }
+.pick-lead::after { content: ""; position: absolute; top: 20%; bottom: 20%; right: -0.3rem; width: 1px; background: var(--rule); }
+.folder-pick:is(:hover, :focus-within) .pick-lead { color: var(--tool); }
+.folder-pick .folder-glyph { width: 2rem; height: 2rem; padding: 0.42rem; transition: stroke 0.15s, background-color 0.15s; }
+.folder-pick[data-none] .folder-glyph { stroke: var(--ink-faint); background: var(--paper-sunk); }
+@media (max-width: 760px), (pointer: coarse) { .pick-lead { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .folder-pick, .pick-lead, .folder-pick .folder-glyph { transition: none; } }
 #server-marks { margin-top: 0.6rem; padding: 0.55rem; background: var(--paper-sunk); border-radius: var(--radius); }
 #server-marks .system-option { background: var(--card); }
 
@@ -1415,6 +1458,10 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
 .folder-count { flex: none; padding: 0.12rem 0.55rem; font-size: 0.76rem; font-weight: 600; color: var(--ink-soft); background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: 999px; }
 .folder-actions { display: flex; flex: none; gap: 0.2rem; margin-left: auto; }
 .folder-actions button { margin: 0; padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+/* Adding is what a folder is for, so it leads, in the colour of making. */
+.folder-actions button.folder-add { color: var(--tool); }
+.folder-actions button.folder-add:hover:not(:disabled) { color: var(--tool); background: color-mix(in srgb, var(--tool) 10%, transparent); }
+.folder-empty .link-button { font-size: inherit; }
 /* It spans the whole row, so it never widens the list's first column. */
 .folder-empty { grid-column: 1 / -1; justify-self: start; margin: 0; padding: 0.85rem 1rem; font-size: 0.88rem; border: 1px dashed var(--rule); border-radius: var(--radius-lg); }
 .folder-body[hidden], .folder[hidden], [data-find][hidden] { display: none; }
