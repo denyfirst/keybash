@@ -69,6 +69,8 @@
   --term-live:   #6fbf92;
   --term-tool:   #22d3ee;
   --term-brand:  #ff5c6a;
+  /* Amber on the panel, as on a card: access that ends within the hour. */
+  --term-weak:   #d9a23c;
 
   --sans: "Schibsted Grotesk", "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui,
           -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;

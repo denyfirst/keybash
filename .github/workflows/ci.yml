@@ -80,7 +80,7 @@ jobs:
           "${pnpm}" --dir web audit
           node web/vendor.mjs
           test -z "$(git status --porcelain)"
-          node --test web/paste.test.mjs web/desktop-workspace.test.mjs web/remote-desktop-input.test.mjs web/remote-desktop-gfx.test.mjs
+          node --test web/paste.test.mjs web/desktop-workspace.test.mjs web/remote-desktop-input.test.mjs web/remote-desktop-gfx.test.mjs web/session-ends.test.mjs
           "${pnpm}" --dir web exec playwright install --with-deps chromium
 
       - name: Verify the pinned toolchain and module files

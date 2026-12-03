@@ -434,10 +434,11 @@ async function finish(fallback, how = null) {
     return;
   }
   const message = userEnded ? '' : step === 'say' ? noPictureMessage : word === 'identity-changed' ? identityChangedMessage : (word && endingMessage(word)) || fallback;
-  if (message) $('notice').textContent = message;
+  // The ending always says itself: a word shown before it, such as when
+  // access ends or what the clipboard did, is not why the session ended.
+  $('notice').textContent = message || 'Session ended.';
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   $('status').textContent = 'Session ended';
-  if (!$('notice').textContent) $('notice').textContent = 'Session ended.';
   chrome.end();
 }
 

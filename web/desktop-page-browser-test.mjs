@@ -44,12 +44,38 @@ try {
   assert.equal(await page.evaluate(() => typeof WebAssembly === 'object' && performance.getEntriesByType('resource').some(e => e.name.endsWith('/vendor/ironrdp/ironrdp_web_bg.wasm'))), true);
 
   // 2. A desktop that never answers: the page says so after 20 seconds.
+  //    Meanwhile its bar counts down to an end set four and a half minutes
+  //    away (ADR 0016, 2026-12-03): it says so once, the tab's title starts
+  //    with what is left, and both go when the session ends.
   stage = 'the start limit';
+  // Its first answer has no Date: with no gateway time it shows no clock,
+  // though the same read names the tab. The next answer has one.
+  let matched = 0, dated = false;
+  await page.route(config.Origin + '/api/access', async route => {
+    const response = await route.fetch(), rows = await response.json(), headers = { ...response.headers() }, until = Math.floor(Date.parse(headers.date) / 1000) + 270;
+    for (const row of rows) if (row.account === config.Record) { row.until = until; matched++; }
+    if (!dated) delete headers.date;
+    dated = true;
+    await route.fulfill({ response, headers, body: JSON.stringify(rows) });
+  });
   const opened = Date.now();
   await page.locator('#reconnect').click();
   await page.locator('#status').filter({ hasText: 'Connecting' }).waitFor();
+  const ends = page.locator('#session-ends');
+  await page.waitForFunction(() => document.title === 'Desk · Keybash');
+  assert(await ends.isHidden(), 'a clock without the gateway’s time');
+  assert.equal(await page.locator('#notice').textContent(), '', 'words without the gateway’s time');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('#notice').filter({ hasText: /^Your access to this server ends in 5 minutes, at \d{2}:\d{2}\. Save your work\.$/ }).waitFor();
+  assert.equal(matched, 2, 'the account was not in each list once');
+  assert.equal(await ends.getAttribute('data-phase'), 'soon');
+  assert.equal(await ends.locator('.session-ends-text').textContent(), 'Ends in 5 min');
+  assert.equal(await ends.locator('.session-ends-short').textContent(), '5 min');
+  assert.equal(await page.title(), '5 min left · Desk · Keybash');
   await notice('The desktop did not start within 20 seconds. Connect again to try once more.');
   assert.ok(Date.now() - opened >= 19000, 'the page gave up early');
+  await page.waitForFunction(() => document.getElementById('session-ends').hidden && document.title === 'Desk · Keybash', null, { timeout: 3000 });
+  await page.unroute(config.Origin + '/api/access');
 
   // 3. The server now shows another certificate: nothing starts, and the page says why.
   stage = 'a changed server';

@@ -5,6 +5,7 @@
 
 import { openFiles } from './files-socket.mjs';
 import { systems } from './systems.mjs';
+import { followEnd } from './session-ends.mjs';
 
 const $ = id => document.getElementById(id);
 const MAX_NAME = 255;
@@ -332,10 +333,15 @@ const reasons = {
   'not-allowed': 'This server does not allow that.',
   failed: 'The server could not do that.',
 };
-function say(text) {
+// The line under the toolbar: what the last operation did, or the latest word
+// on when access ends (ADR 0016). Moving around, or an operation with nothing
+// to say, leaves such a word in place; any other word replaces it.
+function say(text, ends = false) {
   const line = $('message');
+  if (!text && !ends && 'ends' in line.dataset) return;
   line.textContent = text;
   line.hidden = !text;
+  if (ends && text) line.dataset.ends = ''; else delete line.dataset.ends;
 }
 const reasonText = error => reasons[error?.reason] ?? reasons.failed;
 
@@ -354,7 +360,7 @@ async function go(path, keep = false) {
     else for (const name of [...state.selected]) if (!listing.entries.some(entry => entry.name === name)) state.selected.delete(name);
     if (!same) { state.filter = ''; $('filter').value = ''; say(''); }
     $('drop-path').replaceChildren(nameNodes(state.path));
-    document.title = `Keybash · Files · ${state.session.server.name}`;
+    paintTitle();
     paintCrumbs();
     paint();
   } catch (error) {
@@ -652,12 +658,21 @@ function paintServer(name) {
   if (!tile.dataset.tone) document.body.style.setProperty('--folder', mark.color);
 }
 
+// The tab says which server, and in the last ten minutes of access with an
+// end, how long is left (ADR 0016).
+let titleLead = '';
+function paintTitle() {
+  document.title = `${titleLead}Keybash · Files${state.session ? ` · ${state.session.server.name}` : ''}`;
+}
+
 // ── Starting ───────────────────────────────────────────────────────────────
 function ended(reason) {
   document.body.dataset.stage = 'ended';
   $('disconnect').disabled = true;
   $('status').textContent = 'Ended';
   $('notice').textContent = reason;
+  // The ending says why; a word from before it no longer applies.
+  say('', true);
   $('ended').hidden = false;
   // The folder stays in view as it was, but nothing on it answers any more.
   document.querySelector('.files-card').inert = true;
@@ -696,6 +711,9 @@ async function start() {
   $('disconnect').addEventListener('click', () => { void disconnect(); });
   document.addEventListener('keydown', keys);
   drops();
+  // When access to this account ends, on the bar, said ten minutes and one
+  // minute before, and when an administrator changes it (ADR 0016).
+  followEnd({ account: document.body.dataset.account ?? '', pill: $('session-ends'), say: text => say(text, true), lead: text => { titleLead = text; paintTitle(); }, ended: () => document.body.dataset.stage === 'ended' });
 
   try {
     state.session = await openFiles(document.body.dataset.account ?? '', { ended });

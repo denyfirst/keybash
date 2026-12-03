@@ -1,3 +1,4 @@
+import { followEnd } from './session-ends.mjs';
 export const ownedRemote = Boolean(document.body.dataset.ownedRemote);
 async function json(path, method='GET', body, csrf='') {
   const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-CSRF':csrf},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -56,11 +57,15 @@ export function watchFullscreen(button,changed=()=>{}){
 // The bar keeps one line at any width. When its parts do not fit, the least
 // needed step out first, each step keeping the ones before it: the wordmark
 // and the size; the labels of full screen and Ctrl+Alt+Del, then of copy and
-// paste, then every label; last the status word (its dot stays) and the kind.
-// A tool keeps its name for screen readers and in its title. The connection's
-// name keeps a few letters before anything steps out. The bar fits again
-// whenever its width or its words change.
-const handleRest=180,fitSteps=['fit-1','fit-2','fit-3','fit-4','fit-5'],nameRoom=80;
+// paste, then every label; the status word (its dot stays) and the kind; then
+// the clock's words for its short form (ADR 0016). Within the hour a name
+// left shorter than its few letters then gives way to the clock, as the tab's
+// title still says it, and past the hour the clock keeps its face alone; then
+// the other of the two. A tool keeps its name for screen readers and in its
+// title. The connection's name keeps a few letters before anything steps out,
+// except the clock's face: that steps out only when it has no room at all.
+// The bar fits again whenever its width or its words change.
+const handleRest=180,fitSteps=['fit-1','fit-2','fit-3','fit-4','fit-5','fit-6','fit-7','fit-8','fit-9'],nameRoom=80;
 export function sessionChrome(){
  const session=document.querySelector('.session'),bar=session.querySelector('.bar'),handle=session.querySelector('.bar-handle'),notice=document.getElementById('notice'),reconnect=document.getElementById('reconnect');
  let hideTimer=0,restTimer=0,noticeTimer=0;
@@ -89,13 +94,15 @@ export function sessionChrome(){
 }
 // The server's own name, for the tab title, so several open sessions are told
 // apart: as which account, on which server (ADR 0010). A missing or oversized
-// list keeps the generic title.
-export async function nameSession(kind){
- const account=document.body.dataset.account;
- try{const rows=await json('/api/access');const row=Array.isArray(rows)?rows.find(item=>item?.account===account):null;
-  if(typeof row?.name!=='string'||!row.name||row.name.length>160||typeof row.username!=='string'||!row.username||row.username.length>128)return;
-  document.title=`${row.name} · ${kind}`;document.getElementById('tab-name').textContent=`${row.username}@${row.name}`;
- }catch{}
+// list keeps the generic title. The same list says when access to the account
+// ends: the bar's clock, its two words and the title's lead (ADR 0016).
+export function nameSession(kind){
+ const account=document.body.dataset.account,notice=document.getElementById('notice');let base='',start='';
+ const title=()=>{if(base)document.title=start+base;};
+ followEnd({account,pill:document.getElementById('session-ends'),say:text=>{notice.textContent=text;},lead:text=>{start=text;title();},ended:()=>document.body.classList.contains('ended'),
+  rows:rows=>{const row=Array.isArray(rows)?rows.find(item=>item?.account===account):null;
+   if(typeof row?.name!=='string'||!row.name||row.name.length>160||typeof row.username!=='string'||!row.username||row.username.length>128)return;
+   base=`${row.name} · ${kind}`;document.getElementById('tab-name').textContent=`${row.username}@${row.name}`;title();}});
 }
 // How this account's desktops open on a scaled screen, kept with the account
 // on the server ("auto", "smooth" or "sharp"); the page stores nothing itself.

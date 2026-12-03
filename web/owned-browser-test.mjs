@@ -60,6 +60,8 @@ try{
  }
  stage="open remote";const connectLink=account.getByRole('link',{name:'Connect',exact:true});const href=await connectLink.getAttribute('href');assert.match(href,/^\/remote\/ssh\/[a-f0-9]{32}$/);assert.equal(await connectLink.getAttribute('target'),'_blank','connect did not open its own tab');assert.equal(await connectLink.getAttribute('rel'),'noopener');await page.goto(config.Origin+href);
  stage="session chrome";await page.waitForFunction(name=>document.title===`${name} · Keybash`,serverName);assert.equal(await page.locator('#tab-name').textContent(),`${username}@${serverName}`);
+ // With no end on the account the bar shows no clock (ADR 0016): the title above came from the same read.
+ assert(await page.locator('#session-ends').isHidden(),'a clock shows with no end');
  // The session tab is the session alone: full width, nothing that leads away from it. Another session comes from Connect again, never from the session page.
  assert.equal(await page.locator('a[href="/"], #rail, #rail-toggle').count(),0,'the session page leads away from its session');assert(await page.locator('.session').evaluate(el=>el.clientWidth>=innerWidth*0.9),'the session is not full width');
  assert.equal(await page.locator('#new-session').count(),0,'the session page offers a second session');
