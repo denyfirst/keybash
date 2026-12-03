@@ -135,3 +135,56 @@ A request that changes nothing writes and records nothing.
   own.
 - **One folder per server.** There are no folders inside folders.
 - **Search is in the page only.** It finds what the page already holds.
+
+## Update, 2026-12-02: a server added straight into a folder
+
+The maintainer asked for the folder to be chosen in Add a server itself,
+rather than by moving the server after it is added.
+
+- **The sheet.** Once folders exist, Add a server has a **Folder** field:
+  **No folder**, then each folder by name. The page's **Add server** opens it
+  with no folder. **Add server** on a folder's heading, and **Add one here**
+  in an empty folder's note, open it with that folder chosen.
+- **The request.** The create request always carries `folder`: a folder's ID,
+  or an empty string for none. A request without the field is refused (400),
+  as any request missing a field is, and so is a value that is not an ID.
+- **The store.** The folder is checked in the same transaction that adds the
+  server. A folder not in the list, never made or deleted meanwhile, refuses
+  the add (404), and nothing is written.
+- **The same rules as adding.** It needs nothing beyond adding: an
+  administrator, a factor proved within ten minutes, the servers limit and
+  the server's own checks (ADR 0010). Moving the server just after adding it
+  asks for the same.
+- **One record.** The `server-added` entry carries the folder's name in its
+  detail. There is no separate `server-moved` entry.
+- **The page after it:**
+  - A folder deleted meanwhile is said in words. The sheet fetches the folders
+    again and keeps what was typed.
+  - Once added, the folder shows open on the Servers page.
+  - The account sheet's first line names the folder.
+- **It grants nothing,** exactly as moving a server does not.
+
+Tests:
+
+- **The route:**
+  - into a folder;
+  - into none;
+  - the field missing;
+  - a value of the wrong shape or type;
+  - a folder never made;
+  - one deleted before the request;
+  - one deleted while the server is being read.
+- **Refusals leave nothing:** no server and no entry.
+- **The entry:** one `server-added` entry with the folder's name, and no
+  `server-moved`.
+- **A desktop added unchecked into a folder:** its entry carries five details,
+  and the page reads it.
+- **The page's limits:** a test holds them to the most details, and the
+  longest key, that any kind of entry carries.
+- **The browser:**
+  - the field hidden with no folders;
+  - each way of opening the sheet, and the folder it chooses;
+  - the request's body;
+  - a folder deleted meanwhile;
+  - the folder open afterwards;
+  - the Activity sentence.

@@ -182,7 +182,7 @@ func desktopFixtureAt(t *testing.T, origin string) (*adminLab, *fixtureCertifica
 func rdpFields(name, address, port, fingerprint string) string {
 	fields := map[string]string{"protocol": "rdp", "address": address, "port": port}
 	if name != "" {
-		fields["name"], fields["fingerprint"] = name, fingerprint
+		fields["name"], fields["fingerprint"], fields["folder"] = name, fingerprint, ""
 	}
 	return inputJSON(fields)
 }
@@ -874,7 +874,7 @@ func TestRDPServersCanBeAddedUncheckedAndCheckedLater(t *testing.T) {
 	reads.set("10.20.0.8:3389", cert)
 	add := func(protocol, address, fingerprint string, status int) *httptest.ResponseRecorder {
 		t.Helper()
-		return f.alice.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": protocol, "name": "Desk", "address": address, "port": "3389", "fingerprint": fingerprint}), status)
+		return f.alice.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": protocol, "name": "Desk", "address": address, "port": "3389", "fingerprint": fingerprint, "folder": ""}), status)
 	}
 	// Not for an SSH server, not in another spelling, and never a shortcut past
 	// the rules: outside the networks, unanswered or unfit is refused as before.
