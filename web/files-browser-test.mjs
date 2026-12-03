@@ -199,12 +199,11 @@ try {
   await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
   await page.locator('#term-block').click(); await page.locator('#term-block-state').filter({ hasText: 'Can connect' }).waitFor(); await settled();
   assert.equal(await chip.getAttribute('data-term'), null);
-  // Files opened again, with no end set, shows no clock.
-  const firstRead = files.waitForResponse(config.Origin + '/api/access');
+  // Files opened again, with no end set. That it shows no clock then is
+  // proved where a read can be waited for: a terminal's title comes from the
+  // same read (owned-browser-test.mjs), and below, once the end is removed.
   await files.goto(config.Origin + `/remote/files/${account}`); await files.waitForFunction(() => document.body.dataset.stage === 'ready');
   const ends = files.locator('#session-ends'), reread = () => files.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await firstRead; await files.waitForTimeout(300);
-  assert(await ends.isHidden(), 'a clock shows with no end');
   // A quick choice fills the field, and Set end sends it.
   await page.locator('#term-presets button', { hasText: 'In 7 days' }).click();
   assert.match(await page.locator('#term-until').inputValue(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
@@ -240,6 +239,10 @@ try {
   assert.equal(await words.textContent(), 'Ends in 10 min');
   assert.equal(await short.textContent(), '10 min');
   assert.match(await files.title(), /^10 min left · Keybash · Files · /);
+  // Moving around keeps the word: it is not what an operation did.
+  await row('docs').locator('.name-open').click(); await row('readme.md').waitFor();
+  assert.match(await files.locator('#message').textContent(), /^An administrator moved the end of your access to this server to .+\. Save your work\.$/, 'moving around wiped the word');
+  await files.keyboard.press('Backspace'); await row('docs').waitFor();
   // The last minute is said once, and counted by the second.
   shift = 64; await reread();
   await files.locator('#message').filter({ hasText: /^Your access to this server ends in under a minute\.$/ }).waitFor({ timeout: 15000 });
@@ -252,6 +255,9 @@ try {
   await files.locator('#message').filter({ hasText: /^An administrator removed the end of your access to this server\.$/ }).waitFor();
   assert(await ends.isHidden(), 'the clock stayed with no end');
   assert.match(await files.title(), /^Keybash · Files · /);
+  // The page's ending says why, and a word from before it goes.
+  await files.locator('#disconnect').click(); await files.locator('#ended').waitFor({ state: 'visible' });
+  assert(await files.locator('#message').isHidden(), 'a word on the end outlived the session');
   await files.unroute(config.Origin + '/api/access');
   await page.bringToFront();
   await page.locator('#term-clear').click(); await page.locator('#term-until-state').filter({ hasText: 'No end set' }).waitFor(); await settled();

@@ -99,7 +99,7 @@ export function sessionChrome(){
 export function nameSession(kind){
  const account=document.body.dataset.account,notice=document.getElementById('notice');let base='',start='';
  const title=()=>{if(base)document.title=start+base;};
- return followEnd({account,pill:document.getElementById('session-ends'),say:text=>{notice.textContent=text;},lead:text=>{start=text;title();},ended:()=>document.body.classList.contains('ended'),
+ followEnd({account,pill:document.getElementById('session-ends'),say:text=>{notice.textContent=text;},lead:text=>{start=text;title();},ended:()=>document.body.classList.contains('ended'),
   rows:rows=>{const row=Array.isArray(rows)?rows.find(item=>item?.account===account):null;
    if(typeof row?.name!=='string'||!row.name||row.name.length>160||typeof row.username!=='string'||!row.username||row.username.length>128)return;
    base=`${row.name} · ${kind}`;document.getElementById('tab-name').textContent=`${row.username}@${row.name}`;title();}});

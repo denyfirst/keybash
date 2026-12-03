@@ -17,8 +17,11 @@ const room = 80, clocks = [
 // widths it narrows the session to each in turn, so the steps run quickly.
 async function inPage({ widths, longer, room, shown }) {
   const session = document.querySelector('.session'), bar = session.querySelector('.bar'), clock = bar.querySelector('.session-ends');
-  if (clock) { clock.hidden = false; clock.dataset.phase = shown.phase; clock.querySelector('.session-ends-text').textContent = shown.words; clock.querySelector('.session-ends-short').textContent = shown.short; }
+  // Shown again before each width: on a page whose account has no end, the
+  // page's own next read hides it.
+  const force = () => { if (clock) { clock.hidden = false; clock.dataset.phase = shown.phase; clock.querySelector('.session-ends-text').textContent = shown.words; clock.querySelector('.session-ends-short').textContent = shown.short; } };
   const status = document.getElementById('status'), name = bar.querySelector('.session-name'), before = status.textContent;
+  let missed = 0;
   // The page's own observers were made first, so they have run when these answer.
   const resized = () => new Promise(done => { const seen = new ResizeObserver(() => { seen.disconnect(); done(); }); seen.observe(session); });
   const settled = () => new Promise(done => setTimeout(done));
@@ -34,24 +37,30 @@ async function inPage({ widths, longer, room, shown }) {
       if (a.left < b.right - 0.5 && b.left < a.right - 0.5) problems.push(`${label}: ${parts[i].part} overlaps ${parts[j].part}`);
     }
     // A clock the page itself hid (its account's end was read again) is not the bar's doing.
-    if (clock && !clock.hidden && outer.width >= 360) {
+    if (clock && clock.hidden) missed++;
+    else if (clock && outer.width >= 360) {
       const seen = selector => clock.querySelector(selector).getBoundingClientRect().width > 1;
       if (bar.classList.contains('fit-9')) problems.push(`${label}: the clock stepped out`);
       else if (shown.phase === 'soon' && outer.width >= 400 && !seen('.session-ends-text') && !seen('.session-ends-short')) problems.push(`${label}: the minutes went`);
     }
-    if (outer.width > 760 && name.clientWidth < Math.min(name.scrollWidth, room)) problems.push(`${label}: the name has no room`);
+    // A clock that stepped out takes nothing with it: the name is back.
+    if (bar.classList.contains('fit-9') && name.textContent && getComputedStyle(name).display === 'none') problems.push(`${label}: the name went with the clock`);
+    // A name that gave way to the clock has no room either.
+    if (outer.width > 760 && (name.clientWidth < Math.min(name.scrollWidth, room) || (name.textContent && getComputedStyle(name).display === 'none'))) problems.push(`${label}: the name has no room`);
   };
   const check = async () => {
-    await resized(); measure('');
+    force(); await resized(); measure('');
     if (!longer) return;
-    status.textContent = longer; await settled(); measure(` saying "${longer}"`);
+    force(); status.textContent = longer; await settled(); measure(` saying "${longer}"`);
     status.textContent = before; await settled();
   };
   if (!widths) await check();
   else {
     for (const width of widths) { session.style.width = `${width}px`; await check(); }
-    session.style.removeProperty('width'); await resized(); measure('');
+    session.style.removeProperty('width'); force(); await resized(); measure('');
   }
+  // At most one read lands while a sweep runs (one every 30 seconds).
+  if (missed > 2) problems.push(`the clock was hidden at ${missed} widths`);
   return { problems, steps: [...bar.classList].filter(c => c.startsWith('fit-')).length };
 }
 

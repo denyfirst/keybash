@@ -333,10 +333,15 @@ const reasons = {
   'not-allowed': 'This server does not allow that.',
   failed: 'The server could not do that.',
 };
-function say(text) {
+// The line under the toolbar: what the last operation did, or the latest word
+// on when access ends (ADR 0016). Moving around, or an operation with nothing
+// to say, leaves such a word in place; any other word replaces it.
+function say(text, ends = false) {
   const line = $('message');
+  if (!text && !ends && 'ends' in line.dataset) return;
   line.textContent = text;
   line.hidden = !text;
+  if (ends && text) line.dataset.ends = ''; else delete line.dataset.ends;
 }
 const reasonText = error => reasons[error?.reason] ?? reasons.failed;
 
@@ -666,6 +671,8 @@ function ended(reason) {
   $('disconnect').disabled = true;
   $('status').textContent = 'Ended';
   $('notice').textContent = reason;
+  // The ending says why; a word from before it no longer applies.
+  say('', true);
   $('ended').hidden = false;
   // The folder stays in view as it was, but nothing on it answers any more.
   document.querySelector('.files-card').inert = true;
@@ -706,7 +713,7 @@ async function start() {
   drops();
   // When access to this account ends, on the bar, said ten minutes and one
   // minute before, and when an administrator changes it (ADR 0016).
-  followEnd({ account: document.body.dataset.account ?? '', pill: $('session-ends'), say, lead: text => { titleLead = text; paintTitle(); }, ended: () => document.body.dataset.stage === 'ended' });
+  followEnd({ account: document.body.dataset.account ?? '', pill: $('session-ends'), say: text => say(text, true), lead: text => { titleLead = text; paintTitle(); }, ended: () => document.body.dataset.stage === 'ended' });
 
   try {
     state.session = await openFiles(document.body.dataset.account ?? '', { ended });

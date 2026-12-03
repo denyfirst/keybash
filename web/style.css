@@ -200,7 +200,8 @@ body.session-page main { padding: 0; }
    keeps its face alone. Then the other of the two. The face keeps its
    phase's colour and beat, and the words stay for screen readers and in its
    title. Last, and only when the face has no room at all, the clock steps
-   out; the notices still say both moments. */
+   out and the name comes back as it was; the notices still say both
+   moments. */
 .session-ends-short { display: none; }
 .bar.fit-6 .session-ends-text { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
 .bar.fit-6 .session-ends-short { display: inline; }
@@ -211,8 +212,8 @@ body.session-page main { padding: 0; }
 .bar.fit-7 .session-ends[data-phase=until],
 .bar.fit-8 .session-ends:not([hidden]) { padding: 0.22rem 0.32rem; }
 .bar.fit-8 .session-ends:not([hidden]) svg { display: block; }
-.bar.fit-7 .bar-start:has(.session-ends:not([hidden]):not([data-phase=until])) .session-name,
-.bar.fit-8 .bar-start:has(.session-ends:not([hidden])) .session-name,
+.bar.fit-7:not(.fit-9) .bar-start:has(.session-ends:not([hidden]):not([data-phase=until])) .session-name,
+.bar.fit-8:not(.fit-9) .bar-start:has(.session-ends:not([hidden])) .session-name,
 .bar.fit-9 .session-ends { display: none; }
 
 /* What is open fills the rest of the window. */

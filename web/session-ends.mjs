@@ -130,13 +130,14 @@ async function readAccess() {
 // - rows(list): each list read, for the page's own use (its title).
 export function followEnd({ account, pill, say, lead, ended, rows = () => {} }) {
   const text = pill.querySelector('.session-ends-text'), short = pill.querySelector('.session-ends-short'), said = new Set();
-  let until, gateway = null, tick = 0, read = 0;
+  let until, gateway = null, tick = 0, read = 0, asked = 0;
   // The gateway's time now: the latest answer's, counted on by the browser's
-  // monotonic clock, so a wrong clock on this device moves nothing.
-  const now = () => gateway ? gateway.at + (performance.now() - gateway.since) : Date.now();
+  // monotonic clock, so a wrong clock on this device moves nothing. Until an
+  // answer brings a Date of HTTP's one form there is no time, and no clock.
+  const now = () => gateway.at + (performance.now() - gateway.since);
   const paint = () => {
     clearTimeout(tick);
-    if (ended() || !until) { pill.hidden = true; lead(''); return; }
+    if (ended() || !until || !gateway) { pill.hidden = true; lead(''); return; }
     const at = now(), state = pillState(until, at);
     pill.hidden = false; pill.dataset.phase = state.phase; text.textContent = state.text;
     if (short) short.textContent = state.short;
@@ -146,24 +147,31 @@ export function followEnd({ account, pill, say, lead, ended, rows = () => {} }) 
     if (word) say(word);
     tick = setTimeout(paint, 1000 - (at % 1000) + 20);
   };
+  // A tab coming back reads at once, perhaps while a read is on its way: only
+  // the latest read asked counts, so an older answer arriving last never
+  // brings back an end, or a time, that a newer one replaced.
   const follow = async () => {
     clearTimeout(read);
     if (ended()) { paint(); return; }
+    const mine = ++asked;
     try {
       const answer = await readAccess();
+      if (mine !== asked) return;
       if (answer.at !== null) gateway = { at: answer.at, since: performance.now() };
-      const next = accountEnd(answer.rows, account);
+      const next = gateway ? accountEnd(answer.rows, account) : undefined;
       if (next !== undefined) {
         const words = until === undefined ? '' : changeWords(until, next, now(), said);
         until = next;
         if (words && !ended()) say(words);
       }
       rows(answer.rows);
-    } catch { /* the next read tries again; what is shown stays */ }
+    } catch {
+      // The next read tries again; what is shown stays.
+      if (mine !== asked) return;
+    }
     paint();
     if (!ended()) read = setTimeout(follow, readEvery);
   };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !ended()) void follow(); });
   void follow();
-  return { stop() { clearTimeout(tick); clearTimeout(read); pill.hidden = true; lead(''); } };
 }
