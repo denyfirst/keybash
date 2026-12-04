@@ -62,7 +62,7 @@ func (l *Lab) liveSessionsLocked() []liveSession {
 			continue
 		}
 		row := liveSession{ID: lease.live, What: lease.kind, From: lease.source, Started: lease.started.Unix(),
-			Person: liveName{ID: lease.owner}, Server: liveName{ID: lease.target}, Account: liveName{ID: lease.account}}
+			Person: liveName{ID: lease.owner}, Server: liveName{ID: lease.target}, Account: liveName{ID: lease.accountID}}
 		if s := l.sessions[lease.session]; s != nil {
 			row.Person.Name = s.username
 		}
@@ -160,15 +160,15 @@ func (l *Lab) sessionsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 		return
 	}
 	note := l.personNoteLocked(s, "session-stopped", lease.owner)
-	note.Server, note.Account = lease.target, lease.account
+	note.Server, note.Account = lease.target, lease.accountID
 	note.Detail = map[string]string{"session": lease.kind}
 	if block {
 		// One transaction blocks the person and records both entries; the
 		// reload then ends every session of theirs through the account, this
 		// one included, with the reason "blocked".
 		blocked := l.personNoteLocked(s, "access-blocked", lease.owner)
-		blocked.Server, blocked.Account = lease.target, lease.account
-		e := l.store.setAccessTerm(s.owner, lease.target, lease.account, lease.owner, func(t *accessTerm) { t.Blocked = true }, l.now(), note, blocked)
+		blocked.Server, blocked.Account = lease.target, lease.accountID
+		e := l.store.setAccessTerm(s.owner, lease.target, lease.accountID, lease.owner, func(t *accessTerm) { t.Blocked = true }, l.now(), note, blocked)
 		if e == errUnchanged {
 			// Already blocked: the session should not be open; it ends as blocked.
 			e = l.store.record(l.now(), note)

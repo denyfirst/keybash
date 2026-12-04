@@ -64,8 +64,8 @@ type backupBucket struct {
 }
 
 var backupBuckets = []backupBucket{{1, metaBucket, false, false}, {2, accountBucket, false, false}, {3, nameBucket, false, false}, {4, credentialBucket, false, true},
-	{5, connectionBucket, true, true}, {6, serverBucket, true, false}, {7, preferenceBucket, true, false}, {8, sharedBucket, true, true}, {9, serverAccountBucket, true, false},
-	{10, activityBucket, true, false}, {11, installationBucket, true, false}}
+	{5, connectionBucket, true, true}, {6, serverBucket, true, false}, {7, preferenceBucket, true, false}, {8, sharedBucket, true, true}, {9, serverAccountV1Bucket, true, false},
+	{10, activityBucket, true, false}, {11, installationBucket, true, false}, {12, serverAccountBucket, true, false}}
 
 type backupFile struct {
 	Header, Sealed []byte // Header is also the sealed body's associated data
@@ -308,9 +308,11 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 		return BackupSummary{}, errRefused
 	}
 	summary.Servers = len(servers)
-	// Each server account reads, on a listed server, within the quotas, with a
-	// name of its own there, and lists only people who exist and are not
+	// Each server account reads, on listed servers, within the quotas, with a
+	// name of its own on each, and lists only people who exist and are not
 	// auditors: deleting a person or making them an auditor takes them off.
+	// An earlier version's accounts were converted when the store opened, or
+	// in the restore's own transaction (retiredLeft above).
 	list, e := s.serverAccounts(tx, "")
 	if e != nil {
 		return BackupSummary{}, errRefused
@@ -323,10 +325,12 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 			}
 		}
 		name := strings.ToLower(a.Current.Username)
-		if slices.Contains(here[a.Server], name) || len(here[a.Server]) >= maxServerAccounts {
-			return BackupSummary{}, errRefused
+		for _, link := range a.Links {
+			if slices.Contains(here[link.Server], name) || len(here[link.Server]) >= maxServerAccounts {
+				return BackupSummary{}, errRefused
+			}
+			here[link.Server] = append(here[link.Server], name)
 		}
-		here[a.Server] = append(here[a.Server], name)
 	}
 	summary.ServerAccounts = len(list)
 	// Every block of the activity record reads, within its count; whether the
@@ -478,8 +482,9 @@ func restoreStore(dir string, key, data []byte, now time.Time) (*Store, []SetupC
 				return errRefused
 			}
 		}
-		// Its access lists go too, before anything is checked.
-		if s.eraseRetired(tx) != nil {
+		// Its access lists go too, and its accounts become accounts across
+		// servers (ADR 0018), before anything is checked.
+		if s.eraseRetired(tx) != nil || s.convertAccounts(tx) != nil {
 			return errRefused
 		}
 		var e error

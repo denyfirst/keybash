@@ -111,7 +111,7 @@ func TestCustodyRandomEnvelopesQuotaAndHTTPIsolation(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture server refused")
 	}
-	record, e := s.addServerAccount(alice.ID, server, "password", "deploy", "synthetic-envelope-canary", nil, now)
+	record, e := s.addServerAccount(alice.ID, []string{server}, "password", "deploy", "synthetic-envelope-canary", nil, now)
 	if e != nil {
 		t.Fatal("valid account refused")
 	}

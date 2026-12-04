@@ -224,3 +224,29 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - A key account's line left on a server it was taken off still accepts that
   key until someone deletes it. Only Keybash holds the key, and replacing the
   key ends that too.
+
+## Progress
+
+- **Part 1, the store, the API and the conversion.**
+  - Each account is one sealed record under its own ID, with a link for each
+    server it is on. A link's ID is what a person opens and what a lease is
+    bound to. The link on the server an account was made on, or converted
+    on, has the account's ID, so the pages and sessions that named it still
+    do.
+  - The first start converts an earlier version's accounts, and so does a
+    restore of an earlier backup.
+  - The API:
+    - `POST /api/accounts` makes an account on the servers named, the first
+      being the server its page was opened from;
+    - `POST /api/accounts/{id}/servers` puts one on more, with its password
+      typed again for a password account;
+    - `/api/accounts/{id}/{action}` changes it wherever it is, with the same
+      actions as on a server's page;
+    - `DELETE /api/accounts/{id}` removes it from every server.
+  - On a server's page, the account API stays, for an account on that server.
+    There, `DELETE /api/servers/{server}/accounts/{id}` takes it off that
+    server, and removes it when that was its last.
+  - Activity names the servers each change reaches. Putting an account on, taking
+    it off and a wrong password are their own lines.
+  - The pages are unchanged until part 2.
+- **Part 2, the pages**, and **part 3, changing the kind**, follow.

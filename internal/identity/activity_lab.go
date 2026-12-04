@@ -95,15 +95,15 @@ func (l *Lab) endedLocked(s *session, cause error) {
 	_ = l.store.record(l.now(), e)
 }
 
-// serverNoteLocked starts an entry about a server, and one of its accounts
-// when account is given; IDs that are not IDs are left out.
+// serverNoteLocked starts an entry about a server, an account, or an account
+// on a server, as given; IDs that are not IDs are left out.
 func (l *Lab) serverNoteLocked(s *session, kind, server, account string) activityEntry {
 	e := l.noteLocked(s, kind)
 	if validID(server) {
 		e.Server = server
-		if validID(account) {
-			e.Account = account
-		}
+	}
+	if validID(account) {
+		e.Account = account
 	}
 	return e
 }
@@ -139,7 +139,7 @@ func (l *Lab) sessionStarted(lease *remoteLease, session string) (sessionRecord,
 	}
 	now := l.now()
 	l.mu.Unlock()
-	e := activityEntry{Time: now.Unix(), Kind: "session-started", Actor: lease.owner, Server: lease.target, Account: lease.account, Source: source,
+	e := activityEntry{Time: now.Unix(), Kind: "session-started", Actor: lease.owner, Server: lease.target, Account: lease.accountID, Source: source,
 		Detail: map[string]string{"session": session}}
 	if lease.files != "" {
 		e.Detail["mode"] = string(lease.files)

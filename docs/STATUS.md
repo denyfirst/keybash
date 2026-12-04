@@ -63,6 +63,14 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
     else changes.
   - End and block on the Sessions page does both in one step.
   - Your servers and Files follow by themselves.
+- One account can be on several servers (ADR 0018), with one key or one
+  password and one list of people for all of them.
+  - A change to it reaches each of them at once.
+  - A password account goes on another server only with its password typed
+    again, with five wrong tries an hour, each recorded.
+  - Accounts from an earlier version become accounts on their one server at
+    the first start.
+  - The store and the API are done; the Accounts pages come next.
 - Folders arrange servers (ADR 0017).
   - Administrators make, rename and delete them, and move a server into one
     from its page.

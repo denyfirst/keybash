@@ -653,7 +653,7 @@ func TestBackupCarriesServersAndTheirAccounts(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture server failed")
 	}
-	account, e := s.addServerAccount(alice.ID, id, "ssh-key", "deploy", "", []string{alice.ID}, now)
+	account, e := s.addServerAccount(alice.ID, []string{id}, "ssh-key", "deploy", "", []string{alice.ID}, now)
 	if e != nil {
 		t.Fatal("fixture account failed")
 	}
@@ -675,7 +675,7 @@ func TestBackupCarriesServersAndTheirAccounts(t *testing.T) {
 	}
 	// An account naming someone who does not exist is not backed up.
 	if s.update(func(tx *bolt.Tx) error {
-		a, revision, e := s.serverAccount(tx, id, account)
+		a, revision, e := s.serverAccount(tx, account)
 		if e != nil {
 			return e
 		}

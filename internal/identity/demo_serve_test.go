@@ -122,7 +122,7 @@ func TestInteractiveDemoServe(t *testing.T) {
 	}
 	// One account on the simulated server, with a key made here, lists the
 	// demo person.
-	if _, err := store.addServerAccount(account.ID, terminal.ID, "ssh-key", "synthetic-user", "", []string{account.ID}, now); err != nil {
+	if _, err := store.addServerAccount(account.ID, []string{terminal.ID}, "ssh-key", "synthetic-user", "", []string{account.ID}, now); err != nil {
 		t.Fatal("demo server account failed")
 	}
 	lab.mu.Lock()

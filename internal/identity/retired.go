@@ -14,14 +14,15 @@ var (
 	sharedBucket     = []byte("shared-credentials-v1")
 )
 
-// retiredLeft reports whether tx still holds anything eraseRetired erases.
+// retiredLeft reports whether tx still holds anything eraseRetired erases, or
+// accounts an earlier version kept that convertAccounts has not converted.
 func (s *Store) retiredLeft(tx *bolt.Tx) (bool, error) {
 	if b := tx.Bucket(credentialBucket); b != nil {
 		if k, _ := b.Cursor().First(); k != nil {
 			return true, nil
 		}
 	}
-	if tx.Bucket(connectionBucket) != nil || tx.Bucket(sharedBucket) != nil {
+	if tx.Bucket(connectionBucket) != nil || tx.Bucket(sharedBucket) != nil || tx.Bucket(serverAccountV1Bucket) != nil {
 		return true, nil
 	}
 	list, e := s.servers(tx)
@@ -73,8 +74,9 @@ func (s *Store) eraseRetired(tx *bolt.Tx) error {
 	return nil
 }
 
-// eraseRetiredOnOpen runs eraseRetired once, when there is something to erase;
-// a database with nothing left is not written.
+// eraseRetiredOnOpen runs eraseRetired, and converts an earlier version's
+// accounts (convertAccounts), once, when there is something left; a database
+// with nothing left is not written.
 func (s *Store) eraseRetiredOnOpen() error {
 	left := false
 	if e := s.view(func(tx *bolt.Tx) error {
@@ -94,6 +96,9 @@ func (s *Store) eraseRetiredOnOpen() error {
 		if _, e := s.meta(tx); e != nil {
 			return e
 		}
-		return s.eraseRetired(tx)
+		if e := s.eraseRetired(tx); e != nil {
+			return e
+		}
+		return s.convertAccounts(tx)
 	})
 }

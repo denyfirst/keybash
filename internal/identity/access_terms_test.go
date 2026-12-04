@@ -374,10 +374,10 @@ func TestTheStoreChecksTermsItself(t *testing.T) {
 	}
 	note := activityEntry{Time: f.now.Unix(), Kind: "access-expired", Person: bobID, Server: f.target.ID, Account: account,
 		Detail: map[string]string{"until": strconv.FormatInt(at, 10)}}
-	if e := f.store.expireAccess(f.target.ID, account, bobID, at, f.now, note); e != errMissing {
+	if e := f.store.expireAccess(account, bobID, at, f.now, note); e != errMissing {
 		t.Fatalf("an end not yet come took someone off: %v", e)
 	}
-	if f.store.expireAccess(f.target.ID, account, bobID, at+60, f.now.Add(2*time.Hour), note) != errMissing {
+	if f.store.expireAccess(account, bobID, at+60, f.now.Add(2*time.Hour), note) != errMissing {
 		t.Fatal("an end that moved took someone off")
 	}
 	if term, listed := termOf(t, f, account, bobID); !listed || term.Until != at {
@@ -418,7 +418,7 @@ func putRawAccount(t *testing.T, s *Store, a serverAccount) {
 	t.Helper()
 	if s.update(func(tx *bolt.Tx) error {
 		// The revision as stored, whether or not the record reads.
-		old, revision, e := s.unseal("server-account", a.Server, a.ID, tx.Bucket(serverAccountBucket).Get(accountKey(a.Server, a.ID)))
+		old, revision, e := s.unseal("server-account-v2", a.ID, a.ID, tx.Bucket(serverAccountBucket).Get([]byte(a.ID)))
 		if e != nil {
 			return e
 		}
@@ -427,11 +427,11 @@ func putRawAccount(t *testing.T, s *Store, a serverAccount) {
 		if e != nil {
 			return e
 		}
-		sealed, e := s.seal(tx, "server-account", a.Server, a.ID, revision+1, plain)
+		sealed, e := s.seal(tx, "server-account-v2", a.ID, a.ID, revision+1, plain)
 		if e != nil {
 			return e
 		}
-		return tx.Bucket(serverAccountBucket).Put(accountKey(a.Server, a.ID), sealed)
+		return tx.Bucket(serverAccountBucket).Put([]byte(a.ID), sealed)
 	}) != nil {
 		t.Fatal("raw account write failed")
 	}
@@ -443,7 +443,7 @@ func putRawAccount(t *testing.T, s *Store, a serverAccount) {
 func TestTheLargestAccountRecordReadsBack(t *testing.T) {
 	f := adminFixture(t)
 	alice := mustLookup(t, f.store, "alice").ID
-	id, e := f.store.addServerAccount(alice, f.target.ID, "password", "big", strings.Repeat("\x01", 4096), []string{alice}, f.now)
+	id, e := f.store.addServerAccount(alice, []string{f.target.ID}, "password", "big", strings.Repeat("\x01", 4096), []string{alice}, f.now)
 	if e != nil {
 		t.Fatalf("the longest password was refused: %v", e)
 	}
@@ -455,8 +455,23 @@ func TestTheLargestAccountRecordReadsBack(t *testing.T) {
 		}
 	}
 	slices.Sort(people)
+	// As many servers as an installation holds (ADR 0018), the account on
+	// every one.
+	key := hostKeyFixture(t).Marshal()
+	for n := 0; ; n++ {
+		list, e := f.store.listServers()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if len(list) == maxServers {
+			break
+		}
+		if _, e := f.store.addServer(alice, fmt.Sprintf("Server %d", n), fmt.Sprintf("10.30.%d.%d", n/200, n%200+1), 22, key, f.now); e != nil {
+			t.Fatalf("fixture server %d refused: %v", n, e)
+		}
+	}
 	if f.store.update(func(tx *bolt.Tx) error {
-		a, revision, e := f.store.serverAccount(tx, f.target.ID, id)
+		a, revision, e := f.store.serverAccount(tx, id)
 		if e != nil {
 			return e
 		}
@@ -464,12 +479,25 @@ func TestTheLargestAccountRecordReadsBack(t *testing.T) {
 		for _, person := range people {
 			a.Terms = append(a.Terms, accessTerm{Person: person, Blocked: true, Until: 1<<40 - 1})
 		}
+		servers, e := f.store.servers(tx)
+		if e != nil {
+			return e
+		}
+		a.Links = nil
+		for n, w := range servers {
+			link := fmt.Sprintf("%032x", 1<<40+n)
+			if w.ID == f.target.ID {
+				link = id
+			}
+			a.Links = append(a.Links, accountLink{ID: link, Server: w.ID})
+		}
+		sortLinks(a.Links)
 		return f.store.putServerAccount(tx, a, revision)
 	}) != nil {
 		t.Fatal("the largest account was refused")
 	}
 	read, e := f.store.readServerAccount(f.target.ID, id)
-	if e != nil || len(read.People) != maxAccountPeople || len(read.Terms) != maxAccountPeople {
+	if e != nil || len(read.People) != maxAccountPeople || len(read.Terms) != maxAccountPeople || len(read.Links) != maxAccountServers {
 		t.Fatalf("the largest account does not read back: %v", e)
 	}
 	if list, e := f.store.listServerAccounts(); e != nil || len(list) != 2 {
@@ -551,7 +579,7 @@ func TestEndAndBlockOnAGoneAccountFindsNothing(t *testing.T) {
 	defer closeLive(f.l, lease, raw, ctx, started)
 	id := liveOf(t, f.alice)[0].ID
 	// Removed in the store alone, before the gateway reads it again.
-	if f.store.removeServerAccount(mustLookup(t, f.store, "alice").ID, f.target.ID, account) != nil {
+	if f.store.removeServerAccount(mustLookup(t, f.store, "alice").ID, account) != nil {
 		t.Fatal("fixture removal failed")
 	}
 	f.alice.expect("POST", "/api/sessions/"+id+"/block", "{}", 404)
@@ -569,7 +597,7 @@ func TestASharedEndIsTakenOffInBatches(t *testing.T) {
 	}
 	slices.Sort(people)
 	if f.store.update(func(tx *bolt.Tx) error {
-		a, revision, e := f.store.serverAccount(tx, f.target.ID, account)
+		a, revision, e := f.store.serverAccount(tx, account)
 		if e != nil {
 			return e
 		}

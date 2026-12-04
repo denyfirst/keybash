@@ -82,6 +82,7 @@ type Lab struct {
 	sessions     map[[32]byte]*session
 	csrfKey      [32]byte
 	attempts     map[string]*window           // purpose:account keys; see attemptLocked
+	proofs       map[string]*window           // wrong passwords typed per server account, by its ID; see proofLeftLocked
 	refusals     map[refusalKey]*refusalCount // refused sign-ins waiting to be recorded
 	commands     map[string]*commandBudget    // command lines each person may still record one by one
 	// The activity record's chain as last walked, and when (activityHTTP).

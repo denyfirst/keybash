@@ -470,7 +470,7 @@ func (s *Store) deleteServer(actor, id string, notes ...activityEntry) error {
 			return errMissing
 		}
 		// Its accounts go with it.
-		if dropServerAccounts(tx, id) != nil {
+		if s.dropServerAccounts(tx, id) != nil {
 			return errRefused
 		}
 		if !w.FromFile {
