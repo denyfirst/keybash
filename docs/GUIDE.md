@@ -431,10 +431,15 @@ release by hand.
 
 ## How Keybash looks
 
-The sun or moon button switches between light and dark. The choice is kept
-with your account on the Keybash server and reaches every page: the
-workspace, the terminal and desktop pages, and the sign-in page, which takes
-it from a copy the server leaves in your browser.
+The three buttons at the top right choose the colours. **System**, where
+every account starts, follows your computer's light or dark setting;
+**Light** and **Dark** stay as you chose. On a phone they are in the menu,
+with their names. The choice is kept with your account on the Keybash server
+and reaches every page: the workspace, the terminal and desktop pages, and
+the sign-in page, which takes it from a copy the server leaves in your
+browser. A browser where you have not signed in yet, or where someone who
+uses System signed in last, shows the sign-in page in the computer's own
+colours.
 
 The button at the end of the menu's **Workspace** caption folds the menu to
 its icons, and opens it again. That choice is kept with your account too.

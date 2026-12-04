@@ -74,25 +74,41 @@ try {
   assert(!(await page.locator('#users-panel').isVisible())); assert.equal(await page.locator('h1').textContent(), 'Account'); assert.equal(await page.title(), 'Keybash · Account'); assert(!(await page.locator('#invite-person').isVisible()));
   // The look is the account's: a chosen scheme and a collapsed menu come back
   // with the page from the server, and nothing is kept in the browser's
-  // storage. The browser holds only the server's copy of the scheme.
+  // storage. The browser holds only the server's copy of the scheme. The
+  // scheme is one of System, Light and Dark: System at first, and again when
+  // chosen, so the sign-in page then follows the device too.
   assert.equal(await page.evaluate(() => document.documentElement.outerHTML.match(/^<html[^>]*>/)[0]), '<html lang="en">');
   const lookSaved = () => page.waitForResponse(r => r.url() === config.Origin + '/api/preferences' && r.request().method() === 'POST' && r.status() === 204);
-  let looked = lookSaved(); await page.locator('.topbar .theme-toggle').click(); await looked;
-  const chosen = await page.evaluate(() => document.documentElement.dataset.theme); assert(['light', 'dark'].includes(chosen), 'the scheme button chose nothing');
+  const schemes = () => page.evaluate(() => [document.documentElement.dataset.theme ?? 'system', ...[...document.querySelectorAll('.scheme input:checked')].map(input => input.value)]);
+  const scheme = (where, value) => page.locator(`${where} .scheme-option:has(input[value="${value}"])`);
+  const signInRoot = async () => { const signIn = await page.context().newPage(); await signIn.goto(config.Origin + '/login'); const root = await signIn.evaluate(() => document.documentElement.outerHTML.match(/^<html[^>]*>/)[0]); await signIn.close(); return root; };
+  assert.deepEqual(await schemes(), ['system', 'system', 'system'], 'the scheme does not start at System');
+  assert.deepEqual(await page.locator('.topbar').getByRole('radio').evaluateAll(radios => radios.map(radio => radio.labels[0].textContent)), ['System', 'Light', 'Dark'], 'the bar does not name the three schemes');
+  let looked = lookSaved(); await scheme('.topbar', 'dark').click(); await looked;
+  assert.deepEqual(await schemes(), ['dark', 'dark', 'dark'], 'Dark was not chosen in the bar and the menu');
   // The sign-in page, drawn before anyone signs in, takes the same scheme.
-  const signIn = await page.context().newPage(); await signIn.goto(config.Origin + '/login');
-  assert.equal(await signIn.evaluate(() => document.documentElement.dataset.theme), chosen, 'the sign-in page did not take the chosen scheme'); await signIn.close();
+  assert.equal(await signInRoot(), '<html lang="en" data-theme="dark">', 'the sign-in page did not take the chosen scheme');
+  // The keyboard moves along the three, as with any radio buttons, and keeps
+  // its place.
+  looked = lookSaved(); await page.locator('.topbar input[value="dark"]').focus(); await page.keyboard.press('ArrowLeft'); await looked;
+  assert.deepEqual(await schemes(), ['light', 'light', 'light'], 'the arrow key did not choose Light');
+  assert.equal(await page.evaluate(() => `${document.activeElement.name} ${document.activeElement.value}`), 'scheme-bar light', 'the arrow key lost its place');
+  assert.equal(await signInRoot(), '<html lang="en" data-theme="light">', 'the sign-in page did not follow the new scheme');
   // The button that folds the menu is inside it, and the person shows by initial.
   assert.equal(await page.locator('.rail .rail-head #rail-collapse').count(), 1, 'the menu button is outside the menu'); assert.equal(await page.locator('.topbar .rail-collapse').count(), 0);
   assert.equal(await page.locator('.rail-user .avatar').textContent(), config.Username[0], 'the menu shows no initial');
   looked = lookSaved(); await page.locator('#rail-collapse').click(); await looked;
   await page.reload(); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
-  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.menu]), [chosen, 'collapsed'], 'the look did not come back with the page');
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.menu]), ['light', 'collapsed'], 'the look did not come back with the page');
+  assert.deepEqual(await schemes(), ['light', 'light', 'light'], 'the page came back without its scheme chosen');
   assert.equal(await page.locator('#rail-collapse').getAttribute('aria-expanded'), 'false');
   assert(await page.locator('.rail-item[data-page=account]').isVisible(), 'the collapsed menu lost its pages'); assert.equal(await page.locator('.rail-item[data-page=account]').textContent(), 'Account');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'the look was kept in the browser');
   looked = lookSaved(); await page.locator('#rail-collapse').click(); await looked;
   assert.equal(await page.evaluate(() => document.documentElement.dataset.menu ?? null), null);
+  looked = lookSaved(); await scheme('.topbar', 'system').click(); await looked;
+  assert.deepEqual(await schemes(), ['system', 'system', 'system'], 'System could not be chosen again');
+  assert.equal(await signInRoot(), '<html lang="en">', 'the sign-in page kept a scheme after System');
   // Installation says what this copy is, and how to add a server and update it.
   await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await page.locator('#installation-panel').waitFor({ state: 'visible' }); await settled();
   await page.locator('#install-serves').filter({ hasText: /^No servers/ }).waitFor();
@@ -166,6 +182,17 @@ try {
   await page.keyboard.press('Tab'); assert.equal(await page.evaluate(() => document.activeElement.dataset.page), 'users');
   await page.keyboard.press('Escape'); assert.equal(await toggle.getAttribute('aria-expanded'), 'false'); assert.equal(await page.evaluate(() => document.activeElement.id), 'menu-toggle');
   assert(!(await page.locator('.rail-item[data-page=users]').isVisible()), 'Escape left the phone menu open');
+  // In the phone's menu the scheme has a row of its own, its words beside its
+  // icons, each a finger's 44 px; a choice there is the bar's too.
+  await toggle.click(); const railScheme = page.locator('.rail-foot .scheme');
+  assert(await railScheme.isVisible(), 'the phone menu has no scheme');
+  assert.deepEqual(await railScheme.locator('.scheme-word').evaluateAll(words => words.map(word => word.checkVisibility() ? word.textContent : '')), ['System', 'Light', 'Dark'], 'the phone menu hides the schemes\' words');
+  assert((await railScheme.locator('.scheme-option').evaluateAll(options => options.map(option => option.getBoundingClientRect().height))).every(height => height >= 44), 'a scheme on a phone is smaller than a finger');
+  looked = lookSaved(); await scheme('.rail-foot', 'dark').click(); await looked;
+  assert.deepEqual(await schemes(), ['dark', 'dark', 'dark'], 'the phone menu\'s choice is not the bar\'s');
+  looked = lookSaved(); await scheme('.rail-foot', 'system').click(); await looked;
+  assert.deepEqual(await schemes(), ['system', 'system', 'system'], 'the phone menu could not choose System');
+  await page.keyboard.press('Escape');
   await toggle.click(); await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false'); assert.equal(await page.locator('#rail-page').textContent(), 'Account');
   await page.setViewportSize({ width: 1280, height: 1100 });
