@@ -237,7 +237,7 @@ recovery codes) the page is its card alone in the middle, with no menu, and
 Sign out under it. Deleting a key, a password or a connection first asks in a
 sheet.
 
-Each account chooses its look: light or dark (the system's until chosen),
+Each account chooses its look: System, Light or Dark (System until chosen),
 and the menu open or collapsed to its icons. The choice is kept with the
 account, not in the browser: a ready session of any role sends
 `POST /api/preferences {"theme","menu"}` with exactly the words `system`,
