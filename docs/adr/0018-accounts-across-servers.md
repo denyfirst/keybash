@@ -1,7 +1,7 @@
 # 0018 — Accounts across servers
 
-Date: 2026-12-04. Status: proposed, for the maintainer to read before any
-code. It changes ADR 0010's "one sign-in on one server". The rest of ADR
+Date: 2026-12-04. Status: accepted, the maintainer's decision of the same
+day. It changes ADR 0010's "one sign-in on one server". The rest of ADR
 0010 stays: nobody brings their own credential, nobody is shown a secret, and
 a person reaches a server only through an account that lists them.
 
