@@ -57,15 +57,19 @@ export function watchFullscreen(button,changed=()=>{}){
 // The bar keeps one line at any width. When its parts do not fit, the least
 // needed step out first, each step keeping the ones before it: the wordmark
 // and the size; the labels of full screen and Ctrl+Alt+Del, then of copy and
-// paste, then every label; the status word (its dot stays) and the kind; then
-// the clock's words for its short form (ADR 0016). Within the hour a name
-// left shorter than its few letters then gives way to the clock, as the tab's
-// title still says it, and past the hour the clock keeps its face alone; then
-// the other of the two. A tool keeps its name for screen readers and in its
-// title. The connection's name keeps a few letters before anything steps out,
-// except the clock's face: that steps out only when it has no room at all.
+// paste, then every label with REC's word and the zoom's percentage (REC's
+// light and the zoom's two steps stay); a status word still shown, and the
+// protocol's letters (the chip keeps its light); the clock's words for its
+// short form (ADR 0016); then the zoom's steps (a terminal's keys still size
+// its text).
+// Within the hour a name left shorter than its few letters then gives way to
+// the clock, as the tab's title still says it, and past the hour the clock
+// keeps its face alone; then the other of the two. A tool keeps its name for
+// screen readers and in its title. The connection's name keeps a few letters
+// before anything steps out, except the clock's face: that steps out only
+// when it has no room at all.
 // The bar fits again whenever its width or its words change.
-const handleRest=180,fitSteps=['fit-1','fit-2','fit-3','fit-4','fit-5','fit-6','fit-7','fit-8','fit-9'],nameRoom=80;
+const handleRest=180,fitSteps=['fit-1','fit-2','fit-3','fit-4','fit-5','fit-6','fit-7','fit-8','fit-9','fit-10'],nameRoom=80;
 export function sessionChrome(){
  const session=document.querySelector('.session'),bar=session.querySelector('.bar'),handle=session.querySelector('.bar-handle'),notice=document.getElementById('notice'),reconnect=document.getElementById('reconnect');
  let hideTimer=0,restTimer=0,noticeTimer=0;
@@ -104,13 +108,18 @@ export function nameSession(kind){
    if(typeof row?.name!=='string'||!row.name||row.name.length>160||typeof row.username!=='string'||!row.username||row.username.length>128)return;
    base=`${row.name} · ${kind}`;document.getElementById('tab-name').textContent=`${row.username}@${row.name}`;title();}});
 }
-// How this account's desktops open on a scaled screen, kept with the account
-// on the server ("auto", "smooth" or "sharp"); the page stores nothing itself.
-export async function savePicture(picture){
+// A session page's choices are kept with the account on the server; the page
+// stores nothing itself. How its desktops open on a scaled screen ("auto",
+// "smooth" or "sharp") and how far they zoom, and its terminals' text size,
+// each a percentage of its page's steps.
+async function savePreference(path,body){
  const session=await json('/api/session');if(session.stage!=='ready'||!/^[A-Za-z0-9_-]{43}$/.test(session.csrf??''))throw new Error('session refused');
- const response=await fetch('/api/preferences/picture',{method:'POST',headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-CSRF':session.csrf},body:JSON.stringify({picture}),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+ const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-CSRF':session.csrf},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
  if(response.status!==204)throw new Error('refused');
 }
+export const savePicture=picture=>savePreference('/api/preferences/picture',{picture});
+export const saveTextSize=percent=>savePreference('/api/preferences/text',{text:String(percent)});
+export const saveZoom=percent=>savePreference('/api/preferences/zoom',{zoom:String(percent)});
 export async function remoteProof(){
  const account=document.body.dataset.account;if(!/^[a-f0-9]{32}$/.test(account??''))throw new Error('invalid account');
  const session=await json('/api/session');if(session.stage!=='ready'||!/^[A-Za-z0-9_-]{43}$/.test(session.csrf??''))throw new Error('session refused');

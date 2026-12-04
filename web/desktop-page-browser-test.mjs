@@ -85,7 +85,7 @@ try {
 
   // 4. The bar keeps one line at every width, whatever it says.
   stage = 'the bar at every width';
-  await checkBarFits(page, 'Desktop', 'Waiting for Windows');
+  await checkBarFits(page, 'Desktop', 'Waiting for Windows', 'connected waiting');
 
   stage = 'what the page touched';
   assert.equal(sockets.length, 3);

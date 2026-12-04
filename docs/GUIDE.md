@@ -51,6 +51,15 @@ starts with the minutes left. When an administrator sets, moves or removes
 the end while it is open, it says that too. A narrow screen shows the short
 form, **10 min**, or the clock alone; its title has the whole moment.
 
+A terminal's **−** and **+** make its text smaller or larger, from 80% to
+200%, and the percentage between them sets 100% again. In the terminal,
+**Ctrl+=**, **Ctrl+−** and **Ctrl+0** do the same. On a desktop they zoom it,
+from 100% to 200%: with **Fit to window**, Windows gets a smaller screen,
+shown larger and a little softer. There the keys stay with Windows, whose
+programs have their own zoom. Both are kept with your account, so your next
+terminal or desktop opens with them. A paste of up to 32 KiB goes in whole; a
+longer one is refused, never cut short.
+
 The page follows changes by itself: every 30 seconds while it is shown, when
 you come back to its tab, and right after an end. Looking at it is not use: a
 page left open keeps nobody signed in.
@@ -253,8 +262,9 @@ What is in it:
 - **Sessions:** a terminal, desktop or Files page opened, on which server and
   account, and how long it lasted and why it ended.
 - **Command lines:** each line typed in a terminal, as the screen showed it
-  when Enter was pressed. The terminal's bar says **Commands recorded**, with
-  a red light that breathes while the terminal is connected.
+  when Enter was pressed. The terminal's bar shows **REC** with a red light
+  that breathes while the terminal is connected; its title says what is
+  recorded.
 - **Files:** each download, upload, replace, new folder, rename and delete,
   with its path and size.
 - **The server's console:** an account added or recovered there, a new setup

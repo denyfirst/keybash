@@ -512,7 +512,8 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			refuse(w, 400)
 			return
 		}
-		// The desktop picture is chosen on its own page and kept.
+		// The desktop picture and zoom and the terminal's text size are chosen
+		// on their own pages and kept.
 		if l.store.changePreferences(owner, func(old *preferences) { old.Theme, old.Menu = p.Theme, p.Menu }) != nil {
 			refuse(w, 503)
 			return
@@ -534,6 +535,35 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if l.store.changePreferences(owner, func(old *preferences) { old.Picture = picture }) != nil {
+			refuse(w, 503)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	if (r.URL.Path == "/api/preferences/text" || r.URL.Path == "/api/preferences/zoom") && r.Method == "POST" {
+		// How large this account's terminals draw their text, and how far its
+		// desktops zoom. Like the look, neither reaches a server or changes
+		// security: the terminal page sends the columns and rows its size
+		// leaves, and the desktop page a desktop size, each within its bounds.
+		owner, name, steps := s.owner, "text", textSizes
+		if r.URL.Path == "/api/preferences/zoom" {
+			name, steps = "zoom", desktopZooms
+		}
+		l.mu.Unlock()
+		fields, ok := readFields(w, r, 64, name)
+		word, valid := stepInput(fields[name], steps)
+		if !ok || !valid {
+			refuse(w, 400)
+			return
+		}
+		if l.store.changePreferences(owner, func(old *preferences) {
+			if name == "zoom" {
+				old.Zoom = word
+			} else {
+				old.Text = word
+			}
+		}) != nil {
 			refuse(w, 503)
 			return
 		}

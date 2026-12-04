@@ -246,7 +246,14 @@ under the account's own name in the optional `preferences-v1` namespace,
 deleted with the account and carried by a backup. Every page arrives with it
 on its root tag (`data-theme`, `data-menu`), written only from those words, so
 it is right from the first paint. A look reaches no server and changes no
-security. Limit: an older binary's backup refuses a store that holds a look.
+security. A desktop's picture (`POST /api/preferences/picture`, `smooth` or
+`sharp`) and zoom (`POST /api/preferences/zoom`, one of `100`, `110`, `125`,
+`150`, `175` or `200`), and a terminal's text size
+(`POST /api/preferences/text`, those or `80` and `90`), are kept in the same
+record, `100` as none, and arrive on the session page's body tag. Limit: an
+older binary does not read a record holding a choice it does not know (a
+look, a picture, a zoom or a text size): its pages show none, it will not
+write over the record, and its backup refuses the store.
 
 All assets are local; no CDN, external authentication, telemetry, QR image URL,
 browser persistent storage or automatic clipboard read/write. The enrollment
