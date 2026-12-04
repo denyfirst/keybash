@@ -9,10 +9,13 @@ import (
 	"github.com/denyfirst/keybash/internal/terminalweb"
 )
 
-// accountInfo is what the gateway keeps of an account between changes, to
-// decide who may use it: never its secret. It is rebuilt from the store with
-// the servers (reloadServersLocked).
+// accountInfo is what the gateway keeps of an account on one server between
+// changes, to decide who may use it there: never its secret. The gateway
+// keeps one per link, by the link's ID (ADR 0018), which is what a person
+// opens. It is rebuilt from the store with the servers
+// (reloadServersLocked).
 type accountInfo struct {
+	account                string // the account's own ID
 	server, name, protocol string // the server's ID, name and protocol
 	system                 string // the mark its cards show
 	files                  string // what the server allows of file transfer, "" when off
@@ -21,6 +24,47 @@ type accountInfo struct {
 	// people is everyone listed, each with their term: the zero term when
 	// they have none (ADR 0016).
 	people map[string]accessTerm
+}
+
+// Putting a password account on another server needs its password typed
+// again (ADR 0018). At most proofLimit wrong ones are compared per account in
+// proofWindow, from the first; each is recorded. The count is the gateway's
+// own: a restart, which only the operator can do, starts it again.
+const (
+	proofLimit  = 5
+	proofWindow = time.Hour
+)
+
+// proofLeftLocked reports whether a password typed for account may be
+// compared now. Counts whose hour has passed are dropped once there are as
+// many as accounts may be; while that many are live, an account with none is
+// refused rather than one forgotten.
+func (l *Lab) proofLeftLocked(account string) bool {
+	now := l.now()
+	if w := l.proofs[account]; w != nil {
+		return now.Sub(w.start) >= proofWindow || w.count < proofLimit
+	}
+	if len(l.proofs) >= maxAllAccounts {
+		for id, w := range l.proofs {
+			if now.Sub(w.start) >= proofWindow {
+				delete(l.proofs, id)
+			}
+		}
+	}
+	return len(l.proofs) < maxAllAccounts
+}
+
+// proofWrongLocked counts a wrong password typed for account, after
+// proofLeftLocked let it be compared.
+func (l *Lab) proofWrongLocked(account string) {
+	now := l.now()
+	if l.proofs == nil {
+		l.proofs = make(map[string]*window)
+	}
+	if w := l.proofs[account]; w == nil || now.Sub(w.start) >= proofWindow {
+		l.proofs[account] = &window{start: now}
+	}
+	l.proofs[account].count++
 }
 
 // kindFits says whether a server of this protocol takes a secret of this
@@ -51,21 +95,28 @@ func (l *Lab) mayUseLocked(owner, account string) (RemoteTarget, bool) {
 	return t, ok
 }
 
-// accountLocked is the server and the account, when s's person may connect
-// through it now: listed on it, the server usable, and a secret its protocol
-// takes. The account is read again from the store, which must list them too.
-func (l *Lab) accountLocked(s *session, account string) (RemoteTarget, serverAccount, bool) {
-	if !l.serversLocked(s) || !validID(account) {
+// accountLocked is the server and the account behind a link, when s's person
+// may connect through it now: listed on it, the server usable, and a secret
+// its protocol takes. The account is read again from the store, which must
+// list them too and still hold this link on this server. Its current secret
+// says whether its key has opened a session on this server.
+func (l *Lab) accountLocked(s *session, link string) (RemoteTarget, serverAccount, bool) {
+	if !l.serversLocked(s) || !validID(link) {
 		return RemoteTarget{}, serverAccount{}, false
 	}
-	t, ok := l.mayUseLocked(s.owner, account)
+	t, ok := l.mayUseLocked(s.owner, link)
 	if !ok || !usableTarget(t, l.now()) {
 		return RemoteTarget{}, serverAccount{}, false
 	}
-	a, e := l.store.readServerAccount(t.ID, account)
+	a, e := l.store.readServerAccount(t.ID, l.remote.accounts[link].account)
 	if e != nil || !a.mayReach(s.owner, l.now()) || !compatible(t, a.Current) {
 		return RemoteTarget{}, serverAccount{}, false
 	}
+	here, _, on := a.linkOn(t.ID)
+	if !on || here.ID != link {
+		return RemoteTarget{}, serverAccount{}, false
+	}
+	a.Current.Used = here.Used
 	return t, a, true
 }
 
@@ -135,9 +186,12 @@ func (l *Lab) expireAccessLocked() {
 		return
 	}
 	now, changed, failed, written := l.now(), false, false, 0
-	for account, info := range l.remote.accounts {
+	// An account on many servers has a link on each, all with the same
+	// people: each person is taken off it once.
+	done := map[[2]string]bool{}
+	for _, info := range l.remote.accounts {
 		for person, term := range info.people {
-			if term.Until == 0 || now.Unix() < term.Until {
+			if term.Until == 0 || now.Unix() < term.Until || done[[2]string{info.account, person}] {
 				continue
 			}
 			// Each removal is a written transaction while l.mu is held: a
@@ -147,9 +201,10 @@ func (l *Lab) expireAccessLocked() {
 				break
 			}
 			written++
-			note := activityEntry{Time: now.Unix(), Kind: "access-expired", Person: person, Server: info.server, Account: account,
+			done[[2]string{info.account, person}] = true
+			note := activityEntry{Time: now.Unix(), Kind: "access-expired", Person: person, Account: info.account,
 				Detail: map[string]string{"until": strconv.FormatInt(term.Until, 10)}}
-			switch e := l.store.expireAccess(info.server, account, person, term.Until, now, note); e {
+			switch e := l.store.expireAccess(info.account, person, term.Until, now, note); e {
 			case nil:
 				changed = true
 			case errMissing: // its end moved or went since: the reload below reads it again
@@ -185,7 +240,7 @@ func (l *Lab) grantRemoteLocked(id [32]byte, account string) (string, error) {
 	if !ok {
 		return "", errRefused
 	}
-	return l.issueLeaseLocked(s, &remoteLease{session: id, owner: s.owner, account: account, target: t.ID, approval: approvalFingerprint(t), generation: a.Generation})
+	return l.issueLeaseLocked(s, &remoteLease{session: id, owner: s.owner, account: account, accountID: a.ID, target: t.ID, approval: approvalFingerprint(t), generation: a.Generation})
 }
 
 // accessRow is one card on a person's own page: a server they reach, the

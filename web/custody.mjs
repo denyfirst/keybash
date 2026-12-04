@@ -545,8 +545,12 @@ const lineOK = value => typeof value === 'string' && value.length < 240 && /^res
 const termsOK = (terms, people) => Array.isArray(terms) && terms.length <= people.length && terms.every((t, i) => typeof t === 'object' && t !== null &&
   Object.keys(t).every(key => ['person', 'blocked', 'until'].includes(key)) && people.includes(t.person) && termOK(t.blocked, t.until) &&
   (t.blocked || t.until) && (i === 0 || terms[i - 1].person < t.person));
-const accountOK = (a, protocol) => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
-  Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && termsOK(a.terms, a.people) && idOK(a.set_by) && Number.isInteger(a.set) &&
+// An account is on one or more servers (ADR 0018), the one it is shown on among them.
+const placesOK = (places, kind, server) => Array.isArray(places) && places.length >= 1 && places.length <= 256 &&
+  places.every(p => typeof p === 'object' && p !== null && idOK(p.server) && (p.used === undefined || p.used === true && kind === 'ssh-key')) &&
+  new Set(places.map(p => p.server)).size === places.length && places.some(p => p.server === server);
+const accountOK = (a, protocol, server) => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
+  Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && termsOK(a.terms, a.people) && idOK(a.set_by) && Number.isInteger(a.set) && placesOK(a.servers, a.kind, server) &&
   (a.kind === 'ssh-key' ? protocol === 'ssh' && lineOK(a.line) && sshPrintOK(a.fingerprint) && (a.used === undefined || a.used === true) &&
     (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint)
     : a.kind === 'password' && [a.line, a.fingerprint, a.used, a.next, a.next_fingerprint].every(value => value === undefined));
@@ -555,7 +559,7 @@ const serverOK = s => idOK(s?.id) && typeof s.name === 'string' && s.name.length
   fingerprintOK(s.fingerprint) && (s.protocol === 'rdp' || sshPrintOK(s.fingerprint)) && typeof s.available === 'boolean' &&
   (s.certificate === undefined || ['current', 'soon', 'expired', 'changed'].includes(s.certificate)) && (s.expires === undefined || Number.isInteger(s.expires)) &&
   (s.unchecked === undefined || s.unchecked === true && s.protocol === 'rdp') && (s.system === undefined || Object.hasOwn(systems, s.system)) && filesOK(s.files, s.protocol) &&
-  Array.isArray(s.accounts) && s.accounts.length <= 16 && s.accounts.every(a => accountOK(a, s.protocol)) && new Set(s.accounts.map(a => a.id)).size === s.accounts.length &&
+  Array.isArray(s.accounts) && s.accounts.length <= 16 && s.accounts.every(a => accountOK(a, s.protocol, s.id)) && new Set(s.accounts.map(a => a.id)).size === s.accounts.length &&
   (s.added_by === undefined || idOK(s.added_by)) && Number.isInteger(s.added) && (s.folder === undefined || idOK(s.folder));
 const serversOK = data => Array.isArray(data?.networks) && data.networks.length <= 64 && data.networks.every(n => typeof n === 'string' && /^[a-f0-9:.]{2,45}\/[0-9]{1,3}$/.test(n)) && typeof data.adding === 'boolean' && typeof data.ssh === 'boolean' && typeof data.rdp === 'boolean' &&
   Array.isArray(data.servers) && data.servers.length <= 256 && data.servers.every(serverOK) && typeof data.names === 'object' && data.names !== null &&
@@ -1767,7 +1771,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
   'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
-  'account-key-used', 'account-removed', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
+  'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
   'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
@@ -1815,7 +1819,10 @@ function bytesWord(size) {
 function sentence(e, oneServer = false) {
   const d = e.detail ?? {}, who = { b: e.actor_name || 'someone' }, person = { b: e.person_name || 'someone' };
   const server = oneServer ? 'this server' : { b: e.server_name || 'a server' };
-  const at = e.account_name ? (oneServer ? [{ b: e.account_name }] : [{ b: e.account_name }, ' on ', server]) : [server];
+  // An account on more than one server (ADR 0018) is named with how many
+  // its change reached, and one on a single server with that server.
+  const account = { b: e.account_name || 'an account' }, reach = Number(d.servers) > 1 ? ` (on ${Number(d.servers)} servers)` : '';
+  const at = e.account_name ? (reach ? [account, reach] : oneServer || !e.server ? [account] : [account, ' on ', server]) : [server];
   // Where a file was moved or changed: nothing more to say with one server.
   const on = word => oneServer ? [] : [word, server];
   const recovery = d.factor === 'recovery' ? ' with a recovery code' : '';
@@ -1863,6 +1870,9 @@ function sentence(e, oneServer = false) {
     case 'account-key-switched': return [who, ' switched ', ...at, ' to its new key'];
     case 'account-key-used': return ['The key of ', ...at, ' opened its first session'];
     case 'account-removed': return [who, ' removed the account ', ...at];
+    case 'account-put-on': return [who, ' put the account ', account, ' on ', server];
+    case 'account-taken-off': return [who, ' took the account ', account, ' off ', server];
+    case 'account-proof-wrong': return [who, ' typed a wrong password to put the account ', account, ' on more servers'];
     // A person's term on an account (ADR 0016). The end passing has no actor:
     // the gateway took them off at the moment set.
     case 'access-blocked': return [who, ' blocked ', person, ' on ', ...at];

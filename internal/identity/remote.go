@@ -114,7 +114,8 @@ func desktopKey(target, username string) string {
 // granted to the account's generation and the server's approval.
 type remoteLease struct {
 	session                          [32]byte
-	owner, account, target, approval string // target: the account's server; approval: its identity when granted
+	owner, account, target, approval string // account: the link opened; target: its server; approval: the server's identity when granted
+	accountID                        string // the account the link is of (ADR 0018), as the activity record names it
 	generation                       uint64
 	expires                          time.Time
 	active                           bool
@@ -411,7 +412,7 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 	// An SSH stream exists only after the server took the key and opened a
 	// terminal, so a key made here is now known to be on a server.
 	if credential.Generated && !credential.Used {
-		_ = l.store.markAccountUsed(lease.target, lease.account, credential.Fingerprint, l.keyUsedNote(lease.owner, lease.target, lease.account))
+		_ = l.store.markAccountUsed(lease.accountID, lease.target, credential.Fingerprint, l.keyUsedNote(lease.owner, lease.target, lease.accountID))
 	}
 	if socket.Write(ctx, websocket.MessageText, []byte(`{"type":"ready"}`)) != nil {
 		_ = stream.Close()

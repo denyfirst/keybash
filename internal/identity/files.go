@@ -68,7 +68,7 @@ func (l *Lab) grantFilesLocked(id [32]byte, account string) (string, terminalweb
 	if !ok || t.Protocol != "ssh" || mode == "" {
 		return "", "", errRefused
 	}
-	raw, e := l.issueLeaseLocked(s, &remoteLease{session: id, owner: s.owner, account: account, target: t.ID, approval: approvalFingerprint(t), generation: a.Generation, files: mode})
+	raw, e := l.issueLeaseLocked(s, &remoteLease{session: id, owner: s.owner, account: account, accountID: a.ID, target: t.ID, approval: approvalFingerprint(t), generation: a.Generation, files: mode})
 	return raw, mode, e
 }
 
@@ -209,7 +209,7 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if credential.Generated && !credential.Used {
-		_ = l.store.markAccountUsed(lease.target, lease.account, credential.Fingerprint, l.keyUsedNote(lease.owner, lease.target, lease.account))
+		_ = l.store.markAccountUsed(lease.accountID, lease.target, credential.Fingerprint, l.keyUsedNote(lease.owner, lease.target, lease.accountID))
 	}
 	l.mu.Lock()
 	info := l.remote.accounts[lease.account]

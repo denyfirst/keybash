@@ -83,28 +83,35 @@ var activityKinds = map[string][]string{
 	"person-restarted": nil,
 	"person-deleted":   nil,
 	// Servers and their accounts.
-	"server-added":           {"protocol", "fingerprint", "address", "unchecked", "folder"},
-	"server-renamed":         {"to"},
-	"server-picture":         {"system"},
-	"server-files":           {"files"},
-	"server-identity":        {"fingerprint"},
-	"server-address":         {"from", "to", "fingerprint", "unchecked"}, // moved (ADR 0005); fingerprint when the identity changed
-	"server-removed":         nil,
-	"account-added":          {"kind"},
-	"account-person-added":   nil,
-	"account-person-removed": nil,
-	"account-password":       nil,
-	"account-key-made":       nil,
-	"account-key-dropped":    nil,
-	"account-key-switched":   nil,
+	"server-added":    {"protocol", "fingerprint", "address", "unchecked", "folder"},
+	"server-renamed":  {"to"},
+	"server-picture":  {"system"},
+	"server-files":    {"files"},
+	"server-identity": {"fingerprint"},
+	"server-address":  {"from", "to", "fingerprint", "unchecked"}, // moved (ADR 0005); fingerprint when the identity changed
+	"server-removed":  nil,
+	// "servers" is how many servers an account change reaches, when more
+	// than one (ADR 0018); with one, the entry names it.
+	"account-added":          {"kind", "servers"},
+	"account-person-added":   {"servers"},
+	"account-person-removed": {"servers"},
+	"account-password":       {"servers"},
+	"account-key-made":       {"servers"},
+	"account-key-dropped":    {"servers"},
+	"account-key-switched":   {"servers"},
 	"account-key-used":       nil,
-	"account-removed":        nil,
+	"account-removed":        {"servers"},
+	// An account put on one more server, or taken off one (ADR 0018), and a
+	// password typed to put one on that was not its own.
+	"account-put-on":      nil,
+	"account-taken-off":   nil,
+	"account-proof-wrong": nil,
 	// A listed person's term on an account (ADR 0016): blocked, unblocked,
 	// their end set or removed, and taken off when it passed (no actor).
-	"access-blocked":   nil,
-	"access-unblocked": nil,
-	"access-until":     {"until"},
-	"access-expired":   {"until"},
+	"access-blocked":   {"servers"},
+	"access-unblocked": {"servers"},
+	"access-until":     {"until", "servers"},
+	"access-expired":   {"until", "servers"},
 	// Server folders (ADR 0017): made, renamed (with the old name), removed,
 	// and a server moved into one ("to") or out of one (no detail).
 	"server-folder-made":    {"name"},
@@ -274,8 +281,8 @@ func (s *Store) named(tx *bolt.Tx, e activityEntry, now time.Time) activityEntry
 			e.ServerName = w.Name
 		}
 	}
-	if e.Server != "" && e.Account != "" && e.AccountName == "" && tx.Bucket(serverAccountBucket) != nil {
-		if a, _, err := s.serverAccount(tx, e.Server, e.Account); err == nil {
+	if e.Account != "" && e.AccountName == "" && tx.Bucket(serverAccountBucket) != nil {
+		if a, _, err := s.serverAccount(tx, e.Account); err == nil {
 			e.AccountName = a.Current.Username
 		}
 	}

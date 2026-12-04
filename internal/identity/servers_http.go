@@ -137,10 +137,6 @@ func (l *Lab) reloadServersLocked() error {
 	// not read names none.
 	folders, _ := l.store.listFolders()
 	for _, a := range accounts {
-		w, ok := listed[a.Server]
-		if !ok {
-			continue
-		}
 		people := make(map[string]accessTerm, len(a.People))
 		for _, person := range a.People {
 			people[person] = a.term(person)
@@ -150,11 +146,21 @@ func (l *Lab) reloadServersLocked() error {
 				untilFirst = t.Until
 			}
 		}
-		folder := ""
-		if at := folders.find(w.Folder); w.Folder != "" && at >= 0 {
-			folder = folders.Folders[at].Name
+		// One entry per link, by its ID (ADR 0018): what a person opens on
+		// each server the account is on. The links share the people, read
+		// only.
+		for _, link := range a.Links {
+			w, ok := listed[link.Server]
+			if !ok {
+				continue
+			}
+			folder := ""
+			if at := folders.find(w.Folder); w.Folder != "" && at >= 0 {
+				folder = folders.Folders[at].Name
+			}
+			infos[link.ID] = accountInfo{account: a.ID, server: w.ID, name: w.Name, protocol: w.Protocol, system: w.System, files: w.Files, folder: folder,
+				username: a.Current.Username, kind: a.Current.Kind, people: people}
 		}
-		infos[a.ID] = accountInfo{server: w.ID, name: w.Name, protocol: w.Protocol, system: w.System, files: w.Files, folder: folder, username: a.Current.Username, kind: a.Current.Kind, people: people}
 	}
 	l.remote.targets, l.remote.unchecked, l.remote.accounts, l.remote.untilFirst = targets, unchecked, infos, untilFirst
 	for id := range l.remote.seen {
@@ -237,10 +243,10 @@ func (l *Lab) serversViewLocked(admin bool) (serversView, error) {
 		}
 		named(w.AddedBy)
 		for _, a := range accountList {
-			if a.Server != w.ID {
+			if _, _, on := a.linkOn(w.ID); !on {
 				continue
 			}
-			row.Accounts = append(row.Accounts, a.view())
+			row.Accounts = append(row.Accounts, a.view(w.ID))
 			for _, id := range append(slices.Clone(a.People), a.SetBy) {
 				named(id)
 			}
@@ -430,9 +436,27 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 	// "/api/servers/{id}" and "/api/servers/{id}/{action}" change one;
 	// "/api/servers/{id}/accounts" adds an account to it, and
 	// "/api/servers/{id}/accounts/{account}" with an optional "/{action}"
-	// changes one.
+	// changes an account on it; without an action, DELETE takes it off.
 	var server, account, action, folder string
-	if rest := strings.TrimPrefix(r.URL.Path, "/api/servers"); rest == "" || rest == "/scan" {
+	if rest, isAccounts := strings.CutPrefix(r.URL.Path, "/api/accounts"); isAccounts {
+		// Accounts across servers (ADR 0018): "/api/accounts" makes one on
+		// the servers named, "/api/accounts/{id}/servers" puts one on more,
+		// and "/api/accounts/{id}" with an optional "/{action}" changes one
+		// wherever it is; without an action, DELETE removes it from every
+		// server.
+		parts := strings.Split(strings.TrimPrefix(rest, "/"), "/")
+		switch {
+		case rest == "" && r.Method == "POST":
+			action = "accounts-new"
+		case !strings.HasPrefix(rest, "/") || len(parts) > 2 || !validID(parts[0]):
+			status = 404
+			return
+		case len(parts) == 1:
+			account, action = parts[0], "account"
+		default:
+			account, action = parts[0], "account-"+parts[1]
+		}
+	} else if rest := strings.TrimPrefix(r.URL.Path, "/api/servers"); rest == "" || rest == "/scan" {
 		action = strings.TrimPrefix(rest, "/")
 		if r.Method != "POST" {
 			status = 404
@@ -785,23 +809,64 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			}
 		}
 		e = l.store.moveServer(actor, server, was.identity(), endpoint.Addr().String(), endpoint.Port(), found, unchecked, note)
-	// The accounts (ADR 0010). Nothing here answers with a secret; the page
-	// reads the list again.
-	case action == "accounts" && r.Method == "POST":
-		fields, ok := readFields(w, r, 16*1024, "kind", "username", "secret", "people")
+	// The accounts (ADR 0010, ADR 0018). Nothing here answers with a secret;
+	// the page reads the list again. A new account is made on the server
+	// whose page it was opened from, or on the servers named, that server
+	// first.
+	case (action == "accounts" || action == "accounts-new") && r.Method == "POST":
+		names := []string{"kind", "username", "secret", "people"}
+		if action == "accounts-new" {
+			names = append(names, "servers")
+		}
+		fields, ok := readFields(w, r, 32*1024, names...)
 		defer clear(fields)
 		people, listed := peopleInput(fields["people"])
-		if !ok || !listed || !accountRequest(fields["kind"], fields["username"], fields["secret"]) {
+		servers, named := []string{server}, true
+		if action == "accounts-new" {
+			servers, named = serversInput(fields["servers"])
+		}
+		if !ok || !listed || !named || !accountRequest(fields["kind"], fields["username"], fields["secret"]) {
 			status = 400
 			return
 		}
 		var made string
-		note := l.serverNoteLocked(s, "account-added", server, "")
+		note := l.serverNoteLocked(s, "account-added", "", "")
 		note.Detail = map[string]string{"kind": fields["kind"]}
-		if made, e = l.store.addServerAccount(actor, server, fields["kind"], fields["username"], fields["secret"], people, l.now(), note); e == nil {
+		if len(servers) == 1 {
+			note.Server = servers[0]
+		}
+		if made, e = l.store.addServerAccount(actor, servers, fields["kind"], fields["username"], fields["secret"], people, l.now(), note); e == nil {
 			result = struct {
 				ID string `json:"id"`
 			}{made}
+		}
+	// Putting an account on more servers (ADR 0018): a password account only
+	// with its password typed again, compared and never kept. Wrong ones are
+	// limited per account and recorded; a key account takes none.
+	case action == "account-servers" && server == "" && r.Method == "POST":
+		fields, ok := readFields(w, r, 16*1024, "servers", "secret")
+		defer clear(fields)
+		servers, named := serversInput(fields["servers"])
+		if !ok || !named || fields["secret"] != "" && !passwordSecret(fields["secret"]) {
+			status = 400
+			return
+		}
+		if !l.proofLeftLocked(account) {
+			status = 429
+			return
+		}
+		notes := make([]activityEntry, 0, len(servers))
+		for _, on := range servers {
+			notes = append(notes, l.serverNoteLocked(s, "account-put-on", on, account))
+		}
+		if e = l.store.putAccountOn(actor, account, servers, fields["secret"], notes...); e == errWrongProof {
+			l.proofWrongLocked(account)
+			if l.store.record(l.now(), l.serverNoteLocked(s, "account-proof-wrong", "", account)) != nil {
+				status = 503
+				return
+			}
+			status = 422
+			return
 		}
 	case (action == "account-grant" || action == "account-revoke") && r.Method == "POST":
 		fields, ok := readFields(w, r, 1024, "person")
@@ -921,8 +986,14 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			status = 400
 			return
 		}
-		// Nobody connects through it any more, from the reload below.
-		e = l.store.removeServerAccount(actor, server, account, l.serverNoteLocked(s, "account-removed", server, account))
+		// Nobody connects through it there any more, from the reload below:
+		// on a server's page it comes off that server, and goes when that
+		// was its last; on its own, it goes from every server.
+		if server != "" {
+			e = l.store.takeAccountOff(actor, server, account, l.serverNoteLocked(s, "account-taken-off", server, account))
+		} else {
+			e = l.store.removeServerAccount(actor, account, l.serverNoteLocked(s, "account-removed", "", account))
+		}
 	case action == "" && r.Method == "DELETE":
 		if _, ok := readFields(w, r, 1024); !ok {
 			status = 400

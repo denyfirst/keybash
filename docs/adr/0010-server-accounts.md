@@ -31,7 +31,8 @@ The maintainer decided on 2026-11-24:
 
 ### One thing gives access: a person on a server account
 
-- A **server account** is one sign-in on one server. It holds:
+- A **server account** is one sign-in on one server. (ADR 0018 puts one
+  account on several servers; the rest of this decision stands.) It holds:
   - the account's name on that server;
   - how Keybash signs in as it: a key made by Keybash (SSH only), or a
     password an administrator typed once (SSH or Windows desktop).

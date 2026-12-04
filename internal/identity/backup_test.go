@@ -105,13 +105,13 @@ func TestBackupRestoresEveryRecordAndResetsMFA(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture server refused")
 	}
-	passwordID, e := s.addServerAccount(alice.ID, server, "password", "deploy", "Synthetic remote şifrə 1!", []string{alice.ID}, now)
+	passwordID, e := s.addServerAccount(alice.ID, []string{server}, "password", "deploy", "Synthetic remote şifrə 1!", []string{alice.ID}, now)
 	if e != nil {
 		t.Fatal("fixture account refused")
 	}
 	people := []string{alice.ID, bob.ID}
 	slices.Sort(people)
-	keyID, e := s.addServerAccount(alice.ID, server, "ssh-key", "operator-canary", "", people, now)
+	keyID, e := s.addServerAccount(alice.ID, []string{server}, "ssh-key", "operator-canary", "", people, now)
 	if e != nil {
 		t.Fatal("fixture account refused")
 	}
@@ -254,7 +254,7 @@ func TestRestoreRefusesMalformedOrInconsistentBodies(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture server refused")
 	}
-	if _, e := s.addServerAccount(alice.ID, server, "password", "deploy", "synthetic", []string{bob.ID}, time.Now()); e != nil {
+	if _, e := s.addServerAccount(alice.ID, []string{server}, "password", "deploy", "synthetic", []string{bob.ID}, time.Now()); e != nil {
 		t.Fatal("fixture account refused")
 	}
 	header, _, entries := openBackup(t, s, backupOf(t, s, time.Now()))
@@ -288,12 +288,13 @@ func TestRestoreRefusesMalformedOrInconsistentBodies(t *testing.T) {
 	nameAt := find(3, s.nameIndex("bob"))
 	accountAt := -1
 	for i, entry := range entries {
-		if entry.Bucket == 9 && bytes.HasPrefix(entry.Key, []byte(server)) {
+		if entry.Bucket == 12 {
 			accountAt = i
 		}
 	}
+	// The record moved under another account's ID.
 	orphan := entries[accountAt]
-	orphan.Key = append([]byte(strings.Repeat("d", 32)), entries[accountAt].Key[32:]...)
+	orphan.Key = []byte(strings.Repeat("d", 32))
 	for name, body := range map[string][]byte{
 		"schema":          encodeBody(2, "keybash", entries),
 		"empty-program":   encodeBody(backupSchema, "", entries),
@@ -340,7 +341,7 @@ func TestBackupRefusesWhatItCouldNotRestore(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture server refused")
 	}
-	id, e := s.addServerAccount(alice.ID, server, "password", "deploy", "synthetic", nil, time.Now())
+	id, e := s.addServerAccount(alice.ID, []string{server}, "password", "deploy", "synthetic", nil, time.Now())
 	if e != nil {
 		t.Fatal("fixture account refused")
 	}
@@ -352,8 +353,8 @@ func TestBackupRefusesWhatItCouldNotRestore(t *testing.T) {
 		"unknown-namespace": func(tx *bolt.Tx) error { _, e := tx.CreateBucket([]byte("audit-v1")); return e },
 		"nested-namespace":  func(tx *bolt.Tx) error { _, e := tx.Bucket(credentialBucket).CreateBucket([]byte("nested")); return e },
 		"broken-record": func(tx *bolt.Tx) error {
-			original = bytes.Clone(tx.Bucket(serverAccountBucket).Get(accountKey(server, id)))
-			return tx.Bucket(serverAccountBucket).Put(accountKey(server, id), []byte(`{"Version":1}`))
+			original = bytes.Clone(tx.Bucket(serverAccountBucket).Get([]byte(id)))
+			return tx.Bucket(serverAccountBucket).Put([]byte(id), []byte(`{"Version":1}`))
 		},
 		"personal-record": func(tx *bolt.Tx) error {
 			return tx.Bucket(credentialBucket).Put([]byte(alice.ID+"/"+id), []byte("sealed"))
@@ -377,7 +378,7 @@ func TestBackupRefusesWhatItCouldNotRestore(t *testing.T) {
 			case "connections":
 				return tx.DeleteBucket(connectionBucket)
 			}
-			return tx.Bucket(serverAccountBucket).Put(accountKey(server, id), original)
+			return tx.Bucket(serverAccountBucket).Put([]byte(id), original)
 		}) != nil {
 			t.Fatal("fixture restore failed")
 		}
@@ -483,7 +484,7 @@ func TestBackupHoldsTheWriteQuotas(t *testing.T) {
 			if e != nil {
 				return e
 			}
-			a := serverAccount{ID: id, Server: server, Current: Credential{Kind: "password", Username: fmt.Sprintf("user%d", n), Secret: "synthetic"}, Generation: 1, SetBy: alice(s, tx), Set: time.Now().Unix()}
+			a := serverAccount{ID: id, Links: []accountLink{{ID: id, Server: server}}, Current: Credential{Kind: "password", Username: fmt.Sprintf("user%d", n), Secret: "synthetic"}, Generation: 1, SetBy: alice(s, tx), Set: time.Now().Unix()}
 			if e := s.putServerAccount(tx, a, 0); e != nil {
 				return e
 			}
@@ -519,7 +520,7 @@ func TestBackupHoldsTheWriteQuotas(t *testing.T) {
 		if e != nil {
 			return e
 		}
-		a := serverAccount{ID: id, Server: first, Current: Credential{Kind: "password", Username: "one-more", Secret: "synthetic"}, Generation: 1, SetBy: alice(s, tx), Set: time.Now().Unix()}
+		a := serverAccount{ID: id, Links: []accountLink{{ID: id, Server: first}}, Current: Credential{Kind: "password", Username: "one-more", Secret: "synthetic"}, Generation: 1, SetBy: alice(s, tx), Set: time.Now().Unix()}
 		return s.putServerAccount(tx, a, 0)
 	}
 	for _, quota := range []struct {
@@ -599,7 +600,7 @@ func TestEarlierBackupRestoresWithoutItsPersonalRecords(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture server refused")
 	}
-	account, e := s.addServerAccount(alice.ID, server, "password", "deploy", "Synthetic password", []string{alice.ID}, now)
+	account, e := s.addServerAccount(alice.ID, []string{server}, "password", "deploy", "Synthetic password", []string{alice.ID}, now)
 	if e != nil {
 		t.Fatal("fixture account refused")
 	}

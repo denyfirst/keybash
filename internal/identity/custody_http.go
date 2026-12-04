@@ -574,7 +574,9 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		l.usersHTTP(w, r, id, s)
 		return
 	}
-	if r.URL.Path == "/api/servers" || strings.HasPrefix(r.URL.Path, "/api/servers/") {
+	// Servers, and accounts across servers (ADR 0018): the same administrators
+	// with a fresh factor, and the same limits.
+	if r.URL.Path == "/api/servers" || strings.HasPrefix(r.URL.Path, "/api/servers/") || r.URL.Path == "/api/accounts" || strings.HasPrefix(r.URL.Path, "/api/accounts/") {
 		l.serversHTTP(w, r, id, s)
 		return
 	}
