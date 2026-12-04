@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectPaste, decodeOutput } from './paste.mjs';
+import { inspectPaste, pasteBytes, textBytes, decodeOutput } from './paste.mjs';
 
 test('single-line Unicode may paste; multiline/control text always needs review', () => {
   assert.equal(inspectPaste('Azərbaycan əıöüçşğ').review, false);
@@ -21,4 +21,25 @@ test('bounded ordered output frames preserve partial Unicode bytes', () => {
   for (const [buffer, expected] of [[new ArrayBuffer(4), 1], [new ArrayBuffer(8197), 1], [new Uint8Array([0, 0, 0, 2, 65]).buffer, 1]]) {
     assert.throws(() => decodeOutput(buffer, expected));
   }
+});
+test('the limit counts what the paste sends: to a terminal, xterm\'s bytes; to a desktop, the text\'s own', () => {
+  const terminal = bracketed => text => pasteBytes(text, bracketed);
+  // A terminal: without marks the whole 32 KiB fits; with them, 12 bytes fewer.
+  assert.equal(inspectPaste('a'.repeat(32768), terminal(false)).allowed, true);
+  assert.equal(inspectPaste('a'.repeat(32768), terminal(true)).allowed, false);
+  assert.equal(inspectPaste('a'.repeat(32756), terminal(true)).allowed, true);
+  assert.equal(inspectPaste('a'.repeat(32757), terminal(true)).allowed, false);
+  assert.equal(inspectPaste('ə'.repeat(16378), terminal(true)).allowed, true);
+  assert.equal(inspectPaste('ə'.repeat(16379), terminal(true)).allowed, false);
+  // A terminal gets a line end as one Enter, so CRLF counts once.
+  assert.equal(pasteBytes('one\r\ntwo\nthree', false), 13);
+  assert.equal(pasteBytes('one\r\ntwo\nthree', true), 25);
+  assert.equal(inspectPaste('a\r\n'.repeat(16384), terminal(false)).allowed, true);
+  assert.equal(inspectPaste('a\r\n'.repeat(16385), terminal(false)).allowed, false);
+  // A desktop gets the text as it is: there CRLF is two bytes.
+  assert.equal(textBytes('one\r\ntwo'), 8);
+  assert.equal(inspectPaste('a\r\n'.repeat(10922) + 'aa').allowed, true);
+  assert.equal(inspectPaste('a\r\n'.repeat(10923)).allowed, false);
+  assert.equal(inspectPaste('a'.repeat(32768)).allowed, true);
+  assert.equal(inspectPaste('a'.repeat(32769)).allowed, false);
 });

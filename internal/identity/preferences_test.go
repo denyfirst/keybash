@@ -368,3 +368,160 @@ func stringsRepeat(s string, n int) string { return string(bytes.Repeat([]byte(s
 // lookKey is where a look is kept: under its owner, and an ID that must be
 // the owner's own.
 func lookKey(owner, id string) []byte { return []byte(owner + "/" + id) }
+
+// A terminal's text size is kept with the account too, chosen as one of the
+// terminal page's steps, and reaches only its terminal pages' body tag.
+// Choosing it keeps the look and the picture, and choosing those keeps it.
+func TestTerminalTextSizeIsKeptWithTheAccountAndArrivesWithTheTerminal(t *testing.T) {
+	f, scans := serversFixture(t)
+	server, _ := addServerFixture(t, f.alice, scans, "Web", "10.20.0.7:22")
+	bob, b := f.person("bob", roleUser)
+	account := accountFixture(t, f.l, server, "deploy", "", b.ID)
+	body := regexp.MustCompile(`<body[^>]*>`)
+	page := func(path string) string {
+		t.Helper()
+		found := body.FindAllString(bob.expect("GET", path, "", 200).Body.String(), -1)
+		if len(found) != 1 {
+			t.Fatalf("%s has %d body tags", path, len(found))
+		}
+		return found[0]
+	}
+	terminal := func() string { t.Helper(); return page("/remote/ssh/" + account) }
+	text := func(word string, status int) {
+		t.Helper()
+		bob.expect("POST", "/api/preferences/text", inputJSON(map[string]string{"text": word}), status)
+	}
+	if got := terminal(); strings.Contains(got, "data-text") {
+		t.Fatalf("a new account's terminal arrived with a text size: %s", got)
+	}
+	bob.expect("POST", "/api/preferences", inputJSON(map[string]string{"theme": "dark", "menu": "collapsed"}), 204)
+	bob.expect("POST", "/api/preferences/picture", inputJSON(map[string]string{"picture": "sharp"}), 204)
+	for _, word := range []string{"80", "90", "110", "125", "150", "175", "200"} {
+		text(word, 204)
+		if got := terminal(); strings.Count(got, `data-text="`+word+`"`) != 1 || strings.Count(got, "data-text") != 1 {
+			t.Fatalf("%s arrived as %s", word, got)
+		}
+	}
+	if got := f.store.preferencesOf(b.ID); got != (preferences{Theme: "dark", Menu: "collapsed", Picture: "sharp", Text: "200"}) {
+		t.Fatalf("choosing the text size changed the rest: %+v", got)
+	}
+	bob.expect("POST", "/api/preferences", inputJSON(map[string]string{"theme": "light", "menu": "open"}), 204)
+	bob.expect("POST", "/api/preferences/picture", inputJSON(map[string]string{"picture": "auto"}), 204)
+	if got := terminal(); strings.Count(got, `data-text="200"`) != 1 {
+		t.Fatalf("choosing the look and the picture lost the text size: %s", got)
+	}
+	// It reaches no other page.
+	if got := page("/"); strings.Contains(got, "data-text") {
+		t.Fatalf("the workspace arrived with a text size: %s", got)
+	}
+	// A desktop's zoom is kept apart and never reaches a terminal.
+	bob.expect("POST", "/api/preferences/zoom", inputJSON(map[string]string{"zoom": "150"}), 204)
+	if got := terminal(); strings.Contains(got, "data-zoom") || strings.Count(got, `data-text="200"`) != 1 {
+		t.Fatalf("a desktop's zoom reached the terminal: %s", got)
+	}
+	// Anything but one exact step changes nothing.
+	for _, bad := range []string{
+		`{"text":"100%"}`, `{"text":"120"}`, `{"text":""}`, `{"text":"080"}`, `{"text":" 90"}`, `{"text":"90\" onload=\"x"}`, `{"text":110}`, `{"text":null}`,
+		`{"text":"110","theme":"dark"}`, `{"text":"110","text":"90"}`, `{"text":"110"} {}`, `{}`, `[]`, ``,
+	} {
+		bob.expect("POST", "/api/preferences/text", bad, 400)
+	}
+	if got := terminal(); strings.Count(got, `data-text="200"`) != 1 {
+		t.Fatalf("a refused word changed the text size: %s", got)
+	}
+	// Only a ready session of this account, with its proof, chooses.
+	proof := bob.csrf
+	bob.csrf = "wrong"
+	text("90", 403)
+	bob.csrf = proof
+	(&custodyClient{t: t, l: f.l}).expect("POST", "/api/preferences/text", inputJSON(map[string]string{"text": "90"}), 401)
+	if got := terminal(); strings.Count(got, `data-text="200"`) != 1 {
+		t.Fatalf("a refused request changed the text size: %s", got)
+	}
+	// The store keeps only a step.
+	if f.store.setPreferences(b.ID, preferences{Text: "120"}) == nil {
+		t.Fatal("the store kept a text size that is no step")
+	}
+	// 100 is the page's own size again.
+	text("100", 204)
+	if got := terminal(); strings.Contains(got, "data-text") {
+		t.Fatalf("100 arrived as %s", got)
+	}
+	if got := f.store.preferencesOf(b.ID); got != (preferences{Theme: "light", Zoom: "150"}) {
+		t.Fatalf("100 left %+v", got)
+	}
+}
+
+// A desktop's zoom is kept with the account the same way, as one of the
+// desktop page's steps, and reaches only its desktop pages' body tag. A
+// terminal's text size and a desktop's zoom are kept apart.
+func TestDesktopZoomIsKeptWithTheAccountAndArrivesWithTheDesktop(t *testing.T) {
+	l, store, c, record, _ := remoteFixture(t, "https://127.0.0.1:8443")
+	body := regexp.MustCompile(`<body[^>]*>`)
+	desktop := func() string {
+		t.Helper()
+		found := body.FindAllString(c.expect("GET", "/remote/rdp/"+record, "", 200).Body.String(), -1)
+		if len(found) != 1 {
+			t.Fatalf("the desktop page has %d body tags", len(found))
+		}
+		return found[0]
+	}
+	zoom := func(word string, status int) {
+		t.Helper()
+		c.expect("POST", "/api/preferences/zoom", inputJSON(map[string]string{"zoom": word}), status)
+	}
+	if got := desktop(); strings.Contains(got, "data-zoom") {
+		t.Fatalf("a new account's desktop arrived with a zoom: %s", got)
+	}
+	c.expect("POST", "/api/preferences/text", inputJSON(map[string]string{"text": "150"}), 204)
+	if got := desktop(); strings.Contains(got, "data-zoom") || strings.Contains(got, "data-text") {
+		t.Fatalf("a terminal's text size reached the desktop: %s", got)
+	}
+	c.expect("POST", "/api/preferences/picture", inputJSON(map[string]string{"picture": "sharp"}), 204)
+	for _, word := range []string{"110", "125", "150", "175", "200"} {
+		zoom(word, 204)
+		if got := desktop(); strings.Count(got, `data-zoom="`+word+`"`) != 1 || strings.Count(got, "data-zoom") != 1 || !strings.Contains(got, `data-picture="sharp"`) {
+			t.Fatalf("%s arrived as %s", word, got)
+		}
+	}
+	owner := mustLookup(t, store, "alice").ID
+	if got := store.preferencesOf(owner); got != (preferences{Picture: "sharp", Text: "150", Zoom: "200"}) {
+		t.Fatalf("choosing the zoom changed the rest: %+v", got)
+	}
+	// It reaches no other page.
+	if got := body.FindString(c.expect("GET", "/", "", 200).Body.String()); strings.Contains(got, "data-zoom") {
+		t.Fatalf("the workspace arrived with a zoom: %s", got)
+	}
+	// Anything but one exact step changes nothing; a terminal's smaller steps
+	// are no zoom.
+	for _, bad := range []string{
+		`{"zoom":"80"}`, `{"zoom":"90"}`, `{"zoom":"100%"}`, `{"zoom":"120"}`, `{"zoom":""}`, `{"zoom":"0110"}`, `{"zoom":"110\" onload=\"x"}`, `{"zoom":150}`, `{"zoom":null}`,
+		`{"zoom":"150","text":"150"}`, `{"zoom":"110","zoom":"125"}`, `{"text":"150"}`, `{"zoom":"110"} {}`, `{}`, `[]`, ``,
+	} {
+		c.expect("POST", "/api/preferences/zoom", bad, 400)
+	}
+	if got := desktop(); strings.Count(got, `data-zoom="200"`) != 1 {
+		t.Fatalf("a refused word changed the zoom: %s", got)
+	}
+	// Only a ready session of this account, with its proof, chooses.
+	proof := c.csrf
+	c.csrf = "wrong"
+	zoom("110", 403)
+	c.csrf = proof
+	(&custodyClient{t: t, l: l}).expect("POST", "/api/preferences/zoom", inputJSON(map[string]string{"zoom": "110"}), 401)
+	if got := desktop(); strings.Count(got, `data-zoom="200"`) != 1 {
+		t.Fatalf("a refused request changed the zoom: %s", got)
+	}
+	// The store keeps only a step.
+	if store.setPreferences(owner, preferences{Zoom: "90"}) == nil {
+		t.Fatal("the store kept a zoom that is no step")
+	}
+	// 100 is the page's own zoom again, and the text size stays.
+	zoom("100", 204)
+	if got := desktop(); strings.Contains(got, "data-zoom") {
+		t.Fatalf("100 arrived as %s", got)
+	}
+	if got := store.preferencesOf(owner); got != (preferences{Picture: "sharp", Text: "150"}) {
+		t.Fatalf("100 left %+v", got)
+	}
+}

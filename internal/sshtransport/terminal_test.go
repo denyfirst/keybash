@@ -68,6 +68,9 @@ type fixtureOptions struct {
 	prompts      []string
 	echos        []bool
 	userKeyAlgos []string // the server's accepted public key signature algorithms
+	// unwatched: nobody reads the requests (a browser test, whose page resizes
+	// as often as it likes), so none waits in events and blocks the rest.
+	unwatched bool
 }
 
 type sshFixture struct {
@@ -167,7 +170,9 @@ func newFixture(t *testing.T, options fixtureOptions) *sshFixture {
 			group.Go(func() {
 				defer channel.Close()
 				for request := range requests {
-					fixture.events <- requestEvent{request.Type, append([]byte(nil), request.Payload...), request.WantReply}
+					if !options.unwatched {
+						fixture.events <- requestEvent{request.Type, append([]byte(nil), request.Payload...), request.WantReply}
+					}
 					switch request.Type {
 					case "pty-req":
 						_ = request.Reply(!options.rejectPTY, nil)
