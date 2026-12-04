@@ -90,7 +90,7 @@ compares the new one on the server's own screen and accepts it.
 - **Adding straight into one:** **Add server** on a folder's heading, or
   **Add one here** in an empty folder, opens Add a server with that folder
   chosen. The sheet's **Folder** field changes it, or chooses **No folder**.
-- **Moving a server:** from its page, under **This server**, **Folder**.
+- **Putting a server in one:** from its page, under **This server**, **Folder**.
 - **Deleting a folder:** its servers move under **Other servers** and lose
   nothing.
 - **What they change:** only where servers show. Nobody's access changes, and
@@ -165,7 +165,19 @@ minutes, and each one is in [Activity](#activity). A person's page has the
 same, under **Access…** beside each account they are on.
 
 **This server**
-- **Name:** everyone who signs in to it sees it.
+- **Name and address,** changed with **Edit** (also beside the identity's
+  check at the top): the name everyone who signs in to it sees, and where it
+  is. A server whose IP address or port changed moves here and keeps its
+  accounts, the people on them and its history:
+  - Keybash first reads what answers at the new address. The identity pinned
+    now moves at once.
+  - A different one, for example after a reinstall, is compared as when adding
+    a server: the SSH key on its console, or the line from a desktop's own
+    screen. A desktop you added can also be taken without the check, and then
+    shows **Not checked**.
+  - Open sessions to it end, and people connect again.
+  - A server at a DNS name, from the server file, does not move here: add it
+    again at its new address.
 - **Folder:** where it shows on the Servers page and on Your servers, or no
   folder. It changes nothing else.
 - **What runs on it:** only the picture on its cards. Keybash connects the

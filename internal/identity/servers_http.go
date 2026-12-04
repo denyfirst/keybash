@@ -309,6 +309,30 @@ func (l *Lab) newServerLocked(protocol, address, port string) (*targetguard.Name
 	return target, endpoint, 0
 }
 
+// moveTargetLocked checks where an administrator asks to move a listed server
+// (ADR 0005). Only a server at a literal address can move, and only to a new
+// address or port that newServerLocked would take for a new server of its
+// kind. It returns the server as it is now, the guarded target a scan dials
+// and the new endpoint, or the status to refuse with.
+func (l *Lab) moveTargetLocked(id, address, port string) (webServer, *targetguard.NamedTarget, netip.AddrPort, int) {
+	w, e := l.store.listedServer(id)
+	switch {
+	case errors.Is(e, errMissing):
+		return w, nil, netip.AddrPort{}, 404
+	case e != nil:
+		return w, nil, netip.AddrPort{}, 503
+	case w.Hostname != "":
+		// A server at a DNS name came from the server file with its pinned
+		// addresses: only one at a literal address moves.
+		return w, nil, netip.AddrPort{}, 400
+	}
+	target, endpoint, refused := l.newServerLocked(w.Protocol, address, port)
+	if endpoint == w.endpoints()[0] {
+		refused = 400 // nowhere new
+	}
+	return w, target, endpoint, refused
+}
+
 // scanningLocked runs read with l.mu released, at most maxScans at once for the
 // whole gateway, and returns with it held again: 0, or the status to refuse with.
 func (l *Lab) scanningLocked(ctx context.Context, id [32]byte, s *session, read func()) int {
@@ -476,6 +500,7 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		return cert, refused
 	}
 	var e error
+	var moved *x509.Certificate // an RDP server's certificate at the address it moved to
 	switch {
 	case server == "" && action == "scan":
 		fields, ok := readFields(w, r, 1024, "protocol", "address", "port")
@@ -509,6 +534,46 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			return
 		}
 		result = identity{ssh.FingerprintSHA256(key), key.Type()}
+		return
+	case action == "address-scan" && r.Method == "POST":
+		// A listed server read at the address it is to move to (ADR 0005):
+		// whether the identity pinned now answers there. As anywhere, an RDP
+		// server's fingerprint is never said.
+		fields, ok := readFields(w, r, 1024, "address", "port")
+		if !ok {
+			status = 400
+			return
+		}
+		was, target, _, refused := l.moveTargetLocked(server, fields["address"], fields["port"])
+		if refused != 0 {
+			status = refused
+			return
+		}
+		if was.Protocol == "rdp" {
+			cert, refused := l.scanCertificateLocked(r.Context(), id, s, target)
+			if refused != 0 {
+				status = refused
+				return
+			}
+			if !usableLeaf(cert, target, l.now()) {
+				status = 422
+				return
+			}
+			result = struct {
+				Expires int64 `json:"expires"`
+				Same    bool  `json:"same"`
+			}{cert.NotAfter.Unix(), bytes.Equal(cert.Raw, was.Certificate)}
+			return
+		}
+		key, refused := l.scanLocked(r.Context(), id, s, target)
+		if refused != 0 {
+			status = refused
+			return
+		}
+		result = struct {
+			identity
+			Same bool `json:"same"`
+		}{identity{ssh.FingerprintSHA256(key), key.Type()}, bytes.Equal(key.Marshal(), was.HostKey)}
 		return
 	case server == "" && action == "":
 		// folder, when not empty, puts the new server straight into that listed
@@ -663,6 +728,63 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		note := l.serverNoteLocked(s, "server-identity", server, "")
 		note.Detail = map[string]string{"fingerprint": ssh.FingerprintSHA256(key)}
 		e = l.store.repinServer(actor, server, key.Marshal(), note)
+	case action == "address" && r.Method == "POST":
+		// The server moved (ADR 0005). At the new address it must show the
+		// identity pinned now (the page sends that fingerprint), or, as for a
+		// new server, the one the administrator compared on its console, or an
+		// RDP certificate they chose to take unchecked. Its sessions end at the
+		// reload below.
+		fields, ok := readFields(w, r, 1024, "address", "port", "fingerprint")
+		unchecked := fields["fingerprint"] == uncheckedPrint
+		if !ok || !validFingerprint(fields["fingerprint"]) && !unchecked {
+			status = 400
+			return
+		}
+		was, target, endpoint, refused := l.moveTargetLocked(server, fields["address"], fields["port"])
+		if refused == 0 && unchecked && (was.Protocol != "rdp" || was.FromFile) {
+			refused = 400
+		}
+		if refused != 0 {
+			status = refused
+			return
+		}
+		var found []byte
+		if was.Protocol == "rdp" {
+			cert, refused := l.scanCertificateLocked(r.Context(), id, s, target)
+			if refused != 0 {
+				status = refused
+				return
+			}
+			if !unchecked && certificatePrint(cert) != fields["fingerprint"] {
+				status = 409
+				return
+			}
+			if !usableLeaf(cert, target, l.now()) {
+				status = 422
+				return
+			}
+			found, moved = cert.Raw, cert
+		} else {
+			key, refused := l.scanLocked(r.Context(), id, s, target)
+			if refused != 0 {
+				status = refused
+				return
+			}
+			if ssh.FingerprintSHA256(key) != fields["fingerprint"] {
+				status = 409
+				return
+			}
+			found = key.Marshal()
+		}
+		note := l.serverNoteLocked(s, "server-address", server, "")
+		note.Detail = map[string]string{"from": was.endpoints()[0].String(), "to": endpoint.String()}
+		if !bytes.Equal(found, was.identity()) {
+			note.Detail["fingerprint"] = identityFingerprint(RemoteTarget{Protocol: was.Protocol, Identity: found})
+			if unchecked {
+				note.Detail["unchecked"] = "yes"
+			}
+		}
+		e = l.store.moveServer(actor, server, was.identity(), endpoint.Addr().String(), endpoint.Port(), found, unchecked, note)
 	// The accounts (ADR 0010). Nothing here answers with a secret; the page
 	// reads the list again.
 	case action == "accounts" && r.Method == "POST":
@@ -822,8 +944,12 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		status = 403
 	default:
 		// The change holds now: whoever lost an account, or a lease granted
-		// for a server's old identity, is cut off at once.
+		// for a server's old identity or address, is cut off at once.
 		_ = l.reloadServersLocked()
+		if moved != nil {
+			// What answered at the new address is what the server shows now.
+			l.noteCertificateLocked(server, moved)
+		}
 	}
 	if e != nil {
 		result = nil

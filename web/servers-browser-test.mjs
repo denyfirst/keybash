@@ -44,7 +44,7 @@ try {
   // The server from the file moved into the list with no account, so nobody
   // reaches it, and it is managed here like any other.
   assert.equal(await row('Catalog box').locator('.server-accounts').textContent(), 'No accounts yet: nobody can connect.', 'a server from the file came open to people');
-  assert.equal(await row('Catalog box').getByRole('link', { name: 'Open', exact: true }).count(), 1, 'a server from the file cannot be managed here');
+  assert.equal(await row('Catalog box').getByRole('link', { name: 'Edit', exact: true }).count(), 1, 'a server from the file cannot be managed here');
   // Where a server may be is said only when an address falls outside it; the
   // page and the sheet say nothing of it while servers can be added.
   assert(await page.locator('#server-networks').isHidden(), 'the page spoke of networks while servers can be added');
@@ -204,23 +204,61 @@ try {
   await page.unroute(config.Origin + '/api/servers'); await page.reload(); await card('deploy').waitFor(); await settled();
 
   stage = 'this server';
-  // The identity card offers only its check; the name, the picture, its
-  // folder (ADR 0017) and removing the server sit under This server.
-  assert.deepEqual(await page.locator('#server-card button').allTextContents(), ['Check identity'], 'the identity card offered more than its check');
+  // The identity card offers its check and Edit; Edit, the picture, its
+  // folder (ADR 0017) and removing the server sit under This server too.
+  assert.deepEqual(await page.locator('#server-card button').allTextContents(), ['Check identity', 'Edit'], 'the identity card offered more than its check and Edit');
   assert.equal(await page.locator('#server-card .record-name').textContent(), 'Server identity');
-  assert.equal(await page.locator('#server-name-now').textContent(), 'Build box');
+  assert.equal(await page.locator('#server-name-now').textContent(), 'Build box · 10.20.0.7:22');
   assert.equal(await page.locator('#server-system-now').textContent(), 'Not chosen');
   assert.equal(await page.locator('#guide').getAttribute('href'), 'https://github.com/denyfirst/keybash/blob/main/docs/GUIDE.md#a-servers-page');
-  assert.deepEqual(await page.locator('#server-settings button').allTextContents(), ['Rename', 'Choose', 'Choose', 'Change', 'Remove server']);
+  assert.deepEqual(await page.locator('#server-settings button').allTextContents(), ['Edit', 'Choose', 'Choose', 'Change', 'Remove server']);
   assert.equal(await page.locator('#server-folder-now').textContent(), 'None');
   // File transfer starts off on every server (ADR 0011).
   assert.equal(await page.locator('#server-files-now').textContent(), 'Off');
-  await page.locator('#server-rename').click(); await page.locator('#rename-dialog').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#rename-name').inputValue(), 'Build box');
-  await page.locator('#rename-cancel').click(); await page.locator('#rename-dialog').waitFor({ state: 'hidden' });
   await page.locator('#server-system').click(); await page.locator('#system-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#system-title').textContent(), 'What runs on Build box?');
   await page.locator('#system-cancel').click(); await page.locator('#system-dialog').waitFor({ state: 'hidden' });
+
+  stage = 'edit the server';
+  // Edit holds its name and where it is (ADR 0005). It opens on both, and
+  // says nothing of moving until the address or port changes.
+  const editSays = () => Promise.all([page.locator('#edit-moves').isVisible(), page.locator('#edit-check').isVisible(), page.locator('#edit-paste').isVisible(), page.locator('#edit-submit').textContent()]);
+  await page.locator('#server-edit').click(); await page.locator('#edit-dialog').waitFor({ state: 'visible' });
+  assert.deepEqual(await Promise.all(['#edit-name', '#edit-address', '#edit-port'].map(id => page.locator(id).inputValue())), ['Build box', '10.20.0.7', '22']);
+  assert.equal(await page.locator('#edit-port-label').textContent(), 'SSH port');
+  assert(await page.locator('#edit-fixed').isHidden(), 'a server at an address was said to be fixed');
+  assert.deepEqual(await editSays(), [false, false, false, 'Save']);
+  // Nothing changed: Save only closes it, and nothing is sent.
+  const edits = []; const watchEdits = request => { if (request.method() === 'POST' && /\/api\/servers\//.test(request.url())) edits.push(new URL(request.url()).pathname); };
+  page.on('request', watchEdits);
+  await page.locator('#edit-submit').click(); await page.locator('#edit-dialog').waitFor({ state: 'hidden' }); await settled();
+  assert.deepEqual(edits, [], 'an unchanged sheet sent a change');
+  // A different key answers at the new address: it is read and shown beside
+  // the one pinned now, and Save waits for the console comparison.
+  await page.locator('#server-card').getByRole('button', { name: 'Edit', exact: true }).click(); await page.locator('#edit-dialog').waitFor({ state: 'visible' });
+  await page.locator('#edit-address').fill('10.20.0.27');
+  assert.deepEqual(await editSays(), [true, false, false, 'Save']);
+  await page.locator('#edit-submit').click(); await page.locator('#edit-check').waitFor({ state: 'visible' }); await settled();
+  assert.deepEqual(await editSays(), [false, true, false, 'Save with the new key']);
+  assert.deepEqual([await page.locator('#edit-pinned').textContent(), await page.locator('#edit-print').textContent()], [config.Fingerprint, config.Moved]);
+  assert(!await page.locator('#edit-same').isChecked(), 'the comparison came ticked');
+  await page.locator('#edit-submit').click(); await sheetNotice('edit-dialog').filter({ hasText: /^Compare the fingerprint on the server’s console first, then tick the box\.$/ }).waitFor();
+  assert.deepEqual(edits, ['/api/servers/' + buildID + '/address-scan'], 'the server moved before its new key was compared');
+  // Going elsewhere starts over: where its own key answers, it moves at once
+  // with that key, and the page says so.
+  await page.locator('#edit-address').fill('10.20.0.17');
+  assert.deepEqual(await editSays(), [true, false, false, 'Save']);
+  assert.equal(await sheetNotice('edit-dialog').textContent(), '', 'the old answer stayed for another address');
+  await page.locator('#edit-submit').click(); await page.locator('#edit-dialog').waitFor({ state: 'hidden' }); await settled();
+  page.off('request', watchEdits);
+  assert.deepEqual(edits.slice(1), ['/api/servers/' + buildID + '/address-scan', '/api/servers/' + buildID + '/address']);
+  assert.equal(await page.locator('#notice').textContent(), 'Build box moved to 10.20.0.17:22. Open sessions to it were closed.');
+  assert.equal(await page.locator('#server-name-now').textContent(), 'Build box · 10.20.0.17:22');
+  assert.match(await page.locator('#server-card .record-meta').textContent(), /^Terminal \(SSH\) · 10\.20\.0\.17:22/);
+  assert.equal(await page.locator('#server-card .fingerprint').textContent(), config.Fingerprint, 'the pinned key changed on a move to its own key');
+  // Its account and the person on it came along.
+  assert.equal(await card('deploy').count(), 1, 'the account did not move with the server');
+  assert.equal((await page.request.post(`${config.Origin}/__fixture/next-minute`, { headers: { 'X-Fixture-Control': config.Control } })).status(), 204);
 
   stage = 'narrow pages';
   // At any width the list keeps a server's fingerprint readable on its own
@@ -629,6 +667,34 @@ try {
   assert.equal(await row('Desk').locator('.server-state').textContent(), 'Ready');
   assert(await page.locator('#attention').isHidden() && await page.locator('#rail-attention').isHidden(), 'the alarm outlived the check');
 
+  stage = 'desktop: move it';
+  // A desktop moves the same way. A different certificate at the new address
+  // asks for the line from its own screen, and the page never shows the
+  // print it asks for; a line that differs keeps the sheet where it was.
+  await page.goto(config.Origin + deskPath); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#server-edit').click(); await page.locator('#edit-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#edit-port-label').textContent(), 'RDP port');
+  await page.locator('#edit-address').fill('10.20.0.28'); await page.locator('#edit-submit').click();
+  await page.locator('#edit-paste').waitFor({ state: 'visible' }); await settled();
+  assert.deepEqual(await editSays(), [false, false, true, 'Compare and save']);
+  assert(await page.locator('#edit-verify').isChecked() && await page.locator('#edit-verify-choice').isVisible(), 'the check was not chosen from the start');
+  assert.doesNotMatch(await page.locator('#edit-dialog').textContent(), new RegExp(config.Elsewhere.slice(7)), 'the page showed the fingerprint it asks for');
+  await page.locator('#edit-answer').fill(config.Renewed); await page.locator('#edit-submit').click();
+  await sheetNotice('edit-dialog').filter({ hasText: /not what the server shows/ }).waitFor(); await settled();
+  assert(await page.locator('#edit-paste').isVisible() && await page.locator('#edit-answer').inputValue() === config.Renewed, 'a line that differs started the comparison over');
+  // Unticked, it says what that risks, and the answer to the last line goes.
+  await page.locator('#edit-verify').uncheck();
+  assert(await page.locator('#edit-steps').isHidden() && await page.locator('#edit-unchecked').isVisible(), 'unticking the check did not say what it risks');
+  assert.equal(await page.locator('#edit-submit').textContent(), 'Save without checking');
+  assert.equal(await sheetNotice('edit-dialog').textContent(), '', 'the answer to the last line stayed');
+  await page.locator('#edit-verify').check(); await page.locator('#edit-answer').fill(config.Elsewhere); await page.locator('#edit-submit').click();
+  await page.locator('#edit-dialog').waitFor({ state: 'hidden' }); await settled();
+  assert.equal(await page.locator('#notice').textContent(), 'Desk moved to 10.20.0.28:3389, with its new identity. Open sessions to it were closed.');
+  assert.equal(await page.locator('#server-name-now').textContent(), 'Desk · 10.20.0.28:3389');
+  assert.equal(await page.locator('#server-card .server-state').textContent(), 'Ready');
+  assert.equal((await page.request.post(`${config.Origin}/__fixture/next-minute`, { headers: { 'X-Fixture-Control': config.Control } })).status(), 204);
+  await page.goto(config.Origin + '/servers'); await row('Desk').waitFor(); await settled();
+
   stage = 'desktop: add without checking';
   await page.locator('#add-server').click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
   await page.locator('#server-kind [data-protocol=rdp]').click();
@@ -725,6 +791,7 @@ try {
   const sentences = await page.locator('.activity-sentence').allTextContents();
   assert.equal(sentences[0], 'alice took bob off kbtest on Desk', 'the newest entry is not the last change');
   assert(sentences.includes('alice added Build box (terminal at 10.20.0.7:22)'), 'the added server is not in the record');
+  assert(sentences.includes('alice moved Build box from 10.20.0.7:22 to 10.20.0.17:22'), 'the move is not in the record');
   // Added straight into a folder, the line says which; a desktop added
   // unchecked into one carries five details, the most of any kind, and reads.
   await page.route(config.Origin + '/api/activity', async route => {

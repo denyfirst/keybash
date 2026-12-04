@@ -195,6 +195,10 @@ try {
   await page.keyboard.press('Escape');
   await toggle.click(); await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false'); assert.equal(await page.locator('#rail-page').textContent(), 'Account');
+  // The narrowest phones as well: the Account page fits 320 px. Its grid once
+  // took its widest panel's own width and scrolled sideways there.
+  await page.setViewportSize({ width: 320, height: 700 }); await settled();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'the Account page scrolls sideways at 320 px');
   await page.setViewportSize({ width: 1280, height: 1100 });
   // Completing sign-in counts as fresh proof for ten minutes; let it lapse.
   // New recovery codes then need the phone's code alone: a wrong one is asked

@@ -88,6 +88,7 @@ var activityKinds = map[string][]string{
 	"server-picture":         {"system"},
 	"server-files":           {"files"},
 	"server-identity":        {"fingerprint"},
+	"server-address":         {"from", "to", "fingerprint", "unchecked"}, // moved (ADR 0005); fingerprint when the identity changed
 	"server-removed":         nil,
 	"account-added":          {"kind"},
 	"account-person-added":   nil,
