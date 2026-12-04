@@ -605,7 +605,7 @@ const windowsKeyCommand = (line, who) => [
 // The command an administrator runs on a Windows server: the fingerprint of the
 // certificate Remote Desktop uses now. Fixed text, the same for every server.
 const windowsCommand = `$t = (Get-CimInstance -Namespace root/cimv2/TerminalServices -ClassName Win32_TSGeneralSetting -Filter "TerminalName='RDP-Tcp'").SSLCertificateSHA1Hash; $c = Get-ChildItem Cert:\\LocalMachine -Recurse | Where-Object Thumbprint -eq $t | Select-Object -First 1; 'SHA256:' + -join ([Security.Cryptography.SHA256]::Create().ComputeHash($c.RawData) | ForEach-Object { $_.ToString('x2') })`;
-for (const id of ['server-command', 'identity-command']) if ($(id)) $(id).textContent = windowsCommand;
+for (const id of ['server-command', 'identity-command', 'edit-command']) if ($(id)) $(id).textContent = windowsCommand;
 // The line that command prints, as pasted: the spaces and breaks a terminal may
 // add are dropped. Keybash, not the person, compares it with what the server
 // shows, and the page is never told that value.
@@ -696,7 +696,7 @@ function serverRow(server) {
   if (note) row.append(make('p', 'server-help server-note', note));
   // What needs doing comes first, and looks like it.
   if (role === 'admin' && needsChecking(server)) buttonIn(actions, 'Check identity', '', () => { void run(() => openIdentity(server)); });
-  actions.append(pageLink(`/servers/${server.id}`, role === 'admin' ? 'Open' : 'View', 'button-link secondary'));
+  actions.append(pageLink(`/servers/${server.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
   return row;
 }
 async function loadServers() {
@@ -905,13 +905,16 @@ function serverHead(server) {
   if (needsChecking(server)) buttonIn(actions, 'Check identity', '', check);
   else if (server.available && server.unchecked) buttonIn(actions, 'Check now', '', check);
   else if (server.available) buttonIn(actions, 'Check identity', 'secondary', check);
+  // Its name and where it is, in one sheet.
+  buttonIn(actions, 'Edit', 'secondary', () => openEdit(server));
   return card;
 }
-// This server: its name, its picture and removing it, as on the Account page.
+// This server: its name and address, its picture and removing it, as on the
+// Account page.
 function paintSettings(server) {
   $('server-settings').hidden = !server || role !== 'admin';
   if ($('server-settings').hidden) return;
-  $('server-name-now').textContent = server.name;
+  $('server-name-now').textContent = `${server.name} · ${hostPort(server.hostname, server.port)}`;
   $('server-system-now').textContent = systems[server.system]?.title ?? 'Not chosen';
   $('server-system').textContent = systems[server.system] ? 'Change' : 'Choose';
   // File transfer is an SSH server's (ADR 0011).
@@ -921,7 +924,7 @@ function paintSettings(server) {
   $('server-folder-now').textContent = folderOf(server.folder)?.name ?? 'None';
   $('server-folder').textContent = server.folder ? 'Change' : 'Choose';
 }
-$('server-rename')?.addEventListener('click', () => { if (shownServer) openRename(shownServer); });
+$('server-edit')?.addEventListener('click', () => { if (shownServer) openEdit(shownServer); });
 $('server-system')?.addEventListener('click', () => { if (shownServer) openSystemPicker(shownServer); });
 $('server-files')?.addEventListener('click', () => {
   if (busy || !shownServer || shownServer.protocol !== 'ssh') return;
@@ -1262,7 +1265,7 @@ function openSystemPicker(server) {
 }
 $('system-cancel')?.addEventListener('click', () => $('system-dialog').close());
 
-// ── Adding, renaming and checking a server ───────────────────────────────
+// ── Adding, editing and checking a server ────────────────────────────────
 // Why a server request was refused, in the words of the step that asked.
 function serverError(error, adding = false, protocol = 'ssh') {
   const rdp = protocol === 'rdp';
@@ -1321,9 +1324,42 @@ function chooseServerKind(protocol) {
   serverStep(false);
 }
 document.querySelectorAll('#server-kind .segment').forEach(segment => segment.addEventListener('click', () => { if (!busy) chooseServerKind(segment.dataset.protocol); }));
-function openRename(server) {
+// Edit a server: its name, and where it is (ADR 0005). A server that moved
+// keeps its accounts, the people on them and its record. At the new address
+// Keybash reads it first: the identity pinned now moves with it as it is, and
+// a different one is pinned only as the administrator compares it on the
+// server's own console, as when it was added. Only a server at an IP address
+// moves; one at a DNS name came from the server file.
+const atAddress = server => server.addresses.length === 1 && server.addresses[0] === server.hostname;
+function editMoves() {
+  const server = pendingServer;
+  return Boolean(server) && atAddress(server) && ($('edit-address').value.trim().toLowerCase() !== server.hostname || $('edit-port').value.trim() !== String(server.port));
+}
+// The step the sheet is at: where the server is, or the comparison a
+// different identity at the new address needs.
+function editStep(check = '') {
+  $('edit-check').hidden = check !== 'ssh'; $('edit-paste').hidden = check !== 'rdp';
+  if (!check) { scanned = null; $('edit-print').textContent = ''; $('edit-same').checked = false; $('edit-answer').value = ''; $('edit-verify').checked = true; }
+  editWords();
+}
+function editWords() {
+  const check = scanned?.check, verify = $('edit-verify').checked;
+  $('edit-steps').hidden = check === 'rdp' && !verify; $('edit-unchecked').hidden = check !== 'rdp' || verify;
+  $('edit-moves').hidden = !editMoves() || Boolean(check);
+  $('edit-submit').textContent = check === 'ssh' ? 'Save with the new key' : check === 'rdp' ? (verify ? 'Compare and save' : 'Save without checking') : 'Save';
+}
+function openEdit(server) {
   if (busy) return;
-  pendingServer = server; $('rename-name').value = server.name; dialogNotice(''); $('rename-dialog').showModal(); $('rename-name').focus();
+  pendingServer = server; dialogNotice('');
+  const moves = atAddress(server);
+  $('edit-name').value = server.name; $('edit-address').value = moves ? server.hostname : ''; $('edit-port').value = String(server.port);
+  $('edit-port-label').textContent = server.protocol === 'rdp' ? 'RDP port' : 'SSH port';
+  $('edit-place').hidden = !moves; $('edit-address').required = $('edit-port').required = moves;
+  $('edit-fixed').hidden = moves;
+  $('edit-fixed').textContent = moves ? '' : `It is at the DNS name ${server.hostname} (${server.addresses.join(', ')}), from the server file. Only a server at an IP address moves here: to move this one, add it again at its new address.`;
+  // Only an administrator's own server may be taken unchecked.
+  $('edit-verify-choice').hidden = !server.added_by;
+  editStep(); $('edit-dialog').showModal(); $('edit-name').focus();
 }
 // Checking a server's identity reads it again; a different key is accepted
 // only after the administrator compares it on the server's console. For a
@@ -1436,13 +1472,58 @@ bind('server-form', async () => {
   if (added) { busy = false; openAccountForm(added, said); busy = true; notice(lost); }
   else notice([said, lost].filter(Boolean).join(' '));
 });
-$('rename-cancel')?.addEventListener('click', () => $('rename-dialog').close());
-$('rename-dialog')?.addEventListener('close', () => { pendingServer = null; });
-bind('rename-form', async () => {
-  const server = pendingServer, name = $('rename-name').value.trim();
+$('edit-cancel')?.addEventListener('click', () => $('edit-dialog').close());
+$('edit-dialog')?.addEventListener('close', () => { pendingServer = null; editStep(); });
+// Changing where it goes after it was read starts the comparison over.
+for (const id of ['edit-address', 'edit-port']) $(id)?.addEventListener('input', () => { if (scanned) { notice(''); editStep(); } else editWords(); });
+$('edit-verify')?.addEventListener('change', () => { notice(''); editWords(); if ($('edit-verify').checked) $('edit-answer').focus(); });
+bind('edit-form', async () => {
+  const server = pendingServer, name = $('edit-name').value.trim();
   if (!server) return;
-  if (name !== server.name) await request(`/api/servers/${server.id}/name`, 'POST', { name });
-  $('rename-dialog').close(); await refreshServer(server.id); notice('Renamed.');
+  const rdp = server.protocol === 'rdp', address = $('edit-address').value.trim().toLowerCase(), port = $('edit-port').value.trim();
+  let moved = '', changed = false;
+  if (editMoves()) {
+    // First read it where it is to go. The identity pinned now moves on at
+    // once; a different one waits for the comparison.
+    if (!scanned || scanned.address !== address || scanned.port !== port) {
+      let data;
+      try { data = await request(`/api/servers/${server.id}/address-scan`, 'POST', { address, port }); }
+      catch (error) { throw serverError(error, false, server.protocol); }
+      if (typeof data?.same !== 'boolean' || (rdp ? !Number.isInteger(data.expires) : !sshPrintOK(data.fingerprint) || data.algorithm !== 'ssh-ed25519')) throw new Error('invalid identity');
+      if (pendingServer !== server || !$('edit-dialog').open) return;
+      scanned = { address, port, same: data.same, check: data.same ? '' : rdp ? 'rdp' : 'ssh', fingerprint: data.fingerprint };
+      if (!data.same) {
+        editStep(scanned.check);
+        if (rdp) $('edit-answer').focus();
+        else { $('edit-pinned').textContent = server.fingerprint; $('edit-print').textContent = data.fingerprint; $('edit-same').focus(); }
+        return;
+      }
+    }
+    let fingerprint = server.fingerprint;
+    const unchecked = scanned.check === 'rdp' && !$('edit-verify').checked;
+    if (scanned.check === 'rdp') fingerprint = unchecked ? 'unchecked' : pastedPrint('edit-answer');
+    else if (scanned.check === 'ssh') {
+      if (!$('edit-same').checked) { notice('Compare the fingerprint on the server’s console first, then tick the box.'); return; }
+      fingerprint = scanned.fingerprint;
+    }
+    try { await request(`/api/servers/${server.id}/address`, 'POST', { address, port, fingerprint }); }
+    catch (error) {
+      // A pasted line that differs says so; otherwise what answers there
+      // changed since it was read, so the next Save reads it again.
+      if (error.status !== 409) throw serverError(error, false, server.protocol);
+      const status = scanned.check === 'rdp' && !unchecked ? 'print-differs' : 'changed';
+      if (status === 'changed') editStep();
+      throw Object.assign(new Error('server refused'), { status });
+    }
+    moved = `${hostPort(address, port)}${!scanned.check ? '' : unchecked ? ', with a new identity not checked yet' : ', with its new identity'}`;
+    // From here the sheet holds the server where it is now, so a name refused
+    // next is saved again on its own, with no second move.
+    pendingServer = await refreshServer(server.id) ?? server; editStep();
+  }
+  if (name !== server.name) { await request(`/api/servers/${server.id}/name`, 'POST', { name }); changed = true; }
+  $('edit-dialog').close(); await refreshServer(server.id);
+  if (moved) notice(`${name} moved to ${moved}. Open sessions to it were closed.`);
+  else if (changed) notice('Saved.');
 });
 $('identity-cancel')?.addEventListener('click', () => $('identity-dialog').close());
 $('identity-dialog')?.addEventListener('close', () => { pendingServer = null; scanned = null; });
@@ -1684,7 +1765,7 @@ async function reloadPersonOrList(id) { if (route.name === 'person') await loadP
 // by its kind's word alone.
 const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'confirmed', 'confirm-refused', 'signed-out', 'invite-taken', 'reset-taken',
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
-  'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-removed',
+  'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
   'account-key-used', 'account-removed', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
@@ -1771,6 +1852,7 @@ function sentence(e, oneServer = false) {
     case 'server-picture': return [who, ' set what runs on ', server, `: ${systems[d.system]?.title ?? 'none'}`];
     case 'server-files': return [who, ' set file transfer on ', server, ` to ${filesWordsLong[d.files] ?? d.files}`];
     case 'server-identity': return [who, ' accepted a new identity for ', server];
+    case 'server-address': return [who, ' moved ', server, ' from ', { b: d.from ?? '?' }, ' to ', { b: d.to ?? '?' }, d.fingerprint ? `, with a new identity${d.unchecked ? ' not checked on its own screen' : ''}` : ''];
     case 'server-removed': return [who, ' removed ', server];
     case 'account-added': return [who, ' added the account ', ...at, d.kind === 'password' ? ' with a password' : ' with a key made by Keybash'];
     case 'account-person-added': return [who, ' put ', person, ' on ', ...at];

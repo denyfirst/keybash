@@ -399,6 +399,65 @@ func (s *Store) repinCertificate(actor, id string, certificate []byte, unchecked
 	}, notes...)
 }
 
+// moveServer puts a server at another literal address or port (ADR 0005),
+// with the identity that answered there. If that identity is the one pinned,
+// the server stays as it was, checked or not. A different one replaces it, and
+// an RDP server is left unchecked only if the administrator chose that. was is
+// the identity the administrator's page compared against; if it changed
+// meanwhile, nothing moves. No other listed server may answer at the new
+// address. Sessions through its accounts end, as when its identity changes.
+func (s *Store) moveServer(actor, id string, was []byte, address string, port uint16, identity []byte, unchecked bool, notes ...activityEntry) error {
+	if _, ok := serverAddress(address); !ok || port == 0 {
+		return errRefused
+	}
+	return s.editServer(actor, id, func(tx *bolt.Tx, w *webServer) error {
+		// Only a server at a literal address moves: one at a DNS name came
+		// from the server file with the addresses its name was pinned to.
+		if w.Hostname != "" || !bytes.Equal(w.identity(), was) || unchecked && w.Protocol != "rdp" {
+			return errRefused
+		}
+		if w.Address == address && w.Port == port {
+			return errUnchanged
+		}
+		w.Address, w.Port = address, port
+		if !bytes.Equal(identity, was) {
+			if w.Protocol == "rdp" {
+				w.Certificate, w.Unchecked = bytes.Clone(identity), unchecked
+			} else {
+				w.HostKey = bytes.Clone(identity)
+			}
+		}
+		list, e := s.servers(tx)
+		if e != nil {
+			return errRefused
+		}
+		if overlaps(slices.DeleteFunc(list, func(other webServer) bool { return other.ID == id }), *w) {
+			return errDuplicate
+		}
+		return nil
+	}, notes...)
+}
+
+// listedServer reads one listed server, never a removed marker: errMissing
+// when there is none.
+func (s *Store) listedServer(id string) (webServer, error) {
+	var w webServer
+	missing := false
+	e := s.view(func(tx *bolt.Tx) error {
+		var e error
+		w, e = s.server(tx, id)
+		missing = e == errMissing || e == nil && w.Removed
+		return e
+	})
+	switch {
+	case missing:
+		return webServer{}, errMissing
+	case e != nil:
+		return webServer{}, e
+	}
+	return w, nil
+}
+
 // deleteServer removes a server. One that came from the file stays as a
 // removed marker, so the file does not bring it back at the next start.
 func (s *Store) deleteServer(actor, id string, notes ...activityEntry) error {

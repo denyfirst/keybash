@@ -77,7 +77,8 @@ the same power, so their reach needs a limit the gateway cannot lift.
     cannot map the network.
   - **Add** a server with the fingerprint they compared. This needs a fresh
     phone code, and the server takes effect with no restart.
-  - **Rename** a server.
+  - **Edit** a server: its name, and where a server at a literal address is
+    (see "Moving a server" under Progress).
   - **Remove** a server. This ends its sessions at once and marks connections
     to it unavailable.
   - **Accept a changed identity.** This needs a fresh phone code, and owners
@@ -149,6 +150,32 @@ the same power, so their reach needs a limit the gateway cannot lift.
   - After an administrator accepts a new certificate, each person still accepts
     it once on their own connection. A compromised administrator account could
     otherwise point someone's stored password at another machine.
+- **Moving a server,** decided on 2026-12-04: a server at a literal address
+  moves to another address or port inside the target networks without being
+  added again. Its accounts, the people on them, its folder and its record
+  stay.
+  - The gateway first reads what answers at the new address, through the
+    target guard and under the scan limits, as for a new server. The address
+    and port must be ones a new server of its kind could take, and no other
+    listed server may answer there.
+  - **The identity pinned now:** the server moves at once and stays checked or
+    not checked as it was. Each session's own handshake still proves that exact
+    identity, so nothing else can answer as the server afterwards.
+  - **A different identity** is pinned only as for a new server: the SSH key the
+    administrator compared on the console, the line from an RDP server's own
+    screen, or, for an RDP server an administrator added, a certificate taken
+    unchecked, which marks it **Not checked**. The page is never told an RDP
+    server's new fingerprint.
+  - A move needs a fresh factor. Sessions through its accounts end, the
+    certificate watch learns what answered at the new address, and the
+    activity record keeps the old and new address, and the new fingerprint
+    when it changed.
+  - A server at a DNS name came from the server file with the addresses its
+    name was pinned to. It does not move on the page; it can be added again at
+    its new address.
+  - The store refuses a move computed against an identity that changed
+    meanwhile, one to where another listed server answers, and an unchecked
+    identity for anything but an administrator's own RDP server.
 - Next: **D**.
 
 ## Consequences
@@ -160,6 +187,15 @@ the same power, so their reach needs a limit the gateway cannot lift.
   networks and connect to them with credentials it holds. The fresh phone
   code, the kernel boundary and the audit record (planned) limit and record
   that. It still cannot read other people's secrets.
+- With its phone code, such an account can already put itself on any server
+  account and connect. Moving a server to a different identity adds one
+  thing: a host it controls inside the target networks can be pinned as the
+  server, and then receives the passwords sent through that server's password
+  accounts. A key account's key never leaves the gateway, and its signature is
+  bound to one session. The move needs a fresh factor and is recorded with the
+  new fingerprint. Whether a move to a different identity, like putting oneself
+  on an account, should need a second administrator is for the approvers
+  decision.
 - The access lists and server changes are written to the audit record once
   that exists; until then they are visible on the Servers page only.
 - Each phase is merged only with success, refusal, malformed-input and abuse

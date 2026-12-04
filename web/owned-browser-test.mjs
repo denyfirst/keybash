@@ -30,7 +30,7 @@ try{
  await account.locator('#access .empty-state').waitFor();assert.equal(await account.locator('#access .server-card').count(),0);assert.equal(await account.locator('.rail-item[href="/keys"], #new-connection, #add-record').count(),0,'the personal path is back');
  stage="the server's page";await account.getByRole('link',{name:'Open Servers',exact:true}).click();await account.waitForURL(config.Origin+'/servers');await account.locator('#servers-panel').waitFor({state:'visible'});await settle();
  const row=account.locator('.server-row',{has:account.locator('.record-name',{hasText:new RegExp(`^${serverName}$`)})});await row.locator('.server-accounts').filter({hasText:/^No accounts yet/}).waitFor();
- await row.getByRole('link',{name:'Open',exact:true}).click();await account.waitForURL(config.Origin+'/servers/'+config.Target);await account.locator('#server-panel').waitFor({state:'visible'});await settle();
+ await row.getByRole('link',{name:'Edit',exact:true}).click();await account.waitForURL(config.Origin+'/servers/'+config.Target);await account.locator('#server-panel').waitFor({state:'visible'});await settle();
  assert.equal(await account.locator('h1').textContent(),serverName);assert.equal(await account.locator('#server-card .fingerprint').textContent(),config.Fingerprint);await account.locator('#accounts .empty-state').waitFor();
  // A key made here: only its line comes back, with restrict,pty, as the one command to run on the server.
  stage="a key made here";await account.locator('#add-account').click();await account.locator('#account-dialog').waitFor({state:'visible'});

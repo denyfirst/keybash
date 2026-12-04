@@ -303,6 +303,8 @@ func TestServersPageIsForFreshAdministrators(t *testing.T) {
 		c.expect("POST", "/api/servers/scan", scan, 403)
 		c.expect("POST", "/api/servers", inputJSON(map[string]string{"protocol": "ssh", "name": "x", "address": "10.20.0.7", "port": "22", "fingerprint": "SHA256:" + strings.Repeat("A", 43), "folder": ""}), 403)
 		c.expect("POST", "/api/servers/"+f.target.ID+"/name", inputJSON(map[string]string{"name": "x"}), 403)
+		c.expect("POST", "/api/servers/"+f.target.ID+"/address-scan", inputJSON(map[string]string{"address": "10.20.0.7", "port": "22"}), 403)
+		c.expect("POST", "/api/servers/"+f.target.ID+"/address", inputJSON(map[string]string{"address": "10.20.0.7", "port": "22", "fingerprint": "SHA256:" + strings.Repeat("A", 43)}), 403)
 		c.expect("POST", "/api/servers/"+f.target.ID+"/revoke", inputJSON(map[string]string{"account": b.ID}), 403)
 		c.expect("DELETE", "/api/servers/"+f.target.ID, "{}", 403)
 	}
@@ -310,6 +312,8 @@ func TestServersPageIsForFreshAdministrators(t *testing.T) {
 	f.advance(freshProof + time.Minute)
 	listServersView(t, f.alice)
 	f.alice.expect("POST", "/api/servers/scan", scan, 428)
+	f.alice.expect("POST", "/api/servers/"+f.target.ID+"/address-scan", inputJSON(map[string]string{"address": "10.20.0.7", "port": "22"}), 428)
+	f.alice.expect("POST", "/api/servers/"+f.target.ID+"/address", inputJSON(map[string]string{"address": "10.20.0.7", "port": "22", "fingerprint": "SHA256:" + strings.Repeat("A", 43)}), 428)
 	f.alice.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": f.codes[0]}), 204)
 	if scans.calls != 0 {
 		t.Fatal("a refused request scanned")
@@ -461,6 +465,137 @@ func TestServersAreAddedComparedRenamedRepinnedAndRemoved(t *testing.T) {
 	f.alice.expect("DELETE", "/api/servers/"+id, "{}", 404)
 	if _, ok = serverRow(listServersView(t, f.alice), id); ok {
 		t.Fatal("removed server still listed")
+	}
+}
+
+// A server that moved keeps everything but where it is (ADR 0005). At the new
+// address it must show the key pinned now, or one compared on its console.
+// Its sessions end, no other listed server may answer there, and the record
+// says where it went.
+func TestServersMoveOnlyWithTheirIdentity(t *testing.T) {
+	f, scans := serversFixture(t)
+	missing := strings.Repeat("9", 32)
+	id, key := addServerFixture(t, f.alice, scans, "Web", "10.20.0.8:22")
+	_, _ = addServerFixture(t, f.alice, scans, "Other", "10.20.0.9:22")
+	bob, b := f.person("bob", roleUser)
+	account := accountFixture(t, f.l, id, "deploy", "Synthetic remote password", b.ID)
+	leases := func() int {
+		f.l.mu.Lock()
+		defer f.l.mu.Unlock()
+		return len(f.l.remote.leases)
+	}
+	type shown struct {
+		Fingerprint, Algorithm string
+		Same                   bool
+	}
+	look := func(server, address, port string, status int) shown {
+		t.Helper()
+		var s shown
+		body := f.alice.expect("POST", "/api/servers/"+server+"/address-scan", inputJSON(map[string]string{"address": address, "port": port}), status).Body.Bytes()
+		if status == 200 && json.Unmarshal(body, &s) != nil {
+			t.Fatal("scan unreadable")
+		}
+		return s
+	}
+	move := func(address, port, fingerprint string, status int) {
+		t.Helper()
+		f.alice.expect("POST", "/api/servers/"+id+"/address", inputJSON(map[string]string{"address": address, "port": port, "fingerprint": fingerprint}), status)
+	}
+	pinned := ssh.FingerprintSHA256(key)
+	// Nowhere new, somewhere taken, outside the networks, malformed or no such
+	// server: refused before anything is read.
+	before := scans.calls
+	look(id, "10.20.0.8", "22", 400)
+	look(id, "10.20.0.9", "22", 409)
+	look(id, "10.21.0.8", "22", 403)
+	look(id, "10.20.0.10", "022", 400)
+	look(missing, "10.20.0.10", "22", 404)
+	f.alice.expect("POST", "/api/servers/"+id+"/address-scan", `{"address":"10.20.0.10","port":"22","protocol":"ssh"}`, 400)
+	f.alice.expect("POST", "/api/servers/"+id+"/address", `{"address":"10.20.0.10","port":"22"}`, 400)
+	move("10.20.0.9", "22", pinned, 409)
+	move("10.20.0.8", "22", pinned, 400)
+	move("10.20.0.10", "", pinned, 400)
+	move("10.20.0.10", "22", "", 400)
+	if scans.calls != before {
+		t.Fatal("a refused move read a server")
+	}
+	look(id, "10.20.0.10", "22", 502)
+	move("10.20.0.10", "22", pinned, 502)
+	f.alice.expect("POST", "/api/servers/"+missing+"/address", inputJSON(map[string]string{"address": "10.20.0.10", "port": "22", "fingerprint": pinned}), 404)
+	f.advance(time.Minute) // past the limit on changes a minute
+	_ = grantFixture(t, bob, account)
+	if leases() != 1 {
+		t.Fatal("fixture session missing")
+	}
+	// The same key at the new address and port: it moves with nothing else
+	// to accept, and only with that key.
+	scans.set("10.20.0.10:2222", key)
+	if s := look(id, "10.20.0.10", "2222", 200); !s.Same || s.Fingerprint != pinned || s.Algorithm != ssh.KeyAlgoED25519 {
+		t.Fatalf("the same key at the new address read %+v", s)
+	}
+	move("10.20.0.10", "2222", ssh.FingerprintSHA256(hostKeyFixture(t)), 409)
+	move("10.20.0.10", "2222", uncheckedPrint, 400)
+	bob.expect("POST", "/api/servers/"+id+"/address", inputJSON(map[string]string{"address": "10.20.0.10", "port": "2222", "fingerprint": pinned}), 403)
+	if leases() != 1 {
+		t.Fatal("a refused move ended a session")
+	}
+	move("10.20.0.10", "2222", pinned, 204)
+	row, _ := serverRow(listServersView(t, f.alice), id)
+	if row.Hostname != "10.20.0.10" || row.Port != 2222 || row.Fingerprint != pinned || row.Name != "Web" || len(row.Accounts) != 1 || !row.Available {
+		t.Fatalf("moved server row %+v", row)
+	}
+	// Its sessions ended; its people stay on its accounts and connect again.
+	if leases() != 0 {
+		t.Fatal("a session to the old address stayed open")
+	}
+	if card := accessOf(t, bob); card.Account != account || card.Trust != "verified" {
+		t.Fatalf("a person lost the moved server: %+v", card)
+	}
+	_ = grantFixture(t, bob, account)
+	f.advance(time.Minute)
+	// Back where it was, reinstalled: a new key is taken only as compared.
+	next := hostKeyFixture(t)
+	scans.set("10.20.0.8:22", next)
+	if s := look(id, "10.20.0.8", "22", 200); s.Same || s.Fingerprint != ssh.FingerprintSHA256(next) {
+		t.Fatalf("a new key at the new address read %+v", s)
+	}
+	move("10.20.0.8", "22", pinned, 409)
+	move("10.20.0.8", "22", ssh.FingerprintSHA256(next), 204)
+	if row, _ = serverRow(listServersView(t, f.alice), id); row.Hostname != "10.20.0.8" || row.Port != 22 || row.Fingerprint != ssh.FingerprintSHA256(next) {
+		t.Fatalf("moved and re-pinned server row %+v", row)
+	}
+	if leases() != 0 {
+		t.Fatal("a session to the old key stayed open")
+	}
+	// The record says from where to where, and the new key only when it
+	// changed.
+	var moves []activityEntry
+	for _, e := range readActivityPage(t, f.alice, "servers").Entries {
+		if e.Kind == "server-address" {
+			moves = append(moves, e)
+		}
+	}
+	if len(moves) != 2 || moves[0].Server != id || moves[0].Detail["from"] != "10.20.0.10:2222" || moves[0].Detail["to"] != "10.20.0.8:22" || moves[0].Detail["fingerprint"] != ssh.FingerprintSHA256(next) ||
+		moves[1].Detail["from"] != "10.20.0.8:22" || moves[1].Detail["to"] != "10.20.0.10:2222" || moves[1].Detail["fingerprint"] != "" {
+		t.Fatalf("moves recorded as %+v", moves)
+	}
+	// The store holds the same lines on its own: never onto another server,
+	// never from an identity that changed meanwhile, never an SSH server
+	// unchecked.
+	alice := mustLookup(t, f.store, "alice")
+	if f.store.moveServer(alice.ID, id, next.Marshal(), "10.20.0.9", 22, next.Marshal(), false) != errDuplicate ||
+		f.store.moveServer(alice.ID, id, key.Marshal(), "10.20.0.11", 22, key.Marshal(), false) != errRefused ||
+		f.store.moveServer(alice.ID, id, next.Marshal(), "10.20.0.11", 22, next.Marshal(), true) != errRefused ||
+		f.store.moveServer(alice.ID, id, next.Marshal(), "10.20.0.8", 22, next.Marshal(), false) != errUnchanged ||
+		f.store.moveServer(alice.ID, id, next.Marshal(), "server.example", 22, next.Marshal(), false) != errRefused {
+		t.Fatal("the store moved a server it should not")
+	}
+	// A server from the file moves too, with its key.
+	catalog, _ := ssh.ParsePublicKey(f.target.Identity)
+	scans.set("10.20.0.6:22", catalog)
+	f.alice.expect("POST", "/api/servers/"+f.target.ID+"/address", inputJSON(map[string]string{"address": "10.20.0.6", "port": "22", "fingerprint": ssh.FingerprintSHA256(catalog)}), 204)
+	if row, ok := serverRow(listServersView(t, f.alice), f.target.ID); !ok || row.Hostname != "10.20.0.6" || row.AddedBy != "" {
+		t.Fatalf("moved file server row %+v", row)
 	}
 }
 

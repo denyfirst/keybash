@@ -77,6 +77,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   can use a new server until an administrator adds an account and puts people
   on it; taking someone off, removing the account or the server, or a new
   server identity ends open sessions at once.
+- A server at an IP address that moved is edited, not added again (ADR 0005):
+  it keeps its accounts and people. Keybash reads it at the new address first.
+  The identity pinned now moves at once; a different one is compared on the
+  console as when adding. Open sessions to it end.
 - When Windows renews its RDP certificate, nothing accepts it by itself. Keybash
   reads each desktop's certificate hourly and before each session: the person
   connecting is told no password was sent, an administrator sees a mark and a

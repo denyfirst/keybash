@@ -60,10 +60,16 @@ func TestBrowserServersPage(t *testing.T) {
 	scans := &fixtureScans{keys: map[netip.AddrPort]ssh.PublicKey{}}
 	key := hostKeyFixture(t)
 	scans.set("10.20.0.7:22", key)
+	// Where Build box may move: its own key answers at .17, another at .27.
+	moved := hostKeyFixture(t)
+	scans.set("10.20.0.17:22", key)
+	scans.set("10.20.0.27:22", moved)
 	reads := newFixtureCertificates()
-	first, renewed, side := windowsLeaf(t, nil), windowsLeaf(t, nil), windowsLeaf(t, nil)
+	first, renewed, side, elsewhere := windowsLeaf(t, nil), windowsLeaf(t, nil), windowsLeaf(t, nil), windowsLeaf(t, nil)
 	reads.set("10.20.0.8:3389", first)
 	reads.set("10.20.0.10:3389", side)
+	// Where Desk may move: another certificate answers at .28.
+	reads.set("10.20.0.28:3389", elsewhere)
 	l.mu.Lock()
 	l.remote.scan = scans.scan
 	l.remote.scanRDP = reads.scan
@@ -84,6 +90,21 @@ func TestBrowserServersPage(t *testing.T) {
 				return
 			}
 			terminals.refuse.Store(r.URL.Query().Get("on") == "1")
+			w.WriteHeader(204)
+			return
+		}
+		// A server moves on another day than it was added: once the driver
+		// has edited it, the limits of that minute start over, so they do not
+		// reach the desktops added next.
+		if r.URL.Path == "/__fixture/next-minute" {
+			if r.Method != "POST" || r.Header.Get("X-Fixture-Control") != control {
+				w.WriteHeader(403)
+				return
+			}
+			l.mu.Lock()
+			delete(l.attempts, "scan:alice")
+			delete(l.attempts, "servers:alice")
+			l.mu.Unlock()
 			w.WriteHeader(204)
 			return
 		}
@@ -108,7 +129,7 @@ func TestBrowserServersPage(t *testing.T) {
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	server.StartTLS()
 	defer server.Close()
-	config, _ := json.Marshal(struct{ Origin, Code, Password, Catalog, Fingerprint, Desktop, Renewed, Side, Control, SharedPassword string }{origin, code, alicePassword, catalog.ID, ssh.FingerprintSHA256(key), certificatePrint(first), certificatePrint(renewed), certificatePrint(side), control, sharedPassword})
+	config, _ := json.Marshal(struct{ Origin, Code, Password, Catalog, Fingerprint, Moved, Desktop, Renewed, Side, Elsewhere, Control, SharedPassword string }{origin, code, alicePassword, catalog.ID, ssh.FingerprintSHA256(key), ssh.FingerprintSHA256(moved), certificatePrint(first), certificatePrint(renewed), certificatePrint(side), certificatePrint(elsewhere), control, sharedPassword})
 	command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", "servers-browser-test.mjs")) // #nosec G204 -- fixed synthetic browser driver and stdin-only fixture data.
 	command.Stdin = bytes.NewReader(config)
 	command.Stderr = os.Stderr

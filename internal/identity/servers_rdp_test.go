@@ -25,6 +25,7 @@ import (
 	"github.com/denyfirst/keybash/internal/sessionlimits"
 	"github.com/denyfirst/keybash/internal/targetguard"
 	"github.com/denyfirst/keybash/internal/terminalweb"
+	bolt "go.etcd.io/bbolt"
 )
 
 var (
@@ -1000,5 +1001,118 @@ func TestRDPServersCanBeAddedUncheckedAndCheckedLater(t *testing.T) {
 	}
 	if w := (webServer{ID: strings.Repeat("e", 32), Name: "X", Protocol: "rdp", Address: "10.20.0.31", Port: 3389, Certificate: cert.Raw, AddedBy: alice.ID, Added: 1, Unchecked: true}); !w.valid() {
 		t.Fatal("an administrator's unchecked desktop is not valid")
+	}
+}
+
+// A desktop that moved keeps its certificate if the same one answers at the
+// new address, checked or not (ADR 0005). A different one is taken only with
+// the console's line, or unchecked if the administrator chooses that, and
+// never unchecked for a server from the file. A read never says the
+// fingerprint.
+func TestRDPServersMoveOnlyWithTheirCertificate(t *testing.T) {
+	f, reads, _ := desktopFixture(t)
+	id, old := addDesktop(t, f, reads, "Desk", "10.20.0.8:3389")
+	look := func(server, address string, status int) (string, bool) {
+		t.Helper()
+		body := f.alice.expect("POST", "/api/servers/"+server+"/address-scan", inputJSON(map[string]string{"address": address, "port": "3389"}), status).Body.String()
+		var read struct {
+			Same    bool
+			Expires int64
+		}
+		if status == 200 && (json.Unmarshal([]byte(body), &read) != nil || read.Expires == 0) {
+			t.Fatal("a read of the new address did not parse")
+		}
+		return body, read.Same
+	}
+	move := func(server, address, fingerprint string, status int) {
+		t.Helper()
+		f.alice.expect("POST", "/api/servers/"+server+"/address", inputJSON(map[string]string{"address": address, "port": "3389", "fingerprint": fingerprint}), status)
+	}
+	row := func(server string) serverView {
+		t.Helper()
+		r, ok := serverRow(listServersView(t, f.alice), server)
+		if !ok {
+			t.Fatal("server not listed")
+		}
+		return r
+	}
+	// The same certificate at the new address: the same, and it moves.
+	reads.set("10.20.0.12:3389", old)
+	if body, same := look(id, "10.20.0.12", 200); !same || strings.Contains(body, "fingerprint") {
+		t.Fatalf("the same certificate at the new address read %s", body)
+	}
+	move(id, "10.20.0.12", certificatePrint(old), 204)
+	if r := row(id); r.Hostname != "10.20.0.12" || r.Fingerprint != certificatePrint(old) || r.Unchecked || r.Certificate != "current" {
+		t.Fatalf("a moved desktop %+v", r)
+	}
+	// The watch saw another certificate there: a move to where the server
+	// shows a new one, as compared, leaves nothing to warn about.
+	other := windowsLeaf(t, nil)
+	reads.set("10.20.0.12:3389", other)
+	f.l.readCertificates(context.Background())
+	if r := row(id); r.Certificate != "changed" {
+		t.Fatalf("the watch did not see the change: %+v", r)
+	}
+	next := windowsLeaf(t, nil)
+	reads.set("10.20.0.13:3389", next)
+	body, same := look(id, "10.20.0.13", 200)
+	if same || strings.Contains(body, strings.TrimPrefix(certificatePrint(next), "SHA256:")) || strings.Contains(body, "fingerprint") {
+		t.Fatalf("a different certificate at the new address read %s", body)
+	}
+	move(id, "10.20.0.13", certificatePrint(old), 409)
+	move(id, "10.20.0.13", certificatePrint(windowsLeaf(t, nil)), 409)
+	move(id, "10.20.0.13", "Unchecked", 400)
+	unfit := windowsLeaf(t, func(c *x509.Certificate) { c.ExtKeyUsage = nil })
+	reads.set("10.20.0.14:3389", unfit)
+	look(id, "10.20.0.14", 422)
+	move(id, "10.20.0.14", certificatePrint(unfit), 422)
+	if r := row(id); r.Hostname != "10.20.0.12" || r.Fingerprint != certificatePrint(old) {
+		t.Fatalf("a refused move changed the desktop: %+v", r)
+	}
+	move(id, "10.20.0.13", certificatePrint(next), 204)
+	if r := row(id); r.Hostname != "10.20.0.13" || r.Fingerprint != certificatePrint(next) || r.Unchecked || r.Certificate != "current" {
+		t.Fatalf("a desktop moved with a new certificate %+v", r)
+	}
+	f.advance(time.Minute) // past the limit on reads a minute
+	// Unchecked as the administrator chose: the server says so, and a later
+	// move with the same certificate does not check it.
+	later := windowsLeaf(t, nil)
+	reads.set("10.20.0.8:3389", later)
+	move(id, "10.20.0.8", uncheckedPrint, 204)
+	if r := row(id); r.Hostname != "10.20.0.8" || r.Fingerprint != certificatePrint(later) || !r.Unchecked {
+		t.Fatalf("a desktop moved unchecked %+v", r)
+	}
+	reads.set("10.20.0.15:3389", later)
+	move(id, "10.20.0.15", certificatePrint(later), 204)
+	if r := row(id); r.Hostname != "10.20.0.15" || !r.Unchecked {
+		t.Fatalf("moving checked an unchecked desktop: %+v", r)
+	}
+	// A desktop from the file moves only as compared; one at a DNS name moves
+	// in the file.
+	alice := mustLookup(t, f.store, "alice")
+	file := webServer{ID: strings.Repeat("e", 32), Name: "File desk", Protocol: "rdp", Address: "10.20.0.31", Port: 3389, Certificate: old.Raw, FromFile: true, Added: 1}
+	named := windowsLeaf(t, func(c *x509.Certificate) { c.DNSNames = []string{"desk.invalid"} })
+	dns := webServer{ID: strings.Repeat("d", 32), Name: "Named desk", Protocol: "rdp", Hostname: "desk.invalid", Pins: []string{"10.20.0.32"}, Port: 3389, Certificate: named.Raw, FromFile: true, Added: 1}
+	if f.store.update(func(tx *bolt.Tx) error { return errors.Join(f.store.saveServer(tx, file), f.store.saveServer(tx, dns)) }) != nil {
+		t.Fatal("fixture servers failed")
+	}
+	f.l.mu.Lock()
+	_ = f.l.reloadServersLocked()
+	f.l.mu.Unlock()
+	f.advance(time.Minute)
+	moved := windowsLeaf(t, nil)
+	reads.set("10.20.0.33:3389", moved)
+	move(file.ID, "10.20.0.33", uncheckedPrint, 400)
+	look(dns.ID, "10.20.0.33", 400)
+	move(dns.ID, "10.20.0.33", certificatePrint(moved), 400)
+	if f.store.moveServer(alice.ID, file.ID, file.Certificate, "10.20.0.33", 3389, moved.Raw, true) != errRefused {
+		t.Fatal("the store moved a desktop from the file unchecked")
+	}
+	if f.store.moveServer(alice.ID, dns.ID, dns.Certificate, "10.20.0.33", 3389, dns.Certificate, false) != errRefused {
+		t.Fatal("the store moved a server at a DNS name")
+	}
+	move(file.ID, "10.20.0.33", certificatePrint(moved), 204)
+	if r := row(file.ID); r.Hostname != "10.20.0.33" || r.Fingerprint != certificatePrint(moved) || r.Unchecked {
+		t.Fatalf("a desktop from the file moved %+v", r)
 	}
 }

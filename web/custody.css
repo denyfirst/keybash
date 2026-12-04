@@ -5,7 +5,8 @@
 body.workspace:not([data-stage="ready"]) .rail-caption,
 body.workspace:not([data-stage="ready"]) .rail-nav { display: none; }
 
-#vault { display: grid; gap: 1.2rem; }
+/* One column the width of the page: a panel never widens it past a phone. */
+#vault { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
 #vault > .panel + .panel { margin-top: 0; }
 #vault > .panel { scroll-margin-top: 1.2rem; }
 
@@ -995,6 +996,17 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
   .server-row .server-note { grid-column: 1 / -1; }
   .server-row .record-actions button:not(.ghost) { flex: 1 0 100%; }
 }
+/* Where a server is: the address takes the room and the port a number's
+   width, side by side down to the narrowest phones. */
+.address-pair { grid-template-columns: minmax(0, 1fr) 7rem; }
+@media (max-width: 640px) { .address-pair { grid-template-columns: minmax(0, 1fr) 6rem; } }
+@media (max-width: 359px) { .address-pair { grid-template-columns: 1fr; } }
+/* Edit server: what moving means sits under the fields, and the comparison a
+   different identity needs is a step of its own below them. */
+#edit-where > .hint { margin: 0.7rem 0 0; }
+#edit-check, #edit-paste { margin-top: 1.3rem; padding-top: 1.1rem; border-top: 1px solid var(--rule); }
+:is(#edit-check, #edit-paste) > .hint:first-child { margin-top: 0; }
+#edit-check > .field-label:first-of-type { margin-top: 0.9rem; }
 /* Compared by eye, then ticked: the box reads as a choice, like a role. */
 .same-check { margin-top: 0.9rem; }
 .console-command { white-space: pre; overflow-x: auto; overflow-wrap: normal; font-size: 0.8rem; }
@@ -1002,9 +1014,9 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
    box, in a smaller size, so the sheet stays one screen on a laptop. */
 .windows-command { max-height: 10rem; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.72rem; line-height: 1.45; }
 .fingerprint-answer { font-family: var(--mono); font-size: 0.82rem; }
-#server-paste .install-steps, #identity-paste .install-steps { margin-bottom: 0.4rem; }
-:is(#server-steps, #identity-steps) .install-steps label { display: inline; margin: 0; font-size: inherit; font-weight: inherit; color: inherit; }
-#server-paste > .hint, #identity-paste > .hint, :is(#server-steps, #identity-steps) > .hint { margin-top: 0.5rem; }
+:is(#server-paste, #identity-paste, #edit-paste) .install-steps { margin-bottom: 0.4rem; }
+:is(#server-steps, #identity-steps, #edit-steps) .install-steps label { display: inline; margin: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+:is(#server-paste, #identity-paste, #edit-paste) > .hint, :is(#server-steps, #identity-steps, #edit-steps) > .hint { margin-top: 0.5rem; }
 /* Adding or accepting a desktop without the check says what that risks, in
    the amber of a server that is not checked. */
 .unchecked-warning {
@@ -1015,9 +1027,9 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
   border: 1px solid color-mix(in srgb, var(--weak) 45%, var(--rule));
   border-radius: var(--radius);
 }
-#server-paste > .unchecked-warning, #identity-paste > .unchecked-warning { margin-top: 0.9rem; }
+:is(#server-paste, #identity-paste, #edit-paste) > .unchecked-warning { margin-top: 0.9rem; }
 /* The choice stands apart from the fields above it and the steps below it. */
-#server-paste > .role-option, #identity-paste > .role-option { margin: 1.1rem 0 0.9rem; }
+:is(#server-paste, #identity-paste, #edit-paste) > .role-option { margin: 1.1rem 0 0.9rem; }
 .unchecked-warning[hidden] { display: none; }
 /* A card's system tile is a button too. */
 @media (max-width: 760px), (pointer: coarse) {
