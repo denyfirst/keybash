@@ -190,18 +190,23 @@ type serverView struct {
 	Folder      string   `json:"folder,omitempty"`      // the folder it is in on the pages (ADR 0017), absent when none
 	AddedBy     string   `json:"added_by,omitempty"`    // empty when it came from the server file
 	Added       int64    `json:"added"`
-	// Accounts are the server's accounts as an administrator or auditor may
-	// see them (ADR 0010), with who is on each: never a secret.
-	Accounts []accountView `json:"accounts"`
+	// Accounts are the IDs of the accounts on it, in name order. Each is in
+	// the list's own Accounts once, however many servers it is on (ADR 0018),
+	// so the list grows by the accounts and not by every server they are on.
+	Accounts []string `json:"accounts"`
 }
 type serversView struct {
-	Networks []string          `json:"networks"`
-	Adding   bool              `json:"adding"` // the viewer administers, this installation serves a protocol and names target networks
-	SSH      bool              `json:"ssh"`    // this installation serves SSH
-	RDP      bool              `json:"rdp"`    // this installation serves RDP
-	Servers  []serverView      `json:"servers"`
-	Folders  []folderView      `json:"folders"` // in name order (ADR 0017)
-	Names    map[string]string `json:"names"`   // username of everyone on an account, and of whoever added a server or set an account
+	Networks []string     `json:"networks"`
+	Adding   bool         `json:"adding"` // the viewer administers, this installation serves a protocol and names target networks
+	SSH      bool         `json:"ssh"`    // this installation serves SSH
+	RDP      bool         `json:"rdp"`    // this installation serves RDP
+	Servers  []serverView `json:"servers"`
+	Folders  []folderView `json:"folders"` // in name order (ADR 0017)
+	// Accounts are every account, once each, as an administrator or auditor
+	// may see them (ADR 0010), with who is on each and the servers it is on:
+	// never a secret. They are in name order.
+	Accounts []accountView     `json:"accounts"`
+	Names    map[string]string `json:"names"` // username of everyone on an account, and of whoever added a server or set an account
 }
 
 // serversViewLocked is what an administrator manages and an auditor reads.
@@ -219,11 +224,19 @@ func (l *Lab) serversViewLocked(admin bool) (serversView, error) {
 		return serversView{}, e
 	}
 	view := serversView{Networks: make([]string, 0, len(l.remote.networks)), SSH: l.remote.ssh != nil, RDP: l.remote.rdp != nil,
-		Servers: make([]serverView, 0, len(list)), Names: make(map[string]string)}
+		Servers: make([]serverView, 0, len(list)), Accounts: make([]accountView, 0, len(accountList)), Names: make(map[string]string)}
 	view.Adding = admin && (view.SSH || view.RDP) && len(l.remote.networks) > 0
 	for _, network := range l.remote.networks {
 		view.Networks = append(view.Networks, network.String())
 	}
+	// Accounts in name order, ignoring case, then by ID: the list's, and each
+	// server's.
+	slices.SortFunc(accountList, func(a, b serverAccount) int {
+		if order := strings.Compare(strings.ToLower(a.Current.Username), strings.ToLower(b.Current.Username)); order != 0 {
+			return order
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	named := func(id string) {
 		if i := slices.IndexFunc(accounts, func(a accountSummary) bool { return a.ID == id }); i >= 0 {
 			view.Names[id] = accounts[i].Username
@@ -236,28 +249,26 @@ func (l *Lab) serversViewLocked(admin bool) (serversView, error) {
 		_, reachable := l.remote.targets[w.ID]
 		row := serverView{ID: w.ID, Name: w.Name, Protocol: w.Protocol, Hostname: w.Hostname, Port: w.Port, Addresses: slices.Clone(w.Pins),
 			Fingerprint: identityFingerprint(RemoteTarget{Protocol: w.Protocol, Identity: w.identity()}), Available: reachable && usableTarget(l.remote.targets[w.ID], l.now()),
-			Unchecked: w.Unchecked, System: w.System, Files: w.Files, Folder: w.Folder, Accounts: make([]accountView, 0), AddedBy: w.AddedBy, Added: w.Added}
+			Unchecked: w.Unchecked, System: w.System, Files: w.Files, Folder: w.Folder, Accounts: make([]string, 0), AddedBy: w.AddedBy, Added: w.Added}
 		row.Certificate, row.Expires = l.certificateStateLocked(w)
 		if w.Hostname == "" {
 			row.Hostname, row.Addresses = w.Address, []string{w.Address}
 		}
 		named(w.AddedBy)
 		for _, a := range accountList {
-			if _, _, on := a.linkOn(w.ID); !on {
-				continue
-			}
-			row.Accounts = append(row.Accounts, a.view(w.ID))
-			for _, id := range append(slices.Clone(a.People), a.SetBy) {
-				named(id)
+			if _, _, on := a.linkOn(w.ID); on {
+				row.Accounts = append(row.Accounts, a.ID)
 			}
 		}
-		slices.SortFunc(row.Accounts, func(a, b accountView) int {
-			if order := strings.Compare(strings.ToLower(a.Username), strings.ToLower(b.Username)); order != 0 {
-				return order
-			}
-			return strings.Compare(a.ID, b.ID)
-		})
 		view.Servers = append(view.Servers, row)
+	}
+	// Every account is on a listed server: a link to a removed one does not
+	// read (serverAccount.valid).
+	for _, a := range accountList {
+		view.Accounts = append(view.Accounts, a.view())
+		for _, id := range append(slices.Clone(a.People), a.SetBy) {
+			named(id)
+		}
 	}
 	slices.SortFunc(view.Servers, func(a, b serverView) int {
 		if order := strings.Compare(a.Name, b.Name); order != 0 {

@@ -21,14 +21,15 @@ const (
 )
 
 // workspacePage reports whether path is one of the workspace's pages: Your
-// servers, Files, Account, Installation, People, Servers, Sessions, Activity
-// and Backups, and one person's or one server's own page by its ID.
+// servers, Files, Your account, Installation, People, Servers, Accounts,
+// Sessions, Activity and Backups, and one person's, one server's or one
+// server account's own page by its ID.
 func workspacePage(path string) bool {
 	switch path {
-	case "/", "/files", "/account", "/installation", "/users", "/servers", "/sessions", "/activity", "/backups":
+	case "/", "/files", "/account", "/installation", "/users", "/servers", "/accounts", "/sessions", "/activity", "/backups":
 		return true
 	}
-	for _, prefix := range []string{"/users/", "/servers/"} {
+	for _, prefix := range []string{"/users/", "/servers/", "/accounts/"} {
 		if id, ok := strings.CutPrefix(path, prefix); ok {
 			return validID(id)
 		}

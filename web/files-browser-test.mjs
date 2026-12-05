@@ -173,9 +173,14 @@ try {
   await files.goto(config.Origin + `/remote/files/${account}`); await files.waitForFunction(() => document.body.dataset.stage === 'ready');
   await page.bringToFront(); await page.goto(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
   await page.locator('.server-row').first().getByRole('link').first().click(); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
-  const chip = page.locator('.server-account', { hasText: 'deploy' }).locator('button.person-chip');
+  // The server's page shows who signs in as an account; its own page, which
+  // the card's Edit opens, changes it (ADR 0018).
+  const deployCard = page.locator('.server-account', { hasText: 'deploy' });
+  assert.equal(await deployCard.locator('button.person-chip').count(), 0, 'a chip on the server page opened a sheet');
+  await deployCard.getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  const chip = page.locator('#account-who button.person-chip');
   assert.equal(await chip.count(), 1);
-  assert.match(await page.locator('.server-account', { hasText: 'deploy' }).locator('.chips-label').textContent(), /choose a name to block them or set an end$/);
+  assert.match(await page.locator('#account-who .chips-label').textContent(), /choose a name to block them or set an end$/);
   await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#term-title').textContent(), 'alice (you) on deploy');
   assert.equal(await page.locator('#term-block-state').textContent(), 'Can connect');
@@ -195,7 +200,7 @@ try {
   await blocked.waitFor(); assert.equal(await blocked.getAttribute('data-access'), 'blocked');
   assert.equal(await blocked.locator('.trust-state').textContent(), 'Blocked');
   assert.equal(await blocked.locator('a.drive-open').count(), 0, 'a blocked folder opens');
-  await page.goBack(); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  await page.goBack(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
   await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
   await page.locator('#term-block').click(); await page.locator('#term-block-state').filter({ hasText: 'Can connect' }).waitFor(); await settled();
   assert.equal(await chip.getAttribute('data-term'), null);

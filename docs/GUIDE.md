@@ -7,11 +7,13 @@ servers may be in, and the commands for each server are in `INSTALL.md`.
 - [Your servers](#your-servers)
 - [Servers](#servers)
 - [A server's page](#a-servers-page)
+- [Accounts](#accounts)
+- [An account's page](#an-accounts-page)
 - [Files](#files)
 - [Activity](#activity)
 - [People](#people)
 - [Installation](#installation)
-- [Account](#account)
+- [Your account](#your-account)
 - [How Keybash looks](#how-keybash-looks)
 
 ## Your servers
@@ -129,40 +131,25 @@ A server's state:
 **Server identity** is what Keybash compares each time it connects: it
 connects only while the server shows this identity.
 
-**Accounts.** An account is one way in: its name on the server, and a key or
-password that Keybash keeps. People sign in only as the accounts they are on,
-and never see the key or password. A server may have up to 16 accounts.
+**Accounts on this server.** An account is one way in: its name on the
+server, and a key or password that Keybash keeps (see
+[Accounts](#accounts)). People sign in only as the accounts they are on, and
+never see the key or password. A server may have up to 16 accounts.
 
-- **Key kept by Keybash (safer):** Keybash makes the key, and nobody ever sees
-  it. Put its line on the server once, with the command the page gives you,
-  run as that account. Your own key, or the console, is only how you put the
-  line there: Keybash never takes a key of your own, because copies of it
-  live elsewhere and anyone holding one could sign in without Keybash.
-  - **Not set up yet:** the key has not opened a session.
-  - **Set up:** it has.
-  - **New key waiting:** a replacement waits beside the current key until you
-    put its line on the server and switch to it.
-- **Password kept by Keybash:** the account's own password, typed once. Anyone
-  who already knows it can still sign in without Keybash, so change it when
-  one of them leaves: on the server first, then here.
+Each card shows who signs in with it and, when it is on other servers too,
+how many. **Edit** opens the account's own page, where everything about it
+changes, on every server it is on at once (ADR 0018). A key whose line is
+not on this server yet offers **Put the key on the server** here too.
 
-**Change who** chooses the people who sign in as an account. Taking someone
-off, or removing the account, ends their open sessions through it at once.
-
-**Block, or set an end.** Choose a person's name on an account (ADR 0016):
-- **Block** keeps them out of this account until you **Unblock** them. Their
-  sessions through it end at once, and the page they were on says an
-  administrator blocked them. They stay on the account, marked blocked, so
-  everyone sees that they belong on it.
-- **Access ends** sets when their access to this account ends. Pick a quick
-  choice (in 1 hour, in 8 hours, the end of today, in 7 days) or a moment of
-  your own, up to a year ahead, in your own time. At that moment their
-  sessions through it end and Keybash takes them off it. **Remove end** keeps
-  them on with no end.
-
-Each change needs your phone if you have not confirmed with it in the last ten
-minutes, and each one is in [Activity](#activity). A person's page has the
-same, under **Access…** beside each account they are on.
+- **Add account** offers two doors. **A new account** makes one on this
+  server. **One you have** puts an account from other servers on this one as
+  well: the same key, or the same password, typed again. Its people then
+  reach this server too.
+- **Take off** takes an account off this server only. Its sessions here end at
+  once, and it stays on its other servers. For a key, take its line off this
+  server too: a line left there would still accept the key.
+- **Remove** shows instead on an account on this server alone, and removes it
+  with its key or password.
 
 **This server**
 - **Name and address,** changed with **Edit** (also beside the identity's
@@ -187,8 +174,85 @@ same, under **Access…** beside each account they are on.
   **Files** on their card and the server on their **Files** page. A change
   ends the server's open Files pages, not its terminals. Every file moved or
   changed is in [Activity](#activity).
-- **Remove server:** open sessions to it end at once, and its accounts go with
-  it: their keys are destroyed and their passwords forgotten.
+- **Remove server:** open sessions to it end at once, and its accounts come off
+  it. An account on no other server goes with it: its key is destroyed, or its
+  password forgotten.
+
+## Accounts
+
+Administrators make and change accounts here; auditors read the page.
+
+An account is a name people sign in to servers as, with the one key or
+password Keybash keeps for it (ADR 0018). The same account can be on many
+servers, for example `deploy` on every web server: everyone on it reaches all
+of them, and a change to it, such as a new key, a new password, or who signs
+in, holds on each at once. The page lists each account once, with where it is,
+who signs in with it and, for a key, whether its line is on its servers.
+
+- **Key kept by Keybash (safer):** Keybash makes the key, and nobody ever sees
+  it. Put its line on each server once, with the command the page gives you,
+  run as that account. Your own key, or the console, is only how you put the
+  line there: Keybash never takes a key of your own, because copies of it
+  live elsewhere and anyone holding one could sign in without Keybash.
+  - **Not set up yet:** the key has not opened a session on any server.
+  - **Set up on 1 of 3:** it has on some of them.
+  - **Set up:** it has on every one.
+  - **New key waiting:** a replacement waits beside the current key until you
+    put its line on the servers and switch to it.
+- **Password kept by Keybash:** the account's own password, typed once. Anyone
+  who already knows it can still sign in without Keybash, so change it when
+  one of them leaves: on the servers first, then here.
+
+**New account** asks for its name, a key or a password, the servers it goes
+on and who signs in with it. The list of servers is grouped by folder, and a
+folder's tick takes all of its servers that can have it. A server that cannot
+says why, and stays unticked:
+- it already has an account of that name, whatever the case;
+- it is a desktop, which signs in with a password, not a key;
+- it is not reachable, or its identity needs checking;
+- it holds 16 accounts already.
+
+The name must already exist on each server.
+
+## An account's page
+
+**Key** or **Password** at the top is how Keybash signs in as the account.
+- **Replace key** makes a new key for all of its servers. The current one keeps
+  working until you switch, so nobody is cut off.
+- **Change password** takes the new one, typed once, after you changed it on
+  the servers. Keybash uses it from the next session on; open sessions stay.
+
+**Servers it is on**, each with its state there. **Key not set up** means its
+line is not on that server yet, or has not opened a session there.
+- **Add servers** puts it on more servers. A password account goes on only with
+  its password typed again: Keybash compares it with the one it keeps and
+  stores nothing new. Each wrong try is in [Activity](#activity); after five
+  in an hour, Keybash compares no more for that account until the hour is
+  out.
+- **Take off** takes it off one server, as on that server's page.
+
+**Who signs in with it.** **Change who** chooses the people. They reach every
+server it is on. Taking someone off ends their open sessions through it at
+once.
+
+**Block, or set an end.** Choose a person's name (ADR 0016):
+- **Block** keeps them out of this account, on all of its servers, until you
+  **Unblock** them. Their sessions through it end at once, and the page they
+  were on says an administrator blocked them. They stay on the account, marked
+  blocked, so everyone sees that they belong on it.
+- **Access ends** sets when their access through this account ends. Pick a
+  quick choice (in 1 hour, in 8 hours, the end of today, in 7 days) or a moment
+  of your own, up to a year ahead, in your own time. At that moment their
+  sessions through it end and Keybash takes them off it. **Remove end** keeps
+  them on with no end.
+
+**Remove account** removes it from every server it is on. Open sessions
+through it end at once, and a key is destroyed: take its line off those
+servers too.
+
+Each change needs your phone if you have not confirmed with it in the last ten
+minutes, and each one is in [Activity](#activity). A person's page has the
+same, under **Access…** beside each account they are on.
 
 ## Files
 
@@ -374,7 +438,7 @@ Roles:
 A change to a person (role, block, reset, delete, or the servers they sign in
 to) ends their open sessions at once. Blocking someone here keeps them out of
 Keybash altogether. To keep them out of one account only, block them there,
-under **Access…** (see [A server's page](#a-servers-page)). Inviting someone
+under **Access…** (see [An account's page](#an-accounts-page)). Inviting someone
 and resetting access are described in `INSTALL.md`, under "Adding people".
 
 ## Installation
@@ -429,7 +493,7 @@ start. The page names the version this copy runs: a release's name, or
 `INSTALL.md` has the steps, under "Upgrading", and `VERIFY.md` checks a
 release by hand.
 
-## Account
+## Your account
 
 - **Password:** the one you sign in to Keybash with. Changing it closes all
   your open sessions.

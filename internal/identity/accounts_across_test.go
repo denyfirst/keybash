@@ -152,6 +152,21 @@ func (x acrossFixture) proofHourAgo(account string, d time.Duration) {
 	x.l.proofs[account].start = x.now.Add(-d)
 }
 
+// placesOf is the servers an account's view names, in its order.
+func placesOf(a accountView) []string {
+	servers := make([]string, 0, len(a.Servers))
+	for _, place := range a.Servers {
+		servers = append(servers, place.Server)
+	}
+	return servers
+}
+
+// usedOn says whether an account's view shows its key used on server.
+func usedOn(a accountView, server string) bool {
+	at := slices.IndexFunc(a.Servers, func(p accountPlace) bool { return p.Server == server })
+	return at >= 0 && a.Servers[at].Used
+}
+
 func linkServers(a serverAccount) []string {
 	var servers []string
 	for _, link := range a.Links {
@@ -194,10 +209,13 @@ func TestAnAccountReachesExactlyTheServersItIsOn(t *testing.T) {
 	}
 	x.closeAll()
 	// Each server's page lists it, with both servers.
+	// The list holds it once, and names both servers.
 	view := listServersView(t, x.alice)
+	if len(view.Accounts) != 1 || view.Accounts[0].ID != deploy || !slices.Equal(placesOf(view.Accounts[0]), slices.Sorted(slices.Values([]string{x.one, x.two}))) {
+		t.Fatalf("the list holds %+v", view.Accounts)
+	}
 	for _, server := range []string{x.one, x.two} {
-		row, _ := serverRow(view, server)
-		if len(row.Accounts) != 1 || row.Accounts[0].ID != deploy || len(row.Accounts[0].Servers) != 2 {
+		if row, _ := serverRow(view, server); !slices.Equal(row.Accounts, []string{deploy}) {
 			t.Fatalf("the page of %s does not show the account on both", server)
 		}
 	}
@@ -438,9 +456,7 @@ func TestAnAccountChangesOnEveryServerAtOnce(t *testing.T) {
 		t.Fatal("the key was marked used on a server it is not on")
 	}
 	view := listServersView(t, x.alice)
-	rowOne, _ := serverRow(view, x.one)
-	rowTwo, _ := serverRow(view, x.two)
-	if !rowOne.Accounts[0].Used || rowTwo.Accounts[0].Used {
+	if shown := accountsOn(t, view, x.one)[0]; !usedOn(shown, x.one) || usedOn(shown, x.two) {
 		t.Fatal("the key's use was not shown per server")
 	}
 	// A lease's credential says whether its key opened a session there.

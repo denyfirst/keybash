@@ -107,11 +107,7 @@ func accountsOf(t *testing.T, c *custodyClient, server string) ([]accountView, s
 	if json.Unmarshal([]byte(answer), &view) != nil {
 		t.Fatal("servers unreadable")
 	}
-	row, ok := serverRow(view, server)
-	if !ok {
-		t.Fatal("server missing")
-	}
-	return row.Accounts, answer
+	return accountsOn(t, view, server), answer
 }
 
 func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
@@ -936,7 +932,7 @@ func TestServerAccountKeyReachesTheWorkerAndIsMarkedUsed(t *testing.T) {
 		if len(list) != 1 {
 			t.Fatal("account missing from the view")
 		}
-		return list[0].Used
+		return usedOn(list[0], target.ID)
 	}
 	if used() {
 		t.Fatal("a new key was marked used")
