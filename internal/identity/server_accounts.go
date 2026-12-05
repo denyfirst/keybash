@@ -50,8 +50,9 @@ const (
 const accountOptions = "restrict,pty"
 
 // serverAccount is one account. Links are the servers it is on, sorted by
-// server, at least one. Next is a key made to replace Current, waiting until
-// the administrator has put it on the servers and switches to it. Generation
+// server, at least one. Next is a key made to replace Current, a key or, on
+// SSH servers only, a password (ADR 0018), waiting until the administrator
+// has put it on the servers and switches to it. Generation
 // grows with every new secret, and a lease is bound to it, so a secret
 // replaced between grant and redeem is never used. People are the IDs of
 // everyone who may use it, sorted; changing them leaves the generation as it
@@ -197,7 +198,7 @@ func (a serverAccount) valid(servers map[string]webServer) bool {
 		!a.termsValid() {
 		return false
 	}
-	if a.Next != nil && (a.Current.Kind != "ssh-key" || a.Next.Kind != "ssh-key" || a.Next.Used ||
+	if a.Next != nil && (a.Next.Kind != "ssh-key" || a.Next.Used ||
 		a.Next.Username != a.Current.Username || a.Next.Fingerprint == a.Current.Fingerprint) {
 		return false
 	}
@@ -458,8 +459,8 @@ func (s *Store) mayHoldAccess(tx *bolt.Tx, person string) error {
 // mayPlace checks that account a can go on each of these servers, beside
 // every other account (all, read in the same transaction): a listed server,
 // where a is not already, of a protocol its secrets fit (no key on a
-// desktop), holding fewer than maxServerAccounts and none of its name,
-// ignoring case.
+// desktop, nor a waiting one), holding fewer than maxServerAccounts and none
+// of its name, ignoring case.
 func (s *Store) mayPlace(tx *bolt.Tx, all []serverAccount, a serverAccount, servers []string) error {
 	for _, server := range servers {
 		w, e := s.server(tx, server)
@@ -479,7 +480,7 @@ func (s *Store) mayPlace(tx *bolt.Tx, all []serverAccount, a serverAccount, serv
 				return errDuplicate
 			}
 		}
-		if here >= maxServerAccounts || !accountSecret(w.Protocol, a.Current) {
+		if here >= maxServerAccounts || !accountSecret(w.Protocol, a.Current) || a.Next != nil && !accountSecret(w.Protocol, *a.Next) {
 			return errRefused
 		}
 	}
@@ -760,14 +761,52 @@ func (s *Store) replaceAccountPassword(actor, server, id, secret string, now tim
 	}, notes...)
 }
 
-// nextAccountKey makes the key that will replace the current one, which keeps
-// working until the switch. A key made earlier and not switched to is
-// replaced.
-func (s *Store) nextAccountKey(actor, server, id string, now time.Time, notes ...activityEntry) error {
+// useAccountPassword turns a key account into a password account at once
+// (ADR 0018): the password typed is used from the next session on, on every
+// server it is on, and the key is destroyed, with any key waiting to replace
+// it. Open sessions stay; a lease granted with the key is refused.
+func (s *Store) useAccountPassword(actor, server, id, secret string, now time.Time, notes ...activityEntry) error {
 	return s.changeServerAccount(actor, server, id, now, true, func(_ *bolt.Tx, a *serverAccount) error {
 		if a.Current.Kind != "ssh-key" {
 			return errRefused
 		}
+		c, e := newAccountSecret("password", a.Current.Username, secret)
+		if e != nil {
+			return e
+		}
+		a.Current, a.Next, a.Generation = c, nil, a.Generation+1
+		for i := range a.Links {
+			a.Links[i].Used = false
+		}
+		return nil
+	}, notes...)
+}
+
+// fromPassword says, in each note about a waiting key, when the key is to
+// replace a password rather than a key.
+func fromPassword(a serverAccount, notes []activityEntry) {
+	if a.Current.Kind != "password" {
+		return
+	}
+	for i := range notes {
+		if notes[i].Detail == nil {
+			notes[i].Detail = map[string]string{}
+		}
+		notes[i].Detail["from"] = "password"
+	}
+}
+
+// nextAccountKey makes the key that will replace the current key, or the
+// password of an account on SSH servers only (ADR 0018), which keeps working
+// until the switch. A key made earlier and not switched to is replaced.
+func (s *Store) nextAccountKey(actor, server, id string, now time.Time, notes ...activityEntry) error {
+	return s.changeServerAccount(actor, server, id, now, true, func(tx *bolt.Tx, a *serverAccount) error {
+		for _, link := range a.Links {
+			if w, e := s.server(tx, link.Server); e != nil || w.Protocol != "ssh" {
+				return errRefused
+			}
+		}
+		fromPassword(*a, notes)
 		next, e := newAccountSecret("ssh-key", a.Current.Username, "")
 		if e != nil {
 			return e
@@ -778,9 +817,9 @@ func (s *Store) nextAccountKey(actor, server, id string, now time.Time, notes ..
 }
 
 // switchAccountKey makes the waiting key the one used on every server, and
-// destroys the old one. The fingerprint is the one the administrator saw, so
-// a key made again meanwhile is not switched to unseen. The new key has
-// opened a session nowhere yet.
+// destroys the old key or forgets the password. The fingerprint is the one
+// the administrator saw, so a key made again meanwhile is not switched to
+// unseen. The new key has opened a session nowhere yet.
 func (s *Store) switchAccountKey(actor, server, id, fingerprint string, now time.Time, notes ...activityEntry) error {
 	return s.changeServerAccount(actor, server, id, now, true, func(_ *bolt.Tx, a *serverAccount) error {
 		if a.Next == nil {
@@ -789,6 +828,7 @@ func (s *Store) switchAccountKey(actor, server, id, fingerprint string, now time
 		if a.Next.Fingerprint != fingerprint {
 			return errDuplicate
 		}
+		fromPassword(*a, notes)
 		a.Current, a.Next, a.Generation = *a.Next, nil, a.Generation+1
 		for i := range a.Links {
 			a.Links[i].Used = false
@@ -797,12 +837,14 @@ func (s *Store) switchAccountKey(actor, server, id, fingerprint string, now time
 	}, notes...)
 }
 
-// dropNextAccountKey destroys a waiting key; the current one stays.
+// dropNextAccountKey destroys a waiting key; the current key or password
+// stays.
 func (s *Store) dropNextAccountKey(actor, server, id string, now time.Time, notes ...activityEntry) error {
 	return s.changeServerAccount(actor, server, id, now, true, func(_ *bolt.Tx, a *serverAccount) error {
 		if a.Next == nil {
 			return errMissing
 		}
+		fromPassword(*a, notes)
 		a.Next = nil
 		return nil
 	}, notes...)

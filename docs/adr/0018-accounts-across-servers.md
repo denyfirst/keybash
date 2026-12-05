@@ -273,4 +273,17 @@ Following `ENGINEERING.md`, with sabotage both ways:
     past what the page reads (512 KiB) at about a hundred servers. The page
     checks the list whole: every account named by exactly the servers it is
     on, and a key on terminals alone.
-- **Part 3, changing the kind**, follows.
+- **Part 3, changing the kind.**
+  - **Use a password instead** on a key account's page sends the password
+    to `POST /api/accounts/{id}/use-password`. It applies at once on every
+    server: the key, and a key waiting, are destroyed and the generation
+    grows, so a lease granted with the key is refused, while open sessions
+    stay.
+  - **Use a key instead** on a password account's page makes the waiting key
+    of a key replacement. A password account may hold one only when every
+    server it is on is SSH, and while it does it goes on no desktop. The
+    password stays in use until **Switch to the key**, which forgets it;
+    **Keep the password** destroys the key.
+  - Activity says which way each change went: a key made, dropped or
+    switched to in place of a password says so, and a key account becoming
+    a password account is its own line.

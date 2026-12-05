@@ -975,6 +975,16 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			return
 		}
 		e = l.store.replaceAccountPassword(actor, server, account, fields["secret"], l.now(), l.serverNoteLocked(s, "account-password", server, account))
+	// A key account becomes a password account at once, and its key is
+	// destroyed (ADR 0018); the other way goes through a waiting key.
+	case action == "account-use-password" && r.Method == "POST":
+		fields, ok := readFields(w, r, 8192, "secret")
+		defer clear(fields)
+		if !ok || !passwordSecret(fields["secret"]) {
+			status = 400
+			return
+		}
+		e = l.store.useAccountPassword(actor, server, account, fields["secret"], l.now(), l.serverNoteLocked(s, "account-kind-password", server, account))
 	case action == "account-next" && (r.Method == "POST" || r.Method == "DELETE"):
 		if _, ok := readFields(w, r, 1024); !ok {
 			status = 400

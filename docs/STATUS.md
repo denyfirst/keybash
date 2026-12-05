@@ -74,8 +74,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
     a page of its own: its key or password, its servers and its people.
     **New account** puts one on many servers at once; a server's page adds
     a new one or one you have.
-  - Changing an account from the password kind to a key, or back, comes
-    next.
+  - A key account becomes a password account at once, and its key is
+    destroyed; a password account on terminals alone becomes a key account
+    through a key that waits until the switch. Open sessions stay either way.
 - Folders arrange servers (ADR 0017).
   - Administrators make, rename and delete them, and move a server into one
     from its page.
