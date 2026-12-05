@@ -1552,3 +1552,64 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
 .find-glyph { position: absolute; top: 50%; left: 0.9rem; width: 1.1rem; height: 1.1rem; fill: none; stroke: var(--ink-faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transform: translateY(-50%); pointer-events: none; }
 .find-box:focus-within .find-glyph { stroke: var(--tool); }
 .find-none { margin: 0.6rem 0 0; }
+/* ── Cards or List: the Servers page for many servers ──────────────────
+   The switch sits beside Find, in the segmented style of the sheets. The
+   list is one quiet table per folder, a line per server, with the same
+   columns in every folder so they line up down the page. As it narrows,
+   the kind goes first (the tile shows it) and the address moves under the
+   name; on a phone the state follows it there, and the switch keeps only
+   its pictures. As everywhere, a name wraps rather than being cut. */
+.list-tools { display: flex; align-items: stretch; gap: 0.75rem; margin: 0 0 1.1rem; }
+.list-tools[hidden], .list-tools .find-row[hidden] { display: none; }
+.list-tools .find-row { display: flex; flex: 1 1 auto; min-width: 0; margin: 0; }
+/* The field is as tall as the switch beside it, which keeps a finger's 44 px. */
+.list-tools .find-box { flex: 1 1 auto; }
+.list-tools .find-box input { height: 100%; }
+.view-switch { display: inline-flex; flex: none; gap: 0.2rem; margin-left: auto; padding: 0.2rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: calc(var(--radius) + 2px); }
+.view-switch .segment { display: inline-flex; align-items: center; gap: 0.45rem; margin: 0; padding: 0.5rem 0.85rem; font-size: 0.86rem; color: var(--ink-soft); background: transparent; border-color: transparent; box-shadow: none; }
+.view-switch .segment:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--card) 60%, transparent); border-color: transparent; box-shadow: none; }
+.view-switch .segment[aria-pressed=true] { color: var(--ink); background: var(--card); border-color: var(--rule); box-shadow: var(--shadow); }
+.view-switch .segment[aria-pressed=true] .button-glyph { color: var(--tool); }
+#servers[data-view=list] { grid-template-columns: minmax(0, 1fr); }
+#servers[data-view=list] > .folder + .folder { margin-top: 1.2rem; }
+.server-table-wrap { min-width: 0; overflow: hidden; background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius-lg); box-shadow: var(--shadow); container-type: inline-size; }
+.server-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.88rem; }
+.server-table :is(th, td) { padding: 0.5rem 0.9rem; font-weight: 400; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+.server-table thead th { padding-block: 0.5rem; font-size: 0.72rem; white-space: nowrap; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-faint); background: var(--paper-sunk); border-bottom: 1px solid var(--rule); }
+.server-table tbody tr + tr { border-top: 1px solid var(--rule); }
+.server-table tbody tr { transition: background-color 0.15s; }
+.server-table tbody tr:hover { background: color-mix(in srgb, var(--tool) 4%, var(--card)); }
+.server-table .col-address { width: 11.5rem; font-family: var(--mono); font-size: 0.8rem; color: var(--ink-soft); }
+.server-table .col-kind { width: 8.5rem; color: var(--ink-soft); }
+.server-table .col-accounts { width: 22%; color: var(--ink-soft); }
+.server-table .col-accounts[data-empty=true] { color: var(--ink-faint); }
+.server-table .col-state { width: 10.25rem; }
+.server-table .col-actions { width: 5.75rem; text-align: right; }
+.server-table thead .col-actions { padding: 0; }
+.server-table .col-actions a.button-link { padding: 0.3rem 0.8rem; font-size: 0.82rem; }
+.line-name { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.line-titles { display: grid; min-width: 0; }
+.line-link { font-weight: 650; }
+.line-sub { display: none; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.7rem; margin-top: 0.1rem; font-size: 0.76rem; }
+.line-address { font-family: var(--mono); color: var(--ink-soft); }
+.line-state { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 650; }
+.line-state::before { content: ""; width: 0.4rem; height: 0.4rem; background: currentColor; border-radius: 50%; }
+.server-table .server-icon { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 8px; }
+.server-table .server-icon .system-mark { width: 1.1rem; height: 1.1rem; }
+.server-table .server-icon .server-glyph { width: 1.05rem; height: 1.05rem; }
+@container (max-width: 56rem) {
+  .server-table :is(.col-kind, .col-address) { display: none; }
+  .line-sub { display: flex; }
+  .line-state { display: none; }
+}
+@container (max-width: 34rem) {
+  .server-table :is(.col-accounts, .col-state) { display: none; }
+  .line-state { display: inline-flex; }
+  .server-table :is(th, td) { padding-inline: 0.75rem; }
+  .server-table .col-actions { width: 4.9rem; }
+}
+@media (max-width: 640px) {
+  .view-switch .segment { padding: 0.5rem 0.65rem; }
+  .view-switch .view-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) { .server-table tbody tr { transition: none; } }

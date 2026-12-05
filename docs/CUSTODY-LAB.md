@@ -250,9 +250,12 @@ security. A desktop's picture (`POST /api/preferences/picture`, `smooth` or
 `sharp`) and zoom (`POST /api/preferences/zoom`, one of `100`, `110`, `125`,
 `150`, `175` or `200`), and a terminal's text size
 (`POST /api/preferences/text`, those or `80` and `90`), are kept in the same
-record, `100` as none, and arrive on the session page's body tag. Limit: an
-older binary does not read a record holding a choice it does not know (a
-look, a picture, a zoom or a text size): its pages show none, it will not
+record, `100` as none, and arrive on the session page's body tag. How the
+Servers page lays out its servers (`POST /api/preferences/servers`, `cards`
+or `list`) is kept there too, `cards` as none, and arrives on every
+workspace page's root tag as `data-servers="list"`. Limit: an older binary
+does not read a record holding a choice it does not know (a look, a picture,
+a zoom, a text size or a Servers view): its pages show none, it will not
 write over the record, and its backup refuses the store.
 
 All assets are local; no CDN, external authentication, telemetry, QR image URL,

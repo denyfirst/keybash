@@ -82,6 +82,8 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
     from its page.
   - The Servers page and Your servers group by them, and past six servers a
     field finds one as you type.
+  - The Servers page shows its servers as cards or, for many, as a list
+    with a line each; the choice is kept with the account.
   - Folders change only where servers show: never who reaches one.
 - Administrators add SSH and Windows RDP servers on the Servers page, inside the
   target networks only. Keybash reads the host key or certificate, they check it
