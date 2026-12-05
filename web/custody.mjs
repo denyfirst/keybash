@@ -556,17 +556,17 @@ const placesOK = (places, kind) => Array.isArray(places) && places.length >= 1 &
     (p.used === undefined || p.used === true && kind === 'ssh-key') && (i === 0 || places[i - 1].server < p.server));
 const accountOK = a => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
   Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && termsOK(a.terms, a.people) && idOK(a.set_by) && Number.isInteger(a.set) && placesOK(a.servers, a.kind) &&
-  (a.kind === 'ssh-key' ? lineOK(a.line) && sshPrintOK(a.fingerprint) &&
-    (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint)
-    : a.kind === 'password' && [a.line, a.fingerprint, a.next, a.next_fingerprint].every(value => value === undefined));
-// Each server names exactly the accounts whose servers name it, and a key is
-// on SSH servers alone.
+  (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint) &&
+  // A password account may have a key waiting to replace it (ADR 0018).
+  (a.kind === 'ssh-key' ? lineOK(a.line) && sshPrintOK(a.fingerprint) : a.kind === 'password' && a.line === undefined && a.fingerprint === undefined);
+// Each server names exactly the accounts whose servers name it, and a key,
+// or one waiting, is on SSH servers alone.
 function placedOK(servers, accounts) {
   const byId = new Map(servers.map(s => [s.id, s])), named = new Set(servers.flatMap(s => s.accounts.map(id => `${s.id}/${id}`)));
   let links = 0;
   for (const a of accounts) for (const p of a.servers) {
     const s = byId.get(p.server);
-    if (!s || !named.has(`${s.id}/${a.id}`) || a.kind === 'ssh-key' && s.protocol !== 'ssh') return false;
+    if (!s || !named.has(`${s.id}/${a.id}`) || (a.kind === 'ssh-key' || a.next !== undefined) && s.protocol !== 'ssh') return false;
     links++;
   }
   return links === named.size;
@@ -979,9 +979,10 @@ $('server-remove')?.addEventListener('click', () => { if (shownServer) askConfir
 // each one's own page, where it is changed wherever it is.
 const kindName = account => account.kind === 'password' ? 'Password' : 'Key';
 // A key's state across its servers: set up on all, on some or on none, or a
-// new key waiting for the switch. A password has none to show.
+// new key waiting for the switch. A password has none to show, unless a key
+// waits to replace it.
 function keyState(account) {
-  if (account.kind !== 'ssh-key') return null;
+  if (account.kind !== 'ssh-key') return account.next ? ['next', 'Key waiting'] : null;
   const used = account.servers.filter(p => p.used).length, all = account.servers.length;
   if (account.next) return ['next', 'New key waiting'];
   if (used === all) return ['set', 'Set up'];
@@ -1039,9 +1040,9 @@ function accountCard(server, account) {
   const others = account.servers.length - 1;
   titles.append(make('p', 'record-meta server-account-how', `${kindName(account)} kept by Keybash${others ? ` · also on ${others === 1 ? '1 other server' : `${others} other servers`}` : ''}`));
   head.append(kindTile(account, account.used), titles);
-  if (account.kind === 'ssh-key') {
+  if (account.kind === 'ssh-key' || account.next) {
     const state = account.next ? 'next' : account.used ? 'set' : 'waiting';
-    const pill = make('span', 'pill account-state', { next: 'New key waiting', set: 'Set up', waiting: 'Not set up yet' }[state]); pill.dataset.state = state; head.append(pill);
+    const pill = make('span', 'pill account-state', { next: account.kind === 'ssh-key' ? 'New key waiting' : 'Key waiting', set: 'Set up', waiting: 'Not set up yet' }[state]); pill.dataset.state = state; head.append(pill);
   }
   card.append(head, peopleChips(account, false), make('p', 'server-account-set', `Set by ${nameOf(account.set_by)} on ${dayOf(account.set)}`));
   const actions = make('div', 'server-account-actions');
@@ -1145,7 +1146,17 @@ function signInCard(account) {
       if (waiting.length) buttonIn(actions, waiting.length < account.servers.length ? `Put the key on ${waiting.length} more` : account.servers.length > 1 ? 'Put the key on its servers' : 'Put the key on the server', '', () => showKey(account, { places: waiting }));
       buttonIn(actions, 'Replace key', waiting.length ? 'ghost' : 'secondary', () => showKey(account, { view: 'replace' }));
     }
-  } else buttonIn(actions, 'Change password', 'secondary', () => openSecret(account));
+    buttonIn(actions, 'Use a password instead', 'ghost', () => openSecret(account, { instead: true }));
+  } else if (account.next) {
+    // A key waits to replace the password: switching to it is the step left.
+    buttonIn(actions, 'Switch to the key', '', () => showKey(account));
+    buttonIn(actions, 'Change password', 'ghost', () => openSecret(account));
+  } else {
+    buttonIn(actions, 'Change password', 'secondary', () => openSecret(account));
+    // A key works on terminals alone, so only an account on nothing else may
+    // change to one.
+    if (account.servers.every(p => serverById(p.server)?.protocol === 'ssh')) buttonIn(actions, 'Use a key instead', 'ghost', () => showKey(account, { view: 'instead' }));
+  }
   return card;
 }
 // Its state on one server: the server's own trouble first, then the key's.
@@ -1199,6 +1210,7 @@ $('account-remove')?.addEventListener('click', () => { if (shownAccount) askConf
 function pickWhy(server, kind, username, account) {
   if (account?.servers.some(p => p.server === server.id)) return 'On it already';
   if (kind === 'ssh-key' && server.protocol !== 'ssh') return 'A desktop takes a password, not a key';
+  if (account?.next && server.protocol !== 'ssh') return 'A desktop cannot take its waiting key';
   const named = username && server.accounts.find(a => a.username.toLowerCase() === username.toLowerCase());
   if (named) return `Has an account named ${named.username}`;
   if (server.accounts.length >= 16) return 'Holds 16 accounts, the most';
@@ -1395,10 +1407,13 @@ bind('account-form', async () => {
 
 // ── A key's line, and replacing the key ──────────────────────────────────
 // One key for every server the account is on (ADR 0018): the sheet shows its
-// line for the servers named, or for all of them.
+// line for the servers named, or for all of them. A password account on
+// terminals alone changes to a key through it too: the key waits beside the
+// password until the switch.
 let keyAccount = null, keyShown = null;
 function showKey(account, { fresh = false, places = null, view = null } = {}) {
-  if (role !== 'admin' || account.kind !== 'ssh-key') return;
+  const fromPassword = account.kind === 'password';
+  if (role !== 'admin' || fromPassword && !account.next && view !== 'instead') return;
   const servers = places ?? placesOf(account), one = servers.length === 1 ? servers[0] : null;
   // The steps follow what the servers run, as their cards say; a choice made
   // in the sheet holds while it stays open on the same account (closing it
@@ -1410,20 +1425,26 @@ function showKey(account, { fresh = false, places = null, view = null } = {}) {
   view = account.next ? 'next' : view ?? (usedAll ? 'replace' : 'put');
   const who = account.username, where = one ? one.name : `its ${servers.length} servers`;
   $('key-dialog').dataset.view = view;
-  $('key-title').textContent = { put: `${fresh ? 'Now put' : 'Put'} the key on ${where}`, replace: `Replace the key for ${who}?`, next: `Switch ${who} to the new key` }[view];
+  $('key-title').textContent = { put: `${fresh ? 'Now put' : 'Put'} the key on ${where}`, replace: `Replace the key for ${who}?`, instead: `Use a key for ${who} instead?`,
+    next: `Switch ${who} to the ${fromPassword ? 'key' : 'new key'}` }[view];
   const all = account.servers.length;
   $('key-lead').textContent = {
     put: one ? `Until its line is there, nobody can sign in as ${who}.` : `Until its line is on ${nameList(servers.map(s => s.name))}, nobody can sign in as ${who} there.`,
     replace: `Keybash makes a new key${all > 1 ? ` for all ${all} servers` : ''}. The current one keeps working until you switch, so nobody is cut off. Do this for a fresh key, or if its line came off a server.`,
-    next: `The current key keeps working until you switch${all > 1 ? `, and the switch moves all ${all} servers at once` : ''}.`,
+    instead: `Keybash makes a key${all > 1 ? ` for all ${all} servers` : ''}. The password keeps working until you switch, so nobody is cut off. Then Keybash forgets the password.`,
+    next: `The ${fromPassword ? 'password' : 'current key'} keeps working until you switch${all > 1 ? `, and the switch moves all ${all} servers at once` : ''}.`,
   }[view];
-  $('key-steps').hidden = $('key-system').hidden = view === 'replace';
-  $('key-step-run').textContent = view === 'next' ? 'Add the new key’s line, once:' : 'Run this once:';
+  $('key-steps').hidden = $('key-system').hidden = view === 'replace' || view === 'instead';
+  $('key-step-run').textContent = view === 'next' ? `Add the ${fromPassword ? 'key' : 'new key'}’s line, once:` : 'Run this once:';
   paintKeySystem();
-  $('key-step-end').textContent = view === 'next' ? `Then use the new key. Keybash destroys the old one, and its line can come off ${all > 1 ? 'the servers' : 'the server'}.` :
+  $('key-step-end').textContent = view === 'next' && fromPassword ? 'Then use the key. Keybash forgets the password.' :
+    view === 'next' ? `Then use the new key. Keybash destroys the old one, and its line can come off ${all > 1 ? 'the servers' : 'the server'}.` :
     `Connect once from Your servers. ${all === 1 ? 'This account then shows Set up.' : one ? `The account then shows Set up on ${one.name}.` : 'The account then shows Set up on each.'}`;
-  $('key-keep').hidden = $('key-switch').hidden = view !== 'next'; $('key-make').hidden = view !== 'replace';
-  $('key-close').textContent = { put: 'Done', replace: 'Cancel', next: 'Later' }[view]; $('key-close').className = view === 'put' ? '' : 'secondary';
+  $('key-keep').hidden = $('key-switch').hidden = view !== 'next'; $('key-make').hidden = view !== 'replace' && view !== 'instead';
+  $('key-keep').textContent = fromPassword ? 'Keep the password' : 'Discard the new key';
+  $('key-make').textContent = view === 'instead' ? 'Make the key' : 'Make the new key';
+  $('key-switch').textContent = fromPassword ? 'Use the key' : 'Use the new key';
+  $('key-close').textContent = { put: 'Done', replace: 'Cancel', instead: 'Cancel', next: 'Later' }[view]; $('key-close').className = view === 'put' ? '' : 'secondary';
   if (!$('key-dialog').open) $('key-dialog').showModal();
   $('key-close').focus();
 }
@@ -1435,7 +1456,7 @@ function paintKeySystem() {
   for (const choice of $('key-system').querySelectorAll('.segment')) choice.setAttribute('aria-pressed', String(choice.dataset.system === system));
   $('key-step-open').textContent = windows ? `On ${where}, open PowerShell signed in as ${who}. If ${who} is an administrator there, open it with Run as administrator.` : `On ${where}, open a terminal signed in as ${who}.`;
   $('key-command-head').textContent = `${windows ? 'PowerShell' : 'Shell'} on ${where}, as ${who}`;
-  $('key-command').textContent = view === 'replace' ? '' : (windows ? windowsKeyCommand : keyCommand)(view === 'next' ? account.next : account.line, who);
+  $('key-command').textContent = view === 'replace' || view === 'instead' ? '' : (windows ? windowsKeyCommand : keyCommand)(view === 'next' ? account.next : account.line, who);
 }
 $('key-system')?.addEventListener('click', event => {
   const choice = event.target.closest('.segment');
@@ -1458,10 +1479,11 @@ click('key-make', () => keyChange('next', 'POST', {}, '', true));
 click('key-switch', async () => {
   const account = accountById(keyAccount?.account);
   if (!sshPrintOK(account?.next_fingerprint)) return;
-  const all = account.servers.length;
-  await keyChange('switch', 'POST', { fingerprint: account.next_fingerprint }, `${account.username} uses the new key now${all > 1 ? ` on all ${all} servers` : ''}. The old key is destroyed: its line can come off ${all > 1 ? 'them' : 'the server'}.`);
+  const all = account.servers.length, on = all > 1 ? ` on all ${all} servers` : '';
+  await keyChange('switch', 'POST', { fingerprint: account.next_fingerprint }, account.kind === 'password' ? `${account.username} uses the key now${on}. Keybash has forgotten the password.` :
+    `${account.username} uses the new key now${on}. The old key is destroyed: its line can come off ${all > 1 ? 'them' : 'the server'}.`);
 });
-click('key-keep', () => keyChange('next', 'DELETE', {}, 'The new key was destroyed. The current one stays.'));
+click('key-keep', () => keyChange('next', 'DELETE', {}, accountById(keyAccount?.account)?.kind === 'password' ? 'The key was destroyed. The password stays.' : 'The new key was destroyed. The current one stays.'));
 $('key-close')?.addEventListener('click', () => $('key-dialog').close());
 $('key-dialog')?.addEventListener('close', () => { keyAccount = null; });
 
@@ -1472,12 +1494,19 @@ function whereOn(account) {
   const servers = placesOf(account);
   return servers.length > 1 ? ` on its ${servers.length} servers` : servers.length ? ` on ${servers[0].name}` : '';
 }
-function openSecret(account) {
+// With instead, a key account changes to a password (ADR 0018): it applies
+// at once and the key is destroyed, so the sheet says so before it is sent.
+function openSecret(account, { instead = false } = {}) {
   if (busy) return;
-  const servers = placesOf(account);
-  secretAccount = { account: account.id, name: account.username, where: whereOn(account) }; dialogNotice('');
-  $('secret-title').textContent = `New password for ${account.username}`; $('secret-new').value = '';
-  $('secret-lead').textContent = servers.length > 1 ? `Change it on all ${servers.length} servers first, then type the new one here. Keybash uses it on each from the next session on; open sessions stay.` :
+  const servers = placesOf(account), name = account.username;
+  secretAccount = { account: account.id, name, where: whereOn(account), instead, count: servers.length }; dialogNotice('');
+  $('secret-dialog').dataset.view = instead ? 'instead' : 'change';
+  $('secret-title').textContent = instead ? `Use a password for ${name}?` : `New password for ${name}`; $('secret-new').value = '';
+  $('secret-label').textContent = instead ? `The password ${name} has` : 'The account’s new password';
+  $('secret-submit').textContent = instead ? 'Use the password' : 'Save the password';
+  if (instead) $('secret-lead').textContent = `Type the password ${name} has on ${servers.length > 1 ? `its ${servers.length} servers, the same on each` : servers[0]?.name ?? 'the server'}. ` +
+    `Keybash uses it from the next session on and destroys the key${account.next ? ' and the new one waiting' : ''} at once; open sessions stay.`;
+  else $('secret-lead').textContent = servers.length > 1 ? `Change it on all ${servers.length} servers first, then type the new one here. Keybash uses it on each from the next session on; open sessions stay.` :
     `Change it on ${servers[0]?.name ?? 'the server'} first, then type the new one here. Keybash uses it from the next session on; open sessions stay.`;
   $('secret-dialog').showModal(); $('secret-new').focus();
 }
@@ -1487,8 +1516,10 @@ bind('secret-form', async () => {
   const at = secretAccount, secret = $('secret-new').value;
   $('secret-new').value = '';
   if (!at) return;
-  await request(`/api/accounts/${at.account}/password`, 'POST', { secret });
-  $('secret-dialog').close(); await refreshPage(); notice(`Keybash uses the new password for ${at.name}${at.where} from the next session on.`);
+  await request(`/api/accounts/${at.account}/${at.instead ? 'use-password' : 'password'}`, 'POST', { secret });
+  $('secret-dialog').close(); await refreshPage();
+  notice(at.instead ? `Keybash signs in as ${at.name}${at.where} with the password from now on. The key is destroyed: its line can come off ${at.count > 1 ? 'the servers' : 'the server'}.` :
+    `Keybash uses the new password for ${at.name}${at.where} from the next session on.`);
 });
 
 // ── Who signs in with an account ─────────────────────────────────────────
@@ -2115,7 +2146,7 @@ async function reloadPersonOrList(id) { if (route.name === 'person') await loadP
 const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'confirmed', 'confirm-refused', 'signed-out', 'invite-taken', 'reset-taken',
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
   'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed',
-  'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
+  'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
   'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed']);
@@ -2210,9 +2241,11 @@ function sentence(e, oneServer = false) {
     case 'account-person-added': return [who, ' put ', person, ' on ', ...at];
     case 'account-person-removed': return [who, ' took ', person, ' off ', ...at];
     case 'account-password': return [who, ' replaced the password of ', ...at];
-    case 'account-key-made': return [who, ' made a new key for ', ...at];
-    case 'account-key-dropped': return [who, ' dropped the waiting new key of ', ...at];
-    case 'account-key-switched': return [who, ' switched ', ...at, ' to its new key'];
+    // A key made to replace a password says so (ADR 0018).
+    case 'account-key-made': return d.from === 'password' ? [who, ' made a key to replace the password of ', ...at] : [who, ' made a new key for ', ...at];
+    case 'account-key-dropped': return d.from === 'password' ? [who, ' dropped the waiting key of ', ...at, ', which keeps its password'] : [who, ' dropped the waiting new key of ', ...at];
+    case 'account-key-switched': return d.from === 'password' ? [who, ' switched ', ...at, ' from its password to a key'] : [who, ' switched ', ...at, ' to its new key'];
+    case 'account-kind-password': return [who, ' switched ', ...at, ' from its key to a password'];
     case 'account-key-used': return ['The key of ', ...at, ' opened its first session'];
     case 'account-removed': return [who, ' removed the account ', ...at];
     case 'account-put-on': return [who, ' put the account ', account, ' on ', server];

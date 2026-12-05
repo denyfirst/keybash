@@ -202,6 +202,8 @@ who signs in with it and, for a key, whether its line is on its servers.
 - **Password kept by Keybash:** the account's own password, typed once. Anyone
   who already knows it can still sign in without Keybash, so change it when
   one of them leaves: on the servers first, then here.
+  - **Key waiting:** a key waits to replace the password until you switch to
+    it.
 
 **New account** asks for its name, a key or a password, the servers it goes
 on and who signs in with it. The list of servers is grouped by folder, and a
@@ -221,6 +223,17 @@ The name must already exist on each server.
   working until you switch, so nobody is cut off.
 - **Change password** takes the new one, typed once, after you changed it on
   the servers. Keybash uses it from the next session on; open sessions stay.
+- **Use a password instead**, on a key account, takes the password the
+  account has on its servers, the same on each. Keybash uses it from the next
+  session on and destroys the key at once, with a new key waiting if there is
+  one; open sessions stay. The key's line can then come off the servers.
+- **Use a key instead**, on a password account on terminals alone, works like
+  Replace key:
+  - Keybash makes a key, which waits beside the password; the password keeps
+    working, so nobody is cut off.
+  - Put the key's line on the servers, then **Switch to the key**: Keybash
+    forgets the password. **Keep the password** destroys the key instead.
+  - While the key waits, the account goes on no desktop.
 
 **Servers it is on**, each with its state there. **Key not set up** means its
 line is not on that server yet, or has not opened a session there.

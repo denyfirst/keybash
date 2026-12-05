@@ -524,7 +524,7 @@ try {
   assert.equal(await page.locator('h1').textContent(), 'deploy'); assert.equal(await page.locator('#back-link').textContent(), 'Accounts');
   const signIn = page.locator('#account-view-card .signin-card');
   assert.equal(await signIn.locator('.account-state').textContent(), 'Set up');
-  assert.deepEqual(await signIn.locator('.record-actions button').allTextContents(), ['Replace key']);
+  assert.deepEqual(await signIn.locator('.record-actions button').allTextContents(), ['Replace key', 'Use a password instead']);
   // Replacing asks first and shows no line until a new key exists.
   await signIn.getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' }); await settled();
   assert.equal(await page.locator('#key-title').textContent(), 'Replace the key for deploy?');
@@ -563,6 +563,74 @@ try {
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
   await terminal.locator('.xterm-helper-textarea').focus(); await terminal.keyboard.type('after-switch');
   await terminal.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('after-switch'));
+
+  stage = 'change the kind';
+  // ADR 0018. A password account on terminals alone becomes a key account
+  // through a key that waits beside the password; a key account becomes a
+  // password account at once, and its key is destroyed.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#new-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' });
+  if (await page.locator('#account-kind').isVisible()) await page.locator('#account-kind [data-kind=password]').click();
+  await page.locator('#account-user').fill('ops'); await page.locator('#account-secret').fill(config.SharedPassword); await page.locator('#account-servers .pick-server').filter({ has: page.locator('strong', { hasText: /^Build box$/ }) }).locator('input').check();
+  await page.locator('#account-submit').click(); await page.waitForURL(/\/accounts\/[a-f0-9]{32}$/); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  const opsSignIn = page.locator('#account-view-card .signin-card');
+  assert.equal(await opsSignIn.locator('.record-name').textContent(), 'Password');
+  assert.deepEqual(await opsSignIn.locator('.record-actions button').allTextContents(), ['Change password', 'Use a key instead']);
+  // Asked first, with no line until the key exists.
+  await opsSignIn.getByRole('button', { name: 'Use a key instead', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#key-title').textContent(), 'Use a key for ops instead?');
+  assert.equal(await page.locator('#key-lead').textContent(), 'Keybash makes a key. The password keeps working until you switch, so nobody is cut off. Then Keybash forgets the password.');
+  assert(await page.locator('#key-steps').isHidden() && await page.locator('#key-system').isHidden(), 'the sheet showed a line before the key existed');
+  assert.deepEqual(await page.locator('#key-dialog .dialog-actions button:visible').allTextContents(), ['Cancel', 'Make the key']);
+  await page.locator('#key-make').click(); await page.locator('#key-title').filter({ hasText: /^Switch ops to the key$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#key-lead').textContent(), 'The password keeps working until you switch.');
+  assert.equal(await page.locator('#key-step-run').textContent(), 'Add the key’s line, once:');
+  assert.equal(await page.locator('#key-step-end').textContent(), 'Then use the key. Keybash forgets the password.');
+  const opsKey = await page.locator('#key-command').textContent(); assert.match(opsKey, new RegExp(keyLine.source.replaceAll('deploy', 'ops')));
+  assert.deepEqual(await page.locator('#key-dialog .dialog-actions button:visible').allTextContents(), ['Keep the password', 'Later', 'Use the key']);
+  await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
+  assert.equal(await opsSignIn.locator('.account-state').textContent(), 'Key waiting');
+  assert.deepEqual(await opsSignIn.locator('.record-actions button').allTextContents(), ['Switch to the key', 'Change password']);
+  // Keeping the password destroys the key; making one again and switching
+  // forgets the password.
+  await opsSignIn.getByRole('button', { name: 'Switch to the key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await page.locator('#key-keep').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^The key was destroyed\. The password stays\.$/ }).waitFor(); await settled();
+  assert.equal(await opsSignIn.locator('.account-state-none').count(), 1, 'a dropped key still shows');
+  await opsSignIn.getByRole('button', { name: 'Use a key instead', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await page.locator('#key-make').click(); await page.locator('#key-title').filter({ hasText: /^Switch ops to the key$/ }).waitFor(); await settled();
+  const opsUsed = await page.locator('#key-command').textContent(); assert.notEqual(opsUsed, opsKey);
+  await page.locator('#key-switch').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^ops uses the key now\. Keybash has forgotten the password\.$/ }).waitFor(); await settled();
+  assert.equal(await opsSignIn.locator('.record-name').textContent(), 'Key');
+  assert.equal(await opsSignIn.locator('.account-state').textContent(), 'Not set up yet');
+  assert.deepEqual(await opsSignIn.locator('.record-actions button').allTextContents(), ['Put the key on the server', 'Replace key', 'Use a password instead']);
+  // Back to a password, at once, said before it is sent.
+  await opsSignIn.getByRole('button', { name: 'Use a password instead', exact: true }).click(); await page.locator('#secret-dialog').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#secret-title').textContent(), 'Use a password for ops?');
+  assert.equal(await page.locator('#secret-lead').textContent(), 'Type the password ops has on Build box. Keybash uses it from the next session on and destroys the key at once; open sessions stay.');
+  assert.equal(await page.locator('#secret-label').textContent(), 'The password ops has'); assert.equal(await page.locator('#secret-submit').textContent(), 'Use the password');
+  await page.locator('#secret-new').fill(config.SharedPassword); await page.locator('#secret-submit').click(); await page.locator('#secret-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^Keybash signs in as ops on Build box with the password from now on\. The key is destroyed: its line can come off the server\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#secret-new').inputValue(), '', 'the typed password stayed on the page');
+  assert.equal(await opsSignIn.locator('.record-name').textContent(), 'Password');
+  assert.deepEqual(await opsSignIn.locator('.record-actions button').allTextContents(), ['Change password', 'Use a key instead']);
+  // Change password is the same sheet in its own words.
+  await opsSignIn.getByRole('button', { name: 'Change password', exact: true }).click(); await page.locator('#secret-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#secret-title').textContent(), 'New password for ops'); assert.equal(await page.locator('#secret-submit').textContent(), 'Save the password');
+  await page.locator('#secret-cancel').click(); await page.locator('#secret-dialog').waitFor({ state: 'hidden' });
+  // The record says which way each change went.
+  await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await page.locator('.activity-entry').first().waitFor(); await settled();
+  assert.deepEqual((await page.locator('.activity-sentence').allTextContents()).slice(0, 5), ['alice switched ops on Build box from its key to a password', 'alice switched ops on Build box from its password to a key',
+    'alice made a key to replace the password of ops on Build box', 'alice dropped the waiting key of ops on Build box, which keeps its password', 'alice made a key to replace the password of ops on Build box']);
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#account-list .account-row', { hasText: 'ops' }).getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-remove').click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  await page.locator('#confirm-delete').click(); await page.waitForURL(config.Origin + '/accounts'); await page.locator('#notice').filter({ hasText: /^ops was removed\.$/ }).waitFor(); await settled();
+  await page.goto(`${config.Origin}/servers/${buildID}`); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  assert.deepEqual(await page.locator('.server-account-name').allTextContents(), ['deploy']);
+  await terminal.locator('.xterm-helper-textarea').focus(); await terminal.keyboard.type('after-kinds');
+  await terminal.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('after-kinds'));
 
   stage = 'a Windows server';
   // Marked Windows, the server's key steps start in PowerShell; the shell
@@ -929,7 +997,7 @@ try {
   await page.locator('#confirm-delete').click(); await page.waitForURL(config.Origin + '/accounts'); await page.locator('#notice').filter({ hasText: /^ops was removed\.$/ }).waitFor(); await settled();
   assert.deepEqual(await page.locator('#account-list .account-row-name').allTextContents(), ['kbtest']);
   // The list is checked whole: each account named by exactly the servers it
-  // is on, and a key on terminals alone. A list that does not fit is
+  // is on, and a key, or one waiting, on terminals alone. A list that does not fit is
   // refused, and no account shows.
   const shape = await (await page.request.get(config.Origin + '/api/servers', { headers: { 'X-Keybash-Request': '1' } })).json();
   const kb = shape.accounts.find(a => a.username === 'kbtest'), side = shape.servers.find(s => s.name === 'Side');
@@ -938,7 +1006,9 @@ try {
   const strayed = structuredClone(shape); strayed.servers.find(s => s.id !== side.id && !s.accounts.includes(kb.id))?.accounts.push(kb.id);
   const keyed = structuredClone(shape); Object.assign(keyed.accounts.find(a => a.id === kb.id), { kind: 'ssh-key', line: `restrict,pty ssh-ed25519 ${'A'.repeat(68)} keybash`, fingerprint: `SHA256:${'A'.repeat(43)}` });
   const twice = structuredClone(shape); twice.accounts.push(structuredClone(twice.accounts[0]));
-  for (const [what, bad] of [['an account its server does not name', unnamed], ['a server naming an account not on it', strayed], ['a key on a desktop', keyed], ['an account listed twice', twice]]) {
+  // A key waiting to replace a password is for terminals alone too.
+  const waitingKey = structuredClone(shape); Object.assign(waitingKey.accounts.find(a => a.id === kb.id), { next: `restrict,pty ssh-ed25519 ${'A'.repeat(68)} keybash`, next_fingerprint: `SHA256:${'B'.repeat(43)}` });
+  for (const [what, bad] of [['an account its server does not name', unnamed], ['a server naming an account not on it', strayed], ['a key on a desktop', keyed], ['a key waiting on a desktop', waitingKey], ['an account listed twice', twice]]) {
     if (bad === strayed && !shape.servers.some(s => s.id !== side.id && !s.accounts.includes(kb.id))) continue;
     await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(bad) }));
     await page.goto(config.Origin + '/accounts'); await settled();
@@ -954,7 +1024,7 @@ try {
   for (const answer of await Promise.all(answers)) assert(!answer.includes(sharedPassword) && !answer.includes('b3BlbnNzaC1rZXktdjE') && !answer.includes('PRIVATE KEY'), 'an answer carried a secret');
 
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, giving access from a person\'s page, and accounts across servers passed');
+  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, giving access from a person\'s page, accounts across servers, and changing an account\'s kind passed');
 } catch (error) {
   console.log('Servers browser stage:', stage, error.code === 'ERR_ASSERTION' ? error.message : error.name);
   if (process.env.KEYBASH_SERVERS_SCREENSHOT) await page.screenshot({ path: process.env.KEYBASH_SERVERS_SCREENSHOT });

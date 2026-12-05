@@ -17,7 +17,7 @@ var activityGroups = map[string][]string{
 	"accounts": {"phone-set", "phone-replaced", "password-changed", "recovery-renewed"},
 	"people":   {"person-invited", "role-changed", "person-blocked", "person-unblocked", "phone-reset", "password-reset", "person-restarted", "person-deleted"},
 	"servers": {"server-added", "server-renamed", "server-picture", "server-files", "server-identity", "server-address", "server-removed",
-		"account-added", "account-person-added", "account-person-removed", "account-password", "account-key-made", "account-key-dropped", "account-key-switched", "account-key-used", "account-removed",
+		"account-added", "account-person-added", "account-person-removed", "account-password", "account-key-made", "account-key-dropped", "account-key-switched", "account-kind-password", "account-key-used", "account-removed",
 		"account-put-on", "account-taken-off", "account-proof-wrong",
 		"access-blocked", "access-unblocked", "access-until", "access-expired", "server-folder-made", "server-folder-renamed", "server-folder-removed", "server-moved"},
 	"sessions": {"session-started", "session-ended", "session-stopped"},

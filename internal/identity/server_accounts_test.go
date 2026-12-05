@@ -206,10 +206,11 @@ func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
 	if a, e := f.store.readServerAccount(passwordServer, passwordAccount); e != nil || a.Current.Secret != marker+"-2" || a.Current.Username != "ops" || a.Generation != 2 {
 		t.Fatal("the password was not replaced at once")
 	}
-	// Keys and passwords do not change into each other, and an account is
+	// Change password changes no kind (Use a password instead does, ADR
+	// 0018), a password account has no key to destroy, and an account is
 	// reached only under its own server.
 	say(f.alice, "POST", accountPath(keyServer, keyAccount, "password"), inputJSON(map[string]string{"secret": marker}), 403)
-	say(f.alice, "POST", accountPath(passwordServer, passwordAccount, "next"), "{}", 403)
+	say(f.alice, "POST", accountPath(passwordServer, passwordAccount, "use-password"), inputJSON(map[string]string{"secret": marker}), 403)
 	say(f.alice, "POST", accountPath(passwordServer, keyAccount, "next"), "{}", 404)
 	say(f.alice, "POST", accountPath(keyServer, "deploy", "next"), "{}", 404)
 	say(f.alice, "POST", "/api/servers/"+keyServer+"/account/"+keyAccount+"/next", "{}", 404)
@@ -370,8 +371,23 @@ func TestServerAccountRecordsAreCheckedOnRead(t *testing.T) {
 	if write(id, spread); verify() != nil || listed() != nil {
 		t.Fatal("an account on two servers did not verify")
 	}
+	// A key may wait to replace a password, on SSH servers (ADR 0018).
+	instead := base
+	instead.Current, instead.Next = Credential{Kind: "password", Username: "deploy", Secret: "Synthetic password"}, &other
+	if write(id, instead); verify() != nil || listed() != nil {
+		t.Fatal("a key waiting to replace a password did not verify")
+	}
 	write(id, base)
 	variants := map[string]func(a *serverAccount){
+		"a key waiting to replace a password on a desktop": func(a *serverAccount) {
+			a.Current, a.Next, a.Links[0].Server = Credential{Kind: "password", Username: "deploy", Secret: "Synthetic password"}, &other, desk
+		},
+		"a password waiting to replace a key": func(a *serverAccount) {
+			a.Next = &Credential{Kind: "password", Username: "deploy", Secret: "Synthetic password"}
+		},
+		"a key waiting to replace another name's password": func(a *serverAccount) {
+			a.Current, a.Next = Credential{Kind: "password", Username: "ops", Secret: "Synthetic password"}, &other
+		},
 		"a key brought from elsewhere": func(a *serverAccount) { a.Current.Generated = false },
 		"a used password": func(a *serverAccount) {
 			a.Current = Credential{Kind: "password", Username: "ops", Secret: "Synthetic password", Used: true}

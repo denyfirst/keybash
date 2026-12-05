@@ -96,9 +96,10 @@ var activityKinds = map[string][]string{
 	"account-person-added":   {"servers"},
 	"account-person-removed": {"servers"},
 	"account-password":       {"servers"},
-	"account-key-made":       {"servers"},
-	"account-key-dropped":    {"servers"},
-	"account-key-switched":   {"servers"},
+	"account-key-made":       {"servers", "from"}, // from: "password" for a key to replace one
+	"account-key-dropped":    {"servers", "from"},
+	"account-key-switched":   {"servers", "from"},
+	"account-kind-password":  {"servers"}, // a key account became a password account (ADR 0018)
 	"account-key-used":       nil,
 	"account-removed":        {"servers"},
 	// An account put on one more server, or taken off one (ADR 0018), and a
