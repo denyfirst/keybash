@@ -92,14 +92,18 @@ try{
  await live.getByRole('button',{name:'End and block',exact:true}).click();await account.locator('#delete-dialog').waitFor();assert.equal(await account.locator('#delete-title').textContent(),'End this session and block them?');assert.equal(await account.locator('#confirm-delete').textContent(),'End and block');
  await account.locator('#confirm-delete').click();await account.locator('#notice').filter({hasText:`Ended and blocked: alice: terminal on ${serverName}.`}).waitFor();await settle();
  await page.locator('#notice').filter({hasText:/^An administrator blocked your access to this server\.$/}).waitFor();
+ // The server's page shows whom the account blocks; its own page, which the card's Edit opens, unblocks them.
  stage="unblock";await account.goto(config.Origin+'/servers/'+config.Target);await account.locator('#server-panel').waitFor({state:'visible'});await settle();
- const blockedChip=account.locator('button.person-chip[data-term=blocked]');await blockedChip.waitFor();await blockedChip.click();await account.locator('#term-dialog').waitFor({state:'visible'});assert.equal(await account.locator('#term-block-state').textContent(),'Blocked');
+ await card.locator('.person-chip[data-term=blocked]').waitFor();assert.equal(await card.locator('button.person-chip').count(),0,'a chip on the server page opened a sheet');
+ await card.getByRole('link',{name:'Edit',exact:true}).click();await account.locator('#account-view-panel').waitFor({state:'visible'});await settle();
+ const blockedChip=account.locator('#account-who button.person-chip[data-term=blocked]');await blockedChip.waitFor();await blockedChip.click();await account.locator('#term-dialog').waitFor({state:'visible'});assert.equal(await account.locator('#term-block-state').textContent(),'Blocked');
  await account.locator('#term-block').click();await account.locator('#term-block-state').filter({hasText:'Can connect'}).waitFor();await settle();await account.locator('#term-cancel').click();
  stage="open after unblock";await page.goto(config.Origin+href);await page.locator('#status').filter({hasText:/^Connected$/}).waitFor();
  // Taking yourself off the account ends the open session, and its page says why in fixed words.
  stage='taken off';await account.bringToFront();await account.goto(config.Origin+'/servers/'+config.Target);await account.locator('#server-panel').waitFor({state:'visible'});await settle();
- await card.getByRole('button',{name:'Change who',exact:true}).click();await account.locator('#people-dialog').waitFor({state:'visible'});await account.locator('#people-choices input').uncheck();await account.locator('#people-form button[type=submit]').click();
- await account.locator('#notice').filter({hasText:`Saved who signs in as ${username} on ${serverName}.`}).waitFor();await settle();assert.deepEqual(await card.locator('.chip-name').allTextContents(),[]);
+ await card.getByRole('link',{name:'Edit',exact:true}).click();await account.locator('#account-view-panel').waitFor({state:'visible'});await settle();
+ await account.locator('#account-change-who').click();await account.locator('#people-dialog').waitFor({state:'visible'});await account.locator('#people-choices input').uncheck();await account.locator('#people-form button[type=submit]').click();
+ await account.locator('#notice').filter({hasText:`Saved who signs in as ${username} on ${serverName}.`}).waitFor();await settle();assert.deepEqual(await account.locator('#account-who .chip-name').allTextContents(),[]);
  await page.locator('#notice').filter({hasText:/^This server, its account or your access to it changed, so this session ended\.$/}).waitFor();
  assert.equal((await account.request.post(config.Origin+'/api/remote/open',{headers:{Origin:config.Origin,'X-Keybash-Request':'1','X-Keybash-CSRF':(await(await account.request.get(config.Origin+'/api/session')).json()).csrf},data:{account:href.slice(-32)}})).status(),401,'someone taken off still opened the account');
  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);

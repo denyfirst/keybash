@@ -1015,7 +1015,6 @@ type accountView struct {
 	Username        string   `json:"username"`
 	Line            string   `json:"line,omitempty"`        // a key's line for the servers' authorized_keys
 	Fingerprint     string   `json:"fingerprint,omitempty"` // a key's
-	Used            bool     `json:"used,omitempty"`        // the key has opened a session on the server shown, or on any
 	Next            string   `json:"next,omitempty"`        // the line of a key waiting for the switch
 	NextFingerprint string   `json:"next_fingerprint,omitempty"`
 	People          []string `json:"people"`
@@ -1023,7 +1022,8 @@ type accountView struct {
 	Terms []accessTerm `json:"terms"`
 	SetBy string       `json:"set_by"`
 	Set   int64        `json:"set"`
-	// Servers are the servers it is on (ADR 0018), in ID order.
+	// Servers are the servers it is on (ADR 0018), in ID order, each with
+	// whether its key has opened a session there.
 	Servers []accountPlace `json:"servers"`
 }
 
@@ -1034,14 +1034,13 @@ type accountPlace struct {
 	Used   bool   `json:"used,omitempty"`
 }
 
-// view is the account as seen on server's page, or as a whole when server is
-// "".
-func (a serverAccount) view(server string) accountView {
+// view is the account as an administrator or auditor sees it: never its
+// secret.
+func (a serverAccount) view() accountView {
 	v := accountView{ID: a.ID, Kind: a.Current.Kind, Username: a.Current.Username, Line: accountLine(a.Current), Fingerprint: a.Current.Fingerprint,
 		People: append([]string{}, a.People...), Terms: append([]accessTerm{}, a.Terms...), SetBy: a.SetBy, Set: a.Set, Servers: make([]accountPlace, 0, len(a.Links))}
 	for _, link := range a.Links {
 		v.Servers = append(v.Servers, accountPlace{Server: link.Server, Used: link.Used})
-		v.Used = v.Used || link.Used && (server == "" || link.Server == server)
 	}
 	if a.Next != nil {
 		v.Next, v.NextFingerprint = accountLine(*a.Next), a.Next.Fingerprint

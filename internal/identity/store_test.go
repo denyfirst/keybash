@@ -267,7 +267,7 @@ func TestCustodyCiphertextOwnerBindingTamperAndPlaintextAbsence(t *testing.T) {
 	if s.removeServerAccount(bob.ID, id) == nil {
 		t.Fatal("someone who is not an administrator removed an account")
 	}
-	meta, _ := json.Marshal(got.view(""))
+	meta, _ := json.Marshal(got.view())
 	if bytes.Contains(meta, []byte(canary)) || bytes.Contains(meta, []byte("secret")) {
 		t.Fatal("the account's view leaked its secret")
 	}

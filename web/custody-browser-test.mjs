@@ -71,7 +71,7 @@ try {
   assert.equal(await page.locator('.rail-item[href="/keys"], #records-panel').count(), 0, 'the page still offers keys and passwords');
   assert(await page.locator('#invite-person').isVisible());
   await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
-  assert(!(await page.locator('#users-panel').isVisible())); assert.equal(await page.locator('h1').textContent(), 'Account'); assert.equal(await page.title(), 'Keybash · Account'); assert(!(await page.locator('#invite-person').isVisible()));
+  assert(!(await page.locator('#users-panel').isVisible())); assert.equal(await page.locator('h1').textContent(), 'Your account'); assert.equal(await page.title(), 'Keybash · Your account'); assert(!(await page.locator('#invite-person').isVisible()));
   // The look is the account's: a chosen scheme and a collapsed menu come back
   // with the page from the server, and nothing is kept in the browser's
   // storage. The browser holds only the server's copy of the scheme. The
@@ -102,7 +102,7 @@ try {
   assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.menu]), ['light', 'collapsed'], 'the look did not come back with the page');
   assert.deepEqual(await schemes(), ['light', 'light', 'light'], 'the page came back without its scheme chosen');
   assert.equal(await page.locator('#rail-collapse').getAttribute('aria-expanded'), 'false');
-  assert(await page.locator('.rail-item[data-page=account]').isVisible(), 'the collapsed menu lost its pages'); assert.equal(await page.locator('.rail-item[data-page=account]').textContent(), 'Account');
+  assert(await page.locator('.rail-item[data-page=account]').isVisible(), 'the collapsed menu lost its pages'); assert.equal(await page.locator('.rail-item[data-page=account]').textContent(), 'Your account');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'the look was kept in the browser');
   looked = lookSaved(); await page.locator('#rail-collapse').click(); await looked;
   assert.equal(await page.evaluate(() => document.documentElement.dataset.menu ?? null), null);
@@ -194,7 +194,7 @@ try {
   assert.deepEqual(await schemes(), ['system', 'system', 'system'], 'the phone menu could not choose System');
   await page.keyboard.press('Escape');
   await toggle.click(); await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false'); assert.equal(await page.locator('#rail-page').textContent(), 'Account');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false'); assert.equal(await page.locator('#rail-page').textContent(), 'Your account');
   // The narrowest phones as well: the Account page fits 320 px. Its grid once
   // took its widest panel's own width and scrolled sideways there.
   await page.setViewportSize({ width: 320, height: 700 }); await settled();

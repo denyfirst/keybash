@@ -249,4 +249,28 @@ Following `ENGINEERING.md`, with sabotage both ways:
   - Activity names the servers each change reaches. Putting an account on, taking
     it off and a wrong password are their own lines.
   - The pages are unchanged until part 2.
-- **Part 2, the pages**, and **part 3, changing the kind**, follow.
+- **Part 2, the pages.**
+  - **Accounts** in the rail, after Servers, with **New account**, and each
+    account's own page. The rail's **Account** is **Your account**.
+  - A server's page lists its accounts with where else each is. Its cards
+    change nothing but their own step: **Edit** opens the account's page,
+    where its key, password and people change, and a person's name opens
+    **Access…** there only. **Take off**, or **Remove** for an account on
+    that server alone, stays on the card.
+  - **Add account** on a server's page offers **One you have** beside **A new
+    account**. **Add servers** on an account's page does the same from the
+    other side. Both take a password account only with its password typed
+    again, and empty the field whatever the answer.
+  - The servers are chosen in one list, grouped by folder, in which a server
+    that cannot have the account says why. In **New account** the password
+    follows the kind, before the servers, so the account is whole before
+    where it goes.
+  - A person's page lists one row per account: where it is, and the name
+    they sign in as.
+  - `GET /api/servers` lists each account once, beside the servers, and
+    each server names its accounts by ID. Listed under every server, an
+    account on many would make the list grow with servers times accounts,
+    past what the page reads (512 KiB) at about a hundred servers. The page
+    checks the list whole: every account named by exactly the servers it is
+    on, and a key on terminals alone.
+- **Part 3, changing the kind**, follows.

@@ -150,8 +150,13 @@ try {
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
   assert.equal(await card('deploy').locator('.server-account-how').textContent(), 'Key kept by Keybash');
   assert.equal(await card('deploy').locator('.account-state').textContent(), 'Not set up yet');
-  assert.deepEqual(await card('deploy').locator('.server-account-actions button').allTextContents(), ['Change who', 'Put the key on the server', 'Remove']);
+  // The card changes nothing but its own step here: the account is edited on
+  // its own page, wherever it is.
+  assert.deepEqual(await card('deploy').locator('.server-account-actions button').allTextContents(), ['Put the key on the server', 'Remove']);
+  assert.equal(await card('deploy').locator('.server-account-actions a').textContent(), 'Edit');
+  assert.match(await card('deploy').locator('.server-account-actions a').getAttribute('href'), /^\/accounts\/[a-f0-9]{32}$/);
   assert.deepEqual(await card('deploy').locator('.chip-name').allTextContents(), ['alice (you)']);
+  assert.equal(await card('deploy').locator('button.person-chip').count(), 0, 'a chip on the server page opened a sheet');
   // Another account on the server needs another name, whatever its case.
   await page.locator('#add-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' });
   await page.locator('#account-user').fill('Deploy'); await page.locator('#account-submit').click();
@@ -192,7 +197,7 @@ try {
   const oddName = "o'brien; touch x";
   await page.route(config.Origin + '/api/servers', async route => {
     const response = await route.fetch(), body = await response.json();
-    for (const server of body.servers) for (const account of server.accounts ?? []) if (account.username === 'deploy') account.username = oddName;
+    for (const account of body.accounts) if (account.username === 'deploy') account.username = oddName;
     await route.fulfill({ response, body: JSON.stringify(body), contentType: 'application/json; charset=utf-8' });
   });
   await page.reload(); await card('o.brien; touch x').waitFor(); await settled();
@@ -368,8 +373,10 @@ try {
   // The server list's terms are checked whole as well: one for someone not on
   // the account, or one with nothing set, is refused, and no account shows.
   const list = await (await page.request.get(config.Origin + '/api/servers', { headers: { 'X-Keybash-Request': '1' } })).json();
-  for (const bad of [{ person: 'f'.repeat(32), blocked: true }, { person: list.servers.find(s => s.id === buildID).accounts[0].people[0] }]) {
-    const changed = structuredClone(list); changed.servers.find(s => s.id === buildID).accounts[0].terms = [bad];
+  // Each account comes once, with the IDs of those on a server in its row.
+  const firstOn = view => view.accounts.find(a => a.id === view.servers.find(s => s.id === buildID).accounts[0]);
+  for (const bad of [{ person: 'f'.repeat(32), blocked: true }, { person: firstOn(list).people[0] }]) {
+    const changed = structuredClone(list); firstOn(changed).terms = [bad];
     await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(changed) }));
     await page.goto(`${config.Origin}/servers/${buildID}`); await settled();
     await page.locator('#notice').filter({ hasText: /./ }).waitFor();
@@ -508,39 +515,48 @@ try {
   // The key worked once, so its account says it is on the server.
   await page.goto(`${config.Origin}/servers/${buildID}`); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
   assert.equal(await card('deploy').locator('.account-state').textContent(), 'Set up');
-  assert.deepEqual(await card('deploy').locator('.server-account-actions button').allTextContents(), ['Change who', 'Replace key', 'Remove']);
+  assert.deepEqual(await card('deploy').locator('.server-account-actions button').allTextContents(), ['Remove']);
 
   stage = 'replace the key';
+  // The key is changed on the account's own page, which the card's Edit opens.
+  await card('deploy').getByRole('link', { name: 'Edit', exact: true }).click();
+  await page.waitForURL(`${config.Origin}/accounts/${deployID}`); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('h1').textContent(), 'deploy'); assert.equal(await page.locator('#back-link').textContent(), 'Accounts');
+  const signIn = page.locator('#account-view-card .signin-card');
+  assert.equal(await signIn.locator('.account-state').textContent(), 'Set up');
+  assert.deepEqual(await signIn.locator('.record-actions button').allTextContents(), ['Replace key']);
   // Replacing asks first and shows no line until a new key exists.
-  await card('deploy').getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' }); await settled();
+  await signIn.getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' }); await settled();
   assert.equal(await page.locator('#key-title').textContent(), 'Replace the key for deploy?');
   assert(await page.locator('#key-steps').isHidden(), 'replacing showed a line before a new key existed');
   assert(await page.locator('#key-system').isHidden(), 'replacing offered a system before there was a line');
   assert.deepEqual(await page.locator('#key-dialog .dialog-actions button:visible').allTextContents(), ['Cancel', 'Make the new key']);
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
-  assert.equal(await card('deploy').locator('.account-state').textContent(), 'Set up', 'Cancel made a key');
+  assert.equal(await signIn.locator('.account-state').textContent(), 'Set up', 'Cancel made a key');
   // The new key waits beside the current one, which goes on working.
-  await card('deploy').getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await signIn.getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
   await page.locator('#key-make').click(); await page.locator('#key-title').filter({ hasText: /^Switch deploy to the new key$/ }).waitFor(); await settled();
   assert.equal(await sheetNotice('key-dialog').textContent(), '', 'the sheet repeated its own lead as a notice');
   assert.equal(await page.locator('#key-step-run').textContent(), 'Add the new key’s line, once:');
   const nextKey = await page.locator('#key-command').textContent(); assert.match(nextKey, keyLine); assert.notEqual(nextKey, firstKey);
   assert.deepEqual(await page.locator('#key-dialog .dialog-actions button:visible').allTextContents(), ['Discard the new key', 'Later', 'Use the new key']);
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
-  assert.equal(await card('deploy').locator('.account-state').textContent(), 'New key waiting');
+  assert.equal(await signIn.locator('.account-state').textContent(), 'New key waiting');
   // A waiting key can be dropped; the current one stays.
-  await card('deploy').getByRole('button', { name: 'Switch to the new key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await signIn.getByRole('button', { name: 'Switch to the new key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#key-command').textContent(), nextKey, 'the sheet showed another key than the one waiting');
   await page.locator('#key-keep').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
   await page.locator('#notice').filter({ hasText: /^The new key was destroyed\. The current one stays\.$/ }).waitFor(); await settled();
-  assert.equal(await card('deploy').locator('.account-state').textContent(), 'Set up');
-  // Switching makes the new key the one used: the card asks for its first
+  assert.equal(await signIn.locator('.account-state').textContent(), 'Set up');
+  // Switching makes the new key the one used: the account asks for its first
   // session again, and the open terminal goes on.
-  await card('deploy').getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await signIn.getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
   await page.locator('#key-make').click(); await page.locator('#key-title').filter({ hasText: /^Switch deploy to the new key$/ }).waitFor(); await settled();
   const usedKey = await page.locator('#key-command').textContent(); assert.notEqual(usedKey, nextKey);
   await page.locator('#key-switch').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
   await page.locator('#notice').filter({ hasText: /^deploy uses the new key now\. The old key is destroyed: its line can come off the server\.$/ }).waitFor(); await settled();
+  assert.equal(await signIn.locator('.account-state').textContent(), 'Not set up yet');
+  await page.goto(`${config.Origin}/servers/${buildID}`); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
   assert.equal(await card('deploy').locator('.account-state').textContent(), 'Not set up yet');
   await card('deploy').getByRole('button', { name: 'Put the key on the server', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#key-command').textContent(), usedKey, 'the switch did not make the new key the one used');
@@ -734,7 +750,10 @@ try {
   await page.locator('#account-cancel').click(); await page.locator('#account-dialog').waitFor({ state: 'hidden' });
   assert.equal(await card('kbtest').locator('.server-account-how').textContent(), 'Password kept by Keybash');
   assert.match(await card('kbtest').locator('.server-account-set').textContent(), /^Set by alice \(you\) on /);
-  await card('kbtest').getByRole('button', { name: 'Change password', exact: true }).click(); await page.locator('#secret-dialog').waitFor({ state: 'visible' });
+  // Its password is changed on the account's own page.
+  await card('kbtest').getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-view-card .signin-card').getByRole('button', { name: 'Change password', exact: true }).click(); await page.locator('#secret-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#secret-lead').textContent(), 'Change it on Desk first, then type the new one here. Keybash uses it from the next session on; open sessions stay.');
   await page.locator('#secret-new').fill(`${sharedPassword}-2`); await page.locator('#secret-form button[type=submit]').click();
   await page.locator('#notice').filter({ hasText: /^Keybash uses the new password for kbtest on Desk from the next session on\.$/ }).waitFor(); await settled();
   assert.equal(await page.locator('#secret-new').inputValue(), '', 'the new password stayed on the page');
@@ -832,6 +851,102 @@ try {
   await page.locator('#activity-clear').click(); await settled();
   assert(await page.locator('#activity-scope').isHidden(), 'the one-server note stayed for every server');
   assert.equal((await page.locator('.activity-sentence').allTextContents())[0], 'alice took bob off kbtest on Desk', 'the name did not come back');
+
+  stage = 'accounts across servers';
+  // ADR 0018. The Accounts page lists each account once, wherever it is. Its
+  // own page puts it on more servers, a password only when typed again, and
+  // a server's page shows it with where else it is.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await page.locator('#accounts-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('h1').textContent(), 'Accounts');
+  const kbRow = page.locator('#account-list .account-row', { hasText: 'kbtest' });
+  assert.equal(await page.locator('#account-list .account-row').count(), 1);
+  assert.equal(await kbRow.locator('.record-meta').textContent(), 'Password kept by Keybash · Desk');
+  await kbRow.getByRole('link', { name: 'Edit', exact: true }).click(); await page.waitForURL(/\/accounts\/[a-f0-9]{32}$/); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('h1').textContent(), 'kbtest'); assert.equal(await page.locator('#back-link').textContent(), 'Accounts');
+  assert.equal(await page.locator('#lead').textContent(), 'Password kept by Keybash · on Desk');
+  const places = page.locator('#account-places .place-row');
+  assert.deepEqual(await places.locator('.record-name').allTextContents(), ['Desk']);
+  assert.equal(await places.getByRole('button', { name: 'Take off', exact: true }).count(), 0, 'its only server offered Take off');
+  await page.locator('#account-add-servers').click(); await page.locator('#place-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#place-title').textContent(), 'Put kbtest on more servers');
+  const pick = name => page.locator('#place-servers .pick-server').filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+  assert(await pick('Desk').locator('input').isDisabled(), 'a server it is on could be ticked again');
+  assert.equal(await pick('Desk').locator('.pick-text span').textContent(), 'On it already');
+  assert(await page.locator('#place-proof-field').isVisible(), 'a password went on with nothing typed again');
+  await pick('Side').locator('input').check();
+  // A wrong password changes nothing, and leaves nothing in its field.
+  await page.locator('#place-proof').fill('not the password'); await page.locator('#place-submit').click();
+  await sheetNotice('place-dialog').filter({ hasText: /^That is not this account’s password, so nothing changed\. Keybash records each wrong try\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#place-proof').inputValue(), '', 'a wrong password stayed in its field');
+  assert.deepEqual(await places.locator('.record-name').allTextContents(), ['Desk'], 'a wrong password put it on');
+  await page.locator('#place-proof').fill(`${sharedPassword}-2`); await page.locator('#place-submit').click(); await page.locator('#place-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^kbtest is on Side now\. Everyone on it can connect there\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#place-proof').inputValue(), '', 'the typed password stayed on the page');
+  assert.equal(await page.locator('#lead').textContent(), 'Password kept by Keybash · on 2 servers');
+  assert.deepEqual(await places.locator('.record-name').allTextContents(), ['Desk', 'Side']);
+  assert.equal(await places.getByRole('button', { name: 'Take off', exact: true }).count(), 2);
+  // Each server's page shows it once, says where else it is, and takes it
+  // off that server only, asking first.
+  await places.filter({ hasText: 'Side' }).getByRole('link', { name: 'Side', exact: true }).click(); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await card('kbtest').locator('.server-account-how').textContent(), 'Password kept by Keybash · also on 1 other server');
+  assert.deepEqual(await card('kbtest').locator('.server-account-actions button').allTextContents(), ['Take off']);
+  await card('kbtest').getByRole('button', { name: 'Take off', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#delete-title').textContent(), 'Take this account off the server?'); assert.equal(await page.locator('#delete-name').textContent(), 'kbtest on Side');
+  await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Taken off: kbtest on Side\.$/ }).waitFor(); await settled();
+  assert.equal(await card('kbtest').count(), 0); await page.locator('#accounts .empty-state').waitFor();
+  // The other door: on a server's page, an account you have goes on it.
+  await page.locator('#add-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' });
+  assert(await page.locator('#account-door').isVisible(), 'a server offered no account you have');
+  await page.locator('#account-door .segment[data-door=have]').click();
+  assert(await page.locator('#account-new').isHidden() && await page.locator('#account-have').isVisible());
+  assert.equal(await page.locator('#account-submit').textContent(), 'Put it on');
+  assert.deepEqual(await page.locator('#account-choices .role-option strong').allTextContents(), ['kbtest']); assert(await page.locator('#account-choices input').isChecked());
+  assert(await page.locator('#account-proof-field').isVisible(), 'a password went on with nothing typed again');
+  await page.locator('#account-proof').fill(`${sharedPassword}-2`); await page.locator('#account-submit').click(); await page.locator('#account-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^kbtest is on Side now\. Everyone on it can connect there\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#account-proof').inputValue(), '', 'the typed password stayed on the page');
+  assert.equal(await card('kbtest').locator('.server-account-how').textContent(), 'Password kept by Keybash · also on 1 other server');
+  // A new account from the Accounts page goes on the servers ticked, and
+  // its own page opens.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#new-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#account-title').textContent(), 'New account'); assert(await page.locator('#account-door').isHidden());
+  if (await page.locator('#account-kind').isVisible()) await page.locator('#account-kind [data-kind=password]').click();
+  await page.locator('#account-user').fill('kbtest');
+  const pickNew = name => page.locator('#account-servers .pick-server').filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+  assert.equal(await pickNew('Desk').locator('.pick-text span').textContent(), 'Has an account named kbtest');
+  await page.locator('#account-user').fill('ops'); await page.locator('#account-secret').fill(sharedPassword);
+  await page.locator('#account-submit').click(); await sheetNotice('account-dialog').filter({ hasText: /^Choose at least one server\.$/ }).waitFor();
+  await page.locator('#account-secret').fill(sharedPassword);
+  await pickNew('Desk').locator('input').check(); await pickNew('Side').locator('input').check();
+  await page.locator('#account-submit').click(); await page.waitForURL(/\/accounts\/[a-f0-9]{32}$/); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#notice').filter({ hasText: /^ops on 2 servers is saved\. Choose who signs in with it\.$/ }).waitFor();
+  assert.equal(await page.locator('h1').textContent(), 'ops'); assert.deepEqual(await places.locator('.record-name').allTextContents(), ['Desk', 'Side']);
+  assert.equal(await page.locator('#account-secret').inputValue(), '', 'the typed password stayed on the page');
+  // Removing the whole account asks first, and it leaves every server.
+  await page.locator('#account-remove').click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#delete-title').textContent(), 'Remove this account?'); assert.equal(await page.locator('#delete-name').textContent(), 'ops');
+  await page.locator('#confirm-delete').click(); await page.waitForURL(config.Origin + '/accounts'); await page.locator('#notice').filter({ hasText: /^ops was removed\.$/ }).waitFor(); await settled();
+  assert.deepEqual(await page.locator('#account-list .account-row-name').allTextContents(), ['kbtest']);
+  // The list is checked whole: each account named by exactly the servers it
+  // is on, and a key on terminals alone. A list that does not fit is
+  // refused, and no account shows.
+  const shape = await (await page.request.get(config.Origin + '/api/servers', { headers: { 'X-Keybash-Request': '1' } })).json();
+  const kb = shape.accounts.find(a => a.username === 'kbtest'), side = shape.servers.find(s => s.name === 'Side');
+  assert.deepEqual(kb.servers.map(p => p.server).sort(), shape.servers.filter(s => s.accounts.includes(kb.id)).map(s => s.id).sort());
+  const unnamed = structuredClone(shape); unnamed.servers.find(s => s.id === side.id).accounts = [];
+  const strayed = structuredClone(shape); strayed.servers.find(s => s.id !== side.id && !s.accounts.includes(kb.id))?.accounts.push(kb.id);
+  const keyed = structuredClone(shape); Object.assign(keyed.accounts.find(a => a.id === kb.id), { kind: 'ssh-key', line: `restrict,pty ssh-ed25519 ${'A'.repeat(68)} keybash`, fingerprint: `SHA256:${'A'.repeat(43)}` });
+  const twice = structuredClone(shape); twice.accounts.push(structuredClone(twice.accounts[0]));
+  for (const [what, bad] of [['an account its server does not name', unnamed], ['a server naming an account not on it', strayed], ['a key on a desktop', keyed], ['an account listed twice', twice]]) {
+    if (bad === strayed && !shape.servers.some(s => s.id !== side.id && !s.accounts.includes(kb.id))) continue;
+    await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(bad) }));
+    await page.goto(config.Origin + '/accounts'); await settled();
+    await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await page.locator('#account-list .account-row').count(), 0, `the page showed a list with ${what}`);
+    await page.unroute(config.Origin + '/api/servers');
+  }
+  await page.goto(config.Origin + '/accounts'); await settled(); await page.locator('#account-list .account-row').first().waitFor();
   page.off('response', listen);
   // Nothing the page holds, or any answer it got, carries a secret.
   assert.doesNotMatch(await page.content(), new RegExp(sharedPassword));
@@ -839,7 +954,7 @@ try {
   for (const answer of await Promise.all(answers)) assert(!answer.includes(sharedPassword) && !answer.includes('b3BlbnNzaC1rZXktdjE') && !answer.includes('PRIVATE KEY'), 'an answer carried a secret');
 
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, and giving access from a person\'s page passed');
+  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, giving access from a person\'s page, and accounts across servers passed');
 } catch (error) {
   console.log('Servers browser stage:', stage, error.code === 'ERR_ASSERTION' ? error.message : error.name);
   if (process.env.KEYBASH_SERVERS_SCREENSHOT) await page.screenshot({ path: process.env.KEYBASH_SERVERS_SCREENSHOT });

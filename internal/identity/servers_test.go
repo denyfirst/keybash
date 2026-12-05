@@ -162,6 +162,25 @@ func serverRow(view serversView, id string) (serverView, bool) {
 	return view.Servers[at], true
 }
 
+// accountsOn is the accounts a server's row names, read from the list's own
+// (ADR 0018). A name the list does not hold fails the test.
+func accountsOn(t *testing.T, view serversView, id string) []accountView {
+	t.Helper()
+	row, ok := serverRow(view, id)
+	if !ok {
+		t.Fatal("server missing")
+	}
+	list := make([]accountView, 0, len(row.Accounts))
+	for _, account := range row.Accounts {
+		at := slices.IndexFunc(view.Accounts, func(a accountView) bool { return a.ID == account })
+		if at < 0 {
+			t.Fatalf("server %s names an account the list does not hold", id)
+		}
+		list = append(list, view.Accounts[at])
+	}
+	return list
+}
+
 func TestServerRecordsAreCheckedOwnedAndKept(t *testing.T) {
 	store, _, _ := bootstrapped(t)
 	now := time.Now()
@@ -296,7 +315,7 @@ func TestServersPageIsForFreshAdministrators(t *testing.T) {
 	f.alice.expect("POST", "/api/servers/"+f.target.ID+"/grant", inputJSON(map[string]string{"account": b.ID}), 404)
 	var read serversView
 	if json.Unmarshal(dave.expect("GET", "/api/servers", "", 200).Body.Bytes(), &read) != nil || read.Adding || len(read.Servers) != 1 || len(read.Servers[0].Accounts) != 1 ||
-		!slices.Equal(read.Servers[0].Accounts[0].People, []string{b.ID}) || read.Names[b.ID] != "bob" || read.Names[mustLookup(t, f.store, "alice").ID] != "alice" {
+		!slices.Equal(accountsOn(t, read, f.target.ID)[0].People, []string{b.ID}) || read.Names[b.ID] != "bob" || read.Names[mustLookup(t, f.store, "alice").ID] != "alice" {
 		t.Fatalf("auditor's view %+v", read)
 	}
 	for _, c := range []*custodyClient{bob, dave} {
@@ -625,7 +644,7 @@ func TestServersReloadInsideTheNetworksOfEachStart(t *testing.T) {
 		l.mu.Unlock()
 		_ = l.Close()
 		row, listed := serverRow(view, id)
-		if ve != nil || reachable != start.reachable || !listed || row.Available != start.reachable || len(row.Accounts) != 1 || !slices.Equal(row.Accounts[0].People, []string{b.ID}) {
+		if ve != nil || reachable != start.reachable || !listed || row.Available != start.reachable || len(row.Accounts) != 1 || !slices.Equal(accountsOn(t, view, id)[0].People, []string{b.ID}) {
 			t.Fatalf("after restart: reachable %v, row %+v", reachable, row)
 		}
 	}

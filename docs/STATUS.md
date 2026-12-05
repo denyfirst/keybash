@@ -70,7 +70,12 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
     again, with five wrong tries an hour, each recorded.
   - Accounts from an earlier version become accounts on their one server at
     the first start.
-  - The store and the API are done; the Accounts pages come next.
+  - The Accounts page lists each account once, wherever it is, and each has
+    a page of its own: its key or password, its servers and its people.
+    **New account** puts one on many servers at once; a server's page adds
+    a new one or one you have.
+  - Changing an account from the password kind to a key, or back, comes
+    next.
 - Folders arrange servers (ADR 0017).
   - Administrators make, rename and delete them, and move a server into one
     from its page.
