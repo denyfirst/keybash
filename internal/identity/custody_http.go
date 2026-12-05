@@ -56,6 +56,9 @@ func serveWorkspace(w http.ResponseWriter, stage string, look preferences) {
 	if look.Menu != "" {
 		root += ` data-menu="` + look.Menu + `"`
 	}
+	if look.Servers != "" {
+		root += ` data-servers="` + look.Servers + `"`
+	}
 	data = bytes.Replace(data, []byte(workspaceBody), []byte(tag), 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(bytes.Replace(data, []byte(workspaceRoot), []byte(root+">"), 1))
@@ -536,6 +539,26 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if l.store.changePreferences(owner, func(old *preferences) { old.Picture = picture }) != nil {
+			refuse(w, 503)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	if r.URL.Path == "/api/preferences/servers" && r.Method == "POST" {
+		// How the Servers page lays out its servers: a card each, or a line
+		// each for many. Like the look, it reaches no server and changes no
+		// security: both show the same servers, and every request is checked
+		// whatever the page shows.
+		owner := s.owner
+		l.mu.Unlock()
+		fields, ok := readFields(w, r, 64, "view")
+		view, valid := serversViewInput(fields["view"])
+		if !ok || !valid {
+			refuse(w, 400)
+			return
+		}
+		if l.store.changePreferences(owner, func(old *preferences) { old.Servers = view }) != nil {
 			refuse(w, 503)
 			return
 		}

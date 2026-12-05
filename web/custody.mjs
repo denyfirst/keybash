@@ -713,11 +713,13 @@ function serverNote(server) {
   const unchecked = server.unchecked && !needsChecking(server) ? 'Not compared on the server’s own screen.' : '';
   return [said, unchecked].filter(Boolean).join(' ');
 }
+// What Find matches on a server: its name, address, accounts and folder
+// (ADR 0017), whichever way the page lays it out.
+const serverFind = server => [server.name, server.hostname, ...server.addresses, ...server.accounts.map(a => a.username), folderOf(server.folder)?.name ?? ''].join(' ').toLowerCase();
 // The Servers page: one row per server, with what matters at a glance.
 function serverRow(server) {
   const row = make('article', 'record server-row'); row.dataset.server = server.id;
-  // What Find matches: its name, address, accounts and folder (ADR 0017).
-  row.dataset.find = [server.name, server.hostname, ...server.addresses, ...server.accounts.map(a => a.username), folderOf(server.folder)?.name ?? ''].join(' ').toLowerCase();
+  row.dataset.find = serverFind(server);
   const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
   name.append(pageLink(`/servers/${server.id}`, server.name, 'record-link'));
   const where = server.addresses.length === 1 && server.addresses[0] === server.hostname ? '' : ` (${server.addresses.join(', ')})`;
@@ -732,8 +734,40 @@ function serverRow(server) {
   actions.append(pageLink(`/servers/${server.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
   return row;
 }
+// The Servers page as a list: a line per server, for many of them. The same
+// servers, states and pages as the cards, in columns that line up from folder
+// to folder; what a card says at length is on the server's page.
+function serverLine(server) {
+  const line = make('tr', 'server-line'); line.dataset.server = server.id; line.dataset.find = serverFind(server);
+  const where = hostPort(server.hostname, server.port);
+  const head = make('th', 'col-server'), name = make('span', 'line-name'), titles = make('span', 'line-titles'); head.scope = 'row';
+  // On a phone the address and the state move under the name.
+  const sub = make('span', 'line-sub'), quiet = stateOf(server); quiet.className = 'server-state line-state';
+  sub.append(make('span', 'line-address', where), quiet);
+  titles.append(pageLink(`/servers/${server.id}`, server.name, 'record-link line-link'), sub);
+  name.append(serverTile(server), titles); head.append(name);
+  const address = make('td', 'col-address', where);
+  const names = server.accounts.map(a => a.username), accounts = make('td', 'col-accounts', names.length ? names.join(', ') : 'None yet');
+  accounts.dataset.empty = String(!names.length);
+  const state = make('td', 'col-state'), actions = make('td', 'col-actions');
+  state.append(stateOf(server));
+  actions.append(pageLink(`/servers/${server.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
+  line.append(head, address, make('td', 'col-kind', kindWords(server.protocol)), accounts, state, actions);
+  return line;
+}
+function serverTable(servers) {
+  const wrap = make('div', 'server-table-wrap'), table = make('table', 'server-table'), thead = make('thead'), tbody = make('tbody'), top = make('tr');
+  for (const [column, word] of [['col-server', 'Server'], ['col-address', 'Address'], ['col-kind', 'Kind'], ['col-accounts', 'Accounts'], ['col-state', 'State'], ['col-actions', '']]) {
+    const cell = make('th', column, word); cell.scope = 'col';
+    if (!word) cell.append(make('span', 'visually-hidden', 'Actions'));
+    top.append(cell);
+  }
+  thead.append(top); tbody.append(...servers.map(serverLine)); table.append(thead, tbody); wrap.append(table);
+  return wrap;
+}
 async function loadServers() {
   const servers = await loadServerList();
+  $('server-tools').hidden = !servers.length;
   $('add-server').hidden = !adding;
   const code = text => make('code', '', text);
   const option = code('upgrade.sh --target-networks=…');
@@ -791,9 +825,13 @@ function folderSection(key, title, items, { grid = false, other = false, actions
 }
 const folderOf = id => folderList.find(folder => folder.id === id);
 // The Servers page: every folder in name order, the empty ones too, then the
-// servers in none. With no folders at all it is the list it always was.
+// servers in none. With no folders at all it is the list it always was. Each
+// group is cards, or one table in the list.
 function paintServerList(servers) {
-  if (!folderList.length) { $('servers').replaceChildren(...servers.map(serverRow)); return; }
+  const list = document.documentElement.dataset.servers === 'list';
+  const shown = group => list ? group.length ? [serverTable(group)] : [] : group.map(serverRow);
+  $('servers').dataset.view = list ? 'list' : 'cards';
+  if (!folderList.length) { $('servers').replaceChildren(...shown(servers)); return; }
   const sections = folderList.map(folder => {
     let actions, empty = 'No servers here yet.';
     if (role === 'admin') {
@@ -806,10 +844,11 @@ function paintServerList(servers) {
       here.addEventListener('click', () => openAddServer(folder.id));
       empty = adding ? ['No servers here yet. ', here, ', or move one in from its page, under This server.'] : 'No servers here yet. Move one in from its page, under This server.';
     }
-    return folderSection(`s:${folder.id}`, folder.name, servers.filter(server => server.folder === folder.id).map(serverRow), { actions, empty });
+    const inside = servers.filter(server => server.folder === folder.id);
+    return folderSection(`s:${folder.id}`, folder.name, shown(inside), { actions, empty, count: inside.length });
   });
   const others = servers.filter(server => !server.folder);
-  if (others.length) sections.push(folderSection('s:', 'Other servers', others.map(serverRow), { other: true }));
+  if (others.length) sections.push(folderSection('s:', 'Other servers', shown(others), { other: true, count: others.length }));
   $('servers').replaceChildren(...sections);
 }
 // Your servers: the folders that hold the servers you reach, by name; the
@@ -855,6 +894,8 @@ function applyFind(prefix) {
     section.querySelector('.folder-toggle').setAttribute('aria-expanded', String(open));
     section.querySelector('.folder-body').hidden = !open;
   }
+  // A list's table shows only while a line in it does.
+  for (const table of list.querySelectorAll('.server-table-wrap')) table.hidden = ![...table.querySelectorAll('[data-find]')].some(item => !item.hidden);
   none.hidden = !query || shown > 0;
 }
 $('server-find')?.addEventListener('input', () => applyFind('server'));
@@ -2920,6 +2961,24 @@ for (const input of document.querySelectorAll('.scheme input')) {
 }
 $('rail-collapse')?.addEventListener('click', () => changeLook(() => { if (root.dataset.menu === 'collapsed') delete root.dataset.menu; else root.dataset.menu = 'collapsed'; }));
 showLook();
+// Cards or List: how the Servers page lays out its servers, kept with the
+// account like the look and arriving with the page. It changes at once; both
+// hold the same servers, and Find and the folders work the same in each.
+function showServerView() {
+  const list = root.dataset.servers === 'list';
+  for (const button of document.querySelectorAll('#server-view .segment')) button.setAttribute('aria-pressed', String((button.dataset.view === 'list') === list));
+}
+for (const button of document.querySelectorAll('#server-view .segment')) {
+  button.addEventListener('click', () => {
+    const view = button.dataset.view;
+    if (view !== 'list' && view !== 'cards' || view === (root.dataset.servers === 'list' ? 'list' : 'cards')) return;
+    if (view === 'list') root.dataset.servers = 'list'; else delete root.dataset.servers;
+    showServerView(); paintServerList(serverList); applyFind('server');
+    saving = saving.then(() => request('/api/preferences/servers', 'POST', { view }))
+      .catch(() => notice('The view was not saved: it lasts until you leave this page.'));
+  });
+}
+showServerView();
 $('show-claim')?.addEventListener('click', () => showForm('claim'));
 $('show-recover')?.addEventListener('click', () => showForm('recover'));
 $('show-signin')?.addEventListener('click', () => showForm('signin'));
