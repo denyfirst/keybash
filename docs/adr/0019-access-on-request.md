@@ -1,9 +1,10 @@
 # 0019 — Access on request, and a second administrator
 
 Date: 2026-12-06. Status: accepted, the maintainer's decision of the same
-day, with the Approver role they proposed. It is the roadmap's "access requests with approval" (approved on 27
-November), and it answers the question ADR 0005 and ADR 0018 left open:
-whether some changes should need a second administrator.
+day, with the Approver role they proposed. It is the roadmap's "access
+requests with approval" (approved on 27 November), and it answers the
+question ADR 0005 and ADR 0018 left open: whether some changes should need a
+second administrator.
 
 ## Context
 
