@@ -113,6 +113,21 @@ var activityKinds = map[string][]string{
 	"access-unblocked": {"servers"},
 	"access-until":     {"until", "servers"},
 	"access-expired":   {"until", "servers"},
+	// Access on request (ADR 0019): who may ask for an account and the
+	// approvers named to answer, the most a request may ask for, and each
+	// request: sent, withdrawn, approved or not (with the approver's reason),
+	// expired unanswered (no actor), and ended early by its approver.
+	"may-ask-added":     {"servers"},
+	"may-ask-removed":   {"servers"},
+	"approver-added":    {"servers"},
+	"approver-removed":  {"servers"},
+	"longest-changed":   {"seconds", "servers"},
+	"access-requested":  {"request", "seconds", "reason", "servers"},
+	"request-withdrawn": {"request", "servers"},
+	"request-approved":  {"request", "seconds", "until", "servers"},
+	"request-denied":    {"request", "reason", "servers"},
+	"request-expired":   {"request", "why", "servers"},
+	"request-ended":     {"request", "servers"},
 	// Server folders (ADR 0017): made, renamed (with the old name), removed,
 	// and a server moved into one ("to") or out of one (no detail).
 	"server-folder-made":    {"name"},
@@ -175,7 +190,7 @@ func (e activityEntry) valid() bool {
 	}
 	for key, value := range e.Detail {
 		limit := 256
-		if key == "path" || key == "to" || key == "line" {
+		if key == "path" || key == "to" || key == "line" || key == "reason" {
 			limit = 4096
 		}
 		if !contains(allowed, key) || value == "" || len(value) > limit || !utf8.ValidString(value) {

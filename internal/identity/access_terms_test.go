@@ -475,7 +475,9 @@ func TestTheLargestAccountRecordReadsBack(t *testing.T) {
 		if e != nil {
 			return e
 		}
-		a.People, a.Terms = people, nil
+		// Everyone may ask for it too, sixteen approvers answer, and a
+		// request may ask for its longest (ADR 0019).
+		a.People, a.Terms, a.MayAsk, a.Approvers, a.Longest = people, nil, people, people[:maxApprovers], 604800
 		for _, person := range people {
 			a.Terms = append(a.Terms, accessTerm{Person: person, Blocked: true, Until: 1<<40 - 1})
 		}
@@ -497,7 +499,7 @@ func TestTheLargestAccountRecordReadsBack(t *testing.T) {
 		t.Fatal("the largest account was refused")
 	}
 	read, e := f.store.readServerAccount(f.target.ID, id)
-	if e != nil || len(read.People) != maxAccountPeople || len(read.Terms) != maxAccountPeople || len(read.Links) != maxAccountServers {
+	if e != nil || len(read.People) != maxAccountPeople || len(read.Terms) != maxAccountPeople || len(read.Links) != maxAccountServers || len(read.MayAsk) != maxAccountAskers || len(read.Approvers) != maxApprovers {
 		t.Fatalf("the largest account does not read back: %v", e)
 	}
 	if list, e := f.store.listServerAccounts(); e != nil || len(list) != 2 {

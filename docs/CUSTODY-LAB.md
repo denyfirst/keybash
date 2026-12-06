@@ -131,6 +131,7 @@ Every account has one role, kept inside its encrypted record:
 | user (stored empty) | its own keys, passwords and connections, and its own account |
 | `admin` | the same, plus the Users page and the Installation page |
 | `auditor` | its own account only: no key, password, connection, server route or terminal |
+| `approver` | the same as a user, plus the Requests page: it answers requests for access to the accounts that name it as an approver, or name none (ADR 0019) |
 
 The bootstrap account is an administrator. A store from before roles that has
 exactly one account names it administrator when the gateway starts; a store
@@ -185,6 +186,25 @@ password and factor are on Account), and every change is refused unless an
 active administrator remains. Nobody, administrators included, can read
 another account's secrets: the API has no owner selector, and the list holds
 only id, name, role and state.
+
+Requests for access (ADR 0019) have an API of their own:
+
+- `GET /api/requests`, for approvers, administrators and auditors: the
+  newest 60 requests the viewer may see, each with at most three server
+  names and the count of the rest; `more` counts those not shown, and
+  `waiting` those the viewer may answer.
+- `POST /api/requests` with `account` (the link ID a card of
+  `/api/access` names), `seconds` and `reason`. A ready session is enough:
+  asking gives nothing. 404 when the person may not ask for it, 409 when one
+  waits already, 422 when nobody else could approve it, 429 past a limit.
+- `POST /api/requests/{id}/withdraw`, by its asker.
+- `POST /api/requests/{id}/approve`, `/deny` (with an optional `reason`) and
+  `/end`: the Approver or Administrator role, a factor proved within the
+  fresh window, and the servers limit. 404 for a request the actor cannot
+  act on; 409, and the request closes, when it no longer applies.
+- An administrator sets an account's lists with fresh proof:
+  `POST /api/accounts/{id}/ask-grant`, `ask-revoke`, `approver-grant` and
+  `approver-revoke`, each with `person`, and `longest` with `seconds`.
 
 ## Vault and browser boundary
 

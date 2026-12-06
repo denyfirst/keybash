@@ -35,13 +35,23 @@ const (
 	maxAllAccounts    = 2048 // on every server together
 	maxAccountPeople  = 256
 	maxAccountServers = maxServers // the servers one account is on
+	maxAccountAskers  = 256        // on its May ask (ADR 0019)
+	maxApprovers      = 16         // named to answer its requests
 	// maxAccountRecord is the largest account record written and read, the
 	// same limit both ways, and the most a sealed record holds. The largest
 	// the rules allow, the longest password escaped in full with every
-	// person listed, a term for each and every server linked, is about
-	// 75 KiB (TestTheLargestAccountRecordReadsBack).
+	// person listed, a term for each, every server linked, a full May ask
+	// and every approver named, is about 85 KiB
+	// (TestTheLargestAccountRecordReadsBack).
 	maxAccountRecord = 96 * 1024
 )
+
+// requestTimes are the times a request for access may ask for, in seconds
+// (ADR 0019): 15 minutes, 1 hour, 4 hours, 8 hours, 1 day and 7 days. An
+// account's longest time is one of them; 4 hours unless set.
+var requestTimes = []int64{15 * 60, 60 * 60, 4 * 60 * 60, 8 * 60 * 60, 24 * 60 * 60, 7 * 24 * 60 * 60}
+
+const defaultLongest = 4 * 60 * 60
 
 // accountOptions go before a key's line on the server: no forwarding of
 // ports, agents or X11 and no user rc, but a terminal, which is all Keybash
@@ -70,6 +80,38 @@ type serverAccount struct {
 	Terms []accessTerm `json:"terms,omitempty"`
 	SetBy string       `json:"set_by"`
 	Set   int64        `json:"set"`
+	// MayAsk are the people who may ask for access to it, and Approvers the
+	// approvers named to answer them, each sorted (ADR 0019): with none
+	// named, every approver may. Longest is the most a request may ask for,
+	// in seconds, 0 for defaultLongest.
+	MayAsk    []string `json:"may_ask,omitempty"`
+	Approvers []string `json:"approvers,omitempty"`
+	Longest   int64    `json:"longest,omitempty"`
+}
+
+// longest is the most a request for the account may ask for, in seconds.
+func (a serverAccount) longest() int64 {
+	if a.Longest == 0 {
+		return defaultLongest
+	}
+	return a.Longest
+}
+
+// mayAsk reports whether person is on the account's May ask.
+func (a serverAccount) mayAsk(person string) bool {
+	_, on := slices.BinarySearch(a.MayAsk, person)
+	return on
+}
+
+// listsValid: May ask and Approvers sorted, each person once and within
+// their limits, and the longest time one a request may ask for.
+func (a serverAccount) listsValid() bool {
+	for _, list := range [][]string{a.MayAsk, a.Approvers} {
+		if !increasing(list) || slices.ContainsFunc(list, func(id string) bool { return !validID(id) }) {
+			return false
+		}
+	}
+	return len(a.MayAsk) <= maxAccountAskers && len(a.Approvers) <= maxApprovers && (a.Longest == 0 || slices.Contains(requestTimes, a.Longest))
 }
 
 // accountLink is an account on one server. Its ID is what a person opens
@@ -195,7 +237,7 @@ func (a serverAccount) valid(servers map[string]webServer) bool {
 	if !validID(a.ID) || !validID(a.SetBy) || a.Set <= 0 || a.Generation == 0 || a.Generation >= 1<<31 || a.Current.Used ||
 		len(a.Links) == 0 || len(a.Links) > maxAccountServers ||
 		len(a.People) > maxAccountPeople || !increasing(a.People) || slices.ContainsFunc(a.People, func(id string) bool { return !validID(id) }) ||
-		!a.termsValid() {
+		!a.termsValid() || !a.listsValid() {
 		return false
 	}
 	if a.Next != nil && (a.Next.Kind != "ssh-key" || a.Next.Used ||
@@ -720,6 +762,77 @@ func (s *Store) setAccessTerm(actor, server, id, person string, change func(*acc
 	}, notes...)
 }
 
+// setAccountAsker puts a person on an account's May ask, or takes them off
+// (ADR 0019). Anyone who may be put on an account may ask for one: not an
+// auditor. Taking someone off leaves any access they were given as it is.
+func (s *Store) setAccountAsker(actor, server, id, person string, on bool, now time.Time, notes ...activityEntry) error {
+	if !validID(person) {
+		return errRefused
+	}
+	return s.changeServerAccount(actor, server, id, now, false, func(tx *bolt.Tx, a *serverAccount) error {
+		return s.setListed(tx, &a.MayAsk, person, on, maxAccountAskers, s.mayHoldAccess)
+	}, notes...)
+}
+
+// setAccountApprover names an approver to answer an account's requests, or
+// takes them off (ADR 0019). Only someone whose role is approver is named.
+func (s *Store) setAccountApprover(actor, server, id, person string, on bool, now time.Time, notes ...activityEntry) error {
+	if !validID(person) {
+		return errRefused
+	}
+	return s.changeServerAccount(actor, server, id, now, false, func(tx *bolt.Tx, a *serverAccount) error {
+		return s.setListed(tx, &a.Approvers, person, on, maxApprovers, func(tx *bolt.Tx, person string) error {
+			p, e := s.readAccount(tx, person)
+			if e != nil {
+				return errMissing
+			}
+			if p.Role != roleApprover {
+				return errRefused
+			}
+			return nil
+		})
+	}, notes...)
+}
+
+// setListed puts person on a sorted list of at most limit, once may lets
+// them, or takes them off. errUnchanged when it is already so.
+func (s *Store) setListed(tx *bolt.Tx, list *[]string, person string, on bool, limit int, may func(*bolt.Tx, string) error) error {
+	at, listed := slices.BinarySearch(*list, person)
+	switch {
+	case on == listed:
+		return errUnchanged
+	case !on:
+		dropID(list, person)
+		return nil
+	}
+	if e := may(tx, person); e != nil {
+		return e
+	}
+	if len(*list) >= limit {
+		return errRefused
+	}
+	*list = slices.Insert(*list, at, person)
+	return nil
+}
+
+// setAccountLongest sets the most a request for the account may ask for,
+// one of requestTimes (ADR 0019). Requests already sent keep their time.
+func (s *Store) setAccountLongest(actor, server, id string, seconds int64, now time.Time, notes ...activityEntry) error {
+	if !slices.Contains(requestTimes, seconds) {
+		return errRefused
+	}
+	return s.changeServerAccount(actor, server, id, now, false, func(_ *bolt.Tx, a *serverAccount) error {
+		if a.longest() == seconds {
+			return errUnchanged
+		}
+		a.Longest = seconds
+		if seconds == defaultLongest {
+			a.Longest = 0
+		}
+		return nil
+	}, notes...)
+}
+
 // errUnchanged: the change asked for is already so. Nothing is written and
 // nothing recorded.
 var errUnchanged = errors.New("already so")
@@ -932,29 +1045,55 @@ func (s *Store) dropServerAccounts(tx *bolt.Tx, server string) error {
 	return nil
 }
 
-// dropPerson takes a person off every account, in the transaction that
-// deletes them or makes them an auditor.
+// dropPerson takes a person off every account, its May ask and its
+// approvers, in the transaction that deletes them or makes them an auditor.
 func (s *Store) dropPerson(tx *bolt.Tx, person string) error {
+	return s.dropFromAccounts(tx, func(a *serverAccount) bool {
+		at, listed := slices.BinarySearch(a.People, person)
+		if listed {
+			a.People = slices.Delete(a.People, at, at+1)
+			a.setTerm(accessTerm{Person: person})
+		}
+		asked, approved := dropID(&a.MayAsk, person), dropID(&a.Approvers, person)
+		return listed || asked || approved
+	})
+}
+
+// dropApprover takes someone who stopped being an approver off every
+// account's approvers, in the transaction that changes their role.
+func (s *Store) dropApprover(tx *bolt.Tx, person string) error {
+	return s.dropFromAccounts(tx, func(a *serverAccount) bool { return dropID(&a.Approvers, person) })
+}
+
+// dropFromAccounts applies drop to every account and writes those it
+// changed.
+func (s *Store) dropFromAccounts(tx *bolt.Tx, drop func(*serverAccount) bool) error {
 	list, e := s.serverAccounts(tx, "")
 	if e != nil {
 		return errRefused
 	}
 	for _, a := range list {
-		at, listed := slices.BinarySearch(a.People, person)
-		if !listed {
+		if !drop(&a) {
 			continue
 		}
 		_, revision, e := s.serverAccount(tx, a.ID)
-		if e != nil {
-			return errRefused
-		}
-		a.People = slices.Delete(a.People, at, at+1)
-		a.setTerm(accessTerm{Person: person})
-		if s.putServerAccount(tx, a, revision) != nil {
+		if e != nil || s.putServerAccount(tx, a, revision) != nil {
 			return errRefused
 		}
 	}
 	return nil
+}
+
+// dropID removes id from a sorted list, reporting whether it was there.
+func dropID(list *[]string, id string) bool {
+	at, on := slices.BinarySearch(*list, id)
+	if on {
+		*list = slices.Delete(*list, at, at+1)
+		if len(*list) == 0 {
+			*list = nil
+		}
+	}
+	return on
 }
 
 // markAccountUsed records, once per server, that the account's key with this
@@ -1067,6 +1206,12 @@ type accountView struct {
 	// Servers are the servers it is on (ADR 0018), in ID order, each with
 	// whether its key has opened a session there.
 	Servers []accountPlace `json:"servers"`
+	// MayAsk, Approvers and Longest are who may ask for it, the approvers
+	// named to answer, and the most a request may ask for, in seconds (ADR
+	// 0019).
+	MayAsk    []string `json:"may_ask"`
+	Approvers []string `json:"approvers"`
+	Longest   int64    `json:"longest"`
 }
 
 // accountPlace is one server an account is on, and whether its key has
@@ -1080,7 +1225,8 @@ type accountPlace struct {
 // secret.
 func (a serverAccount) view() accountView {
 	v := accountView{ID: a.ID, Kind: a.Current.Kind, Username: a.Current.Username, Line: accountLine(a.Current), Fingerprint: a.Current.Fingerprint,
-		People: append([]string{}, a.People...), Terms: append([]accessTerm{}, a.Terms...), SetBy: a.SetBy, Set: a.Set, Servers: make([]accountPlace, 0, len(a.Links))}
+		People: append([]string{}, a.People...), Terms: append([]accessTerm{}, a.Terms...), SetBy: a.SetBy, Set: a.Set, Servers: make([]accountPlace, 0, len(a.Links)),
+		MayAsk: append([]string{}, a.MayAsk...), Approvers: append([]string{}, a.Approvers...), Longest: a.longest()}
 	for _, link := range a.Links {
 		v.Servers = append(v.Servers, accountPlace{Server: link.Server, Used: link.Used})
 	}

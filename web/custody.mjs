@@ -58,7 +58,7 @@ function showSeed(secret, rows) {
 }
 function clearAll() {
   clearInputs(); hideSeed(); csrf = ''; pendingPerson = null; pendingServer = null; scanned = null; pendingDelete = null;
-  for (const id of ['account', 'account-name', 'focus-account', 'access', 'people', 'person-code', 'servers', 'server-networks', 'server-card', 'accounts', 'person-card', 'person-access', 'key-command', 'server-name-now', 'server-system-now']) if ($(id)) $(id).textContent = '';
+  for (const id of ['account', 'account-name', 'focus-account', 'access', 'people', 'person-code', 'servers', 'server-networks', 'server-card', 'accounts', 'person-card', 'person-access', 'key-command', 'server-name-now', 'server-system-now', 'requests-waiting', 'requests-done', 'account-request']) if ($(id)) $(id).textContent = '';
   document.querySelectorAll('.avatar').forEach(avatar => { avatar.textContent = ''; });
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   if ($('recovery-codes')) $('recovery-codes').value = '';
@@ -180,6 +180,11 @@ function errorMessage(error) {
   if (error.status === 'pick-none') return 'Choose at least one server.';
   if (error.status === 'proof-wrong') return 'That is not this account’s password, so nothing changed. Keybash records each wrong try.';
   if (error.status === 'proof-limit') return 'Too many wrong passwords for this account in the last hour. Try again later.';
+  if (error.status === 'ask-waiting') return 'A request of yours for this account waits already. Withdraw it on its card to ask again.';
+  if (error.status === 'ask-alone') return 'Nobody but you could approve a request for this account, so it was not sent. Ask an administrator to name an approver.';
+  if (error.status === 'ask-limit') return 'You have sent the most requests for now: eight may wait at once, and twenty go out in an hour. Withdraw one, or try later.';
+  if (error.status === 'ask-gone') return 'You may no longer ask for this account, or you are on it already. Reload the page.';
+  if (error.status === 'answer-stale') return 'This request no longer applies: it was answered, withdrawn or expired, or the person or the account changed. The list shows it as it is now.';
   if (error.status === 403) return 'That is not allowed. Reload the page and try again.';
   if (error.status === 404) return 'That is not here any more. Reload the page.';
   if (error.status === 428) return 'This needs your authentication code. Try again.';
@@ -258,6 +263,9 @@ const icons = {
   clock: ['M12 3.75a8.25 8.25 0 1 1 0 16.5a8.25 8.25 0 1 1 0-16.5z', 'M12 7.5V12l3 2'],
   // A backup's copy: a box that keeps.
   archive: ['M4.7 4.5h14.6a1.2 1.2 0 0 1 1.2 1.2v2.1a1.2 1.2 0 0 1-1.2 1.2H4.7a1.2 1.2 0 0 1-1.2-1.2V5.7a1.2 1.2 0 0 1 1.2-1.2z', 'M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9', 'M10 13h4'],
+  // Access on request (ADR 0019): a question, and the answer that lets in.
+  ask: ['M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9.5A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z', 'M10 9a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.3', 'dot:M12 13.35a.95.95 0 1 1 0 1.9a.95.95 0 1 1 0-1.9z'],
+  approve: ['M12 3.2l6.8 2.6v5.4c0 4.3-2.8 7.9-6.8 9.4-4-1.5-6.8-5.1-6.8-9.4V5.8z', 'M9.3 12.1l1.9 1.9 3.6-3.8'],
 };
 function glyph(name, className) {
   const svg = document.createElementNS(svgNS, 'svg');
@@ -313,7 +321,7 @@ function emptyState(title, text, picture = 'terminal', action) {
     const cursor = document.createElement('span'); cursor.className = 'empty-cursor'; cursor.textContent = '▍';
     art.className = 'empty-art'; art.append('$ ', cursor);
   } else if (picture === 'folder') { art.className = 'empty-drive'; art.append(driveArt(null)); }
-  else { art.className = 'empty-key'; art.append(glyph('key', 'server-glyph')); }
+  else { art.className = 'empty-key'; art.append(glyph(picture === 'ask' ? 'ask' : 'key', 'server-glyph')); }
   box.append(art);
   const heading = document.createElement('p'); heading.className = 'empty-title'; heading.textContent = title;
   const body = document.createElement('p'); body.className = 'hint'; body.textContent = text;
@@ -376,7 +384,7 @@ const hostPort = (host, port) => `${host.includes(':') ? `[${host}]` : host}:${p
 // ── Your servers: one card per account the person is on ─────────────────
 // A row as the page gets it: the account, its server and whether it opens.
 // Nothing else, and never a secret, so a row with any other field is refused.
-const accessKeys = ['account', 'server', 'name', 'protocol', 'username', 'trust', 'unchecked', 'system', 'files', 'blocked', 'until', 'folder'];
+const accessKeys = ['account', 'server', 'name', 'protocol', 'username', 'trust', 'unchecked', 'system', 'files', 'blocked', 'until', 'folder', 'ask', 'request', 'longest', 'reaches', 'denied', 'alone'];
 // A person's term on the account (ADR 0016): blocked, and the moment their
 // access ends, each absent when not set.
 const termOK = (blocked, until) => (blocked === undefined || blocked === true) && (until === undefined || Number.isSafeInteger(until) && until > 0);
@@ -386,7 +394,21 @@ const filesWords = { download: 'Download only', both: 'Upload and download' };
 const accessRowOK = x => typeof x === 'object' && x !== null && Object.keys(x).every(key => accessKeys.includes(key)) && idOK(x.account) && idOK(x.server) &&
   typeof x.name === 'string' && x.name.length >= 1 && x.name.length <= 160 && ['ssh', 'rdp'].includes(x.protocol) && typeof x.username === 'string' && x.username.length >= 1 && x.username.length <= 128 &&
   ['verified', 'stopped', 'unavailable'].includes(x.trust) && (x.unchecked === undefined || x.unchecked === true && x.protocol === 'rdp') && (x.system === undefined || Object.hasOwn(systems, x.system)) && filesOK(x.files, x.protocol) &&
-  termOK(x.blocked, x.until) && (x.folder === undefined || folderNameOK(x.folder));
+  termOK(x.blocked, x.until) && (x.folder === undefined || folderNameOK(x.folder)) && askOK(x);
+// Access on request (ADR 0019): the times a request may ask for, in seconds.
+const requestTimes = [900, 3600, 14400, 28800, 86400, 604800];
+const timeWords = { 900: '15 minutes', 3600: '1 hour', 14400: '4 hours', 28800: '8 hours', 86400: '1 day', 604800: '7 days' };
+// A reason as the gateway takes it: one line of 3 to 200 characters, no
+// space at either end, and no control or invisible formatting character.
+const reasonOK = text => typeof text === 'string' && text.trim() === text && [...text].length >= 3 && [...text].length <= 200 && !/[\p{Cc}\p{Cf}\uFFFD]/u.test(text);
+// One line, as typed: runs of spaces become one.
+const oneLine = text => text.trim().replace(/\s+/g, ' ');
+// A card of an account the person may ask for and is not on: what their
+// requests say of it, and nothing it would open.
+const askOK = x => x.ask === undefined ? ['request', 'longest', 'reaches', 'denied', 'alone'].every(key => x[key] === undefined) :
+  ['ask', 'waiting'].includes(x.ask) && (x.ask === 'waiting' ? idOK(x.request) : x.request === undefined) && requestTimes.includes(x.longest) &&
+  Number.isInteger(x.reaches) && x.reaches >= 1 && x.reaches <= 256 && (x.denied === undefined || x.ask === 'ask' && (x.denied === '-' || reasonOK(x.denied))) &&
+  (x.alone === undefined || x.alone === true && x.ask === 'ask') && x.blocked === undefined && x.until === undefined && x.files === undefined;
 const trustWords = { verified: 'Ready', stopped: 'Server changed', unavailable: 'Unavailable' };
 const blockedHelp = 'An administrator blocked your access to this server. Ask them if you need it again.';
 const trustHelp = {
@@ -394,6 +416,7 @@ const trustHelp = {
   unavailable: 'This server does not open right now: it is outside the networks Keybash may reach, or its certificate has ended. Your administrator can see this.',
 };
 function accessCard(row) {
+  if (row.ask) return askCard(row);
   const card = make('article', 'server-card'); card.dataset.account = row.account; card.dataset.trust = row.trust;
   card.dataset.find = [row.name, row.username, row.folder ?? ''].join(' ').toLowerCase();
   if (row.blocked) card.dataset.access = 'blocked';
@@ -419,6 +442,72 @@ function accessCard(row) {
     card.append(actions);
   }
   return card;
+}
+// An account one may ask for (ADR 0019): its server as on any card, with Ask
+// for access, or Waiting and Withdraw while a request waits. An account on
+// more than one server has a card on each, and asking from any asks for all.
+function askCard(row) {
+  const card = make('article', 'server-card ask-card'); card.dataset.account = row.account; card.dataset.access = row.ask;
+  card.dataset.find = [row.name, row.username, row.folder ?? ''].join(' ').toLowerCase();
+  const head = make('div', 'server-card-head'), titles = make('div', 'server-titles');
+  titles.append(make('h3', 'server-name', row.name), make('p', 'server-kind', [kindWords(row.protocol), systems[row.system]?.title].filter(Boolean).join(' · ')));
+  const state = make('span', 'trust-state pill', row.ask === 'waiting' ? 'Waiting' : 'On request'); state.dataset.trust = row.ask;
+  head.append(serverTile(row), titles, state); card.append(head, serverScreen(row.username, row.name, row.protocol));
+  const all = row.reaches > 1 ? ` It signs in on ${row.reaches} servers, and approval opens all of them.` : '';
+  if (row.ask === 'waiting') card.append(make('p', 'server-help', `Your request waits for an approver. Connect shows here once it is approved.${all}`));
+  else if (row.alone) card.append(make('p', 'server-help', 'You may ask for this account, but nobody else could approve a request for it. Ask an administrator to name an approver.'));
+  else {
+    card.append(make('p', 'server-help', `Ask, and an approver can let you in for up to ${timeWords[row.longest]}.${all}`));
+    if (row.denied) {
+      const note = make('p', 'ask-denied'); note.append(make('strong', '', 'Your last request was not approved'));
+      if (row.denied === '-') note.append('. You can ask again.'); else note.append(': ', make('q', '', row.denied));
+      card.append(note);
+    }
+  }
+  const actions = make('div', 'server-actions');
+  if (row.ask === 'waiting') buttonIn(actions, 'Withdraw', 'secondary', () => { void run(() => withdrawAsk(row)); });
+  else if (!row.alone) buttonIn(actions, 'Ask for access', 'ask-button', () => openAsk(row)).prepend(glyph('ask', 'button-glyph'));
+  if (actions.childElementCount) card.append(actions);
+  return card;
+}
+// The sheet asks for how long, up to the account's longest time, and why.
+// Sending gives nothing, so it needs no code.
+let askAt = null;
+function openAsk(row) {
+  if (busy) return;
+  askAt = { account: row.account, name: row.username };
+  dialogNotice(''); $('ask-form').reset();
+  $('ask-title').textContent = `Ask for ${row.username}`;
+  const where = row.reaches > 1 ? `${row.name} and ${row.reaches - 1} more ${row.reaches === 2 ? 'server' : 'servers'}` : row.name;
+  $('ask-lead').textContent = `On ${where}. An approver or administrator answers, and your time starts when they approve.`;
+  const allowed = requestTimes.filter(t => t <= row.longest), first = allowed.includes(3600) ? 3600 : allowed[0];
+  $('ask-times').replaceChildren(make('legend', '', 'For how long'), ...allowed.map(t => timeOption('ask-time', t, t === first)));
+  $('ask-dialog').showModal(); $('ask-reason').focus();
+}
+function timeOption(name, seconds, checked) {
+  const label = make('label', 'time-option'), input = make('input'); input.type = 'radio'; input.name = name; input.value = String(seconds); input.checked = checked;
+  label.append(input, make('span', '', timeWords[seconds]));
+  return label;
+}
+$('ask-cancel')?.addEventListener('click', () => $('ask-dialog').close());
+$('ask-dialog')?.addEventListener('close', () => { askAt = null; });
+bind('ask-form', async () => {
+  const at = askAt, seconds = Number($('ask-times').querySelector('input:checked')?.value), reason = oneLine($('ask-reason').value);
+  if (!at) return;
+  if (!requestTimes.includes(seconds)) { notice('Choose for how long.'); return; }
+  if (!reasonOK(reason)) { notice('Say why in 3 to 200 characters, on one line.'); return; }
+  try { await request('/api/requests', 'POST', { account: at.account, seconds: String(seconds), reason }); }
+  catch (error) {
+    const status = { 409: 'ask-waiting', 422: 'ask-alone', 429: 'ask-limit', 404: 'ask-gone', 403: 'ask-gone' }[error.status];
+    throw status ? Object.assign(new Error('refused'), { status }) : error;
+  }
+  $('ask-dialog').close(); await loadAccess();
+  notice(`Request sent: ${at.name} for ${timeWords[seconds]}. Connect shows on its card once it is approved.`);
+});
+async function withdrawAsk(row) {
+  try { await request(`/api/requests/${row.request}/withdraw`, 'POST', {}); notice(`Withdrawn: your request for ${row.username}.`); }
+  catch (error) { if (![404, 409].includes(error?.status)) throw error; notice('That request was answered or ended meanwhile.'); }
+  await loadAccess();
 }
 // The accounts a person is on, checked whole; Your servers and Files read it.
 async function accessRows() {
@@ -554,7 +643,11 @@ const termsOK = (terms, people) => Array.isArray(terms) && terms.length <= peopl
 const placesOK = (places, kind) => Array.isArray(places) && places.length >= 1 && places.length <= 256 &&
   places.every((p, i) => typeof p === 'object' && p !== null && Object.keys(p).every(key => key === 'server' || key === 'used') && idOK(p.server) &&
     (p.used === undefined || p.used === true && kind === 'ssh-key') && (i === 0 || places[i - 1].server < p.server));
+// Its lists of who may ask for it and who answers (ADR 0019): IDs, each
+// once, in order, within their limits.
+const idListOK = (list, most) => Array.isArray(list) && list.length <= most && list.every((id, i) => idOK(id) && (i === 0 || list[i - 1] < id));
 const accountOK = a => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
+  idListOK(a.may_ask, 256) && idListOK(a.approvers, 16) && requestTimes.includes(a.longest) &&
   Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && termsOK(a.terms, a.people) && idOK(a.set_by) && Number.isInteger(a.set) && placesOK(a.servers, a.kind) &&
   (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint) &&
   // A password account may have a key waiting to replace it (ADR 0018).
@@ -658,7 +751,7 @@ let people = new Map(), names = new Map(), serverKinds = { ssh: true, rdp: false
 const nameOf = id => id === self ? `${names.get(id) ?? 'you'} (you)` : names.get(id) ?? 'someone since deleted';
 // Everyone on this installation, as the People page lists them. Only an
 // administrator reads it.
-const roleWords = { user: 'User', admin: 'Administrator', auditor: 'Auditor' };
+const roleWords = { user: 'User', approver: 'Approver', admin: 'Administrator', auditor: 'Auditor' };
 const stateWords = { active: 'Active', setup: 'Setting up phone', invited: 'Invited', expired: 'Code expired', blocked: 'Blocked' };
 async function loadPeople() {
   const data = await request('/api/users');
@@ -1144,10 +1237,17 @@ function accountRow(account) {
   name.append(pageLink(`/accounts/${account.id}`, account.username, 'record-link'));
   titles.append(name, make('p', 'record-meta', `${kindName(account)} kept by Keybash · ${whereWords(account)}`));
   const who = make('p', 'server-access server-accounts', peopleWords(account)); who.dataset.empty = String(!account.people.length); titles.append(who);
+  if (account.may_ask.length) name.append(requestTag(account));
   const actions = make('div', 'record-actions');
   actions.append(pageLink(`/accounts/${account.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
   row.append(kindTile(account), titles, keyPill(account), actions);
   return row;
+}
+// On request: someone may ask for it (ADR 0019).
+function requestTag(account) {
+  const tag = make('span', 'chip-term request-tag'); tag.append(glyph('ask', 'chip-glyph'), make('span', '', 'On request'));
+  tag.title = `${account.may_ask.length === 1 ? '1 person may' : `${account.may_ask.length} people may`} ask for it`;
+  return tag;
 }
 function paintAccounts() {
   $('account-list').replaceChildren(...accountList.map(accountRow));
@@ -1222,9 +1322,10 @@ function placeRow(account, server) {
 }
 function paintAccountPage(account) {
   shownAccount = account ?? null;
-  for (const id of ['account-view-card', 'account-places', 'account-who']) $(id).replaceChildren();
+  for (const id of ['account-view-card', 'account-places', 'account-who', 'account-request']) $(id).replaceChildren();
   const admin = role === 'admin';
   $('account-add-servers').hidden = $('account-change-who').hidden = $('account-settings').hidden = !account || !admin;
+  $('account-request-part').hidden = !account;
   if (!account) { $('heading').textContent = 'Account not found'; $('lead').textContent = 'It was removed, or the address is wrong.'; return; }
   const servers = placesOf(account), many = servers.length > 1;
   $('heading').textContent = account.username; document.title = `Keybash · ${account.username}`; $('topbar-page').textContent = account.username;
@@ -1235,8 +1336,81 @@ function paintAccountPage(account) {
   if (many) who.append(make('p', 'server-account-set', `Each person here reaches all ${servers.length} servers.`));
   $('account-who').append(who);
   $('account-change-who').textContent = account.people.length ? 'Change who' : 'Choose who';
+  $('account-request').replaceChildren(...requestSettings(account, admin));
   $('account-remove-hint').textContent = `Ends its sessions${many ? ` on all ${servers.length} servers` : ''} and ${account.kind === 'password' ? 'forgets its password' : 'destroys its key'}.`;
 }
+// On request (ADR 0019): who may ask for it, who answers, and for how long
+// at most. Administrators change each; auditors read them.
+function requestSettings(account, admin) {
+  const card = (icon, title, body, button, act) => {
+    const item = make('article', 'setting request-setting'), mark = make('span', 'setting-icon'); mark.setAttribute('aria-hidden', 'true'); mark.append(glyph(icon, 'setting-glyph'));
+    const text = make('div', 'setting-text'); text.append(make('h3', '', title), ...body);
+    item.append(mark, text);
+    if (admin) buttonIn(item, button, 'secondary', act);
+    return item;
+  };
+  const chips = ids => {
+    const box = make('div', 'people-chips request-chips'), sorted = [...ids].sort((a, b) => nameOf(a).localeCompare(nameOf(b))), shown = sorted.length > 12 ? sorted.slice(0, 11) : sorted;
+    for (const id of shown) { const chip = make('span', 'person-chip'); chip.append(make('span', 'chip-avatar', (names.get(id) ?? '?')[0]), make('span', 'chip-name', nameOf(id))); box.append(chip); }
+    if (shown.length < sorted.length) box.append(make('span', 'chips-none', `and ${sorted.length - shown.length} more`));
+    return box;
+  };
+  const asking = account.may_ask.length ? [make('p', 'hint', 'They see its servers with Ask for access, and reach nothing until a request is approved.'), chips(account.may_ask)] :
+    [make('p', 'hint', 'Nobody. Add people who should ask each time rather than stay on it.')];
+  const answering = account.approvers.length ? [make('p', 'hint', 'Only these approvers, and administrators, answer its requests.'), chips(account.approvers)] :
+    [make('p', 'hint', 'Every approver and administrator answers its requests.')];
+  return [
+    card('ask', 'May ask', asking, account.may_ask.length ? 'Change who' : 'Choose who', () => openLists(account, 'ask')),
+    card('approve', 'Approvers', answering, 'Choose approvers', () => openLists(account, 'approvers')),
+    card('clock', 'Longest time', [make('p', 'hint', `A request asks for at most ${timeWords[account.longest]}. Access ends when that time is up.`)], 'Change', () => openLongest(account)),
+  ];
+}
+// Ticking who may ask, or who answers. Each change sent alone, as for the
+// people on it: one factor, then each is recorded.
+let listsAt = null;
+function openLists(account, which) {
+  if (busy || role !== 'admin') return;
+  const asking = which === 'ask', had = asking ? account.may_ask : account.approvers;
+  listsAt = { account: account.id, which, had: [...had], name: account.username }; dialogNotice('');
+  $('lists-title').textContent = asking ? `Who may ask for ${account.username}?` : `Who answers requests for ${account.username}?`;
+  $('lists-lead').textContent = asking ? 'The people ticked see its servers on Your servers with Ask for access. They reach nothing until a request is approved, and only for the time asked.' :
+    'Only the approvers ticked, and administrators, answer its requests. With none ticked, every approver can. At most 16.';
+  const choices = asking ? eligible() : [...people.values()].filter(person => person.role === 'approver').sort((a, b) => a.username.localeCompare(b.username));
+  peopleChoices($('lists-choices'), asking ? 'People' : 'Approvers', new Set(had), choices);
+  $('lists-choices').hidden = !choices.length; $('lists-none').hidden = choices.length > 0;
+  $('lists-none').textContent = asking ? 'Nobody else can be added: auditors reach no server.' : 'Nobody has the Approver role yet. Give it on a person’s page, with Change role.';
+  $('lists-dialog').showModal();
+}
+$('lists-cancel')?.addEventListener('click', () => $('lists-dialog').close());
+$('lists-dialog')?.addEventListener('close', () => { listsAt = null; });
+bind('lists-form', async () => {
+  const at = listsAt;
+  if (!at) return;
+  const chosen = new Set([...document.querySelectorAll('#lists-choices input:checked')].map(input => input.value).filter(idOK));
+  if (at.which === 'approvers' && chosen.size > 16) { notice('An account names at most 16 approvers.'); return; }
+  const base = `/api/accounts/${at.account}/${at.which === 'ask' ? 'ask' : 'approver'}`;
+  for (const id of chosen) if (!at.had.includes(id)) await request(`${base}-grant`, 'POST', { person: id });
+  for (const id of at.had) if (!chosen.has(id)) await request(`${base}-revoke`, 'POST', { person: id });
+  $('lists-dialog').close(); await refreshPage();
+  notice(at.which === 'ask' ? `Saved who may ask for ${at.name}.` : `Saved who answers requests for ${at.name}.`);
+});
+let longestAt = null;
+function openLongest(account) {
+  if (busy || role !== 'admin') return;
+  longestAt = { account: account.id, name: account.username, was: account.longest }; dialogNotice('');
+  $('longest-title').textContent = `Longest request for ${account.username}`;
+  $('longest-choices').replaceChildren(make('legend', 'visually-hidden', 'Longest time'), ...requestTimes.map(t => timeOption('longest-time', t, t === account.longest)));
+  $('longest-dialog').showModal();
+}
+$('longest-cancel')?.addEventListener('click', () => $('longest-dialog').close());
+$('longest-dialog')?.addEventListener('close', () => { longestAt = null; });
+bind('longest-form', async () => {
+  const at = longestAt, seconds = Number($('longest-choices').querySelector('input:checked')?.value);
+  if (!at || !requestTimes.includes(seconds)) return;
+  if (seconds !== at.was) await request(`/api/accounts/${at.account}/longest`, 'POST', { seconds: String(seconds) });
+  $('longest-dialog').close(); await refreshPage();
+  notice(`A request for ${at.name} asks for at most ${timeWords[seconds]} now.`);
+});
 async function loadAccountPage(id) {
   await loadServerList();
   paintAccountPage(accountById(id));
@@ -1372,9 +1546,10 @@ function chooseDoor(door) {
   paintAccountSubmit();
 }
 document.querySelectorAll('#account-door .segment').forEach(segment => segment.addEventListener('click', () => { if (!busy) chooseDoor(segment.dataset.door); }));
-// People as ticks: everyone who may be put on an account, you first.
-function peopleChoices(container, legend, chosen) {
-  const choices = eligible().map(person => {
+// People as ticks: everyone who may be put on an account, you first, or the
+// list given.
+function peopleChoices(container, legend, chosen, list = eligible()) {
+  const choices = list.map(person => {
     const label = make('label', 'role-option'), input = make('input'); input.type = 'checkbox'; input.value = person.id; input.checked = chosen.has(person.id);
     const text = make('span', 'role-text'); text.append(make('strong', '', person.id === self ? `${person.username} (you)` : person.username), make('span', '', roleWords[person.role]));
     label.append(input, text); return label;
@@ -2141,6 +2316,7 @@ const confirmKinds = {
   endsession: { title: 'End this session?', hint: 'It closes at once, and their page says an administrator ended it. They can open it again: to keep them out, use End and block.', path: x => `/api/sessions/${x.id}/end`, method: 'POST', word: 'End session' },
   endblock: { title: 'End this session and block them?', hint: 'It closes at once, and they cannot connect through this account until you unblock them. They stay on it, marked blocked.', path: x => `/api/sessions/${x.id}/block`, method: 'POST', word: 'End and block' },
   folder: { title: 'Delete this folder?', hint: 'Its servers move out of it, to Other servers. They keep their accounts, and everyone keeps their access.', path: x => `/api/servers/folders/${x.id}`, word: 'Delete folder' },
+  endrequest: { title: 'End this access now?', hint: 'They come off the account at once, and their sessions through it end. They can ask again.', path: x => `/api/requests/${x.id}/end`, method: 'POST', word: 'End now' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once, on every server it is on. You can put them on again later.', path: x => `/api/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
 };
 function askConfirm(kind, record) {
@@ -2158,6 +2334,13 @@ click('confirm-delete', async () => {
     try { await request(kind.path(pending), 'POST', {}); notice(pending.kind === 'endblock' ? `Ended and blocked: ${pending.name}.` : `Ended: ${pending.name}.`); }
     catch (error) { if (error?.status !== 404) throw error; notice('That session had already ended.'); }
     await loadSessions();
+    return;
+  }
+  if (pending.kind === 'endrequest') {
+    // Access that ended or changed meanwhile is not an error.
+    try { await request(kind.path(pending), 'POST', {}); notice(`Ended: ${pending.name}.`); }
+    catch (error) { if (![404, 409].includes(error?.status)) throw error; notice('That access had ended or changed meanwhile.'); }
+    await loadRequests();
     return;
   }
   const reply = await request(kind.path(pending), kind.method ?? 'DELETE', kind.body ? kind.body(pending) : {});
@@ -2190,7 +2373,8 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
-  'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed']);
+  'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
+  'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
@@ -2203,7 +2387,7 @@ const activityPageOK = data => typeof data === 'object' && data !== null && Arra
   typeof data.more === 'string' && /^(|[0-9]{1,19})$/.test(data.more) && typeof data.broken === 'boolean' && (data.at === undefined || /^[0-9]{1,19}$/.test(data.at)) &&
   nameListOK(data.people) && nameListOK(data.servers);
 const sessionWords = { terminal: 'a terminal', desktop: 'a desktop', files: 'Files' };
-const roleNames = { user: 'a user', admin: 'an administrator', auditor: 'an auditor' };
+const roleNames = { user: 'a user', approver: 'an approver', admin: 'an administrator', auditor: 'an auditor' };
 const filesWordsLong = { off: 'off', download: 'download only', both: 'upload and download' };
 const endWords = {
   closed: '', idle: ', when Keybash signed them out after 15 minutes without use', expired: ', at the end of their 8-hour sign-in',
@@ -2337,6 +2521,19 @@ function sentence(e, oneServer = false) {
       return [...(e.actor ? [who, ' made a backup, '] : ['The schedule made a backup, ']), { code: d.copy ?? '' }, replaces];
     }
     case 'backup-failed': return [...(e.actor ? [who, '’s backup failed: '] : ['A scheduled backup failed: ']), backupWhyShort[d.why] ?? 'it could not be made'];
+    // Access on request (ADR 0019). A request nobody answered expires with no
+    // actor; the reasons are as typed, in quotes.
+    case 'may-ask-added': return [who, ' let ', person, ' ask for ', ...at];
+    case 'may-ask-removed': return [who, ' took ', person, ' off who may ask for ', ...at];
+    case 'approver-added': return [who, ' named ', person, ' an approver of ', ...at];
+    case 'approver-removed': return [who, ' took ', person, ' off the approvers of ', ...at];
+    case 'longest-changed': return [who, ' set the longest request for ', ...at, ` to ${timeWords[d.seconds] ?? '?'}`];
+    case 'access-requested': return [who, ' asked for ', ...at, ` for ${timeWords[d.seconds] ?? '?'}${d.reason ? `: “${d.reason}”` : ''}`];
+    case 'request-withdrawn': return [who, ' withdrew their request for ', ...at];
+    case 'request-approved': return [who, ' approved ', person, '’s request for ', ...at, Number(d.until) > 0 ? `, until ${momentWords(Number(d.until))}` : ''];
+    case 'request-denied': return [who, ' denied ', person, '’s request for ', ...at, d.reason ? `: “${d.reason}”` : ''];
+    case 'request-expired': return d.why === 'lapsed' ? [person, '’s request for ', ...at, ' closed: it no longer applied when it was answered'] : [person, '’s request for ', ...at, ' expired: nobody answered it in 24 hours'];
+    case 'request-ended': return [who, ' ended ', person, '’s approved access to ', ...at, ' early'];
     case 'backup-downloaded': return [who, ' downloaded the backup ', { code: d.copy ?? '' }];
     case 'backups-changed': return d.every === 'off' ? [who, ' turned off scheduled backups'] : [who, ` set backups to every ${d.every === 'week' ? 'week' : 'day'}, keeping the newest ${d.keep ?? ''}`];
   }
@@ -2345,7 +2542,7 @@ function sentence(e, oneServer = false) {
 // Why a copy failed, as Activity says it in a line.
 const backupWhyShort = { folder: 'the backup folder could not be used', room: 'not enough free disk space', write: 'the copy could not be written',
   check: 'the copy did not read back as it was written, so it was removed', store: 'the database could not be read whole', record: 'it could not be recorded, so the copy was removed' };
-const activityGroupOf = kind => kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
+const activityGroupOf = kind => /^(request|access-requested|may-ask|approver|longest)/.test(kind) ? 'requests' : kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
   : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates'
   : kind.startsWith('backup') ? 'backups' : 'sign';
 const activityIcons = {
@@ -2355,6 +2552,7 @@ const activityIcons = {
   server: ['M4 4.5h16v6H4z', 'M4 13.5h16v6H4z', 'M8 7.5h.01', 'M8 16.5h.01'],
   // A person's term on an account (ADR 0016): blocked, or until a moment.
   access: ['M7 10.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z', 'M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5', 'M12 14.5v2.5'],
+  requests: ['M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9.5A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z', 'M10 9a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.3', 'M12 14.6v.01'],
   people: ['M9 8.5a3.2 3.2 0 1 0 0 .01', 'M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6', 'M16 11.5h5M18.5 9v5'],
   console: ['M4 5h16v14H4z', 'M7.5 9l3 3-3 3', 'M12.5 15h4'],
   commands: ['M5 7l4.5 4.5L5 16', 'M11.5 17H19'],
@@ -2525,6 +2723,130 @@ function pollSessions() {
   void loadSessions().catch(error => { if (![401, 403].includes(error?.status)) liveTimer = setTimeout(pollSessions, 5000); });
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollSessions(); });
+
+// ── Requests: access on request (ADR 0019) ─────────────────────────────────
+// Approvers and administrators answer here; auditors read. The list is asked
+// for again every 30 seconds while it is shown, as Your servers is.
+const requestStates = { waiting: 'Waiting', approved: 'Approved', denied: 'Denied', withdrawn: 'Withdrawn', expired: 'Expired', ended: 'Ended early' };
+const requestOK = q => typeof q === 'object' && q !== null && idOK(q.id) && idOK(q.account) && typeof q.username === 'string' && q.username.length <= 128 &&
+  Array.isArray(q.servers) && q.servers.length <= 3 && q.servers.every(w => typeof w === 'object' && w !== null && typeof w.name === 'string' && w.name.length >= 1 && w.name.length <= 160 && ['ssh', 'rdp'].includes(w.protocol)) &&
+  Number.isInteger(q.reaches) && q.reaches >= q.servers.length && q.reaches <= 256 && idOK(q.person) && textOK(q.person_name, 64) && requestTimes.includes(q.seconds) && reasonOK(q.reason) &&
+  Number.isSafeInteger(q.asked) && q.asked > 0 && Object.hasOwn(requestStates, q.state) && [q.expires, q.answered, q.until, q.ended].every(n => n === undefined || Number.isSafeInteger(n) && n > 0) &&
+  textOK(q.by_name, 64) && textOK(q.ended_name, 64) && (q.note === undefined || reasonOK(q.note)) && ['answer', 'end', 'own', 'lapsed'].every(key => q[key] === undefined || q[key] === true) &&
+  (q.lapsed === undefined || q.state === 'expired');
+const requestsOK = d => typeof d === 'object' && d !== null && Array.isArray(d.requests) && d.requests.length <= 60 && d.requests.every(requestOK) &&
+  new Set(d.requests.map(q => q.id)).size === d.requests.length && Number.isSafeInteger(d.more) && d.more >= 0 && Number.isSafeInteger(d.waiting) && d.waiting >= 0;
+let requestsTimer = 0;
+// The count beside Requests in the rail: the requests the viewer may answer now.
+function paintRequestCount(count) {
+  const badge = $('rail-requests');
+  if (!badge) return;
+  badge.hidden = !count; badge.textContent = String(count);
+  badge.setAttribute('aria-label', `${count} ${count === 1 ? 'request waits' : 'requests wait'} for your answer`);
+}
+async function checkRequests() {
+  try { const data = await request('/api/requests'); if (requestsOK(data)) paintRequestCount(data.waiting); } catch { /* the Requests page itself reports this */ }
+}
+const serverNames = q => q.reaches > q.servers.length ? `${q.servers.map(w => w.name).join(', ')} and ${q.reaches - q.servers.length} more` : nameList(q.servers.map(w => w.name));
+// What became of it, after the ask, in one line.
+function requestAfter(q) {
+  const by = q.by_name || 'someone since deleted', now = Math.floor(Date.now() / 1000);
+  switch (q.state) {
+    case 'waiting': return q.own ? `Yours: another approver or an administrator answers it. It expires ${momentWords(q.expires)} if nobody does.` : `Expires ${momentWords(q.expires)} if nobody answers.`;
+    case 'approved': return [`Approved by ${by}, ${momentWords(q.answered)}. Access ${q.until > now ? 'ends' : 'ended'} ${momentWords(q.until)}.`];
+    case 'denied': return q.note ? [`Denied by ${by}, ${momentWords(q.answered)}: `, make('q', '', q.note)] : `Denied by ${by}, ${momentWords(q.answered)}, with no reason given.`;
+    case 'withdrawn': return `Withdrawn ${momentWords(q.answered)}.`;
+    case 'expired': return q.lapsed ? `It no longer applied when it was answered, so it closed ${momentWords(q.answered)}: the person or the account had changed.` : `Nobody answered it; it expired ${momentWords(q.answered ?? q.expires)}.`;
+    case 'ended': return `Approved by ${by}, then ended early by ${q.ended_name || 'someone since deleted'}, ${momentWords(q.ended)}.`;
+  }
+  return '';
+}
+function requestRow(q) {
+  const item = make('article', 'record request-row'); item.dataset.request = q.id; item.dataset.state = q.state;
+  const who = q.person_name || 'Someone since deleted';
+  const tile = make('span', 'record-icon', who[0]); tile.setAttribute('aria-hidden', 'true');
+  const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
+  // Approvers have no People or Accounts page to open.
+  name.append(role === 'admin' && q.person_name ? pageLink(`/users/${q.person}`, who, 'record-link') : who, q.own ? ' (you)' : '', ' asks for ');
+  name.append(!q.username ? 'an account since removed' : role === 'approver' ? make('strong', 'request-account', q.username) : pageLink(`/accounts/${q.account}`, q.username, 'record-link'));
+  titles.append(name);
+  const meta = [`For ${timeWords[q.seconds]}`, `asked ${momentWords(q.asked)}`];
+  if (q.servers.length) meta.unshift(`On ${serverNames(q)}`);
+  titles.append(make('p', 'record-meta', meta.join(' · ')));
+  const reason = make('p', 'request-reason'); reason.append(make('q', '', q.reason)); titles.append(reason);
+  const after = requestAfter(q), line = make('p', 'server-access request-after');
+  if (Array.isArray(after)) line.append(...after); else line.textContent = after;
+  if (after) titles.append(line);
+  const pill = make('span', 'pill request-state', requestStates[q.state]); pill.dataset.state = q.state;
+  const actions = make('div', 'record-actions');
+  if (q.answer) { buttonIn(actions, 'Approve', '', () => openAnswer(q, true)); buttonIn(actions, 'Deny', 'ghost destructive', () => openAnswer(q, false)); }
+  if (q.end) buttonIn(actions, 'End now', 'ghost destructive', () => askConfirm('endrequest', { id: q.id, name: `${who} on ${q.username || 'the account'}` }));
+  if (q.own && q.state === 'waiting') buttonIn(actions, 'Withdraw', 'secondary', () => { void run(() => withdrawOwn(q)); });
+  item.append(tile, titles, pill, actions);
+  return item;
+}
+async function loadRequests() {
+  clearTimeout(requestsTimer);
+  const data = await request('/api/requests');
+  if (!requestsOK(data)) throw new Error('invalid requests');
+  paintRequestCount(data.waiting);
+  if (route.name !== 'requests') return;
+  const waiting = data.requests.filter(q => q.state === 'waiting'), done = data.requests.filter(q => q.state !== 'waiting');
+  $('requests-waiting').replaceChildren(...waiting.map(requestRow)); $('requests-done').replaceChildren(...done.map(requestRow));
+  $('requests-waiting-head').hidden = !waiting.length; $('requests-done-head').hidden = !done.length;
+  $('requests-waiting-count').textContent = String(waiting.length);
+  $('requests-empty').replaceChildren();
+  if (!data.requests.length) $('requests-empty').append(emptyState('No requests yet', role === 'auditor' ? 'When someone asks for an account, their request and its answer show here.' :
+    'When someone on an account’s May ask asks for it, their request waits here for an answer. Administrators set May ask on each account’s page.', 'ask'));
+  $('requests-more').hidden = !data.more;
+  $('requests-more').textContent = `${data.more} more ${data.more === 1 ? 'request is' : 'requests are'} not shown here. Activity keeps every one.`;
+  requestsTimer = setTimeout(pollRequests, 30000);
+}
+// A poll changes only the list and says nothing when it fails; it stops once
+// the sign-in has ended.
+function pollRequests() {
+  clearTimeout(requestsTimer);
+  if (route.name !== 'requests' || document.visibilityState !== 'visible' || document.body.dataset.stage !== 'ready') return;
+  if (busy || document.querySelector('dialog[open]')) { requestsTimer = setTimeout(pollRequests, 30000); return; }
+  void loadRequests().catch(error => { if (![401, 403].includes(error?.status)) requestsTimer = setTimeout(pollRequests, 30000); });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollRequests(); });
+async function withdrawOwn(q) {
+  try { await request(`/api/requests/${q.id}/withdraw`, 'POST', {}); notice(`Withdrawn: your request for ${q.username}.`); }
+  catch (error) { if (![404, 409].includes(error?.status)) throw error; notice('That request was answered or ended meanwhile.'); }
+  await loadRequests();
+}
+// Approving or denying, on a sheet that says what it gives. Each needs a
+// factor proved in the last ten minutes, asked for when it is not.
+let answerAt = null;
+function openAnswer(q, approve) {
+  if (busy) return;
+  const who = q.person_name || 'someone since deleted', where = q.servers.length ? ` on ${serverNames(q)}` : '';
+  answerAt = { id: q.id, approve, who, username: q.username, seconds: q.seconds }; dialogNotice(''); $('answer-form').reset();
+  $('answer-title').textContent = approve ? `Approve ${who}’s request?` : `Deny ${who}’s request?`;
+  $('answer-lead').textContent = approve ? `${who} can connect as ${q.username}${where} for ${timeWords[q.seconds]}, from now. Then their sessions through it end, and they come off it.` :
+    `${who} does not get ${q.username}. Their card shows your reason, if you give one, and they can ask again.`;
+  $('answer-reason').replaceChildren(make('q', '', q.reason));
+  $('answer-note-field').hidden = approve;
+  $('answer-submit').textContent = approve ? 'Approve' : 'Deny'; $('answer-submit').className = approve ? '' : 'danger';
+  $('answer-dialog').showModal();
+  if (!approve) $('answer-note').focus();
+}
+$('answer-cancel')?.addEventListener('click', () => $('answer-dialog').close());
+$('answer-dialog')?.addEventListener('close', () => { answerAt = null; });
+bind('answer-form', async () => {
+  const at = answerAt, note = at?.approve ? '' : oneLine($('answer-note').value);
+  if (!at) return;
+  if (note && !reasonOK(note)) { notice('A reason is 3 to 200 characters on one line, or none.'); return; }
+  try { await request(`/api/requests/${at.id}/${at.approve ? 'approve' : 'deny'}`, 'POST', at.approve ? {} : { reason: note }); }
+  catch (error) {
+    if (![404, 409].includes(error?.status)) throw error;
+    $('answer-dialog').close(); await loadRequests();
+    throw Object.assign(new Error('stale'), { status: 'answer-stale' });
+  }
+  $('answer-dialog').close(); await loadRequests();
+  notice(at.approve ? `Approved: ${at.who} can connect as ${at.username} until ${momentWords(Math.floor(Date.now() / 1000) + at.seconds)}.` : `Denied: ${at.who}’s request for ${at.username}.`);
+});
 
 async function loadInstallation() {
   const data = await request('/api/installation');
@@ -2783,11 +3105,14 @@ const pages = {
   installation: { path: '/installation', panel: 'installation-panel', title: 'Installation', lead: 'What this copy runs, and how to update it.', guide: 'installation' },
   backups: { path: '/backups', panel: 'backups-panel', title: 'Backups', lead: 'Copies of everything Keybash keeps, made on this server and checked.', guide: 'backups' },
   sessions: { path: '/sessions', panel: 'sessions-panel', title: 'Sessions', lead: 'Who is connected now, and to what.', guide: 'sessions' },
+  requests: { path: '/requests', panel: 'requests-panel', title: 'Requests', lead: 'Requests for access: one person, one account, for a time.', guide: 'requests' },
   activity: { path: '/activity', panel: 'activity-panel', title: 'Activity', lead: 'Who did what, where and when. Nobody can change or remove it here.', guide: 'activity' },
 };
 // Which pages each role sees; the first is where a role lands. The server
 // refuses the rest whatever the page shows.
-const access = { user: ['access', 'files', 'account'], admin: ['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'users', 'person', 'sessions', 'activity', 'backups', 'installation', 'account'], auditor: ['servers', 'server', 'accounts', 'serveraccount', 'sessions', 'activity', 'account'] };
+const access = { user: ['access', 'files', 'account'], approver: ['access', 'files', 'requests', 'account'],
+  admin: ['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'users', 'person', 'requests', 'sessions', 'activity', 'backups', 'installation', 'account'],
+  auditor: ['servers', 'server', 'accounts', 'serveraccount', 'requests', 'sessions', 'activity', 'account'] };
 const route = { name: '', id: '' };
 function pageOf(path) {
   for (const [name, page] of Object.entries(pages)) if (page.path === path) return { name, id: '' };
@@ -2797,7 +3122,7 @@ function pageOf(path) {
 }
 function showPage(ready) {
   // Without servers there is nothing to connect to or manage.
-  const allowed = access[role].filter(key => !['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'sessions'].includes(key) || remoteEnabled);
+  const allowed = access[role].filter(key => !['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'requests', 'sessions'].includes(key) || remoteEnabled);
   let { name, id } = pageOf(location.pathname);
   if (!allowed.includes(name)) { name = allowed[0]; id = ''; }
   route.name = name; route.id = id;
@@ -2838,8 +3163,10 @@ async function loadPage() {
   else if (page === 'installation') await loadInstallation();
   else if (page === 'backups') await loadBackups();
   else if (page === 'sessions') await loadSessions();
+  else if (page === 'requests') await loadRequests();
   else if (page === 'activity') await loadActivity();
   if (!['servers', 'server'].includes(page) && role === 'admin' && remoteEnabled) void checkAttention();
+  if (page !== 'requests' && ['admin', 'approver'].includes(role) && remoteEnabled) void checkRequests();
 }
 // Moving between pages keeps the document: the address changes, the page
 // shows, and its data loads.

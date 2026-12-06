@@ -82,6 +82,12 @@ type remoteConfig struct {
 	// removal it could not write (ADR 0016).
 	untilFirst int64
 	expiryNext time.Time
+	// asks is, for each account and person ("account/person"), their
+	// request that waits, or the last one denied within requestWait (ADR
+	// 0019): what their card says. requestsNext is when a request next
+	// expires or leaves, the zero time for never.
+	asks         map[string]askState
+	requestsNext time.Time
 }
 
 // desktopSettle is how long Windows needs after a desktop to one account

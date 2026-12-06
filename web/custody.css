@@ -1613,3 +1613,70 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
   .view-switch .view-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { .server-table tbody tr { transition: none; } }
+
+/* ── Access on request (ADR 0019) ──────────────────────────────────────── */
+/* An account one may ask for: the card of any server, its line flat and
+   quiet, and Ask for access where Connect would be. Waiting is amber, and its
+   mark breathes: something is under way. */
+.ask-card .server-screen { background: var(--paper-sunk); outline: 1px dashed color-mix(in srgb, var(--tool) 35%, transparent); outline-offset: -1px; }
+.ask-card .server-screen :is(.who, .where) { color: var(--ink-soft); }
+.server-card.ask-card .server-screen .cursor { animation: none; color: var(--ink-soft); }
+.server-card[data-access=waiting] { border-color: color-mix(in srgb, var(--weak) 30%, var(--rule)); }
+.server-card[data-access=waiting] .server-screen { outline-color: color-mix(in srgb, var(--weak) 45%, transparent); }
+.trust-state[data-trust=ask] { color: var(--tool); }
+.trust-state[data-trust=waiting] { color: var(--weak); }
+.trust-state[data-trust=waiting]::before { animation: breathe 2.6s ease-in-out infinite; }
+.server-actions button.ask-button { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 1rem; font-size: 0.9rem; font-weight: 650; }
+.ask-button .button-glyph { width: 1.1rem; height: 1.1rem; margin-left: -0.15rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.ask-button .button-glyph .g-dot { fill: currentColor; stroke: none; }
+/* A denial's reason, in the approver's words, set apart from Keybash's. */
+.ask-denied { margin: 0; padding: 0.55rem 0.75rem; font-size: 0.84rem; color: var(--ink-soft); overflow-wrap: anywhere; background: color-mix(in srgb, var(--insecure) 5%, var(--paper-sunk)); border-left: 3px solid color-mix(in srgb, var(--insecure) 55%, var(--rule)); border-radius: 0 8px 8px 0; }
+.ask-denied strong { color: var(--ink); font-weight: 650; }
+.ask-denied q, .request-reason q, .request-after q { quotes: "“" "”"; }
+/* Times as a row of choices: one is chosen, and reads as chosen. */
+.time-choices { display: flex; flex-wrap: wrap; gap: 0.45rem; min-width: 0; margin: 1rem 0 0.4rem; padding: 0; border: 0; }
+.time-choices legend { flex-basis: 100%; margin: 0 0 0.45rem; padding: 0; font-size: 0.86rem; font-weight: 600; color: var(--ink-soft); }
+.time-option { position: relative; display: inline-flex; margin: 0; cursor: pointer; }
+.time-option input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.time-option span { padding: 0.42rem 0.85rem; font-size: 0.86rem; font-weight: 550; color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 999px; transition: border-color 0.15s, background 0.15s, color 0.15s; }
+.time-option:hover span { border-color: color-mix(in srgb, var(--tool) 50%, var(--rule)); }
+.time-option input:checked + span { color: var(--tool); font-weight: 650; background: color-mix(in srgb, var(--tool) 9%, var(--card)); border-color: var(--tool); }
+.time-option input:focus-visible + span { outline: 2px solid var(--tool); outline-offset: 2px; }
+#ask-dialog label[for=ask-reason] { margin-top: 1rem; }
+/* Requests: one row per request, laid out like Sessions. The reason is the
+   asker's own words, quoted under the name. */
+.request-list { display: grid; gap: 0.6rem; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.request-row { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; }
+.request-row .record-icon { font-weight: 700; text-transform: uppercase; }
+.request-row .record-meta, .request-row .request-after { flex-basis: 100%; }
+.request-row .pill { justify-self: start; margin-top: 0.15rem; }
+.request-row .record-actions { align-self: center; }
+.request-account { font-weight: 650; }
+.request-reason { flex-basis: 100%; margin: 0.45rem 0 0.1rem; padding: 0.45rem 0.75rem; font-size: 0.9rem; color: var(--ink); overflow-wrap: anywhere; background: var(--paper-sunk); border-left: 3px solid color-mix(in srgb, var(--tool) 55%, var(--rule)); border-radius: 0 8px 8px 0; }
+#answer-reason { margin: 0 0 0.4rem; }
+.request-after { margin: 0.35rem 0 0; font-size: 0.84rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+.request-state[data-state=waiting] { color: var(--weak); }
+.request-state[data-state=waiting]::before { animation: breathe 2.6s ease-in-out infinite; }
+.request-state[data-state=approved] { color: var(--strong); }
+.request-state[data-state=denied] { color: var(--insecure); }
+.request-state:is([data-state=withdrawn], [data-state=expired], [data-state=ended]) { color: var(--ink-faint); }
+.request-row:is([data-state=withdrawn], [data-state=expired], [data-state=ended], [data-state=denied]) .request-reason { color: var(--ink-soft); border-left-color: var(--rule); }
+.section-count { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; margin-left: 0.35rem; padding: 0 0.4rem; font-size: 0.78rem; font-weight: 700; vertical-align: 0.12em; color: var(--weak); background: color-mix(in srgb, var(--weak) 12%, var(--card)); border-radius: 999px; }
+.section-note { flex-basis: 100%; margin: -0.3rem 0 0; }
+#requests-waiting-head { margin-top: 0; }
+#requests-waiting-head[hidden] + #requests-waiting + #requests-done-head { margin-top: 0; }
+.requests-more { margin: 1rem 0 0; }
+@media (max-width: 760px) {
+  .request-list { grid-template-columns: auto minmax(0, 1fr); }
+  .request-row .pill { grid-column: 1 / -1; }
+  .request-row .record-actions { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { :is(.trust-state[data-trust=waiting], .request-state[data-state=waiting])::before { animation: none; } }
+/* On an account's page: who may ask, who answers, the longest time. */
+#account-request-part { margin-top: 2.2rem; }
+#account-request-part .section-head { margin-top: 0; }
+.request-setting .people-chips { margin-top: 0.7rem; padding-top: 0; border-top: 0; }
+.request-setting .setting-icon .g-dot { fill: currentColor; stroke: none; }
+/* On Accounts, a row someone may ask for says so beside its name. */
+.request-tag { color: var(--tool); }
+.request-tag .chip-glyph .g-dot { fill: currentColor; stroke: none; }

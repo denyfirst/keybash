@@ -10,7 +10,10 @@ servers may be in, and the commands for each server are in `INSTALL.md`.
 - [Accounts](#accounts)
 - [An account's page](#an-accounts-page)
 - [Files](#files)
+- [Requests](#requests)
+- [Sessions](#sessions)
 - [Activity](#activity)
+- [Backups](#backups)
 - [People](#people)
 - [Installation](#installation)
 - [Your account](#your-account)
@@ -39,6 +42,9 @@ A card's state:
   on its own screen.
 - **Blocked:** an administrator blocked you on this account. It opens nothing
   until they unblock you.
+- **On request:** you may ask for this account, and reach it only once a
+  request is approved (below).
+- **Waiting:** your request for it waits for an answer.
 
 A card may also show when your access to it ends: **Until Thu 3 Dec, 18:00**,
 in your own time, and in the last hour how many minutes are left. At that
@@ -65,6 +71,24 @@ longer one is refused, never cut short.
 The page follows changes by itself: every 30 seconds while it is shown, when
 you come back to its tab, and right after an end. Looking at it is not use: a
 page left open keeps nobody signed in.
+
+**Asking for access.** An administrator may let you ask for an account rather
+than keep you on it (ADR 0019). Its servers then show here with **Ask for
+access** where Connect would be, and the card says how many servers the
+account signs in on: approval opens all of them.
+- The sheet asks for how long, up to the longest the account allows, and why,
+  in a few words on one line. The approvers read them and Activity keeps
+  them: never type a password there.
+- Asking gives you nothing yet. The card says **Waiting**, with **Withdraw**.
+- Once an approver approves, the card shows **Connect** with its end. Your
+  time is counted from the approval, not from the ask. At that end your
+  sessions through it end and the card asks again.
+- When they deny it, the card shows their reason for a day. You can ask
+  again at once.
+- A request nobody answers expires after 24 hours. You can have one waiting
+  for each account and eight in all, and send twenty in an hour.
+- When nobody but you could approve a request for an account, the card says
+  so and offers no Ask: ask an administrator to name another approver.
 
 When your administrator keeps servers in folders, your cards are grouped by
 them. You see only the folders that hold servers you reach, and the others are
@@ -266,6 +290,20 @@ once.
   sessions through it end and Keybash takes them off it. **Remove end** keeps
   them on with no end.
 
+**On request.** Three settings for asking rather than standing access (ADR
+0019):
+- **May ask:** the people who may ask for this account. They see its servers
+  on Your servers with **Ask for access**, and reach nothing until a request
+  is approved, for the time it asked. Auditors cannot be on it: they reach no
+  server. Up to 256 people.
+- **Approvers:** the approvers who answer its requests, chosen among the
+  people with the Approver role, up to 16. With none chosen, every approver
+  answers. Administrators always may.
+- **Longest time:** the most one request may ask for, from 15 minutes to 7
+  days; 4 hours unless changed. Access approved already keeps its end.
+
+On **Accounts**, a row with anyone on May ask says **On request**.
+
 **Remove account** removes it from every server it is on. Open sessions
 through it end at once, and a key is destroyed: take its line off those
 servers too.
@@ -320,6 +358,42 @@ offers no action.
 
 **Download only** shows only opening folders and downloading. The account's
 own rights on the server still decide what can be read or changed.
+
+## Requests
+
+Approvers and administrators answer requests for access here; auditors see
+them and answer none. The rail shows how many wait for your answer.
+
+A request is one person asking for one account, for a time. Each row says who
+asks, the account, the servers it signs in on, for how long, when, and why, in
+their words.
+- **Approve** puts them on the account from now for the time asked. Their
+  card shows Connect, and at the end their sessions through it end and they
+  come off it, as with **Access ends** on an account's page. They stay on May
+  ask, so they can ask again.
+- **Deny** says no, with your reason if you give one. Their card shows it.
+- **End now**, on access you approved that is still running, takes them off at
+  once and ends their sessions through it. Administrators also have Take off
+  and Block, on the account's page.
+
+Each answer needs your phone if you have not confirmed with it in the last ten
+minutes, and each is in [Activity](#activity), under **Requests for access**.
+
+Nobody answers their own request: yours shows here with **Withdraw**, for the
+others to answer. An approver answers the accounts that name them as an
+approver, and those that name none. An administrator answers any.
+
+When something changed since the ask (the person was put on the account,
+taken off May ask, blocked or deleted, or the account was removed), answering
+is refused and the request closes: it no longer applies.
+
+A request nobody answers expires after 24 hours. Answered requests stay here
+for 30 days, and in Activity for good. The page shows the newest 60. The list
+follows by itself every 30 seconds while it is shown.
+
+An approver sees each request's account and servers, and no secret. Approving
+reaches no server for them: they connect only through the accounts they are on
+themselves.
 
 ## Sessions
 
@@ -451,6 +525,8 @@ keys or passwords.
 
 Roles:
 - **User:** connects to the servers an administrator puts them on.
+- **Approver:** connects like a user, and approves or denies requests for
+  access on [Requests](#requests).
 - **Auditor:** sees the servers and who may use them. Reaches no server.
 - **Administrator:** manages servers and people, and connects where they put
   themselves.

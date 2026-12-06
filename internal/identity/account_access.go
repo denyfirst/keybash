@@ -24,6 +24,13 @@ type accountInfo struct {
 	// people is everyone listed, each with their term: the zero term when
 	// they have none (ADR 0016).
 	people map[string]accessTerm
+	// mayAsk are the people who may ask for it, approvers the approvers it
+	// names, longest the most they may ask for in seconds, and reaches how
+	// many servers it is on (ADR 0019).
+	mayAsk    map[string]bool
+	approvers []string
+	longest   int64
+	reaches   int
 }
 
 // Putting a password account on another server needs its password typed
@@ -271,18 +278,51 @@ type accessRow struct {
 	// Folder is the name of the folder its server is in, absent when none
 	// (ADR 0017): a heading on the page, and nothing more.
 	Folder string `json:"folder,omitempty"`
+	// Ask: the person may ask for this account and is not on it (ADR 0019):
+	// "ask", or "waiting" while their request waits, whose ID Request is.
+	// Longest is the most they may ask for, in seconds, and Reaches how many
+	// servers the account is on. Denied is the approver's reason for not
+	// approving their last request, within a day of it; "-" when they gave
+	// none. Such a card opens nothing.
+	Ask     string `json:"ask,omitempty"`
+	Request string `json:"request,omitempty"`
+	Longest int64  `json:"longest,omitempty"`
+	Reaches int    `json:"reaches,omitempty"`
+	Denied  string `json:"denied,omitempty"`
+	// Alone: nobody but the person could approve a request for it, so the
+	// card offers none (ADR 0019). The gateway checks again when one is sent.
+	Alone bool `json:"alone,omitempty"`
 }
 
 // accessLocked lists them for s's person: every account that lists them,
-// blocked ones included, and none whose end has passed.
+// blocked ones included, and none whose end has passed; and every account
+// they may ask for and are not on (ADR 0019).
 func (l *Lab) accessLocked(s *session) []accessRow {
 	rows := make([]accessRow, 0)
 	if !l.serversLocked(s) {
 		return rows
 	}
+	// Who may answer requests, read once and only for a person who may ask;
+	// a list that does not read marks no card Alone.
+	var answerers []durableAccount
+	read := false
 	for account, info := range l.remote.accounts {
 		term, listed := info.people[s.owner]
-		if !listed || term.Until != 0 && l.now().Unix() >= term.Until {
+		if listed && term.Until != 0 && l.now().Unix() >= term.Until {
+			continue
+		}
+		if !listed {
+			if info.mayAsk[s.owner] {
+				if !read {
+					answerers, _ = l.store.listAnswerers()
+					read = true
+				}
+				row := l.askRowLocked(s, account, info)
+				row.Alone = row.Ask == "ask" && answerers != nil && !slices.ContainsFunc(answerers, func(by durableAccount) bool {
+					return by.ID != s.owner && answers(by, serverAccount{Approvers: info.approvers})
+				})
+				rows = append(rows, row)
+			}
 			continue
 		}
 		trust := "unavailable"

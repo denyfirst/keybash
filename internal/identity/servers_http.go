@@ -141,6 +141,10 @@ func (l *Lab) reloadServersLocked() error {
 		for _, person := range a.People {
 			people[person] = a.term(person)
 		}
+		mayAsk := make(map[string]bool, len(a.MayAsk))
+		for _, person := range a.MayAsk {
+			mayAsk[person] = true
+		}
 		for _, t := range a.Terms {
 			if t.Until != 0 && (untilFirst == 0 || t.Until < untilFirst) {
 				untilFirst = t.Until
@@ -159,7 +163,7 @@ func (l *Lab) reloadServersLocked() error {
 				folder = folders.Folders[at].Name
 			}
 			infos[link.ID] = accountInfo{account: a.ID, server: w.ID, name: w.Name, protocol: w.Protocol, system: w.System, files: w.Files, folder: folder,
-				username: a.Current.Username, kind: a.Current.Kind, people: people}
+				username: a.Current.Username, kind: a.Current.Kind, people: people, mayAsk: mayAsk, approvers: a.Approvers, longest: a.longest(), reaches: len(a.Links)}
 		}
 	}
 	l.remote.targets, l.remote.unchecked, l.remote.accounts, l.remote.untilFirst = targets, unchecked, infos, untilFirst
@@ -169,6 +173,9 @@ func (l *Lab) reloadServersLocked() error {
 		}
 	}
 	l.cutLeasesLocked()
+	if re := l.reloadRequestsLocked(); e == nil {
+		e = re
+	}
 	return e
 }
 
@@ -266,7 +273,7 @@ func (l *Lab) serversViewLocked(admin bool) (serversView, error) {
 	// read (serverAccount.valid).
 	for _, a := range accountList {
 		view.Accounts = append(view.Accounts, a.view())
-		for _, id := range append(slices.Clone(a.People), a.SetBy) {
+		for _, id := range slices.Concat(a.People, a.MayAsk, a.Approvers, []string{a.SetBy}) {
 			named(id)
 		}
 	}
@@ -928,6 +935,33 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			note.Detail = map[string]string{"until": fields["until"]}
 		}
 		e = l.store.setAccessTerm(actor, server, account, fields["person"], func(t *accessTerm) { t.Until = until }, l.now(), note)
+	// Who may ask for the account, and the approvers named to answer (ADR
+	// 0019). Neither gives anyone access by itself.
+	case (action == "account-ask-grant" || action == "account-ask-revoke" || action == "account-approver-grant" || action == "account-approver-revoke") && r.Method == "POST":
+		fields, ok := readFields(w, r, 1024, "person")
+		if !ok || !validID(fields["person"]) {
+			status = 400
+			return
+		}
+		on := strings.HasSuffix(action, "-grant")
+		kind := map[string]string{"account-ask-grant": "may-ask-added", "account-ask-revoke": "may-ask-removed", "account-approver-grant": "approver-added", "account-approver-revoke": "approver-removed"}[action]
+		note := l.serverNoteLocked(s, kind, server, account)
+		note.Person = fields["person"]
+		if strings.HasPrefix(action, "account-ask-") {
+			e = l.store.setAccountAsker(actor, server, account, fields["person"], on, l.now(), note)
+		} else {
+			e = l.store.setAccountApprover(actor, server, account, fields["person"], on, l.now(), note)
+		}
+	case action == "account-longest" && r.Method == "POST":
+		fields, ok := readFields(w, r, 1024, "seconds")
+		seconds, pe := strconv.ParseInt(fields["seconds"], 10, 64)
+		if !ok || pe != nil || strconv.FormatInt(seconds, 10) != fields["seconds"] || !slices.Contains(requestTimes, seconds) {
+			status = 400
+			return
+		}
+		note := l.serverNoteLocked(s, "longest-changed", server, account)
+		note.Detail = map[string]string{"seconds": fields["seconds"]}
+		e = l.store.setAccountLongest(actor, server, account, seconds, l.now(), note)
 	// Folders (ADR 0017) arrange servers on the pages and change nothing
 	// else. Each change is recorded with it; the old name, and the name a
 	// server moves into, are read in the store's own transaction.
