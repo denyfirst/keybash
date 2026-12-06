@@ -25,18 +25,44 @@ else sees or agrees to it first. What is missing:
 
 ## Decision
 
+### What is approved
+
+A request is always **one person, one account, for a time**: "Leyla asks
+for `deploy`, which signs in on these three servers, for four hours,
+because …". Approving it gives Leyla that account until the time runs out.
+It opens nothing to anyone else: someone else who needs `deploy` asks for
+themselves. A server is reached only through an account (ADR 0010), so a
+request names the account, and the sheet lists the servers it reaches.
+
+### A new role: Approver
+
+The maintainer proposed on 6 December a role of its own for the people who
+approve, beside User, Auditor and Administrator:
+
+- **An approver is a user who may also approve.** Like a user, an approver
+  is put on accounts, connects, and asks for access. On top of that, they
+  answer requests on the **Requests** page.
+- **Which requests:** by default, every request. An administrator can name
+  an account's own approvers, chosen among the people with this role; then
+  only those approvers answer that account's requests. A team lead thus
+  approves for their team's servers, and nobody else's.
+- **Administrators** may answer any request too: they could put the person
+  on directly anyway.
+- **Auditors** see the requests and answer none.
+- Making someone an approver is a change of role on their page, as for the
+  other roles: a factor proved within ten minutes, their sessions ended, and
+  recorded.
+
 ### Two more lists on an account
 
 An account already lists its **people**: who reaches its servers now. An
 administrator can give it two more lists, on the account's page:
 
 - **May ask:** people who may ask for access to it. They reach nothing until
-  a request is approved. Users and administrators can be on it. Auditors
-  cannot: they reach no server.
-- **Approvers:** people who may approve those requests. Users and
-  administrators can be approvers; auditors cannot, since they change
-  nothing. An account with no approvers sends its requests to the
-  administrators.
+  a request is approved. Users, approvers and administrators can be on it.
+  Auditors cannot: they reach no server.
+- **Approvers:** the approvers who answer this account's requests. When it
+  is empty, every approver and administrator can.
 
 It also gets a **longest time** a request may ask for: from 15 minutes to 7
 days, and 4 hours unless set.
@@ -46,7 +72,9 @@ days, and 4 hours unless set.
 - Every change to these lists, like every change to servers, needs a factor
   proved within ten minutes and is recorded with the change in one
   transaction: `may-ask-changed`, `approvers-changed`, `longest-changed`.
-- Deleting a person takes them off both lists.
+- Deleting a person takes them off both lists. A person whose role stops
+  being Approver leaves every Approvers list, and their waiting requests go
+  back to the other approvers.
 - On **Accounts**, a row says **On request** when anyone may ask for it.
 
 ### Asking
@@ -74,8 +102,8 @@ days, and 4 hours unless set.
 ### Approving
 
 - **A Requests page** in the rail, for:
-  - approvers of any account and administrators, with a count of the requests
-    they can answer;
+  - approvers and administrators, with a count of the requests they can
+    answer;
   - auditors, read only.
 
   Each request shows who asks, the account, its servers (how many, and their
@@ -83,9 +111,10 @@ days, and 4 hours unless set.
 - **Approve** or **Deny**, with an optional reason the person is shown. Each
   needs a factor proved within ten minutes, and counts against the servers
   change limit.
-- **Nobody approves their own request,** whatever their role. When nobody but
-  the asker could approve it, the sheet says so before it is sent, and the
-  request cannot be made.
+- **Nobody approves their own request,** whatever their role. An approver's
+  own request goes to the other approvers and the administrators. When
+  nobody but the asker could approve it, the sheet says so before it is
+  sent, and the request cannot be made.
 - **Approving puts the person on the account until** the moment of approval
   plus the time asked. The time starts at approval, not at the ask. One
   transaction records `request-approved` (the approver, the person, the
@@ -97,9 +126,9 @@ days, and 4 hours unless set.
   still on May ask and not on the account, and the account still exists. If
   not, the request closes with **This request no longer applies**.
 - **Ending early:** administrators have Take off, Block and End and block,
-  as today. An approver who is not an administrator can **End now** on a
-  request they approved: it takes the person off and ends their sessions
-  through it, recorded as `request-ended`.
+  as today. An approver can **End now** on a request they approved: it
+  takes the person off and ends their sessions through it, recorded as
+  `request-ended`.
 
 ### Administrators can still put people on directly
 
@@ -121,6 +150,7 @@ today.
   trust** waits until **another** administrator approves it:
   - putting anyone on an account, oneself included; unblocking; a later end
     or no end; adding to May ask or Approvers; a longer longest time;
+  - making someone an approver, since approvers give access;
   - moving a server to a different identity (ADR 0005);
   - making someone an administrator, by invite or by role; blocking,
     demoting or deleting an administrator, so that no administrator can
@@ -166,9 +196,10 @@ today.
 
 - A person on May ask sees the account's servers as if they were on it:
   names and kinds, not who else is on it.
-- An approver who is a user sees, for each request they can answer, the
-  account's name and its servers. They see no secret, no other account, and
-  reach no server through approving.
+- An approver sees, for each request they can answer, the account's name
+  and its servers. They see no secret and no other account, and approving
+  reaches no server for them: they connect only through the accounts they
+  are on themselves.
 - Auditors see all requests and waiting changes, as they see Activity.
 
 ### Records
@@ -197,8 +228,12 @@ today.
 
 Following `ENGINEERING.md`, with sabotage both ways:
 
+- **The Approver role:** given and taken like the other roles; an approver
+  connects like a user; taking the role away takes them off every Approvers
+  list.
 - **The lists:** set only by administrators, with a fresh factor, within the
-  limits, recorded; auditors refused as May ask or Approvers.
+  limits, recorded; auditors refused on May ask, and anyone but an approver
+  refused on Approvers.
 - **Asking:** success; refused when not on May ask, already on the account,
   blocked on it, over each limit, with a bad time or reason; withdrawn; the
   24-hour expiry.
@@ -206,7 +241,8 @@ Following `ENGINEERING.md`, with sabotage both ways:
   - success puts the person on with the right end;
   - their own request is refused to everyone, through the page and the API;
   - out-of-date requests are refused;
-  - users who are not approvers and auditors are refused (403);
+  - users and auditors are refused (403), and so is an approver not named
+    on an account that names its own;
   - a fresh factor is needed;
   - the end comes through ADR 0016;
   - **End now** by the approver.
@@ -224,9 +260,11 @@ Following `ENGINEERING.md`, with sabotage both ways:
 
 ## Limits
 
-- An approver who is a user gives access to servers they may not reach
-  themselves. That is the point: a team lead approves without being an
-  administrator. Administrators choose who approves.
+- An approver gives access to servers they may not reach themselves. That
+  is the point: a team lead approves without being an administrator.
+  Administrators choose who has the role, and may narrow each account to its
+  own approvers. An account that names none can be approved by every
+  approver.
 - Two administrators protects against one compromised administrator account,
   not two, and not against root on the gateway's server.
 - With Two administrators off, one administrator can still put themselves on
@@ -239,8 +277,8 @@ Following `ENGINEERING.md`, with sabotage both ways:
 
 ## Build order
 
-1. **Part 1:** May ask, Approvers and the longest time, asking and approving:
-   the store, the API and the pages.
+1. **Part 1:** the Approver role; May ask, Approvers and the longest time;
+   asking and approving: the store, the API and the pages.
 2. **Part 2:** Two administrators.
 
 Each is its own pull request with its tests and sabotage.
