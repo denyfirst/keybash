@@ -20,6 +20,8 @@ var activityGroups = map[string][]string{
 		"account-added", "account-person-added", "account-person-removed", "account-password", "account-key-made", "account-key-dropped", "account-key-switched", "account-kind-password", "account-key-used", "account-removed",
 		"account-put-on", "account-taken-off", "account-proof-wrong",
 		"access-blocked", "access-unblocked", "access-until", "access-expired", "server-folder-made", "server-folder-renamed", "server-folder-removed", "server-moved"},
+	"requests": {"may-ask-added", "may-ask-removed", "approver-added", "approver-removed", "longest-changed",
+		"access-requested", "request-withdrawn", "request-approved", "request-denied", "request-expired", "request-ended"},
 	"sessions": {"session-started", "session-ended", "session-stopped"},
 	"commands": {"command", "commands-not-shown"},
 	"files":    {"file-downloaded", "file-uploaded", "file-replaced", "folder-made", "renamed", "file-deleted", "folder-deleted"},

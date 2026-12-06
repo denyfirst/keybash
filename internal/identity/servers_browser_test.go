@@ -44,7 +44,7 @@ func (w *refusingSSHWorker) OpenSSH(ctx context.Context, target *targetguard.Nam
 // same way. Last, a desktop added without the check, and checked later. Reads
 // are answered by tables, as in the store tests; nothing is dialled.
 func TestBrowserServersPage(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 140*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
 	defer cancel()
 	store, _, _, code := custodyFixture(t)
 	server := httptest.NewUnstartedServer(nil)

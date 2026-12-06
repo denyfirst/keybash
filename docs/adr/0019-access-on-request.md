@@ -4,7 +4,8 @@ Date: 2026-12-06. Status: accepted, the maintainer's decision of the same
 day, with the Approver role they proposed. It is the roadmap's "access
 requests with approval" (approved on 27 November), and it answers the
 question ADR 0005 and ADR 0018 left open: whether some changes should need a
-second administrator.
+second administrator. Part 1 (the Approver role, the account's lists, asking
+and approving) is built; Part 2 (Two administrators) is to come.
 
 ## Context
 
@@ -72,7 +73,8 @@ days, and 4 hours unless set.
   approvers.
 - Every change to these lists, like every change to servers, needs a factor
   proved within ten minutes and is recorded with the change in one
-  transaction: `may-ask-changed`, `approvers-changed`, `longest-changed`.
+  transaction, one person per change: `may-ask-added`, `may-ask-removed`,
+  `approver-added`, `approver-removed`, and `longest-changed`.
 - Deleting a person takes them off both lists. A person whose role stops
   being Approver leaves every Approvers list, and their waiting requests go
   back to the other approvers.
@@ -91,8 +93,8 @@ days, and 4 hours unless set.
     type passwords there.
 - **Sending gives nothing,** so it needs no fresh factor. It is recorded:
   `access-requested`, with the account, the time asked and the reason.
-- **While it waits,** the card says **Waiting for approval**, with
-  **Withdraw** (`request-withdrawn`).
+- **While it waits,** the card says **Waiting**, with **Withdraw**
+  (`request-withdrawn`).
 - **Limits:** one open request per person and account; eight open requests
   per person; twenty sent per person in an hour.
 - A request nobody answers expires after 24 hours (`request-expired`, with
@@ -114,8 +116,8 @@ days, and 4 hours unless set.
   change limit.
 - **Nobody approves their own request,** whatever their role. An approver's
   own request goes to the other approvers and the administrators. When
-  nobody but the asker could approve it, the sheet says so before it is
-  sent, and the request cannot be made.
+  nobody but the asker could approve it, the card says so in place of
+  **Ask for access**, and the gateway refuses such a request.
 - **Approving puts the person on the account until** the moment of approval
   plus the time asked. The time starts at approval, not at the ask. One
   transaction records `request-approved` (the approver, the person, the
@@ -125,7 +127,8 @@ days, and 4 hours unless set.
   They stay on May ask, so they can ask again.
 - **Checked again when approved:** the person still exists, can sign in, is
   still on May ask and not on the account, and the account still exists. If
-  not, the request closes with **This request no longer applies**.
+  not, the answer is refused and the request closes: `request-expired`
+  with the reason `lapsed`, and Requests says it no longer applied.
 - **Ending early:** administrators have Take off, Block and End and block,
   as today. An approver can **End now** on a request they approved: it
   takes the person off and ends their sessions through it, recorded as
@@ -255,7 +258,7 @@ Following `ENGINEERING.md`, with sabotage both ways:
   - nothing that takes access away waits;
   - turning it off waits; the host recovery turns it off and is recorded.
 - No secret in any request, page or journal line.
-- **The browser:** Ask for access, Waiting for approval, Withdraw, then
+- **The browser:** Ask for access, Waiting, Withdraw, then
   Connect after approval; Requests with Approve and Deny; the account's three
   lists; Two administrators and a waiting change.
 

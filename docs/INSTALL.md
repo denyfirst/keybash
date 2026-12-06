@@ -196,6 +196,8 @@ page invites people, without the terminal:
 
 1. **Invite someone:** choose a username and a role.
    - **User:** connects to the servers an administrator puts them on.
+   - **Approver:** connects like a user, and approves or denies requests for
+     access on the Requests page (see `GUIDE.md`).
    - **Auditor:** sees the servers and who may use them; reaches no server.
    - **Administrator:** manages servers and people, and connects where they
      put themselves.

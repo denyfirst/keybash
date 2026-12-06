@@ -96,7 +96,7 @@ type durableAccount struct {
 	// which an older binary (strict about unknown fields) can still read.
 	Enrollment    []byte `json:",omitempty"`
 	EnrollmentEnd int64  `json:",omitempty"`
-	// Role is roleUser (empty), roleAdmin or roleAuditor. Disabled refuses
+	// Role is roleUser (empty), roleAdmin, roleAuditor or roleApprover. Disabled refuses
 	// sign-in. Invited marks an account whose holder has not chosen a password
 	// yet: its password is random and unknown, and its setup code is the invite.
 	// All omitted when empty, like Enrollment, so earlier records keep their schema.

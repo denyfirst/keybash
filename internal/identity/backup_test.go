@@ -115,6 +115,18 @@ func TestBackupRestoresEveryRecordAndResetsMFA(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture account refused")
 	}
+	// Access on request (ADR 0019): bob may ask for the password account,
+	// for up to a day, and a request of his waits.
+	if s.setAccountAsker(alice.ID, server, passwordID, bob.ID, true, now) != nil || s.setAccountLongest(alice.ID, server, passwordID, 86400, now) != nil {
+		t.Fatal("fixture lists refused")
+	}
+	if _, e := s.askAccess(bob.ID, passwordID, 3600, "Synthetic request reason", now); e != nil {
+		t.Fatalf("fixture request refused: %v", e)
+	}
+	asked, e := s.listRequests()
+	if e != nil || len(asked) != 1 {
+		t.Fatal("fixture request did not read")
+	}
 	saved := map[string]serverAccount{}
 	for _, id := range []string{passwordID, keyID} {
 		saved[id], _ = s.readServerAccount(server, id)
@@ -177,6 +189,9 @@ func TestBackupRestoresEveryRecordAndResetsMFA(t *testing.T) {
 		if e != nil || !reflect.DeepEqual(got, a) {
 			t.Fatalf("%s account did not survive restore", a.Current.Kind)
 		}
+	}
+	if got, e := restored.listRequests(); e != nil || !reflect.DeepEqual(got, asked) {
+		t.Fatal("the request did not survive restore")
 	}
 	// The restored password still opens a session: it reaches the worker.
 	worker := &recordingSSHWorker{}

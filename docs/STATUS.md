@@ -32,10 +32,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - Mandatory TOTP on a phone and one-time recovery codes. Showing or deleting a
   secret, or changing the account's protection, needs a code from the last ten
   minutes.
-- Roles: user, administrator and auditor. Administrators invite people with a
-  one-time code from the Users page, and change roles, block, reset access and
-  delete accounts there. Every change ends that person's sessions at once, and
-  the last administrator cannot be removed.
+- Roles: user, approver, administrator and auditor. Administrators invite
+  people with a one-time code from the Users page, and change roles, block,
+  reset access and delete accounts there. Every change ends that person's
+  sessions at once, and the last administrator cannot be removed.
 - Resets from the web, for what a person lost:
   - **Their phone:** a code they enter after signing in with their own
     password.
@@ -77,6 +77,19 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   - A key account becomes a password account at once, and its key is
     destroyed; a password account on terminals alone becomes a key account
     through a key that waits until the switch. Open sessions stay either way.
+- Access on request (ADR 0019, part 1). An administrator lets people ask for
+  an account rather than keep them on it, names who answers its requests,
+  and sets the longest time a request may ask for.
+  - Asking gives nothing: the person's card says Waiting, and they reach the
+    account only once an approver or administrator approves, for the time
+    asked, counted from the approval. Then it ends by itself (ADR 0016).
+  - Approvers connect like users and answer requests on the Requests page;
+    nobody answers their own. Each answer needs a fresh phone code and is
+    recorded with the reason given.
+  - A request nobody answers expires after 24 hours; one that no longer
+    applies when answered closes.
+  - Two administrators, so that one administrator account alone cannot give
+    access, is part 2, not built yet.
 - Folders arrange servers (ADR 0017).
   - Administrators make, rename and delete them, and move a server into one
     from its page.

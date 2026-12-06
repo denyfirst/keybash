@@ -22,11 +22,11 @@ const (
 
 // workspacePage reports whether path is one of the workspace's pages: Your
 // servers, Files, Your account, Installation, People, Servers, Accounts,
-// Sessions, Activity and Backups, and one person's, one server's or one
-// server account's own page by its ID.
+// Requests, Sessions, Activity and Backups, and one person's, one server's or
+// one server account's own page by its ID.
 func workspacePage(path string) bool {
 	switch path {
-	case "/", "/files", "/account", "/installation", "/users", "/servers", "/accounts", "/sessions", "/activity", "/backups":
+	case "/", "/files", "/account", "/installation", "/users", "/servers", "/accounts", "/sessions", "/activity", "/backups", "/requests":
 		return true
 	}
 	for _, prefix := range []string{"/users/", "/servers/", "/accounts/"} {
@@ -602,6 +602,12 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	// with a fresh factor, and the same limits.
 	if r.URL.Path == "/api/servers" || strings.HasPrefix(r.URL.Path, "/api/servers/") || r.URL.Path == "/api/accounts" || strings.HasPrefix(r.URL.Path, "/api/accounts/") {
 		l.serversHTTP(w, r, id, s)
+		return
+	}
+	// Requests for access (ADR 0019): people ask, and approvers and
+	// administrators answer.
+	if r.URL.Path == "/api/requests" || strings.HasPrefix(r.URL.Path, "/api/requests/") {
+		l.requestsHTTP(w, r, id, s)
 		return
 	}
 	// An auditor reaches no server; only an administrator sees how this copy

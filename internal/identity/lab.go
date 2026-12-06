@@ -83,6 +83,7 @@ type Lab struct {
 	csrfKey      [32]byte
 	attempts     map[string]*window           // purpose:account keys; see attemptLocked
 	proofs       map[string]*window           // wrong passwords typed per server account, by its ID; see proofLeftLocked
+	asks         map[string]*window           // requests for access sent per person, by their ID; see asksLeftLocked
 	refusals     map[refusalKey]*refusalCount // refused sign-ins waiting to be recorded
 	commands     map[string]*commandBudget    // command lines each person may still record one by one
 	// The activity record's chain as last walked, and when (activityHTTP).
@@ -221,6 +222,8 @@ func (l *Lab) expirer() {
 			// Access that reached its end (ADR 0016): its sessions end now,
 			// and its people are taken off the account.
 			l.accessEndsLocked()
+			// Requests nobody answered in time expire (ADR 0019).
+			l.requestsDueLocked()
 			l.scheduledBackupLocked()
 			l.mu.Unlock()
 		}
