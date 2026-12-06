@@ -1260,7 +1260,11 @@ try {
   assert.match(await running.locator('.running-left').textContent(), /^(8 h|7 h 5\d min) left · ends [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
   const bar = await running.locator('progress').evaluate(p => ({ max: p.max, value: p.value, label: p.getAttribute('aria-label') }));
   assert(bar.max === 28800 && bar.value > 28700 && bar.label === 'Time left', `the bar: ${JSON.stringify(bar)}`);
-  assert.equal(await done.first().locator('.request-state').textContent(), 'Withdrawn', 'running access is also listed as answered');
+  // Answered rows are newest first, to the second; same-second ones are
+  // read here by their state.
+  const states = async () => (await done.locator('.request-state').allTextContents()).sort();
+  const doneAs = state => done.filter({ has: page.locator('.request-state', { hasText: new RegExp('^' + state + '$') }) });
+  assert.deepEqual(await states(), ['Withdrawn'], 'running access is also listed as answered');
   // Carol connects through it now, until the end shown.
   await carol.goto(config.Origin + '/'); await carol.locator('#access .server-card').first().waitFor(); await carolSettled();
   assert.equal(await askCards.count(), 0, 'the approved account still asks');
@@ -1271,8 +1275,8 @@ try {
   assert.equal(await page.locator('#delete-title').textContent(), 'End this access now?'); assert.equal(await page.locator('#delete-name').textContent(), 'carol on kbtest');
   await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Ended: carol on kbtest\.$/ }).waitFor(); await settled();
   assert.equal(await running.count(), 0); assert(await page.locator('#requests-running-head').isHidden());
-  assert.equal(await done.first().locator('.request-state').textContent(), 'Ended early');
-  assert.equal(await done.first().getByRole('button').count(), 0, 'ended access could be ended again');
+  assert.deepEqual(await states(), ['Ended early', 'Withdrawn']);
+  assert.equal(await doneAs('Ended early').getByRole('button').count(), 0, 'ended access could be ended again');
   // Carol asks again; alice denies it, with a reason carol is shown.
   await carol.reload(); await askCards.first().waitFor(); await carolSettled();
   await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).click(); await carol.locator('#ask-dialog').waitFor({ state: 'visible' });
@@ -1284,7 +1288,7 @@ try {
   assert.equal(await page.locator('#answer-submit').textContent(), 'Deny');
   await page.locator('#answer-note').fill('Use the staging box'); await page.locator('#answer-submit').click(); await page.locator('#answer-dialog').waitFor({ state: 'hidden' });
   await page.locator('#notice').filter({ hasText: /^Denied: carol’s request for kbtest\.$/ }).waitFor(); await settled();
-  assert.equal(await done.first().locator('.request-state').textContent(), 'Denied');
+  assert.deepEqual(await states(), ['Denied', 'Ended early', 'Withdrawn']);
   await carol.reload(); await askCards.first().waitFor(); await carolSettled();
   assert.equal(await askCards.first().locator('.ask-denied').textContent(), 'Your last request was not approved: Use the staging box');
   assert.equal(await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).count(), 1, 'a denial stopped asking again');
@@ -1357,8 +1361,10 @@ try {
   assert(await inView(), 'the current page is out of sight in the menu');
   const folded = page.waitForResponse(response => response.url() === config.Origin + '/api/preferences' && response.request().method() === 'POST');
   await page.locator('#rail-collapse').click(); assert.equal((await folded).status(), 204);
+  // The menu narrows over a quarter of a second; measure once it has.
+  await page.waitForFunction(() => document.body.getAnimations().length === 0);
   await page.locator('.rail-item[data-page=account]').hover();
-  const peek = await page.locator('.rail-item[data-page=account] .rail-label').evaluate(label => { const box = label.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  const peek = await page.locator('.rail-item[data-page=account] .rail-label').evaluate(async label => { await Promise.all(label.getAnimations().map(a => a.finished)); const box = label.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     const item = label.closest('.rail-item').getBoundingClientRect(); return { width: Math.round(box.width), beside: box.left >= item.right, level: Math.abs((box.top + box.bottom) / 2 - (item.top + item.bottom) / 2) < 2, hit: label.contains(hit) }; });
   assert(peek.width > 40 && peek.beside && peek.level && peek.hit, `the folded menu's name: ${JSON.stringify(peek)}`);
   const opened = page.waitForResponse(response => response.url() === config.Origin + '/api/preferences' && response.request().method() === 'POST');

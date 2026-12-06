@@ -498,6 +498,26 @@ func TestDenyingWithdrawingAndExpiring(t *testing.T) {
 	}
 }
 
+// Approved, ended, asked again and denied, all in one second: the card
+// shows the denial, since that request was asked after the other.
+func TestADenialInTheSecondOfAnEarlierApprovalShows(t *testing.T) {
+	r := requestFixture(t)
+	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
+	first := waitingID(t, r.bob, r.account)
+	r.advance(time.Second)
+	r.carol.expect("POST", "/api/requests/"+first+"/approve", "{}", 204)
+	r.carol.expect("POST", "/api/requests/"+first+"/end", "{}", 204)
+	askFor(r.bob, r.account, 3600, "Deploy release 4.2, again", 204)
+	again := waitingID(t, r.bob, r.account)
+	r.carol.expect("POST", "/api/requests/"+again+"/deny", `{"reason":"Not this week"}`, 204)
+	if a, b := storedRequest(t, r.store, first), storedRequest(t, r.store, again); a.Answered != b.Answered || a.Asked >= b.Asked {
+		t.Fatalf("not the same second: %+v %+v", a, b)
+	}
+	if row, _ := rowFor(rowsOf(t, r.bob), r.account); row.Ask != "ask" || row.Denied != "Not this week" {
+		t.Fatalf("the card after a denial in the same second: %+v", row)
+	}
+}
+
 // A request that no longer applies when answered closes, recorded with no
 // actor: here its asker became an auditor, who reaches no server.
 func TestARequestThatNoLongerAppliesCloses(t *testing.T) {

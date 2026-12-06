@@ -88,9 +88,12 @@ func (l *Lab) reloadRequestsLocked() error {
 			later(now.Unix()) // past its wait: it expires now
 		default:
 			later(q.settled() + keep)
-			// The latest answer counts; of two in the same second, a denial
-			// gives way to the other.
-			if was, ok := last[key]; !ok || q.Answered > was.Answered || q.Answered == was.Answered && was.State == requestDenied {
+			// The latest answer counts. Of two in the same second, the one
+			// asked later does: a person has one open request per account,
+			// so it came after. Of two asked in the same second too, a
+			// denial gives way to the other.
+			if was, ok := last[key]; !ok || q.Answered > was.Answered ||
+				q.Answered == was.Answered && (q.Asked > was.Asked || q.Asked == was.Asked && was.State == requestDenied) {
 				last[key] = q
 			}
 		}
