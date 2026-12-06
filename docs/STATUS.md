@@ -83,6 +83,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   - Asking gives nothing: the person's card says Waiting, and they reach the
     account only once an approver or administrator approves, for the time
     asked, counted from the approval. Then it ends by itself (ADR 0016).
+  - The Requests page holds all of it: requests waiting for an answer, access
+    running now with the time left, and each account's rule as one sentence
+    ("carol may ask for kbtest for up to 1 day, approved by any approver"),
+    changed word by word.
   - Approvers connect like users and answer requests on the Requests page;
     nobody answers their own. Each answer needs a fresh phone code and is
     recorded with the reason given.

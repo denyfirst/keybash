@@ -1662,7 +1662,9 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
 .request-state:is([data-state=withdrawn], [data-state=expired], [data-state=ended]) { color: var(--ink-faint); }
 .request-row:is([data-state=withdrawn], [data-state=expired], [data-state=ended], [data-state=denied]) .request-reason { color: var(--ink-soft); border-left-color: var(--rule); }
 .section-count { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; margin-left: 0.35rem; padding: 0 0.4rem; font-size: 0.78rem; font-weight: 700; vertical-align: 0.12em; color: var(--weak); background: color-mix(in srgb, var(--weak) 12%, var(--card)); border-radius: 999px; }
-.section-note { flex-basis: 100%; margin: -0.3rem 0 0; }
+/* A heading's note goes under it: its measure would otherwise let it sit
+   beside the heading. */
+.section-note { flex-basis: 100%; max-width: none; margin: -0.3rem 0 0; }
 #requests-waiting-head { margin-top: 0; }
 #requests-waiting-head[hidden] + #requests-waiting + #requests-done-head { margin-top: 0; }
 .requests-more { margin: 1rem 0 0; }
@@ -1672,11 +1674,54 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
   .request-row .record-actions { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { :is(.trust-state[data-trust=waiting], .request-state[data-state=waiting])::before { animation: none; } }
-/* On an account's page: who may ask, who answers, the longest time. */
+/* On an account's page: its rule, the same row as on Requests. */
 #account-request-part { margin-top: 2.2rem; }
 #account-request-part .section-head { margin-top: 0; }
-.request-setting .people-chips { margin-top: 0.7rem; padding-top: 0; border-top: 0; }
-.request-setting .setting-icon .g-dot { fill: currentColor; stroke: none; }
+/* Rules (ADR 0019): who may ask for an account, as one sentence. A word that
+   changes the rule is a button drawn as a soft pill; the rest reads as plain
+   text, so the sentence stays a sentence on any width. */
+.rule-icon .g-dot { fill: currentColor; stroke: none; }
+.rule-sentence { margin: 0; font-size: 0.98rem; line-height: 2.15; color: var(--ink-soft); overflow-wrap: anywhere; }
+.rule-word {
+  display: inline; margin: 0; padding: 0.2rem 0.55rem; font: inherit; font-weight: 600; line-height: 1.45; color: var(--ink); text-align: start; white-space: normal; text-decoration: none;
+  background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: 999px; box-shadow: none; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+button.rule-word { color: var(--tool); background: color-mix(in srgb, var(--tool) 8%, var(--card)); border-color: color-mix(in srgb, var(--tool) 28%, var(--rule)); transition: background 0.15s, border-color 0.15s; }
+button.rule-word:hover:not(:disabled) { color: var(--tool); background: color-mix(in srgb, var(--tool) 15%, var(--card)); border-color: color-mix(in srgb, var(--tool) 55%, var(--rule)); }
+a.rule-word { color: var(--link); }
+a.rule-word:hover { text-decoration: underline; text-underline-offset: 0.18em; }
+:is(button, a).rule-word:focus-visible { outline: 2px solid var(--tool); outline-offset: 2px; }
+.rule-word.rule-blank { font-weight: 500; color: var(--ink-faint); background: transparent; border-style: dashed; border-color: var(--ink-faint); }
+.rule-none { margin: 0; }
+/* On a phone the pill stays the size of its words, as in the sentence, and
+   its target still reaches 44 px; the lines part enough that targets do not
+   overlap. */
+@media (max-width: 760px), (pointer: coarse) {
+  .rule-sentence { line-height: 2.8; }
+  button.rule-word { position: relative; min-height: 0; }
+  button.rule-word::after { content: ""; position: absolute; inset: -0.4rem -0.15rem; }
+}
+/* The sheet: the sentence it makes, on the sunken surface, above the choices. */
+.rule-preview { margin: 0.3rem 0 0.5rem; padding: 0.7rem 0.95rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: var(--radius); }
+.rule-preview .rule-word { background: var(--card); }
+.rule-effect { margin: 0; }
+.rule-field { margin-top: 1rem; }
+.rule-field label { margin-top: 0; }
+/* Access running now: who has what, and a bar that empties as its time runs
+   out, amber in its last hour. */
+.running-row .record-icon { font-weight: 700; text-transform: uppercase; color: var(--strong); }
+.running-time { display: grid; grid-template-columns: minmax(6rem, 15rem) auto; align-items: center; gap: 0.35rem 0.85rem; flex-basis: 100%; margin-top: 0.55rem; }
+.running-bar { width: 100%; height: 0.5rem; -webkit-appearance: none; appearance: none; color: var(--strong); background: var(--paper-sunk); border: 0; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--rule); overflow: hidden; }
+.running-bar::-webkit-progress-bar { background: transparent; border-radius: 999px; }
+.running-bar::-webkit-progress-value { background: var(--strong); border-radius: 999px; }
+.running-bar::-moz-progress-bar { background: var(--strong); border-radius: 999px; }
+.running-left { margin: 0; font-size: 0.84rem; color: var(--ink-soft); }
+.running-left strong { font-weight: 650; color: var(--ink); }
+.running-row[data-soon] .running-bar { color: var(--weak); }
+.running-row[data-soon] .running-bar::-webkit-progress-value { background: var(--weak); }
+.running-row[data-soon] .running-bar::-moz-progress-bar { background: var(--weak); }
+.running-row[data-soon] .running-left strong { color: var(--weak); }
+@media (max-width: 520px) { .running-time { grid-template-columns: minmax(0, 1fr); } }
 /* On Accounts, a row someone may ask for says so beside its name. */
 .request-tag { color: var(--tool); }
 .request-tag .chip-glyph .g-dot { fill: currentColor; stroke: none; }

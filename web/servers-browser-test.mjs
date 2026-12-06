@@ -1153,28 +1153,49 @@ try {
   assert.deepEqual(await carol.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page)), ['access', 'files', 'requests', 'account']);
   await carol.locator('#access .empty-state').waitFor();
 
-  // On kbtest's page, alice lets carol ask, sees who could answer, and lets
-  // a request ask for up to a day.
-  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
-  await page.locator('#account-list .account-row', { hasText: 'kbtest' }).getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
-  const onRequest = page.locator('#account-request .request-setting');
-  assert.deepEqual(await onRequest.locator('h3').allTextContents(), ['May ask', 'Approvers', 'Longest time']);
-  assert.equal(await onRequest.nth(0).locator('.hint').textContent(), 'Nobody. Add people who should ask each time rather than stay on it.');
-  assert.equal(await onRequest.nth(1).locator('.hint').textContent(), 'Every approver and administrator answers its requests.');
-  assert.equal(await onRequest.nth(2).locator('.hint').textContent(), 'A request asks for at most 4 hours. Access ends when that time is up.');
-  await onRequest.nth(0).getByRole('button', { name: 'Choose who', exact: true }).click(); await page.locator('#lists-dialog').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#lists-title').textContent(), 'Who may ask for kbtest?');
-  await page.locator('#lists-choices .role-option', { hasText: 'carol' }).locator('input').check(); await page.locator('#lists-submit').click();
-  await page.locator('#notice').filter({ hasText: /^Saved who may ask for kbtest\.$/ }).waitFor(); await settled();
-  assert.deepEqual(await onRequest.nth(0).locator('.chip-name').allTextContents(), ['carol']);
-  await onRequest.nth(1).getByRole('button', { name: 'Choose approvers', exact: true }).click(); await page.locator('#lists-dialog').waitFor({ state: 'visible' });
-  assert.deepEqual(await page.locator('#lists-choices .role-option strong').allTextContents(), ['carol'], 'someone without the role could be named an approver');
-  await page.locator('#lists-cancel').click();
-  await onRequest.nth(2).getByRole('button', { name: 'Change', exact: true }).click(); await page.locator('#longest-dialog').waitFor({ state: 'visible' });
-  assert.deepEqual(await page.locator('#longest-choices .time-option span').allTextContents(), ['15 minutes', '1 hour', '4 hours', '8 hours', '1 day', '7 days']);
-  assert(await page.locator('#longest-choices input[value="14400"]').isChecked(), 'the longest time does not start at 4 hours');
-  await page.locator('#longest-choices .time-option', { hasText: '1 day' }).click(); await page.locator('#longest-submit').click();
-  await page.locator('#notice').filter({ hasText: /^A request for kbtest asks for at most 1 day now\.$/ }).waitFor(); await settled();
+  // On Requests, alice makes the rule for kbtest: carol may ask, for up to a
+  // day, approved by any approver. The sentence on top says so as she chooses.
+  await page.locator('.rail-item[data-page=requests]').click(); await page.waitForURL(config.Origin + '/requests'); await page.locator('#requests-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#requests-empty .empty-title').textContent(), 'Nobody may ask yet');
+  assert(await page.locator('#requests-rules-head').isHidden(), 'an empty page shows the rules heading');
+  await page.locator('#requests-empty').getByRole('button', { name: 'New rule', exact: true }).click(); await page.locator('#rule-dialog').waitFor({ state: 'visible' });
+  const preview = () => page.locator('#rule-preview .rule-sentence').textContent();
+  assert.equal(await page.locator('#rule-title').textContent(), 'New rule');
+  assert.equal(await preview(), 'Who? may ask for which account? for up to 4 hours, approved by any approver.');
+  assert.equal(await page.locator('#rule-effect').textContent(), 'Choose an account and who may ask.');
+  let ruleChanges = 0; const countRule = request => { if (/\/api\/accounts\/[0-9a-f]{32}\/(ask|approver)-(grant|revoke)$|\/longest$/.test(request.url())) ruleChanges++; };
+  page.on('request', countRule);
+  await page.locator('#rule-submit').click(); await page.locator('#rule-dialog .dialog-notice').filter({ hasText: /^Choose an account\.$/ }).waitFor();
+  await page.locator('#rule-account').selectOption({ label: 'kbtest · Desk and Side' });
+  assert.deepEqual(await page.locator('#rule-times .time-option span').allTextContents(), ['15 minutes', '1 hour', '4 hours', '8 hours', '1 day', '7 days']);
+  assert(await page.locator('#rule-times input[value="14400"]').isChecked(), 'the longest time does not start at 4 hours');
+  assert.deepEqual(await page.locator('#rule-approvers .role-option strong').allTextContents(), ['carol'], 'someone without the role could be named an approver');
+  assert.equal(await page.locator('#rule-approvers-hint').textContent(), 'Tick none and any approver answers. Administrators always can.');
+  await page.locator('#rule-submit').click(); await page.locator('#rule-dialog .dialog-notice').filter({ hasText: /^Tick at least one person who may ask\.$/ }).waitFor();
+  assert.equal(ruleChanges, 0, 'half a rule was sent');
+  await page.locator('#rule-people .role-option', { hasText: 'carol' }).locator('input').check(); await page.locator('#rule-times .time-option', { hasText: '1 day' }).click();
+  assert.equal(await preview(), 'carol may ask for kbtest on Desk and Side for up to 1 day, approved by any approver.');
+  assert.equal(await page.locator('#rule-effect').textContent(), 'carol sees Ask for access on its 2 cards in Your servers, and reaches nothing until a request is approved.');
+  await page.locator('#rule-submit').click(); await page.locator('#rule-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^Saved the rule for kbtest\.$/ }).waitFor(); await settled();
+  page.off('request', countRule); assert.equal(ruleChanges, 2, 'the rule was not sent as its two changes');
+  const rules = page.locator('#requests-rules .rule-row');
+  assert.equal(await rules.count(), 1); assert(await page.locator('#requests-empty .empty-state').count() === 0, 'a page with a rule still says nobody may ask');
+  assert.equal(await rules.locator('.rule-sentence').textContent(), 'carol may ask for kbtest on Desk and Side for up to 1 day, approved by any approver.');
+  assert.equal(await rules.locator('a.rule-word').getAttribute('href'), `/accounts/${await rules.getAttribute('data-account')}`);
+  // Each word changes its part: the longest time, and who approves.
+  await rules.getByRole('button', { name: 'Change the longest request for kbtest', exact: true }).click(); await page.locator('#longest-dialog').waitFor({ state: 'visible' });
+  assert(await page.locator('#longest-choices input[value="86400"]').isChecked(), 'the longest time was not saved'); await page.locator('#longest-cancel').click();
+  await rules.getByRole('button', { name: 'Change who approves requests for kbtest', exact: true }).click(); await page.locator('#lists-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#lists-title').textContent(), 'Who answers requests for kbtest?');
+  assert.deepEqual(await page.locator('#lists-choices .role-option strong').allTextContents(), ['carol']); await page.locator('#lists-cancel').click();
+  await rules.getByRole('button', { name: 'Change who may ask for kbtest', exact: true }).click(); await page.locator('#lists-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#lists-title').textContent(), 'Who may ask for kbtest?'); await page.locator('#lists-cancel').click();
+  // The account's own page shows the same rule; Accounts marks it.
+  await rules.locator('a.rule-word').click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#account-request .rule-sentence').textContent(), 'carol may ask for kbtest on Desk and Side for up to 1 day, approved by any approver.');
+  assert.equal(await page.locator('#account-request a.rule-word').count(), 0, 'the account’s page links to itself');
+  assert(await page.locator('#account-make-rule').isHidden(), 'an account with a rule offers to make one');
   await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
   assert.equal(await page.locator('#account-list .account-row', { hasText: 'kbtest' }).locator('.request-tag').textContent(), 'On request');
 
@@ -1231,19 +1252,31 @@ try {
   await page.locator('#answer-submit').click(); await page.locator('#answer-dialog').waitFor({ state: 'hidden' });
   await page.locator('#notice').filter({ hasText: /^Approved: carol can connect as kbtest until / }).waitFor(); await settled();
   assert.equal(await waiting.count(), 0); assert(await page.locator('#requests-waiting-head').isHidden()); assert(await page.locator('#rail-requests').isHidden());
-  assert.equal(await done.first().locator('.request-state').textContent(), 'Approved');
-  assert.match(await done.first().locator('.request-after').textContent(), /^Approved by alice, .*\. Access ends .*\.$/);
+  // It runs now: who, where, and a bar of the time left.
+  const running = page.locator('#requests-running .running-row');
+  assert.equal(await running.count(), 1); assert(await page.locator('#requests-running-head').isVisible());
+  assert.equal(await running.locator('.record-name').textContent(), 'carol on kbtest');
+  assert.equal(await running.locator('.record-meta').textContent(), 'On Desk and Side · Approved by alice · for 8 hours');
+  assert.match(await running.locator('.running-left').textContent(), /^(8 h|7 h 5\d min) left · ends [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
+  const bar = await running.locator('progress').evaluate(p => ({ max: p.max, value: p.value, label: p.getAttribute('aria-label') }));
+  assert(bar.max === 28800 && bar.value > 28700 && bar.label === 'Time left', `the bar: ${JSON.stringify(bar)}`);
+  // Answered rows are newest first, to the second; same-second ones are
+  // read here by their state.
+  const states = async () => (await done.locator('.request-state').allTextContents()).sort();
+  const doneAs = state => done.filter({ has: page.locator('.request-state', { hasText: new RegExp('^' + state + '$') }) });
+  assert.deepEqual(await states(), ['Withdrawn'], 'running access is also listed as answered');
   // Carol connects through it now, until the end shown.
   await carol.goto(config.Origin + '/'); await carol.locator('#access .server-card').first().waitFor(); await carolSettled();
   assert.equal(await askCards.count(), 0, 'the approved account still asks');
   assert.equal(await carol.locator('#access .server-card').getByRole('link', { name: 'Connect', exact: true }).count(), 2);
   assert.match(await carol.locator('#access .server-card .term-chip').first().textContent(), /^Until /);
   // End now takes it back.
-  await done.first().getByRole('button', { name: 'End now', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  await running.getByRole('button', { name: 'End now', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#delete-title').textContent(), 'End this access now?'); assert.equal(await page.locator('#delete-name').textContent(), 'carol on kbtest');
   await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Ended: carol on kbtest\.$/ }).waitFor(); await settled();
-  assert.equal(await done.first().locator('.request-state').textContent(), 'Ended early');
-  assert.equal(await done.first().getByRole('button').count(), 0, 'ended access could be ended again');
+  assert.equal(await running.count(), 0); assert(await page.locator('#requests-running-head').isHidden());
+  assert.deepEqual(await states(), ['Ended early', 'Withdrawn']);
+  assert.equal(await doneAs('Ended early').getByRole('button').count(), 0, 'ended access could be ended again');
   // Carol asks again; alice denies it, with a reason carol is shown.
   await carol.reload(); await askCards.first().waitFor(); await carolSettled();
   await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).click(); await carol.locator('#ask-dialog').waitFor({ state: 'visible' });
@@ -1255,7 +1288,7 @@ try {
   assert.equal(await page.locator('#answer-submit').textContent(), 'Deny');
   await page.locator('#answer-note').fill('Use the staging box'); await page.locator('#answer-submit').click(); await page.locator('#answer-dialog').waitFor({ state: 'hidden' });
   await page.locator('#notice').filter({ hasText: /^Denied: carol’s request for kbtest\.$/ }).waitFor(); await settled();
-  assert.equal(await done.first().locator('.request-state').textContent(), 'Denied');
+  assert.deepEqual(await states(), ['Denied', 'Ended early', 'Withdrawn']);
   await carol.reload(); await askCards.first().waitFor(); await carolSettled();
   assert.equal(await askCards.first().locator('.ask-denied').textContent(), 'Your last request was not approved: Use the staging box');
   assert.equal(await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).count(), 1, 'a denial stopped asking again');
@@ -1282,7 +1315,61 @@ try {
     /^alice approved carol’s request for kbtest \(on 2 servers\), until .+$/m, /^alice ended carol’s approved access to kbtest \(on 2 servers\) early$/m,
     /^alice denied carol’s request for kbtest \(on 2 servers\): “Use the staging box”$/m]) assert.match(requestWords, line);
   assert.equal(await page.locator('.activity-entry[data-group=requests]').count(), await page.locator('.activity-entry').count(), 'Requests shows other kinds');
+  await page.locator('.rail-item[data-page=requests]').click(); await page.waitForURL(config.Origin + '/requests'); await settled();
+  // A request is checked whole: running only once approved, and End only
+  // while running.
+  const shown = await page.evaluate(async () => (await fetch('/api/requests')).json());
+  const approvedOne = shown.requests.find(q => q.state === 'ended');
+  for (const bad of [{ ...approvedOne, running: true }, { ...approvedOne, state: 'approved', end: true }, { ...approvedOne, state: 'waiting', running: true }, { ...approvedOne, running: 'yes' }]) {
+    await page.route(config.Origin + '/api/requests', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ ...shown, requests: [bad] }) }));
+    await page.reload(); await settled(); await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await page.locator('#requests-panel .record:is(.request-row, .running-row)').count(), 0, `the page showed a request it should refuse: ${JSON.stringify(bad)}`);
+    await page.unroute(config.Origin + '/api/requests');
+  }
+  // Stop requests: nobody may ask for kbtest, and carol's cards go.
+  await page.reload(); await page.locator('#requests-rules .rule-row').waitFor(); await settled();
+  await page.locator('#requests-rules .rule-row').getByRole('button', { name: 'Stop requests', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#delete-title').textContent(), 'Stop requests for this account?'); assert.equal(await page.locator('#delete-name').textContent(), 'kbtest');
+  await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Nobody may ask for kbtest now\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#requests-rules .rule-row').count(), 0);
+  assert.equal(await page.locator('#requests-rules .rule-none').textContent(), 'Nobody may ask for any account now.');
+  assert(await page.locator('#new-rule').isVisible(), 'no rule left offers no new one');
+  await carol.reload(); await carolSettled(); await carol.locator('#access .empty-state').waitFor();
+  assert.equal(await askCards.count(), 0, 'a card still asks after requests stopped');
+  // Its own page says nobody may ask, and offers to let people ask.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  assert.equal(await page.locator('#account-list .account-row', { hasText: 'kbtest' }).locator('.request-tag').count(), 0, 'Accounts still marks it On request');
+  await page.locator('#account-list .account-row', { hasText: 'kbtest' }).getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#account-request .rule-none').textContent(), 'Nobody may ask for it. Let people ask when they should get it for a time, approved each time, rather than stay on it.');
+  await page.locator('#account-make-rule').click(); await page.locator('#rule-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#rule-title').textContent(), 'Let people ask for kbtest'); assert(await page.locator('#rule-account-field').isHidden(), 'the account’s own sheet asks which account');
+  assert.equal(await preview(), 'Who? may ask for kbtest on Desk and Side for up to 1 day, approved by any approver.');
+  await page.locator('#rule-cancel').click();
   await carolContext.close();
+
+  stage = 'a short window';
+  // An administrator's menu on a short window: Sign out stays in view, the
+  // pages scroll and keep the current one shown, and the folded menu still
+  // names a page beside it.
+  await page.setViewportSize({ width: 1280, height: 520 }); await page.waitForTimeout(200);
+  const short = await page.evaluate(() => { const nav = document.querySelector('.rail-nav'), out = document.getElementById('logout').getBoundingClientRect();
+    return { scrolls: nav.scrollHeight > nav.clientHeight, logout: out.top >= 0 && out.bottom <= innerHeight }; });
+  assert(short.scrolls && short.logout, `the short menu: ${JSON.stringify(short)}`);
+  await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await settled();
+  const inView = () => page.locator('.rail-item[data-page=account]').evaluate(item => { const box = item.getBoundingClientRect(), nav = item.closest('.rail-nav').getBoundingClientRect(); return box.top >= nav.top - 1 && box.bottom <= nav.bottom + 1; });
+  await page.locator('.rail-nav').evaluate(nav => { nav.scrollTop = 0; }); await page.reload(); await settled();
+  assert(await inView(), 'the current page is out of sight in the menu');
+  const folded = page.waitForResponse(response => response.url() === config.Origin + '/api/preferences' && response.request().method() === 'POST');
+  await page.locator('#rail-collapse').click(); assert.equal((await folded).status(), 204);
+  // The menu narrows over a quarter of a second; measure once it has.
+  await page.waitForFunction(() => document.body.getAnimations().length === 0);
+  await page.locator('.rail-item[data-page=account]').hover();
+  const peek = await page.locator('.rail-item[data-page=account] .rail-label').evaluate(async label => { await Promise.all(label.getAnimations().map(a => a.finished)); const box = label.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    const item = label.closest('.rail-item').getBoundingClientRect(); return { width: Math.round(box.width), beside: box.left >= item.right, level: Math.abs((box.top + box.bottom) / 2 - (item.top + item.bottom) / 2) < 2, hit: label.contains(hit) }; });
+  assert(peek.width > 40 && peek.beside && peek.level && peek.hit, `the folded menu's name: ${JSON.stringify(peek)}`);
+  const opened = page.waitForResponse(response => response.url() === config.Origin + '/api/preferences' && response.request().method() === 'POST');
+  await page.locator('#rail-collapse').click(); assert.equal((await opened).status(), 204);
+  await page.setViewportSize({ width: 1280, height: 1000 });
   page.off('response', listen);
   // Nothing the page holds, or any answer it got, carries a secret.
   assert.doesNotMatch(await page.content(), new RegExp(sharedPassword));
@@ -1290,7 +1377,7 @@ try {
   for (const answer of await Promise.all(answers)) assert(!answer.includes(sharedPassword) && !answer.includes('b3BlbnNzaC1rZXktdjE') && !answer.includes('PRIVATE KEY'), 'an answer carried a secret');
 
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, giving access from a person\'s page, accounts across servers, changing an account\'s kind, and access on request passed');
+  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, giving access from a person\'s page, accounts across servers, changing an account\'s kind, access on request, and a short window passed');
 } catch (error) {
   console.log('Servers browser stage:', stage, error.code === 'ERR_ASSERTION' ? error.message : error.name);
   if (process.env.KEYBASH_SERVERS_SCREENSHOT) await page.screenshot({ path: process.env.KEYBASH_SERVERS_SCREENSHOT });
