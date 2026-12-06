@@ -167,7 +167,7 @@ func TestAskingGivesNothingAndWaitsForAnApprover(t *testing.T) {
 	for _, c := range []*custodyClient{r.alice, r.carol, r.erin, r.dave} {
 		v, seen := viewOf(requestsOf(t, c), id)
 		answers := c != r.dave
-		if !seen || v.Answer != answers || v.End || v.Own || v.State != requestWaiting || v.PersonName != "bob" || v.Username != "deploy" || v.Reaches != 1 ||
+		if !seen || v.Answer != answers || v.End || v.Running || v.Own || v.State != requestWaiting || v.PersonName != "bob" || v.Username != "deploy" || v.Reaches != 1 ||
 			len(v.Servers) != 1 || v.Reason != "Deploy release 4.2" || v.Expires != r.now.Add(requestWait).Unix() {
 			t.Fatalf("seen %v: %+v", seen, v)
 		}
@@ -235,18 +235,36 @@ func TestApprovingPutsThePersonOnForTheTimeAsked(t *testing.T) {
 	}
 	carol.expect("POST", path+"/approve", "{}", 409)
 	carol.expect("POST", path+"/deny", `{"reason":""}`, 409)
-	if v, _ := viewOf(requestsOf(t, carol), id); v.State != requestApproved || !v.End || v.Answer || v.ByName != "carol" || v.Until != term.Until {
+	if v, _ := viewOf(requestsOf(t, carol), id); v.State != requestApproved || !v.Running || !v.End || v.Answer || v.ByName != "carol" || v.Until != term.Until {
 		t.Fatalf("the approved request: %+v", v)
 	}
-	if v, _ := viewOf(requestsOf(t, r.erin), id); v.End {
-		t.Fatal("another approver may end carol's approval")
+	if v, _ := viewOf(requestsOf(t, r.erin), id); v.End || !v.Running {
+		t.Fatalf("to another approver: %+v", v)
+	}
+	// The store itself says it runs until its last second, and not at its
+	// end, before anything takes bob off.
+	for _, at := range []struct {
+		when    int64
+		running bool
+	}{{term.Until - 1, true}, {term.Until, false}} {
+		list, e := r.store.requestsFor(r.carolID, time.Unix(at.when, 0))
+		if v, _ := viewOf(list, id); e != nil || v.Running != at.running || v.End != at.running {
+			t.Fatalf("at %d: %+v", at.when-term.Until, v)
+		}
 	}
 
 	// At the end, ADR 0016 takes bob off; he stays on May ask.
 	r.advance(time.Hour)
+	carol, _ = r.signIn("carol") // the hour outlived her sign-in
+	if v, _ := viewOf(requestsOf(t, carol), id); v.Running || v.End {
+		t.Fatalf("at its end, before the sweep: %+v", v)
+	}
 	expire(r.adminLab)
 	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed || mayUse(r.adminLab, r.bobID, r.account) {
 		t.Fatal("the access outlived the time asked")
+	}
+	if v, _ := viewOf(requestsOf(t, carol), id); v.Running || v.End || v.State != requestApproved {
+		t.Fatalf("after its end: %+v", v)
 	}
 	if got := entries(t, r.store, kinds("access-expired")); len(got) != 1 || got[0].Person != r.bobID {
 		t.Fatalf("the end recorded %+v", got)
@@ -561,6 +579,16 @@ func TestEndNowIsTheApproversOwn(t *testing.T) {
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
 	id := waitingID(t, r.bob, r.account)
 	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
+	// Everyone who sees it sees it running; only carol may end it.
+	running := func(want bool) {
+		t.Helper()
+		for _, c := range []*custodyClient{r.alice, r.carol, r.erin, r.dave} {
+			if v, _ := viewOf(requestsOf(t, c), id); v.Running != want || v.End != (want && c == r.carol) {
+				t.Fatalf("running %v: %+v", want, v)
+			}
+		}
+	}
+	running(true)
 	lease, raw, ctx, started := openLive(t, r.l, r.bob, r.account, "terminal")
 	defer closeLive(r.l, lease, raw, ctx, started)
 	// Users and auditors end nothing; to another approver or an
@@ -588,19 +616,41 @@ func TestEndNowIsTheApproversOwn(t *testing.T) {
 		t.Fatalf("recorded %+v", got)
 	}
 	r.carol.expect("POST", "/api/requests/"+id+"/end", "{}", 404)
-	if q := storedRequest(t, r.store, id); q.State != requestEnded || q.EndedBy != r.carolID {
-		t.Fatalf("stored %+v", q)
+	ended := storedRequest(t, r.store, id)
+	if ended.State != requestEnded || ended.EndedBy != r.carolID {
+		t.Fatalf("stored %+v", ended)
 	}
+	running(false)
+	// Put on again by hand with the very end it had, bob's access is not the
+	// ended request's.
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "grant"), inputJSON(map[string]string{"person": r.bobID}), 204)
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": strconv.FormatInt(ended.Until, 10)}), 204)
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Until != ended.Until {
+		t.Fatalf("the hand-set end: %+v", term)
+	}
+	running(false)
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "revoke"), inputJSON(map[string]string{"person": r.bobID}), 204)
 
 	// Access an administrator changed since is not the approval's to end.
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
 	id = waitingID(t, r.bob, r.account)
 	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
+	running(true)
 	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": ""}), 204)
+	running(false)
 	r.carol.expect("POST", "/api/requests/"+id+"/end", "{}", 409)
 	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); !listed {
 		t.Fatal("End now took off access it did not give")
 	}
+
+	// Taken off by an administrator, it no longer runs either.
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "revoke"), inputJSON(map[string]string{"person": r.bobID}), 204)
+	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
+	id = waitingID(t, r.bob, r.account)
+	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
+	running(true)
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "revoke"), inputJSON(map[string]string{"person": r.bobID}), 204)
+	running(false)
 }
 
 // One request waits per account, eight per person, and twenty go out per

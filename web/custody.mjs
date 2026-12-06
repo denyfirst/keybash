@@ -1217,6 +1217,7 @@ async function loadServerPage(id) {
 // follows it.
 async function refreshPage() {
   if (route.name === 'servers') { await loadServers(); return; }
+  if (route.name === 'requests') { await loadRequests(); return; }
   await loadServerList();
   if (route.name === 'server') paintServer(serverById(route.id));
   else if (route.name === 'accounts') paintAccounts();
@@ -1324,7 +1325,7 @@ function paintAccountPage(account) {
   shownAccount = account ?? null;
   for (const id of ['account-view-card', 'account-places', 'account-who', 'account-request']) $(id).replaceChildren();
   const admin = role === 'admin';
-  $('account-add-servers').hidden = $('account-change-who').hidden = $('account-settings').hidden = !account || !admin;
+  $('account-add-servers').hidden = $('account-change-who').hidden = $('account-settings').hidden = $('account-make-rule').hidden = !account || !admin;
   $('account-request-part').hidden = !account;
   if (!account) { $('heading').textContent = 'Account not found'; $('lead').textContent = 'It was removed, or the address is wrong.'; return; }
   const servers = placesOf(account), many = servers.length > 1;
@@ -1336,35 +1337,108 @@ function paintAccountPage(account) {
   if (many) who.append(make('p', 'server-account-set', `Each person here reaches all ${servers.length} servers.`));
   $('account-who').append(who);
   $('account-change-who').textContent = account.people.length ? 'Change who' : 'Choose who';
-  $('account-request').replaceChildren(...requestSettings(account, admin));
+  $('account-request').replaceChildren(account.may_ask.length ? ruleRow(account, true) : make('p', 'hint rule-none', admin ?
+    'Nobody may ask for it. Let people ask when they should get it for a time, approved each time, rather than stay on it.' : 'Nobody may ask for it.'));
+  $('account-make-rule').hidden = !admin || account.may_ask.length > 0;
   $('account-remove-hint').textContent = `Ends its sessions${many ? ` on all ${servers.length} servers` : ''} and ${account.kind === 'password' ? 'forgets its password' : 'destroys its key'}.`;
 }
-// On request (ADR 0019): who may ask for it, who answers, and for how long
-// at most. Administrators change each; auditors read them.
-function requestSettings(account, admin) {
-  const card = (icon, title, body, button, act) => {
-    const item = make('article', 'setting request-setting'), mark = make('span', 'setting-icon'); mark.setAttribute('aria-hidden', 'true'); mark.append(glyph(icon, 'setting-glyph'));
-    const text = make('div', 'setting-text'); text.append(make('h3', '', title), ...body);
-    item.append(mark, text);
-    if (admin) buttonIn(item, button, 'secondary', act);
-    return item;
-  };
-  const chips = ids => {
-    const box = make('div', 'people-chips request-chips'), sorted = [...ids].sort((a, b) => nameOf(a).localeCompare(nameOf(b))), shown = sorted.length > 12 ? sorted.slice(0, 11) : sorted;
-    for (const id of shown) { const chip = make('span', 'person-chip'); chip.append(make('span', 'chip-avatar', (names.get(id) ?? '?')[0]), make('span', 'chip-name', nameOf(id))); box.append(chip); }
-    if (shown.length < sorted.length) box.append(make('span', 'chips-none', `and ${sorted.length - shown.length} more`));
-    return box;
-  };
-  const asking = account.may_ask.length ? [make('p', 'hint', 'They see its servers with Ask for access, and reach nothing until a request is approved.'), chips(account.may_ask)] :
-    [make('p', 'hint', 'Nobody. Add people who should ask each time rather than stay on it.')];
-  const answering = account.approvers.length ? [make('p', 'hint', 'Only these approvers, and administrators, answer its requests.'), chips(account.approvers)] :
-    [make('p', 'hint', 'Every approver and administrator answers its requests.')];
-  return [
-    card('ask', 'May ask', asking, account.may_ask.length ? 'Change who' : 'Choose who', () => openLists(account, 'ask')),
-    card('approve', 'Approvers', answering, 'Choose approvers', () => openLists(account, 'approvers')),
-    card('clock', 'Longest time', [make('p', 'hint', `A request asks for at most ${timeWords[account.longest]}. Access ends when that time is up.`)], 'Change', () => openLongest(account)),
-  ];
+// On request (ADR 0019): one rule per account, written as the sentence it
+// means. Its words are the account's own settings: who may ask, the longest
+// time and who approves. An administrator changes each by its word; auditors
+// read them.
+const sortedNames = ids => [...ids].map(nameOf).sort((a, b) => a.localeCompare(b));
+// Approvers in a sentence: any one of them answers.
+const orList = (list, shown = 3) => list.length <= shown ? list.join(', ').replace(/, ([^,]*)$/, ' or $1') : `${list.slice(0, shown - 1).join(', ')} or ${list.length - shown + 1} more`;
+const ruleOf = account => ({ account: account.id, username: account.username, people: sortedNames(account.may_ask), servers: placesOf(account).map(s => s.name),
+  longest: account.longest, approvers: sortedNames(account.approvers) });
+// One word of a rule: a button that changes it, or the word alone. A blank
+// one marks what is still to choose.
+function ruleWord(text, act, label, blank = false) {
+  const word = make(act ? 'button' : 'strong', blank ? 'rule-word rule-blank' : 'rule-word', text);
+  if (act) { word.type = 'button'; word.setAttribute('aria-label', label); word.addEventListener('click', act); }
+  return word;
 }
+function ruleSentence(rule, acts = {}) {
+  const line = make('p', 'rule-sentence'), named = rule.username ?? 'the account';
+  line.append(ruleWord(rule.people.length ? nameList(rule.people, 4) : 'Who?', acts.people, `Change who may ask for ${named}`, !rule.people.length), ' may ask for ');
+  line.append(rule.username && acts.link ? pageLink(`/accounts/${rule.account}`, rule.username, 'rule-word rule-link') : ruleWord(rule.username ?? 'which account?', null, '', !rule.username));
+  if (rule.servers.length) line.append(` on ${nameList(rule.servers)}`);
+  line.append(' for up to ', ruleWord(timeWords[rule.longest], acts.longest, `Change the longest request for ${named}`), ', approved by ',
+    ruleWord(rule.approvers.length ? orList(rule.approvers) : 'any approver', acts.approvers, `Change who approves requests for ${named}`), '.');
+  return line;
+}
+// A rule as a row. On Requests its account's name opens the account's page;
+// on that page it does not. Stop requests empties who may ask.
+function ruleRow(account, onItsPage = false) {
+  const row = make('article', 'record rule-row'); row.dataset.account = account.id;
+  const mark = make('span', 'record-icon rule-icon'); mark.setAttribute('aria-hidden', 'true'); mark.append(glyph('ask', 'server-glyph'));
+  const admin = role === 'admin', titles = make('div', 'record-titles'), actions = make('div', 'record-actions');
+  titles.append(ruleSentence(ruleOf(account), admin ? { link: !onItsPage, people: () => openLists(account, 'ask'), longest: () => openLongest(account), approvers: () => openLists(account, 'approvers') } : { link: !onItsPage }));
+  row.append(mark, titles);
+  if (admin) { buttonIn(actions, 'Stop requests', 'ghost destructive', () => askConfirm('norule', { id: account.id, name: account.username, people: [...account.may_ask] })); row.append(actions); }
+  return row;
+}
+// A new rule, or the whole of one, on one sheet. The sentence at its top
+// says what it will mean as the choices change; choosing an account starts
+// from that account's rule as it is.
+let ruleAt = null;
+const tickedIn = id => [...document.querySelectorAll(`#${id} input:checked`)].map(input => input.value).filter(idOK);
+const approverPeople = () => [...people.values()].filter(person => person.role === 'approver').sort((a, b) => a.username.localeCompare(b.username));
+function openRule(account = null) {
+  if (busy || role !== 'admin' || !accountList.length) return;
+  ruleAt = { fixed: account?.id ?? '' }; dialogNotice(''); $('rule-form').reset();
+  $('rule-title').textContent = account ? `Let people ask for ${account.username}` : 'New rule';
+  const option = (value, text) => { const item = make('option', '', text); item.value = value; return item; };
+  const sorted = [...accountList].sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id));
+  $('rule-account').replaceChildren(option('', 'Choose an account'), ...sorted.map(a => option(a.id, `${a.username} · ${nameList(placesOf(a).map(s => s.name))}${a.may_ask.length ? ' · has a rule' : ''}`)));
+  $('rule-account').value = account?.id ?? '';
+  $('rule-account-field').hidden = Boolean(account);
+  paintRuleChoices();
+  $('rule-dialog').showModal();
+  if (!account) $('rule-account').focus();
+}
+function paintRuleChoices() {
+  const account = accountById($('rule-account').value), approvers = approverPeople();
+  peopleChoices($('rule-people'), 'Who may ask', new Set(account?.may_ask ?? []));
+  $('rule-times').replaceChildren(make('legend', '', 'For up to'), ...requestTimes.map(t => timeOption('rule-time', t, t === (account?.longest ?? 14400))));
+  peopleChoices($('rule-approvers'), 'Approved by', new Set(account?.approvers ?? []), approvers);
+  $('rule-approvers').hidden = !approvers.length;
+  $('rule-approvers-hint').textContent = approvers.length ? 'Tick none and any approver answers. Administrators always can.' :
+    'Nobody has the Approver role yet, so administrators answer. Give it on a person’s page, with Change role.';
+  paintRulePreview();
+}
+function paintRulePreview() {
+  const account = accountById($('rule-account').value), asking = tickedIn('rule-people'), longest = Number($('rule-times').querySelector('input:checked')?.value);
+  $('rule-preview').replaceChildren(ruleSentence({ account: account?.id, username: account?.username, people: sortedNames(asking), servers: account ? placesOf(account).map(s => s.name) : [],
+    longest: requestTimes.includes(longest) ? longest : 14400, approvers: sortedNames(tickedIn('rule-approvers')) }));
+  const cards = account?.servers.length ?? 0;
+  $('rule-effect').textContent = !account || !asking.length ? 'Choose an account and who may ask.' :
+    `${asking.length === 1 ? `${nameOf(asking[0])} sees` : 'They see'} Ask for access on ${cards === 1 ? 'its card' : `its ${cards} cards`} in Your servers, and ${asking.length === 1 ? 'reaches' : 'reach'} nothing until a request is approved.`;
+}
+$('rule-account')?.addEventListener('change', () => { dialogNotice(''); paintRuleChoices(); });
+$('rule-form')?.addEventListener('change', event => { if (ruleAt && event.target.id !== 'rule-account') { dialogNotice(''); paintRulePreview(); } });
+$('rule-cancel')?.addEventListener('click', () => $('rule-dialog').close());
+$('rule-dialog')?.addEventListener('close', () => { ruleAt = null; });
+bind('rule-form', async () => {
+  const at = ruleAt, account = accountById($('rule-account').value);
+  if (!at) return;
+  if (!account || at.fixed && account.id !== at.fixed) { notice('Choose an account.'); return; }
+  const asking = new Set(tickedIn('rule-people')), approving = new Set(tickedIn('rule-approvers')), longest = Number($('rule-times').querySelector('input:checked')?.value);
+  if (!asking.size) { notice('Tick at least one person who may ask.'); return; }
+  if (approving.size > 16) { notice('An account names at most 16 approvers.'); return; }
+  if (!requestTimes.includes(longest)) { notice('Choose the longest time.'); return; }
+  // The longest time and who answers go first, so nobody asks under half a rule.
+  const base = `/api/accounts/${account.id}`;
+  if (longest !== account.longest) await request(`${base}/longest`, 'POST', { seconds: String(longest) });
+  for (const id of approving) if (!account.approvers.includes(id)) await request(`${base}/approver-grant`, 'POST', { person: id });
+  for (const id of account.approvers) if (!approving.has(id)) await request(`${base}/approver-revoke`, 'POST', { person: id });
+  for (const id of asking) if (!account.may_ask.includes(id)) await request(`${base}/ask-grant`, 'POST', { person: id });
+  for (const id of account.may_ask) if (!asking.has(id)) await request(`${base}/ask-revoke`, 'POST', { person: id });
+  $('rule-dialog').close(); await refreshPage();
+  notice(`Saved the rule for ${account.username}.`);
+});
+$('new-rule')?.addEventListener('click', () => openRule());
+$('account-make-rule')?.addEventListener('click', () => { if (shownAccount) openRule(shownAccount); });
 // Ticking who may ask, or who answers. Each change sent alone, as for the
 // people on it: one factor, then each is recorded.
 let listsAt = null;
@@ -2317,6 +2391,7 @@ const confirmKinds = {
   endblock: { title: 'End this session and block them?', hint: 'It closes at once, and they cannot connect through this account until you unblock them. They stay on it, marked blocked.', path: x => `/api/sessions/${x.id}/block`, method: 'POST', word: 'End and block' },
   folder: { title: 'Delete this folder?', hint: 'Its servers move out of it, to Other servers. They keep their accounts, and everyone keeps their access.', path: x => `/api/servers/folders/${x.id}`, word: 'Delete folder' },
   endrequest: { title: 'End this access now?', hint: 'They come off the account at once, and their sessions through it end. They can ask again.', path: x => `/api/requests/${x.id}/end`, method: 'POST', word: 'End now' },
+  norule: { title: 'Stop requests for this account?', hint: 'Nobody can ask for it any more, and requests waiting for it can no longer be approved. Access approved already keeps its end.', path: x => `/api/accounts/${x.id}/ask-revoke`, method: 'POST', word: 'Stop requests' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once, on every server it is on. You can put them on again later.', path: x => `/api/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
 };
 function askConfirm(kind, record) {
@@ -2334,6 +2409,15 @@ click('confirm-delete', async () => {
     try { await request(kind.path(pending), 'POST', {}); notice(pending.kind === 'endblock' ? `Ended and blocked: ${pending.name}.` : `Ended: ${pending.name}.`); }
     catch (error) { if (error?.status !== 404) throw error; notice('That session had already ended.'); }
     await loadSessions();
+    return;
+  }
+  if (pending.kind === 'norule') {
+    // Each person comes off May ask; one taken off meanwhile is not an error.
+    for (const person of pending.people ?? []) {
+      if (!idOK(person)) continue;
+      try { await request(kind.path(pending), 'POST', { person }); } catch (error) { if (![404, 409].includes(error?.status)) throw error; }
+    }
+    await refreshPage(); notice(`Nobody may ask for ${pending.name} now.`);
     return;
   }
   if (pending.kind === 'endrequest') {
@@ -2732,8 +2816,8 @@ const requestOK = q => typeof q === 'object' && q !== null && idOK(q.id) && idOK
   Array.isArray(q.servers) && q.servers.length <= 3 && q.servers.every(w => typeof w === 'object' && w !== null && typeof w.name === 'string' && w.name.length >= 1 && w.name.length <= 160 && ['ssh', 'rdp'].includes(w.protocol)) &&
   Number.isInteger(q.reaches) && q.reaches >= q.servers.length && q.reaches <= 256 && idOK(q.person) && textOK(q.person_name, 64) && requestTimes.includes(q.seconds) && reasonOK(q.reason) &&
   Number.isSafeInteger(q.asked) && q.asked > 0 && Object.hasOwn(requestStates, q.state) && [q.expires, q.answered, q.until, q.ended].every(n => n === undefined || Number.isSafeInteger(n) && n > 0) &&
-  textOK(q.by_name, 64) && textOK(q.ended_name, 64) && (q.note === undefined || reasonOK(q.note)) && ['answer', 'end', 'own', 'lapsed'].every(key => q[key] === undefined || q[key] === true) &&
-  (q.lapsed === undefined || q.state === 'expired');
+  textOK(q.by_name, 64) && textOK(q.ended_name, 64) && (q.note === undefined || reasonOK(q.note)) && ['answer', 'end', 'own', 'lapsed', 'running'].every(key => q[key] === undefined || q[key] === true) &&
+  (q.lapsed === undefined || q.state === 'expired') && (q.running === undefined || q.state === 'approved' && q.answered !== undefined && q.until > q.answered) && (q.end === undefined || q.running === true);
 const requestsOK = d => typeof d === 'object' && d !== null && Array.isArray(d.requests) && d.requests.length <= 60 && d.requests.every(requestOK) &&
   new Set(d.requests.map(q => q.id)).size === d.requests.length && Number.isSafeInteger(d.more) && d.more >= 0 && Number.isSafeInteger(d.waiting) && d.waiting >= 0;
 let requestsTimer = 0;
@@ -2753,7 +2837,7 @@ function requestAfter(q) {
   const by = q.by_name || 'someone since deleted', now = Math.floor(Date.now() / 1000);
   switch (q.state) {
     case 'waiting': return q.own ? `Yours: another approver or an administrator answers it. It expires ${momentWords(q.expires)} if nobody does.` : `Expires ${momentWords(q.expires)} if nobody answers.`;
-    case 'approved': return [`Approved by ${by}, ${momentWords(q.answered)}. Access ${q.until > now ? 'ends' : 'ended'} ${momentWords(q.until)}.`];
+    case 'approved': return q.until > now ? `Approved by ${by}, ${momentWords(q.answered)}. An administrator has changed that access since.` : `Approved by ${by}, ${momentWords(q.answered)}. Access ended ${momentWords(q.until)}.`;
     case 'denied': return q.note ? [`Denied by ${by}, ${momentWords(q.answered)}: `, make('q', '', q.note)] : `Denied by ${by}, ${momentWords(q.answered)}, with no reason given.`;
     case 'withdrawn': return `Withdrawn ${momentWords(q.answered)}.`;
     case 'expired': return q.lapsed ? `It no longer applied when it was answered, so it closed ${momentWords(q.answered)}: the person or the account had changed.` : `Nobody answered it; it expired ${momentWords(q.answered ?? q.expires)}.`;
@@ -2790,17 +2874,59 @@ async function loadRequests() {
   const data = await request('/api/requests');
   if (!requestsOK(data)) throw new Error('invalid requests');
   paintRequestCount(data.waiting);
+  // Administrators and auditors see the rules too, read from the accounts.
+  const reads = role === 'admin' || role === 'auditor';
+  if (reads && route.name === 'requests') await loadServerList();
   if (route.name !== 'requests') return;
-  const waiting = data.requests.filter(q => q.state === 'waiting'), done = data.requests.filter(q => q.state !== 'waiting');
-  $('requests-waiting').replaceChildren(...waiting.map(requestRow)); $('requests-done').replaceChildren(...done.map(requestRow));
-  $('requests-waiting-head').hidden = !waiting.length; $('requests-done-head').hidden = !done.length;
+  const waiting = data.requests.filter(q => q.state === 'waiting'), running = data.requests.filter(q => q.running), done = data.requests.filter(q => q.state !== 'waiting' && !q.running);
+  const rules = reads ? accountList.filter(a => a.may_ask.length).sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id)) : [];
+  const nothing = !data.requests.length && !rules.length;
+  $('requests-waiting').replaceChildren(...waiting.map(requestRow)); $('requests-running').replaceChildren(...running.map(runningRow));
+  $('requests-rules').replaceChildren(...rules.map(account => ruleRow(account))); $('requests-done').replaceChildren(...done.map(requestRow));
+  if (role === 'admin' && !rules.length && !nothing) $('requests-rules').append(make('p', 'hint rule-none', 'Nobody may ask for any account now.'));
+  $('requests-waiting-head').hidden = !waiting.length; $('requests-running-head').hidden = !running.length; $('requests-done-head').hidden = !done.length;
+  $('requests-rules-head').hidden = nothing || !rules.length && role !== 'admin';
+  $('new-rule').hidden = role !== 'admin' || !accountList.length;
   $('requests-waiting-count').textContent = String(waiting.length);
   $('requests-empty').replaceChildren();
-  if (!data.requests.length) $('requests-empty').append(emptyState('No requests yet', role === 'auditor' ? 'When someone asks for an account, their request and its answer show here.' :
-    'When someone on an account’s May ask asks for it, their request waits here for an answer. Administrators set May ask on each account’s page.', 'ask'));
+  if (nothing) {
+    let start;
+    if (role === 'admin' && accountList.length) { start = make('button', '', 'New rule'); start.type = 'button'; start.addEventListener('click', () => openRule()); }
+    $('requests-empty').append(emptyState(role === 'approver' ? 'No requests yet' : 'Nobody may ask yet', role === 'approver' ? 'When someone asks for an account you approve for, their request waits here for your answer.' :
+      role === 'auditor' ? 'When an administrator lets people ask for an account, the rule shows here, and every request and its answer too.' : accountList.length ?
+      'Make a rule: who may ask for which account, for how long, and who approves. They ask on Your servers, and their requests wait here.' : 'Make an account first, on Accounts. Then a rule says who may ask for it.', 'ask', start));
+  }
   $('requests-more').hidden = !data.more;
   $('requests-more').textContent = `${data.more} more ${data.more === 1 ? 'request is' : 'requests are'} not shown here. Activity keeps every one.`;
   requestsTimer = setTimeout(pollRequests, 30000);
+}
+// Access a request gave, while it runs: who, where, and how much of its time
+// is left, on a bar that empties. Its approver may end it.
+function leftLong(until) {
+  const left = until - Math.floor(Date.now() / 1000);
+  if (left < 60) return 'Under a minute left';
+  const minutes = Math.ceil(left / 60), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+  if (hours < 1) return `${minutes} min left`;
+  if (days < 1) return `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''} left`;
+  return `${days} ${days === 1 ? 'day' : 'days'}${hours % 24 ? ` ${hours % 24} h` : ''} left`;
+}
+function runningRow(q) {
+  const item = make('article', 'record running-row'); item.dataset.request = q.id;
+  const who = q.person_name || 'Someone since deleted', now = Math.floor(Date.now() / 1000);
+  const tile = make('span', 'record-icon', who[0]); tile.setAttribute('aria-hidden', 'true');
+  const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
+  name.append(role === 'admin' && q.person_name ? pageLink(`/users/${q.person}`, who, 'record-link') : who, q.own ? ' (you)' : '', ' on ');
+  name.append(!q.username ? 'an account since removed' : role === 'approver' ? make('strong', 'request-account', q.username) : pageLink(`/accounts/${q.account}`, q.username, 'record-link'));
+  const meta = [`Approved by ${q.by_name || 'someone since deleted'}`, `for ${timeWords[q.seconds]}`];
+  if (q.servers.length) meta.unshift(`On ${serverNames(q)}`);
+  const time = make('div', 'running-time'), bar = make('progress', 'running-bar'), left = make('p', 'running-left');
+  bar.max = q.until - q.answered; bar.value = Math.max(0, q.until - now); bar.setAttribute('aria-label', 'Time left');
+  left.append(make('strong', '', leftLong(q.until)), ` · ends ${momentWords(q.until)}`);
+  time.append(bar, left); titles.append(name, make('p', 'record-meta', meta.join(' · ')), time);
+  if (q.until - now < soon) item.dataset.soon = '';
+  item.append(tile, titles);
+  if (q.end) { const actions = make('div', 'record-actions'); buttonIn(actions, 'End now', 'ghost destructive', () => askConfirm('endrequest', { id: q.id, name: `${who} on ${q.username || 'the account'}` })); item.append(actions); }
+  return item;
 }
 // A poll changes only the list and says nothing when it fails; it stops once
 // the sign-in has ended.
@@ -3138,6 +3264,8 @@ function showPage(ready) {
     if (item.dataset.page === rail) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
     item.hidden = !allowed.includes(item.dataset.page);
   });
+  // In a menu that scrolls, the current page stays in view.
+  document.querySelector('.rail-item[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
   $('invite-person').hidden = !ready || name !== 'users'; $('add-server').hidden = true; $('new-folder').hidden = true; $('new-account').hidden = true; /* shown once the page knows it can add */
   const back = $('back-link');
   back.hidden = !ready || !page.under;
@@ -3287,6 +3415,16 @@ for (const input of document.querySelectorAll('.scheme input')) {
   });
 }
 $('rail-collapse')?.addEventListener('click', () => changeLook(() => { if (root.dataset.menu === 'collapsed') delete root.dataset.menu; else root.dataset.menu = 'collapsed'; }));
+// A folded menu names a page beside its icon, placed against the window: the
+// middle of the item pointed at or focused.
+function placePeek(event) {
+  const item = event.target.closest?.('.rail-item, #logout');
+  if (!item) return;
+  const box = item.getBoundingClientRect();
+  item.style.setProperty('--peek', `${Math.round(box.top + box.height / 2)}px`);
+}
+document.querySelector('.rail-menu')?.addEventListener('pointerover', placePeek);
+document.querySelector('.rail-menu')?.addEventListener('focusin', placePeek);
 showLook();
 // Cards or List: how the Servers page lays out its servers, kept with the
 // account like the look and arriving with the page. It changes at once; both

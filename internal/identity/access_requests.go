@@ -549,11 +549,13 @@ type requestView struct {
 	Ended      int64           `json:"ended,omitempty"`
 	// Lapsed: it expired before its time, when it no longer applied.
 	Lapsed bool `json:"lapsed,omitempty"`
+	// Running: the access it gave is still the person's, until its end.
 	// Answer: the viewer may approve or deny it now. End: the viewer may end
-	// the access it gave now. Own: the viewer sent it.
-	Answer bool `json:"answer,omitempty"`
-	End    bool `json:"end,omitempty"`
-	Own    bool `json:"own,omitempty"`
+	// that access now. Own: the viewer sent it.
+	Running bool `json:"running,omitempty"`
+	Answer  bool `json:"answer,omitempty"`
+	End     bool `json:"end,omitempty"`
+	Own     bool `json:"own,omitempty"`
 }
 
 // The Requests page shows at most requestsShown requests, and of each the
@@ -647,7 +649,8 @@ func (s *Store) requestsFor(viewer string, now time.Time) (requestList, error) {
 				v.Reaches, v.Servers = len(v.Servers), v.Servers[:min(len(v.Servers), requestServerNames)]
 				v.Answer = may && !own && q.open(now)
 				_, listed := slices.BinarySearch(a.People, q.Person)
-				v.End = may && q.State == requestApproved && q.By == viewer && listed && a.term(q.Person).Until == q.Until && now.Unix() < q.Until
+				v.Running = q.State == requestApproved && listed && a.term(q.Person).Until == q.Until && now.Unix() < q.Until
+				v.End = may && v.Running && q.By == viewer
 			}
 			list = append(list, v)
 		}

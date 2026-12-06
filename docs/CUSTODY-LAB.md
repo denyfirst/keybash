@@ -192,7 +192,9 @@ Requests for access (ADR 0019) have an API of their own:
 - `GET /api/requests`, for approvers, administrators and auditors: the
   newest 60 requests the viewer may see, each with at most three server
   names and the count of the rest; `more` counts those not shown, and
-  `waiting` those the viewer may answer.
+  `waiting` those the viewer may answer. An approved one says `running`
+  while the person is still on the account until the end it gave, and `end`
+  when the viewer may end it now.
 - `POST /api/requests` with `account` (the link ID a card of
   `/api/access` names), `seconds` and `reason`. A ready session is enough:
   asking gives nothing. 404 when the person may not ask for it, 409 when one

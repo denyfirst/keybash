@@ -111,6 +111,15 @@ days, and 4 hours unless set.
 
   Each request shows who asks, the account, its servers (how many, and their
   names), for how long, why, and when it was asked.
+- **One page for all of it** (added after Part 1, at the maintainer's ask):
+  the Requests page also shows the access requests gave that is still
+  running, with the time left, and, for administrators and auditors, each
+  account's May ask, longest time and Approvers as one rule sentence
+  ("carol may ask for kbtest on Desk and Side for up to 1 day, approved by
+  any approver"). Administrators make a rule on one sheet and change each
+  part by its word; an account's page shows the same sentence. This changes
+  only the pages: a rule is those three settings of one account, as before,
+  and each change is sent and recorded as before.
 - **Approve** or **Deny**, with an optional reason the person is shown. Each
   needs a factor proved within ten minutes, and counts against the servers
   change limit.

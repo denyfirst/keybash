@@ -290,19 +290,11 @@ once.
   sessions through it end and Keybash takes them off it. **Remove end** keeps
   them on with no end.
 
-**On request.** Three settings for asking rather than standing access (ADR
-0019):
-- **May ask:** the people who may ask for this account. They see its servers
-  on Your servers with **Ask for access**, and reach nothing until a request
-  is approved, for the time it asked. Auditors cannot be on it: they reach no
-  server. Up to 256 people.
-- **Approvers:** the approvers who answer its requests, chosen among the
-  people with the Approver role, up to 16. With none chosen, every approver
-  answers. Administrators always may.
-- **Longest time:** the most one request may ask for, from 15 minutes to 7
-  days; 4 hours unless changed. Access approved already keeps its end.
-
-On **Accounts**, a row with anyone on May ask says **On request**.
+**On request.** The account's rule for asking rather than standing access
+(ADR 0019), as one sentence, the same as on [Requests](#requests): *carol may
+ask for kbtest on Desk and Side for up to 1 day, approved by any approver.*
+Administrators change each part by clicking its word. With no rule, **Let
+people ask** makes one. On **Accounts**, a row with a rule says **On request**.
 
 **Remove account** removes it from every server it is on. Open sessions
 through it end at once, and a key is destroyed: take its line off those
@@ -361,20 +353,49 @@ own rights on the server still decide what can be read or changed.
 
 ## Requests
 
-Approvers and administrators answer requests for access here; auditors see
-them and answer none. The rail shows how many wait for your answer.
+Everything about access on request is on this one page, from the top:
+- **Waiting:** requests for you to answer. The rail shows how many.
+- **Access running now:** who has which account through a request, with a bar
+  of the time left and when it ends.
+- **Who may ask:** the rules, one per account, for administrators and
+  auditors.
+- **Answered:** the rest, newest first.
 
-A request is one person asking for one account, for a time. Each row says who
-asks, the account, the servers it signs in on, for how long, when, and why, in
-their words.
+Approvers and administrators answer requests; auditors see everything and
+answer none. Approvers see the requests they may answer, and their own.
+
+**Rules.** A rule says, in one sentence, who may ask for which account, for
+how long at most, and who approves:
+
+*carol may ask for kbtest on Desk and Side for up to 1 day, approved by any
+approver.*
+
+- **New rule** opens a sheet: choose the account, tick who may ask, choose the
+  longest time, and tick the approvers. The sentence at its top changes as
+  you choose, and says what the people ticked will see. Choosing an account
+  that has a rule starts from it.
+- Click a word of a rule to change that part: the people, the longest time
+  (15 minutes to 7 days; 4 hours unless changed), or the approvers. Access
+  approved already keeps its end.
+- The people who may ask see the account's servers on Your servers with
+  **Ask for access**, and reach nothing until a request is approved, for the
+  time it asked. Auditors cannot ask: they reach no server. Up to 256 people.
+- Approvers are chosen among the people with the Approver role, up to 16.
+  With none ticked, every approver answers. Administrators always may.
+- **Stop requests** takes everyone off it: nobody may ask for the account, and
+  requests waiting for it can no longer be approved.
+
+**Requests.** A request is one person asking for one account, for a time.
+Each row says who asks, the account, the servers it signs in on, for how
+long, when, and why, in their words.
 - **Approve** puts them on the account from now for the time asked. Their
   card shows Connect, and at the end their sessions through it end and they
   come off it, as with **Access ends** on an account's page. They stay on May
   ask, so they can ask again.
 - **Deny** says no, with your reason if you give one. Their card shows it.
-- **End now**, on access you approved that is still running, takes them off at
-  once and ends their sessions through it. Administrators also have Take off
-  and Block, on the account's page.
+- **End now**, under Access running now on access you approved, takes them
+  off at once and ends their sessions through it. Administrators also have
+  Take off and Block, on the account's page.
 
 Each answer needs your phone if you have not confirmed with it in the last ten
 minutes, and each is in [Activity](#activity), under **Requests for access**.
