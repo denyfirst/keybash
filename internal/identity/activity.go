@@ -74,26 +74,26 @@ var activityKinds = map[string][]string{
 	"password-changed": nil,
 	"recovery-renewed": nil,
 	// People.
-	"person-invited":   {"role"},
-	"role-changed":     {"role"},
-	"person-blocked":   nil,
-	"person-unblocked": nil,
+	"person-invited":   {"role", "asked"},
+	"role-changed":     {"role", "asked"},
+	"person-blocked":   {"asked"},
+	"person-unblocked": {"asked"},
 	"phone-reset":      nil,
 	"password-reset":   nil,
-	"person-restarted": nil,
-	"person-deleted":   nil,
+	"person-restarted": {"asked"},
+	"person-deleted":   {"asked"},
 	// Servers and their accounts.
 	"server-added":    {"protocol", "fingerprint", "address", "unchecked", "folder"},
 	"server-renamed":  {"to"},
 	"server-picture":  {"system"},
 	"server-files":    {"files"},
-	"server-identity": {"fingerprint"},
-	"server-address":  {"from", "to", "fingerprint", "unchecked"}, // moved (ADR 0005); fingerprint when the identity changed
+	"server-identity": {"fingerprint", "asked"},
+	"server-address":  {"from", "to", "fingerprint", "unchecked", "asked"}, // moved (ADR 0005); fingerprint when the identity changed
 	"server-removed":  nil,
 	// "servers" is how many servers an account change reaches, when more
 	// than one (ADR 0018); with one, the entry names it.
 	"account-added":          {"kind", "servers"},
-	"account-person-added":   {"servers"},
+	"account-person-added":   {"servers", "asked"},
 	"account-person-removed": {"servers"},
 	"account-password":       {"servers"},
 	"account-key-made":       {"servers", "from"}, // from: "password" for a key to replace one
@@ -110,24 +110,36 @@ var activityKinds = map[string][]string{
 	// A listed person's term on an account (ADR 0016): blocked, unblocked,
 	// their end set or removed, and taken off when it passed (no actor).
 	"access-blocked":   {"servers"},
-	"access-unblocked": {"servers"},
-	"access-until":     {"until", "servers"},
+	"access-unblocked": {"servers", "asked"},
+	"access-until":     {"until", "servers", "asked"},
 	"access-expired":   {"until", "servers"},
 	// Access on request (ADR 0019): who may ask for an account and the
 	// approvers named to answer, the most a request may ask for, and each
 	// request: sent, withdrawn, approved or not (with the approver's reason),
 	// expired unanswered (no actor), and ended early by its approver.
-	"may-ask-added":     {"servers"},
+	"may-ask-added":     {"servers", "asked"},
 	"may-ask-removed":   {"servers"},
-	"approver-added":    {"servers"},
+	"approver-added":    {"servers", "asked"},
 	"approver-removed":  {"servers"},
-	"longest-changed":   {"seconds", "servers"},
+	"longest-changed":   {"seconds", "servers", "asked"},
 	"access-requested":  {"request", "seconds", "reason", "servers"},
 	"request-withdrawn": {"request", "servers"},
 	"request-approved":  {"request", "seconds", "until", "servers"},
 	"request-denied":    {"request", "reason", "servers"},
 	"request-expired":   {"request", "why", "servers"},
 	"request-ended":     {"request", "servers"},
+	// Two administrators (ADR 0019): the setting turned on, or off once
+	// another administrator approved it; and each change that waits: asked,
+	// denied, withdrawn by its asker, or expired (no actor), unanswered or
+	// no longer applying ("why"). An approved change is recorded as itself,
+	// by the administrator who approved it, with "asked" naming the one who
+	// asked for it.
+	"two-admins-on":    nil,
+	"two-admins-off":   {"asked"},
+	"change-asked":     {"change", "kind", "name", "role", "until", "seconds", "fingerprint", "to", "servers"},
+	"change-denied":    {"change", "kind", "servers"},
+	"change-withdrawn": {"change", "kind", "servers"},
+	"change-expired":   {"change", "kind", "why", "servers"},
 	// Server folders (ADR 0017): made, renamed (with the old name), removed,
 	// and a server moved into one ("to") or out of one (no detail).
 	"server-folder-made":    {"name"},
@@ -154,6 +166,7 @@ var activityKinds = map[string][]string{
 	"console-account-added":     nil,
 	"console-account-recovered": {"what"},
 	"console-setup-code":        nil,
+	"console-two-admins-off":    nil, // the host turned Two administrators off (ADR 0019)
 	"restored":                  nil,
 	"record-trimmed":            {"count", "until"},
 	// The update check (ADR 0013): the daily check turned on or off, and a

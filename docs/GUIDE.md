@@ -354,7 +354,10 @@ own rights on the server still decide what can be read or changed.
 ## Requests
 
 Everything about access on request is on this one page, from the top:
-- **Waiting:** requests for you to answer. The rail shows how many.
+- **Changes waiting:** with [Two administrators](#two-administrators) on,
+  changes an administrator asked for, for another to approve.
+- **Waiting:** requests for you to answer. The rail shows how many, with the
+  changes you may approve.
 - **Access running now:** who has which account through a request, with a bar
   of the time left and when it ends.
 - **Who may ask:** the rules, one per account, for administrators and
@@ -415,6 +418,28 @@ follows by itself every 30 seconds while it is shown.
 An approver sees each request's account and servers, and no secret. Approving
 reaches no server for them: they connect only through the accounts they are on
 themselves.
+
+**Changes waiting.** With [Two administrators](#two-administrators) on, each
+change that gives access or trust waits here, as exactly what it changes: who
+asked, when it expires, and, where it replaces something, from what to what
+(an end, a role, the longest time, a server's fingerprint).
+- **Approve** opens a sheet that says what it does. It is made then, as if
+  you made it, with every usual check: if anything it rests on changed since
+  (the person, the account, the server, or the administrator who asked), it
+  is refused and closes. A server's new identity is read from the server
+  again, and pinned only if it still shows the fingerprint that was compared;
+  if the server does not answer, the change keeps waiting.
+- **Deny** closes it, and nothing changes.
+- **Withdraw**, on your own, takes it back. Nobody approves their own change:
+  another administrator must.
+- Approving an invite, or **Reset access → Both**, shows you its one-time
+  code, to hand over.
+
+Approving needs your phone if you have not confirmed with it in the last ten
+minutes. A change expires after 24 hours, and at most 32 wait at a time.
+Auditors see them all and answer none. Activity records each one asked,
+denied, withdrawn and expired, and an approved change as itself, by who
+approved it, naming who asked.
 
 ## Sessions
 
@@ -553,7 +578,10 @@ Roles:
   themselves.
 
 A change to a person (role, block, reset, delete, or the servers they sign in
-to) ends their open sessions at once. Blocking someone here keeps them out of
+to) ends their open sessions at once. With [Two administrators](#two-administrators)
+on, the changes that give someone access or a say wait for another
+administrator: the sheet says so, and its button reads **Ask another
+administrator**. Blocking someone here keeps them out of
 Keybash altogether. To keep them out of one account only, block them there,
 under **Access…** (see [An account's page](#an-accounts-page)). Inviting someone
 and resetting access are described in `INSTALL.md`, under "Adding people".
@@ -565,6 +593,33 @@ What this copy runs, and how to update it.
 - **Server keys and passwords** are encrypted on this server under its own
   key. Nobody is ever shown them: they leave only to sign people in.
 - **Sent to us:** nothing. This copy reports to no one.
+
+### Two administrators
+
+Off unless turned on. When it is on, one administrator alone cannot give
+access or trust: the change waits on [Requests](#requests) until another
+administrator approves it. This protects against one administrator's account
+falling into the wrong hands.
+
+- **What waits:** putting anyone on an account (yourself too), unblocking, a
+  later end or no end, May ask and Approvers, a longer longest time; making
+  someone an administrator or an approver, by invite or by role; changing,
+  blocking or deleting an administrator; **Reset access → Both**; moving a
+  server to a different identity; and turning Two administrators off.
+- **What never waits:** whatever takes access away: Take off, Block, End, End
+  and block, an earlier end, taking someone off May ask or Approvers,
+  removing an account or a server. In an incident one administrator still
+  acts at once. Everything else, such as servers, accounts, folders, names,
+  passwords, keys and backups, is as before.
+- **Turning it on** needs two administrators who can sign in (not blocked, with
+  their phone set up), and asks for your phone. **Turning it off** waits for
+  another administrator, like the rest.
+- On a sheet whose change waits, a line says so and the button reads **Ask
+  another administrator**. A new account is made at once; each person ticked
+  on it waits on their own.
+- If the other administrators cannot sign in any more, turn it off on the
+  server itself, as `INSTALL.md` says under "Turning Two administrators off".
+  Activity records it.
 
 ### Signed releases
 

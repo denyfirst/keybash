@@ -77,7 +77,7 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   - A key account becomes a password account at once, and its key is
     destroyed; a password account on terminals alone becomes a key account
     through a key that waits until the switch. Open sessions stay either way.
-- Access on request (ADR 0019, part 1). An administrator lets people ask for
+- Access on request (ADR 0019). An administrator lets people ask for
   an account rather than keep them on it, names who answers its requests,
   and sets the longest time a request may ask for.
   - Asking gives nothing: the person's card says Waiting, and they reach the
@@ -92,8 +92,13 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
     recorded with the reason given.
   - A request nobody answers expires after 24 hours; one that no longer
     applies when answered closes.
-  - Two administrators, so that one administrator account alone cannot give
-    access, is part 2, not built yet.
+  - Two administrators (part 2), off unless turned on at Installation, so
+    that one administrator account alone cannot give access or trust. While
+    it is on, each such change (putting someone on, unblocking, a later end,
+    new administrators and approvers, a server's new identity, turning it
+    off) waits on Requests until another administrator approves it, and is
+    made then with every check. Taking access away never waits. The host can
+    turn it off with `keybash two-admins-off`.
 - Folders arrange servers (ADR 0017).
   - Administrators make, rename and delete them, and move a server into one
     from its page.
