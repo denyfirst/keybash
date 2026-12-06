@@ -492,6 +492,111 @@ try {
   }
   await page.goto(config.Origin + '/'); await accessCard.waitFor(); await settled();
 
+  stage = 'cards or list';
+  // Cards or List: the Servers page lays the same servers out a line each,
+  // with the same states and pages. The choice is kept with the account and
+  // arrives with the page; Find and the folders work the same in the list;
+  // nothing scrolls sideways at any width; a choice not saved is said.
+  await page.goto(config.Origin + '/servers'); await settled(); await row('Build box').waitFor();
+  const views = () => page.locator('#server-view .segment').evaluateAll(list => list.map(b => `${b.textContent}:${b.getAttribute('aria-pressed')}`));
+  const rootView = () => page.evaluate(() => document.documentElement.dataset.servers ?? '');
+  assert.deepEqual(await views(), ['Cards:true', 'List:false']); assert.equal(await rootView(), '');
+  const cards = await page.locator('#servers .server-row').evaluateAll(list => list.map(r => ({
+    id: r.dataset.server, name: r.querySelector('.record-name').textContent, state: r.querySelector('.server-state').textContent,
+    accounts: r.querySelector('.server-accounts').textContent.match(/^(?:Account|\d+ accounts): (.*) · /)?.[1] ?? 'None yet' })));
+  const viewSaved = view => page.waitForRequest(r => r.url() === config.Origin + '/api/preferences/servers' && r.method() === 'POST' && r.postData() === JSON.stringify({ view }));
+  let said = viewSaved('list');
+  await page.locator('#server-view').getByRole('button', { name: 'List', exact: true }).click();
+  assert.equal((await (await said).response()).status(), 204);
+  assert.deepEqual(await views(), ['Cards:false', 'List:true']); assert.equal(await rootView(), 'list');
+  assert.equal(await page.locator('#servers .server-row').count(), 0, 'the cards stayed beside the list');
+  assert.deepEqual(await page.locator('#servers .server-table thead th').allTextContents(), ['Server', 'Address', 'Kind', 'Accounts', 'State', 'Actions']);
+  const lines = () => page.locator('#servers tr.server-line').evaluateAll(list => list.map(r => ({
+    id: r.dataset.server, name: r.querySelector('.line-link').textContent, state: r.querySelector('.col-state .server-state').textContent, accounts: r.querySelector('.col-accounts').textContent })));
+  assert.deepEqual(await lines(), cards, 'the list and the cards hold different servers');
+  const buildLine = page.locator(`#servers tr.server-line[data-server="${buildID}"]`);
+  assert.equal(await buildLine.locator('.col-kind').textContent(), 'Terminal (SSH)');
+  assert.match(await buildLine.locator('.col-address').textContent(), /:22$/);
+  assert.equal(await buildLine.locator('.col-address').textContent(), await buildLine.locator('.line-address').textContent());
+  assert.equal(await buildLine.getByRole('link', { name: 'Edit', exact: true }).getAttribute('href'), `/servers/${buildID}`);
+  assert.equal(await buildLine.getByRole('rowheader').locator('.line-link').getAttribute('href'), `/servers/${buildID}`);
+  // Every column at a desk; on a phone the address and the state move under
+  // the name, and the switch keeps its words for a screen reader.
+  const shownCells = () => buildLine.locator('th, td').evaluateAll(list => list.filter(c => c.checkVisibility()).map(c => c.className));
+  for (const [width, columns, sub] of [[1280, ['col-server', 'col-address', 'col-kind', 'col-accounts', 'col-state', 'col-actions'], false], [1024, ['col-server', 'col-accounts', 'col-state', 'col-actions'], true], [390, ['col-server', 'col-actions'], true]]) {
+    await page.setViewportSize({ width, height: 1000 });
+    assert.deepEqual(await shownCells(), columns, `the list showed other columns at ${width}px`);
+    assert.equal(await buildLine.locator('.line-sub').isVisible(), sub, `the address under the name at ${width}px`);
+    if (width === 390) assert(await buildLine.locator('.line-sub .line-state').isVisible(), 'the state did not move under the name on a phone');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the list scrolled sideways at ${width}px`);
+  }
+  assert.deepEqual(await page.locator('#server-view .segment').evaluateAll(list => list.map(b => b.getAttribute('aria-pressed') + b.textContent)), ['falseCards', 'trueList']);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  // The choice arrives with the page itself.
+  await page.reload(); await settled(); await buildLine.waitFor();
+  assert.equal(await rootView(), 'list'); assert.deepEqual(await views(), ['Cards:false', 'List:true']);
+  assert.equal(await page.locator('#servers .server-row').count(), 0);
+  // Many servers in folders: each folder its own table, the columns the
+  // same; Find hides lines, folders and tables with no match; a folder opens
+  // and closes as with the cards.
+  const many = structuredClone(list); const shelfID = 'b'.repeat(31) + 'c';
+  many.folders = [{ id: shelfID, name: 'Shelf' }];
+  for (let i = 0; i < 8; i++) many.servers.push({ ...structuredClone(many.servers.find(s => s.id === buildID)), id: 'e'.repeat(31) + i, name: `Rack ${i}`, hostname: `10.20.0.${60 + i}`, addresses: [`10.20.0.${60 + i}`], accounts: [], ...(i < 3 ? { folder: shelfID } : {}) });
+  // With no folders the list is one table, which hides while nothing matches.
+  const flat = structuredClone(many); flat.folders = []; for (const server of flat.servers) delete server.folder;
+  await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(flat) }));
+  await page.reload(); await settled(); await page.locator('#servers .server-table').waitFor();
+  assert.equal(await page.locator('#servers .folder').count(), 0); assert.equal(await page.locator('#servers .server-table').count(), 1);
+  await page.locator('#server-find').fill('nothing like it'); await page.waitForTimeout(100);
+  assert(await page.locator('#server-find-none').isVisible(), 'nothing matching is not said');
+  assert(await page.locator('#servers .server-table-wrap').isHidden(), 'an empty table stayed');
+  await page.locator('#server-find').fill('rack 2'); await page.waitForTimeout(100);
+  assert(await page.locator('#servers .server-table-wrap').isVisible()); assert.deepEqual(await page.locator('#servers tr.server-line:visible .line-link').allTextContents(), ['Rack 2']);
+  await page.unroute(config.Origin + '/api/servers');
+  await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(many) }));
+  await page.reload(); await settled(); await page.locator('#servers .folder').first().waitFor();
+  assert.deepEqual(await page.locator('#servers .folder-name').allTextContents(), ['Shelf', 'Other servers']);
+  assert.deepEqual(await page.locator('#servers .folder-count').allTextContents(), ['3 servers', `${many.servers.length - 3} servers`]);
+  assert.equal(await page.locator('#servers .folder[data-folder="s:' + shelfID + '"] tr.server-line').count(), 3);
+  assert.equal(await page.locator('#servers .server-table').count(), 2);
+  const widths = await page.locator('#servers .server-table thead tr').evaluateAll(list => list.map(r => [...r.cells].map(c => Math.round(c.getBoundingClientRect().width)).join(' ')));
+  assert.equal(new Set(widths).size, 1, `the folders' columns do not line up: ${widths.join(' / ')}`);
+  assert(await page.locator('#server-find-row').isVisible(), 'Find is missing beside the list');
+  const shownLines = () => page.locator('#servers tr.server-line:visible .line-link').allTextContents();
+  await page.locator('#server-find').fill('rack 1'); await page.waitForTimeout(100);
+  assert.deepEqual(await shownLines(), ['Rack 1']);
+  assert(await page.locator('#servers .folder[data-other]').isHidden(), 'a folder with no match still shows');
+  await page.locator('#server-find').fill('10.20.0.65'); await page.waitForTimeout(100);
+  assert.deepEqual(await shownLines(), ['Rack 5']);
+  assert(await page.locator('#servers .folder[data-folder="s:' + shelfID + '"]').isHidden());
+  await page.locator('#server-find').fill('nothing like it'); await page.waitForTimeout(100);
+  assert(await page.locator('#server-find-none').isVisible(), 'nothing matching is not said');
+  assert.equal(await page.locator('#servers .server-table-wrap:visible').count(), 0, 'an empty table stayed');
+  await page.locator('#server-find').fill(''); await page.waitForTimeout(100);
+  assert.equal(await page.locator('#servers tr.server-line:visible').count(), many.servers.length);
+  const shelfToggle = page.locator('#servers .folder[data-folder="s:' + shelfID + '"] .folder-toggle');
+  await shelfToggle.click(); assert.equal(await shelfToggle.getAttribute('aria-expanded'), 'false');
+  assert(await page.locator('#servers .folder[data-folder="s:' + shelfID + '"] .folder-body').isHidden(), 'a closed folder still shows its table');
+  await shelfToggle.click(); assert(await page.locator('#servers .folder[data-folder="s:' + shelfID + '"] .folder-body').isVisible());
+  await page.unroute(config.Origin + '/api/servers');
+  // A choice not saved is said, and lasts on this page.
+  await page.route(config.Origin + '/api/preferences/servers', route => route.fulfill({ status: 503, body: '' }));
+  await page.reload(); await settled(); await buildLine.waitFor();
+  await page.locator('#server-view').getByRole('button', { name: 'Cards', exact: true }).click();
+  await page.locator('#notice').filter({ hasText: /^The view was not saved: it lasts until you leave this page.$/ }).waitFor();
+  assert.equal(await page.locator('#servers .server-row').count(), cards.length); assert.deepEqual(await views(), ['Cards:true', 'List:false']);
+  await page.unroute(config.Origin + '/api/preferences/servers');
+  await page.reload(); await settled(); await buildLine.waitFor();
+  assert.equal(await rootView(), 'list', 'a choice the server refused was kept');
+  // And back to cards, kept.
+  said = viewSaved('cards');
+  await page.locator('#server-view').getByRole('button', { name: 'Cards', exact: true }).click();
+  assert.equal((await (await said).response()).status(), 204);
+  await page.reload(); await settled(); await row('Build box').waitFor();
+  assert.equal(await rootView(), ''); assert.equal(await page.locator('#servers table').count(), 0);
+  assert.deepEqual(await views(), ['Cards:true', 'List:false']);
+  await page.goto(config.Origin + '/'); await accessCard.waitFor(); await settled();
+
   stage = 'a refused key';
   // A server that does not take the key: the session page says why, in words
   // that point at its line, rather than only that it closed.

@@ -29,6 +29,9 @@ type preferences struct {
 	// Zoom is how much larger a desktop shows Windows' pixels: "" (100) or one
 	// of the desktop page's other steps.
 	Zoom string `json:"zoom,omitempty"`
+	// Servers is how the Servers page lays out its servers: "" (a card each)
+	// or "list" (a line each, for many servers).
+	Servers string `json:"servers,omitempty"`
 }
 
 // textSizes and desktopZooms are the terminal and desktop pages' steps other
@@ -41,7 +44,7 @@ var (
 func (p preferences) valid() bool {
 	return (p.Theme == "" || p.Theme == "light" || p.Theme == "dark") && (p.Menu == "" || p.Menu == "collapsed") &&
 		(p.Picture == "" || p.Picture == "smooth" || p.Picture == "sharp") && (p.Text == "" || slices.Contains(textSizes, p.Text)) &&
-		(p.Zoom == "" || slices.Contains(desktopZooms, p.Zoom))
+		(p.Zoom == "" || slices.Contains(desktopZooms, p.Zoom)) && (p.Servers == "" || p.Servers == "list")
 }
 
 // stepInput reads a percentage a session page sends: "100" or one of its
@@ -65,6 +68,18 @@ func pictureInput(word string) (string, bool) {
 		return "", true
 	case "smooth", "sharp":
 		return word, true
+	}
+	return "", false
+}
+
+// serversViewInput reads the word the Servers page sends: "cards" or "list".
+// Nothing else is accepted.
+func serversViewInput(word string) (string, bool) {
+	switch word {
+	case "cards":
+		return "", true
+	case "list":
+		return "list", true
 	}
 	return "", false
 }

@@ -103,6 +103,13 @@ compares the new one on the server's own screen and accepts it.
 **Find:** past six servers, a field above the list filters it as you type, by
 server name, address, account or folder.
 
+**Cards or List:** the switch beside Find lays the servers out. **Cards**, where
+every account starts, gives each server a card with what it says at length.
+**List** gives each a line in a table, for many servers: its name, address,
+kind, accounts, state and **Edit**. On a narrow screen the kind goes first,
+then the address and the state move under the name. Folders and Find work the
+same in both, and the choice is kept with your account.
+
 **Adding a server.** Choose Terminal (SSH) or Desktop (RDP), a name and, with
 the picture at the start of the name field, the picture on its cards (a
 desktop starts as Windows), then its IP address and port. Once there are
@@ -531,4 +538,5 @@ uses System signed in last, shows the sign-in page in the computer's own
 colours.
 
 The button at the end of the menu's **Workspace** caption folds the menu to
-its icons, and opens it again. That choice is kept with your account too.
+its icons, and opens it again. That choice is kept with your account too, as
+is Cards or List on the Servers page.
