@@ -574,6 +574,44 @@ func TestTheHostTurnsTwoAdministratorsOff(t *testing.T) {
 	x.alice.expect("POST", x.path("grant"), personBody(x.bobID), 204)
 }
 
+// Keybash sweeps waiting changes at every start. With nothing past its wait
+// the sweep only reads, so the store's file is as it was; the install lab
+// checks that an upgrade refused at once changes nothing.
+func TestASweepWithNothingDueOnlyReads(t *testing.T) {
+	x := twoAdminFixture(t)
+	x.on()
+	written := func() int {
+		var id int
+		if x.store.db.View(func(tx *bolt.Tx) error { id = tx.ID(); return nil }) != nil {
+			t.Fatal("fixture read failed")
+		}
+		return id
+	}
+	before := written()
+	if next, e := x.store.sweepChanges(x.now); e != nil || !next.IsZero() || written() != before {
+		t.Fatal("a sweep with nothing waiting wrote the store")
+	}
+	waiting := asks(t, x.alice, "POST", x.path("grant"), personBody(x.bobID))
+	w, e := x.store.waitingChange(waiting)
+	if e != nil {
+		t.Fatal("the change does not wait")
+	}
+	due := time.Unix(w.Asked, 0).Add(changeWait)
+	before = written()
+	if next, e := x.store.sweepChanges(due.Add(-time.Second)); e != nil || !next.Equal(due) || written() != before {
+		t.Fatal("a sweep with nothing due wrote the store, or lost when the next is due")
+	}
+	if next, e := x.store.sweepChanges(due); e != nil || !next.IsZero() || written() == before {
+		t.Fatal("a sweep with a change due did not expire it")
+	}
+	if _, e := x.store.waitingChange(waiting); e != errMissing {
+		t.Fatal("the change past its wait stayed")
+	}
+	if list := entries(t, x.store, kinds("change-expired")); len(list) != 1 || list[0].Detail["change"] != waiting {
+		t.Fatalf("the expiry: %+v", list)
+	}
+}
+
 // People are not put on a new account while it waits: it is made with
 // nobody, and each person then waits on their own.
 func TestPeopleOnANewAccountWaitEachOnTheirOwn(t *testing.T) {

@@ -552,8 +552,29 @@ func (s *Store) lapseChange(id string, now time.Time) error {
 // recorded with no actor. It returns when it next has something to do, the
 // zero time for never.
 func (s *Store) sweepChanges(now time.Time) (time.Time, error) {
+	// A sweep that finds nothing past its wait only reads: Keybash sweeps
+	// once at every start, and the store's file stays as it was.
 	var next time.Time
-	e := s.update(func(tx *bolt.Tx) error {
+	due := false
+	e := s.view(func(tx *bolt.Tx) error {
+		all, e := s.changes(tx)
+		if e != nil {
+			return e
+		}
+		for _, w := range all {
+			if !w.open(now) {
+				due = true
+			} else if t := time.Unix(w.Asked, 0).Add(changeWait); next.IsZero() || t.Before(next) {
+				next = t
+			}
+		}
+		return nil
+	})
+	if e != nil || !due {
+		return next, e
+	}
+	next = time.Time{}
+	e = s.update(func(tx *bolt.Tx) error {
 		all, e := s.changes(tx)
 		if e != nil {
 			return e
