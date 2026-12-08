@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/denyfirst/keybash/internal/sshkey"
 	"github.com/denyfirst/keybash/internal/targetguard"
 	"github.com/denyfirst/keybash/internal/terminalweb"
+	bolt "go.etcd.io/bbolt"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -105,6 +107,37 @@ func TestBrowserServersPage(t *testing.T) {
 			delete(l.attempts, "scan:alice")
 			delete(l.attempts, "servers:alice")
 			l.mu.Unlock()
+			w.WriteHeader(204)
+			return
+		}
+		// Someone put on an account beside its May ask, as a store from
+		// before ADR 0019's rule could hold: the page shows it by the rule.
+		if r.URL.Path == "/__fixture/standing" {
+			if r.Method != "POST" || r.Header.Get("X-Fixture-Control") != control {
+				w.WriteHeader(403)
+				return
+			}
+			person, e := l.store.lookup(r.URL.Query().Get("person"))
+			account := r.URL.Query().Get("account")
+			if e != nil || !validID(account) || l.store.update(func(tx *bolt.Tx) error {
+				a, revision, e := l.store.serverAccount(tx, account)
+				if e != nil {
+					return e
+				}
+				at, _ := slices.BinarySearch(a.People, person.ID)
+				a.People = slices.Insert(a.People, at, person.ID)
+				return l.store.putServerAccount(tx, a, revision)
+			}) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			l.mu.Lock()
+			reloaded := l.reloadServersLocked()
+			l.mu.Unlock()
+			if reloaded != nil {
+				w.WriteHeader(500)
+				return
+			}
 			w.WriteHeader(204)
 			return
 		}

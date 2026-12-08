@@ -151,6 +151,36 @@ without an end, as today. May ask is for people who should have no standing
 access. With **Two administrators** on, putting someone on waits for a
 second administrator (below).
 
+### May ask is the only way in for its people
+
+*Added on 8 December 2026, after a live test.* An administrator put a person
+on an account directly, then named them on its May ask. The person kept
+connecting without asking, while the rule's sheet said they reached nothing
+until a request was approved. One person is now on one side of the line for
+each account: someone on May ask reaches it only through a request approved
+for it, until that request's end.
+
+- **Refused (409), changing and recording nothing:**
+  - putting someone on May ask on the account directly;
+  - giving that access a later end or none;
+  - unblocking them there with no end;
+  - putting someone who is on the account on May ask.
+- **Still allowed:** blocking, an earlier end, Take off, and taking someone
+  off May ask. Nothing that takes access away is refused.
+- **Checked again on approval.** With Two administrators on, a waiting change
+  is checked again when it is approved. One the other side has made
+  impossible meanwhile closes as `lapsed`.
+- **Older access stays visible.** A store from before this rule, or a backup
+  of then, can still hold someone on both sides. The account's rule, on
+  Requests and on its page, says so in one line ("carol also reaches kbtest
+  without asking"), with Take off. Nothing takes that access away by itself.
+  An administrator decides.
+- **The pages keep the two apart:**
+  - Who signs in does not offer someone who may ask.
+  - Who may ask does not offer someone on the account.
+  - Give access does not offer an account its person may ask for.
+  - The access sheet of someone who may ask offers an earlier end only.
+
 ### Two administrators
 
 On **Installation**, an administrator can turn on **Two administrators**.

@@ -272,7 +272,9 @@ func (l *Lab) serversViewLocked(admin bool) (serversView, error) {
 	// Every account is on a listed server: a link to a removed one does not
 	// read (serverAccount.valid).
 	for _, a := range accountList {
-		view.Accounts = append(view.Accounts, a.view())
+		v := a.view()
+		v.Standing = l.standingLocked(a)
+		view.Accounts = append(view.Accounts, v)
 		for _, id := range slices.Concat(a.People, a.MayAsk, a.Approvers, []string{a.SetBy}) {
 			named(id)
 		}
@@ -1071,7 +1073,7 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		e = nil
 	case e == errMissing:
 		status = 404
-	case e == errDuplicate, e == errPeopleWait, e == errStale:
+	case e == errDuplicate, e == errPeopleWait, e == errStale, e == errAsksInstead:
 		status = 409
 	case e == errLimited:
 		status = 429

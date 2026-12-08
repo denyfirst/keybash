@@ -743,6 +743,9 @@ func (s *Store) setAccountPersonAct(a act, server, id, person string, allowed bo
 			if e := s.mayHoldAccess(tx, person); e != nil {
 				return e
 			}
+			if acc.mayAsk(person) {
+				return errAsksInstead
+			}
 			if len(acc.People) >= maxAccountPeople {
 				return errRefused
 			}
@@ -789,6 +792,8 @@ func (s *Store) setAccessTermAct(a act, server, id, person string, set func(*acc
 		switch {
 		case unblocks && t.Until != before.Until:
 			return errRefused // one change at a time
+		case acc.mayAsk(person) && (later || unblocks && t.Until == 0):
+			return errAsksInstead
 		case unblocks:
 			if e := s.gate(tx, a, change{Kind: "access-unblocked", Server: server, Account: id, Person: person}); e != nil {
 				return e
@@ -820,6 +825,9 @@ func (s *Store) setAccountAskerAct(a act, server, id, person string, on bool, no
 		return s.setListed(tx, &acc.MayAsk, person, on, maxAccountAskers, func(tx *bolt.Tx, person string) error {
 			if e := s.mayHoldAccess(tx, person); e != nil {
 				return e
+			}
+			if _, listed := slices.BinarySearch(acc.People, person); listed {
+				return errAsksInstead
 			}
 			return s.gate(tx, a, change{Kind: "may-ask-added", Server: server, Account: id, Person: person})
 		})
@@ -904,6 +912,12 @@ func (s *Store) setAccountLongestAct(a act, server, id string, seconds int64, no
 // errUnchanged: the change asked for is already so. Nothing is written and
 // nothing recorded.
 var errUnchanged = errors.New("already so")
+
+// errAsksInstead: someone on an account's May ask reaches it only through a
+// request approved for it, until that request's end (ADR 0019). So nobody on
+// May ask is put on the account directly, given a later end or none, or
+// unblocked with no end; and nobody on the account is put on May ask.
+var errAsksInstead = errors.New("they may ask for this account instead")
 
 // expireAccess takes a person off an account once the end set for them has
 // passed (ADR 0016), recorded with no administrator. It does nothing when
@@ -1280,6 +1294,9 @@ type accountView struct {
 	MayAsk    []string `json:"may_ask"`
 	Approvers []string `json:"approvers"`
 	Longest   int64    `json:"longest"`
+	// Standing: who is on May ask and also reaches the account without a
+	// request that still runs (standingLocked).
+	Standing []string `json:"standing"`
 }
 
 // accountPlace is one server an account is on, and whether its key has
