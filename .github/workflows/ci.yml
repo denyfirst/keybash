@@ -223,6 +223,15 @@ jobs:
           unset auth
           git checkout -q FETCH_HEAD
 
+      # Business code is built in its own repository (ADR 0020): no
+      # `*_business.go` file, `business/` directory or `business` build
+      # constraint may land here.
+      - name: Keep Business code out of this repository
+        run: |
+          set -eu
+          python3 scripts/edition-guard-test.py
+          python3 scripts/edition-guard.py
+
       - name: Install pinned analysis tools outside the repository
         run: |
           set -eu

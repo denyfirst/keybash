@@ -103,3 +103,15 @@ against host compromise.
 
 AGPL-3.0. See [`LICENSE`](LICENSE). Third-party licences are listed in
 [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) (Licence section).
+
+- **Everything here is free, for good.** That includes access on request, Two
+  administrators, backups, updates and Activity. No feature moves from this
+  repository to a paid edition
+  ([ADR 0020](docs/adr/0020-free-and-business-editions.md)).
+- **A Business edition** for organisations (directory sign-in, provisioning,
+  reports) may be built later, as new code in a private repository.
+- **Contributing:** code from outside is not taken for now. Bug reports,
+  ideas and security reports are welcome; see
+  [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **The names "Keybash" and "Denyfirst"** are not part of the code's licence;
+  see [`TRADEMARKS.md`](TRADEMARKS.md).
