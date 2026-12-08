@@ -64,11 +64,11 @@ uses the build from step 3.
     pixels, and H.264 and alpha updates go to the handler undecoded;
   - `ironrdp-web` gains a renderer that hands each frame's surface commands to
     the page in one batch;
-  - 609 lines added, 16 removed (597 and 7 before the move to `abfc97b`,
+  - 611 lines added, 18 removed (597 and 7 before the move to `abfc97b`,
     where the web session's dynamic channels also take upstream's camera
-    channels; two of each since 3 December move `pin-project-lite` in the
-    lock). IronRDP's clippy lints pass for the browser target, and
-    `ironrdp-egfx`'s 68 tests pass.
+    channels; in the lock, two of each move `pin-project-lite` since
+    3 December and two `serde_json` since 8 December). IronRDP's clippy
+    lints pass for the browser target, and `ironrdp-egfx`'s 68 tests pass.
 - The built module is vendored in `web/vendor/ironrdp/`
   (`scripts/vendor-ironrdp-web.py`), with IronRDP's licences, the crate list
   and a manifest of the pin. CI rebuilds it and fails unless the vendored
@@ -150,6 +150,19 @@ uses the build from step 3.
       closure shims, which carry crate hashes, and the JavaScript glue
       changes only those names and their shim numbers. The wasm has 13 more
       functions, 982 more bytes of code and 320 more of data.
+  - On 6 December RUSTSEC-2026-0649 and 0650 reported two flaws in
+    `serde_json` 1.0.131 to 1.0.156, both fixed in 1.0.157:
+    - a `RawValue` deserialized from a `Map` was not checked as one JSON
+      value;
+    - a crafted `$serde_json::private::RawValue` key let parsing a `Value`
+      pass the nesting limit and overflow the stack.
+    The proxy, the test peer and the browser module all compiled 1.0.154.
+    1.0.157 has the same dependencies, so every lock moves to it, the one
+    change in each:
+    - The proxy's lock and the test peer's take it directly.
+    - Keybash's patch moves IronRDP's entry, as it does for
+      `pin-project-lite`.
+    - The module is rebuilt on the test VM as CI builds it.
   - The proxy in step 2 compiles other crates, so it gets its own list and
     its own review.
 - Weighed and left: npm's web-client packages and wasm-pack. Keybash writes
