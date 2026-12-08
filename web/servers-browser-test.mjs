@@ -1347,6 +1347,100 @@ try {
   await page.locator('#rule-cancel').click();
   await carolContext.close();
 
+  stage = 'two administrators';
+  // ADR 0019, part 2. One administrator cannot turn it on. With a second, a
+  // change that gives access waits: the sheet says so before it is sent,
+  // Requests shows it, and only the other administrator approves it. Turning
+  // it off waits the same way.
+  await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await settled();
+  await page.locator('#two-admins-pill').filter({ hasText: /^Off$/ }).waitFor();
+  assert(await page.locator('#two-admins').isDisabled(), 'one administrator could turn it on');
+  assert.match(await page.locator('#two-admins-state').textContent(), /; there is one\.$/);
+  // Dave is invited as an administrator, at once while it is off.
+  await page.locator('.rail-item[data-page=users]').click(); await page.waitForURL(config.Origin + '/users'); await settled();
+  await page.locator('#invite-person').click(); await page.locator('#invite-dialog').waitFor({ state: 'visible' });
+  await page.locator('#invite-name').fill('dave'); await page.locator('#invite-dialog input[value=admin]').check();
+  assert.equal(await page.locator('#invite-dialog .waits-note:visible').count(), 0, 'an invite waits while Two administrators is off');
+  assert.equal(await page.locator('#invite-submit').textContent(), 'Create invite');
+  await page.locator('#invite-submit').click(); await page.locator('#code-dialog').waitFor({ state: 'visible' }); await settled();
+  const daveCode = await page.locator('#person-code').textContent(); await page.locator('#close-code').click();
+  const daveContext = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 1000 } });
+  const dave = await daveContext.newPage();
+  dave.on('pageerror', error => errors.push(error.name));
+  dave.on('request', request => { if (!request.url().startsWith(config.Origin + '/')) external.push('external request'); });
+  const daveSettled = () => dave.waitForFunction(() => !document.getElementById('logout')?.disabled);
+  const davePassword = 'Synthetic second admin password 2026!';
+  await dave.goto(config.Origin + '/login'); await dave.locator('#show-claim').click(); await dave.locator('#claim').waitFor({ state: 'visible' });
+  await dave.locator('#claim-user').fill('dave'); await dave.locator('#claim-code').fill(daveCode); await dave.locator('#claim-password').fill(davePassword); await dave.locator('#claim-confirm').fill(davePassword); await dave.locator('#claim button').click();
+  await dave.waitForURL(config.Origin + '/'); await dave.locator('#enroll').waitFor({ state: 'visible' }); await daveSettled();
+  await dave.locator('#begin-enroll').click(); await dave.locator('#seed-panel').waitFor({ state: 'visible' }); const daveSeed = await dave.locator('#seed').textContent(); await daveSettled();
+  await dave.locator('#enrollment-code').fill(otp(daveSeed, Math.floor(Date.now() / 30000))); await dave.locator('#enrollment button').click(); await dave.locator('#recovery').waitFor({ state: 'visible' }); await daveSettled();
+  await dave.locator('#saved-recovery').click(); await dave.locator('#vault').waitFor({ state: 'visible' }); await daveSettled();
+  // Two who can sign in: alice turns it on.
+  await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await settled();
+  assert.equal(await page.locator('#two-admins-state').textContent(), 'One administrator makes every change alone. 2 administrators can sign in, so it can be turned on.');
+  await page.locator('label[for=two-admins]').click();
+  await page.locator('#notice').filter({ hasText: /^Two administrators is on\. / }).waitFor(); await settled();
+  assert.equal(await page.locator('#two-admins-pill').textContent(), 'On'); assert(await page.locator('#two-admins').isChecked());
+  // Putting carol on kbtest: the sheet says it waits, and asks.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#account-list .account-row', { hasText: 'kbtest' }).getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-change-who').click(); await page.locator('#people-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#people-dialog .waits-note:visible').count(), 0, 'the sheet says it waits before anyone is ticked');
+  assert.equal(await page.locator('#people-submit').textContent(), 'Save');
+  await page.locator('#people-choices .role-option', { has: page.locator('strong', { hasText: /^carol$/ }) }).locator('input').check();
+  await page.locator('#people-dialog .waits-note').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#people-dialog .waits-note').textContent(), 'Another administrator must approve each person put on, on Requests. Taking anyone off is saved at once.');
+  assert.equal(await page.locator('#people-submit').textContent(), 'Ask another administrator');
+  await page.locator('#people-submit').click(); await page.locator('#people-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^Nothing changed yet: it waits for another administrator to approve, on Requests\.$/ }).waitFor(); await settled();
+  // Requests shows it to alice, who may withdraw it but not approve it.
+  await page.locator('.rail-item[data-page=requests]').click(); await page.waitForURL(config.Origin + '/requests'); await settled();
+  const changes = page.locator('#changes .change-row');
+  await changes.first().waitFor(); assert.equal(await changes.count(), 1);
+  assert.equal(await changes.locator('.record-name').textContent(), 'Put carol on kbtest');
+  assert.match(await changes.locator('.record-meta').textContent(), /^Asked by alice \(you\) · .+ · expires .+$/);
+  assert.equal(await changes.getByRole('button', { name: 'Approve', exact: true }).count(), 0, 'the asker can approve their own change');
+  assert.equal(await changes.getByRole('button', { name: 'Withdraw', exact: true }).count(), 1);
+  assert(await page.locator('#rail-requests').isHidden(), 'the asker is counted to answer their own change');
+  // A change is checked whole before it is shown.
+  const shownChanges = await page.evaluate(async () => (await fetch('/api/changes')).json()), firstChange = shownChanges.changes[0];
+  for (const bad of [{ ...firstChange, answer: true }, { ...firstChange, kind: 'server-removed' }, { ...firstChange, fingerprint: 'SHA256:short' }, { ...firstChange, expires: firstChange.asked + 90000 }, { ...firstChange, person: 'carol' }]) {
+    await page.route(config.Origin + '/api/changes', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ ...shownChanges, changes: [bad] }) }));
+    await page.reload(); await settled(); await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await changes.count(), 0, `the page showed a change it should refuse: ${JSON.stringify(bad)}`);
+    await page.unroute(config.Origin + '/api/changes');
+  }
+  // Dave sees it counted, and approves it on a sheet that says what.
+  await dave.goto(config.Origin + '/requests'); await daveSettled();
+  const daveChanges = dave.locator('#changes .change-row');
+  await daveChanges.first().waitFor(); assert.equal(await dave.locator('#rail-requests').textContent(), '1');
+  assert.match(await daveChanges.locator('.record-meta').textContent(), /^Asked by alice · /);
+  await daveChanges.getByRole('button', { name: 'Approve', exact: true }).click(); await dave.locator('#change-dialog').waitFor({ state: 'visible' });
+  assert.equal(await dave.locator('#change-title').textContent(), 'Approve this change?');
+  assert.equal(await dave.locator('#change-what .change-sentence').textContent(), 'Put carol on kbtest');
+  await dave.locator('#change-submit').click(); await dave.locator('#change-dialog').waitFor({ state: 'hidden' });
+  await dave.locator('#notice').filter({ hasText: /^Approved: Put carol on kbtest\.$/ }).waitFor(); await daveSettled();
+  assert.equal(await daveChanges.count(), 0); assert(await dave.locator('#rail-requests').isHidden());
+  // Turning it off waits for dave too.
+  await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await settled();
+  await page.locator('label[for=two-admins]').click();
+  await page.locator('#notice').filter({ hasText: /^Another administrator must approve this, on Requests\./ }).waitFor(); await settled();
+  assert.equal(await page.locator('#two-admins-pill').textContent(), 'On'); assert(await page.locator('#two-admins').isChecked() && await page.locator('#two-admins').isDisabled());
+  assert.equal(await page.locator('#two-admins-state').textContent(), 'Turning it off waits for another administrator, on Requests. 2 administrators can sign in.');
+  await dave.reload(); await daveSettled(); await daveChanges.first().waitFor();
+  assert.equal(await daveChanges.locator('.record-name').textContent(), 'Turn off Two administrators');
+  await daveChanges.getByRole('button', { name: 'Approve', exact: true }).click(); await dave.locator('#change-dialog').waitFor({ state: 'visible' });
+  await dave.locator('#change-submit').click(); await dave.locator('#notice').filter({ hasText: /^Approved: Turn off Two administrators\.$/ }).waitFor(); await daveSettled();
+  await page.reload(); await settled(); await page.locator('#two-admins-pill').filter({ hasText: /^Off$/ }).waitFor();
+  // Activity says each step, and who asked for what another approved.
+  await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await settled(); await page.locator('.activity-entry').first().waitFor();
+  const twoWords = (await page.locator('.activity-sentence').allTextContents()).join('\n');
+  for (const line of [/^alice turned on Two administrators: changes that give access or trust wait for another administrator$/m,
+    /^alice asked another administrator to put carol on kbtest \(on 2 servers\)$/m, /^dave put carol on kbtest \(on 2 servers\), approving alice’s change$/m,
+    /^alice asked another administrator to turn off Two administrators$/m, /^dave turned off Two administrators, approving alice’s change$/m]) assert.match(twoWords, line);
+  await daveContext.close();
+
   stage = 'a short window';
   // An administrator's menu on a short window: Sign out stays in view, the
   // pages scroll and keep the current one shown, and the folded menu still
@@ -1377,7 +1471,7 @@ try {
   for (const answer of await Promise.all(answers)) assert(!answer.includes(sharedPassword) && !answer.includes('b3BlbnNzaC1rZXktdjE') && !answer.includes('PRIVATE KEY'), 'an answer carried a secret');
 
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, giving access from a person\'s page, accounts across servers, changing an account\'s kind, access on request, and a short window passed');
+  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, giving access from a person\'s page, accounts across servers, changing an account\'s kind, access on request, two administrators, and a short window passed');
 } catch (error) {
   console.log('Servers browser stage:', stage, error.code === 'ERR_ASSERTION' ? error.message : error.name);
   if (process.env.KEYBASH_SERVERS_SCREENSHOT) await page.screenshot({ path: process.env.KEYBASH_SERVERS_SCREENSHOT });

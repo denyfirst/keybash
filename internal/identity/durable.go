@@ -48,6 +48,7 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	l.store = store
 	l.startReleasesLocked()
 	l.startBackupsLocked(newest)
+	l.changesNext = l.now() // whatever waited while Keybash was stopped
 	l.mu.Unlock()
 	return l, nil
 }

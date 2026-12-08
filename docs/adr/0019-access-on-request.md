@@ -4,8 +4,9 @@ Date: 2026-12-06. Status: accepted, the maintainer's decision of the same
 day, with the Approver role they proposed. It is the roadmap's "access
 requests with approval" (approved on 27 November), and it answers the
 question ADR 0005 and ADR 0018 left open: whether some changes should need a
-second administrator. Part 1 (the Approver role, the account's lists, asking
-and approving) is built; Part 2 (Two administrators) is to come.
+second administrator. Both parts are built: Part 1 (the Approver role, the
+account's lists, asking and approving) and Part 2 (Two administrators; see
+"Two administrators, as built" below).
 
 ## Context
 
@@ -201,9 +202,50 @@ today.
     `change-expired`. An approved change is recorded as itself, naming both
     administrators.
 - **If no second administrator can sign in,** the host's account recovery
-  (`INSTALL.md`) recovers one. It needs root on the gateway's server, beyond
-  what any web account reaches. It is also the way to turn the setting off
-  then, and that is recorded at the next start.
+  (`INSTALL.md`) recovers one, or the host turns the setting off. Either
+  needs root on the gateway's server, beyond what any web account reaches,
+  and is recorded at once.
+
+### Two administrators, as built
+
+Building Part 2 settled these details, within the decision above:
+
+- **The answer to a change that waits** is 202 with the waiting change's ID,
+  and nothing changes. A sheet that sends several changes sends each on its
+  own, so each waits or is made on its own.
+- **A new account's people.** With the setting on, an account is made with
+  nobody on it (the API refuses people in the same request, 409), and each
+  person is then put on, each waiting on their own. Making the account gives
+  nobody access.
+- **Unblocking a person** on People waits, as unblocking on an account does:
+  it gives their sign-in back.
+- **The code of an approved invite, or of Reset access → Both,** goes to the
+  administrator who approves, shown once, as for an invite of their own. The
+  one who asked never sees it.
+- **Who may approve.** Any active administrator but the one who asked, so two
+  administrators always agree. That includes the administrator a change is
+  about: an administrator still never changes their own Keybash account
+  alone, and approving one asked by another only gives up their own say
+  (being blocked, deleted or demoted) or hands their account back to them
+  (Both).
+- **Approving** runs the store function that would have made it, in one
+  transaction that takes the waiting record, and rolls back if what it made
+  is not exactly the change kept. The administrator who asked must still be
+  an active administrator. A change refused then closes, recorded as
+  `change-expired` with the reason `lapsed`; a server that does not answer
+  leaves it waiting.
+- **A setting that cannot be read** counts as on, so a damaged record never
+  lets changes through alone.
+- **The host's way off** is its own command, `keybash two-admins-off`, run
+  like `account-recover` with the gateway stopped. Activity records it at once
+  as `console-two-admins-off`. Changes still waiting stay until answered or
+  expired.
+- **Activity** gains `two-admins-on` and `two-admins-off`, and the four
+  change entries. An approved change carries `asked`, the name of the
+  administrator who asked for it.
+- **Requests** shows the changes for administrators and auditors, also on an
+  installation without servers. The rail's count adds the changes the viewer
+  may approve.
 
 ### What a request shows, and to whom
 

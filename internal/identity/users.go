@@ -127,22 +127,36 @@ func (s *Store) listAccounts(now time.Time) ([]accountSummary, error) {
 // inviteAccount makes an account whose holder chooses its password: hash is
 // of a random secret nobody keeps, and the returned code is the invite. Only
 // the code and the password the holder then chooses open it. The actor must
-// be an active administrator when it commits.
+// be an active administrator when it commits. Inviting an administrator or
+// an approver waits for another administrator while Two administrators is on
+// (ADR 0019); the one who approves it receives the code.
 func (s *Store) inviteAccount(actor, name, role string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, string, error) {
+	return s.inviteAccountAct(act{actor: actor}, name, role, hash, now, notes...)
+}
+
+func (s *Store) inviteAccountAct(a act, name, role string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, string, error) {
 	var id, code string
 	e := s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
-		if by, e := s.readAccount(tx, actor); e != nil || !activeAdmin(by) {
+		if by, e := s.readAccount(tx, a.actor); e != nil || !activeAdmin(by) {
 			return errRefused
 		}
 		if tx.Bucket(nameBucket).Get(s.nameIndex(name)) != nil {
 			return errTaken
 		}
-		a, setup, e := s.createAccount(tx, name, hash, now, newAccount{role: role, setup: true, invited: true})
-		id, code = a.ID, setup
-		for i := range notes {
-			notes[i].Person = a.ID
+		if role == roleAdmin || role == roleApprover || a.change != "" {
+			if e := s.gate(tx, a, change{Kind: "person-invited", Name: name, Role: role}); e != nil {
+				return e
+			}
 		}
-		return e
+		made, setup, e := s.createAccount(tx, name, hash, now, newAccount{role: role, setup: true, invited: true})
+		if e != nil {
+			return e
+		}
+		id, code = made.ID, setup
+		for i := range notes {
+			notes[i].Person = made.ID
+		}
+		return s.taken(tx, a)
 	})
 	if e != nil {
 		return "", "", e
@@ -185,63 +199,106 @@ func (s *Store) claimInvite(name, code string, hash PasswordHash, now time.Time,
 // and the result must leave at least one active administrator. An auditor
 // reaches no server, so one is taken off every server account in the same
 // transaction; someone who stops being an approver leaves every account's
-// approvers (ADR 0019).
+// approvers (ADR 0019). While Two administrators is on, a change that gives
+// access or someone's say waits for another administrator: a role of
+// administrator or approver, any change to an administrator's role,
+// blocking an administrator, and unblocking anyone.
 func (s *Store) changeAccount(actor, target string, change func(*durableAccount) error, notes ...activityEntry) error {
+	return s.changeAccountAct(act{actor: actor}, target, change, notes...)
+}
+
+func (s *Store) changeAccountAct(a act, target string, set func(*durableAccount) error, notes ...activityEntry) error {
 	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
-		if actor == target {
+		if a.actor == target && a.change == "" {
 			return errRefused
 		}
-		by, e := s.readAccount(tx, actor)
+		by, e := s.readAccount(tx, a.actor)
 		if e != nil || !activeAdmin(by) {
 			return errRefused
 		}
-		a, e := s.readAccount(tx, target)
+		p, e := s.readAccount(tx, target)
 		if e != nil {
 			return errMissing
 		}
-		approver := a.Role == roleApprover
-		if e = change(&a); e != nil {
+		before := p
+		if e = set(&p); e != nil {
 			return e
 		}
-		a.Revision++
-		if s.saveAccount(tx, a) != nil {
+		roles := p.Role != before.Role && (p.Role == roleAdmin || p.Role == roleApprover || before.Role == roleAdmin)
+		blocks := p.Disabled && !before.Disabled && before.Role == roleAdmin
+		unblocks := !p.Disabled && before.Disabled
+		var c change
+		switch {
+		case roles && (blocks || unblocks), blocks && unblocks:
+			return errRefused // one change at a time
+		case roles:
+			c = change{Kind: "role-changed", Person: target, Role: p.Role, WasRole: before.Role}
+		case blocks:
+			c = change{Kind: "person-blocked", Person: target, WasRole: before.Role}
+		case unblocks:
+			c = change{Kind: "person-unblocked", Person: target, WasRole: before.Role}
+		}
+		if c.Kind != "" {
+			if e := s.gate(tx, a, c); e != nil {
+				return e
+			}
+		}
+		p.Revision++
+		if s.saveAccount(tx, p) != nil {
 			return errRefused
 		}
-		if a.Role == roleAuditor && s.dropPerson(tx, a.ID) != nil {
+		if p.Role == roleAuditor && s.dropPerson(tx, p.ID) != nil {
 			return errRefused
 		}
-		if approver && a.Role != roleApprover && s.dropApprover(tx, a.ID) != nil {
+		if before.Role == roleApprover && p.Role != roleApprover && s.dropApprover(tx, p.ID) != nil {
 			return errRefused
 		}
-		return s.anAdminRemains(tx)
+		if e := s.anAdminRemains(tx); e != nil {
+			return e
+		}
+		return s.taken(tx, a)
 	})
 }
 
 // deleteAccount removes another account, takes it off every server account,
-// and removes how its pages look, in the same transaction.
+// and removes how its pages look, in the same transaction. Deleting an
+// administrator waits for another administrator while Two administrators is
+// on.
 func (s *Store) deleteAccount(actor, target string, notes ...activityEntry) error {
+	return s.deleteAccountAct(act{actor: actor}, target, notes...)
+}
+
+func (s *Store) deleteAccountAct(a act, target string, notes ...activityEntry) error {
 	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
-		if actor == target {
+		if a.actor == target && a.change == "" {
 			return errRefused
 		}
-		by, e := s.readAccount(tx, actor)
+		by, e := s.readAccount(tx, a.actor)
 		if e != nil || !activeAdmin(by) {
 			return errRefused
 		}
-		a, e := s.readAccount(tx, target)
+		p, e := s.readAccount(tx, target)
 		if e != nil {
 			return errMissing
 		}
-		if e = s.deleteOwned(tx, a.ID); e != nil {
+		if p.Role == roleAdmin || a.change != "" {
+			if e := s.gate(tx, a, change{Kind: "person-deleted", Person: target, WasRole: p.Role}); e != nil {
+				return e
+			}
+		}
+		if e = s.deleteOwned(tx, p.ID); e != nil {
 			return e
 		}
-		if e = s.dropPerson(tx, a.ID); e != nil {
+		if e = s.dropPerson(tx, p.ID); e != nil {
 			return e
 		}
-		if tx.Bucket(nameBucket).Delete(s.nameIndex(a.Username)) != nil || tx.Bucket(accountBucket).Delete([]byte(a.ID)) != nil {
+		if tx.Bucket(nameBucket).Delete(s.nameIndex(p.Username)) != nil || tx.Bucket(accountBucket).Delete([]byte(p.ID)) != nil {
 			return errRefused
 		}
-		return s.anAdminRemains(tx)
+		if e := s.anAdminRemains(tx); e != nil {
+			return e
+		}
+		return s.taken(tx, a)
 	})
 }
 
@@ -393,34 +450,46 @@ func (s *Store) resetPassword(name, code, factor string, hash PasswordHash, now 
 // transaction. Its ID, username and role stay, and so do the server accounts
 // it is on: they belong to the servers, and an administrator manages them
 // anyway. A blocked account stays blocked. hash is of a random secret nobody
-// keeps.
+// keeps. Its new invite hands the account to whoever holds it, so it waits
+// for another administrator while Two administrators is on (ADR 0019); the
+// one who approves it receives the code.
 func (s *Store) startOverAccount(actor, target string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, error) {
+	return s.startOverAccountAct(act{actor: actor}, target, hash, now, notes...)
+}
+
+func (s *Store) startOverAccountAct(a act, target string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, error) {
 	var code string
 	e := s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
-		if actor == target {
+		if a.actor == target && a.change == "" {
 			return errRefused
 		}
-		by, e := s.readAccount(tx, actor)
+		by, e := s.readAccount(tx, a.actor)
 		if e != nil || !activeAdmin(by) {
 			return errRefused
 		}
-		a, e := s.readAccount(tx, target)
+		p, e := s.readAccount(tx, target)
 		if e != nil {
 			return errMissing
 		}
-		if e = s.deleteOwned(tx, a.ID); e != nil {
+		if e := s.gate(tx, a, change{Kind: "person-restarted", Person: target, WasRole: p.Role}); e != nil {
 			return e
 		}
-		a.Hash, a.Invited, a.Seed, a.Recovery, a.LastCounter = storedPassword(hash), true, "", nil, -1
-		a.PasswordReset, a.PasswordResetEnd = nil, 0
-		if code, e = issueEnrollment(&a, now); e != nil {
+		if e = s.deleteOwned(tx, p.ID); e != nil {
+			return e
+		}
+		p.Hash, p.Invited, p.Seed, p.Recovery, p.LastCounter = storedPassword(hash), true, "", nil, -1
+		p.PasswordReset, p.PasswordResetEnd = nil, 0
+		if code, e = issueEnrollment(&p, now); e != nil {
 			return errRefused
 		}
-		a.Revision++
-		if s.saveAccount(tx, a) != nil {
+		p.Revision++
+		if s.saveAccount(tx, p) != nil {
 			return errRefused
 		}
-		return s.anAdminRemains(tx)
+		if e := s.anAdminRemains(tx); e != nil {
+			return e
+		}
+		return s.taken(tx, a)
 	})
 	if e != nil {
 		return "", e

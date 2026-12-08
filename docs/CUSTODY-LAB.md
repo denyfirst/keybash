@@ -208,6 +208,26 @@ Requests for access (ADR 0019) have an API of their own:
   `POST /api/accounts/{id}/ask-grant`, `ask-revoke`, `approver-grant` and
   `approver-revoke`, each with `person`, and `longest` with `seconds`.
 
+Two administrators (ADR 0019, part 2):
+
+- `POST /api/two-admins` with `two_admins` `on` or `off`, by an
+  administrator with fresh proof. Turning it on answers 204, or 409 with
+  fewer than two administrators who can sign in; turning it off waits.
+- While it is on, a change that gives access or trust, through the usual
+  user, server and account APIs, answers **202** with `{"waiting": id}` and
+  changes nothing. Adding an account with `people` is refused (409); put
+  each on with `grant`. 409 when the same change waits already, 429 past 32.
+- `GET /api/changes`, for administrators and auditors: `on`, the waiting
+  `changes` (who asked, when, what, from what, `own` and `answer`), and
+  `waiting`, those the viewer may approve. Identities are fingerprints.
+- `POST /api/changes/{id}/approve`, `/deny` and `/withdraw`: an
+  administrator with fresh proof; approving and denying by anyone but the
+  asker, withdrawing by the asker. 404 for none, 409 (and it closes) when it
+  no longer applies, 502 when a server to read again does not answer. An
+  approved invite or Reset access → Both answers 200 with its `code`.
+- `/api/session` and `/api/installation` say `two_admins` to
+  administrators; the installation adds `admins`, those who can sign in.
+
 ## Vault and browser boundary
 
 Up to 256 accounts, 256 credentials/owner, 4096 overall, 64 MiB live credential

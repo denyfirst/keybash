@@ -277,7 +277,9 @@ try {
   await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); inviteSeed = await page.locator('#seed').textContent(); assert.match(inviteSeed, /^[A-Z2-7]{32}$/); await settled();
   await page.locator('#enrollment-code').fill(otp(Math.floor(seconds / 30), inviteSeed)); await page.locator('#enrollment button').click(); await page.locator('#recovery').waitFor({ state: 'visible' }); await settled();
   await page.locator('#saved-recovery').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
-  assert.equal(await page.locator('h1').textContent(), 'Activity'); assert.deepEqual(await page.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page)), ['activity', 'account']);
+  // An auditor lands on Activity; without servers, Requests still shows the
+  // changes that wait for a second administrator (ADR 0019).
+  assert.equal(await page.locator('h1').textContent(), 'Activity'); assert.deepEqual(await page.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page)), ['requests', 'activity', 'account']);
   await page.locator('.activity-entry').first().waitFor(); assert(await page.locator('#activity-broken').isHidden(), 'the record says it broke');
   assert.match((await page.locator('.activity-sentence').allTextContents()).join('\n'), /invited invitee/, 'the auditor could not read who was invited');
   assert.equal((await page.request.get(config.Origin + '/api/access')).status(), 403, 'an auditor reached servers');

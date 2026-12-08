@@ -46,9 +46,10 @@ const (
 	// MaxBackupFile bounds what restore reads.
 	MaxBackupFile   = maxBackupBody + 4096
 	maxBackupRecord = 160 * 1024
-	// The records the quotas allow, the requests for access (ADR 0019) and
-	// the activity record's blocks.
-	maxBackupEntries = 8192 + maxRequests + 1024 + 64
+	// The records the quotas allow, the requests for access and the changes
+	// waiting for a second administrator (ADR 0019), and the activity
+	// record's blocks.
+	maxBackupEntries = 8192 + maxRequests + maxChanges + 1024 + 64
 )
 
 // backupBuckets is every namespace a backup carries, in file order. A store
@@ -66,7 +67,8 @@ type backupBucket struct {
 
 var backupBuckets = []backupBucket{{1, metaBucket, false, false}, {2, accountBucket, false, false}, {3, nameBucket, false, false}, {4, credentialBucket, false, true},
 	{5, connectionBucket, true, true}, {6, serverBucket, true, false}, {7, preferenceBucket, true, false}, {8, sharedBucket, true, true}, {9, serverAccountV1Bucket, true, false},
-	{10, activityBucket, true, false}, {11, installationBucket, true, false}, {12, serverAccountBucket, true, false}, {13, requestBucket, true, false}}
+	{10, activityBucket, true, false}, {11, installationBucket, true, false}, {12, serverAccountBucket, true, false}, {13, requestBucket, true, false},
+	{14, changeBucket, true, false}}
 
 type backupFile struct {
 	Header, Sealed []byte // Header is also the sealed body's associated data
@@ -345,6 +347,12 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 	// account or a person removed since: it no longer applies, and leaves
 	// with its time.
 	if _, e := s.requests(tx); e != nil {
+		return BackupSummary{}, errRefused
+	}
+	// Every change waiting for a second administrator reads, within its
+	// count. One may name a person, account or server removed since: it no
+	// longer applies, and approving it is refused.
+	if _, e := s.changes(tx); e != nil {
 		return BackupSummary{}, errRefused
 	}
 	// Every block of the activity record reads, within its count; whether the

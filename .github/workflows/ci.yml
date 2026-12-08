@@ -122,7 +122,10 @@ jobs:
         run: |
           set -eu
           go vet ./...
-          go test -race -shuffle=on -count=1 -timeout=5m ./...
+          # internal/identity alone takes two to five minutes under -race: every
+          # fixture account is hashed with Argon2 at its production cost, which
+          # tests do not lower. Ten minutes still stops a hang.
+          go test -race -shuffle=on -count=1 -timeout=10m ./...
           # Count budgets avoid Go #75804's duration-cancellation race.
           # Every fuzz target must complete two million executions; no failure
           # is suppressed or retried. The hard timeout still detects hangs.
