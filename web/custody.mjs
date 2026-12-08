@@ -1660,6 +1660,10 @@ async function putOn(account, servers, proof) {
     throw status ? Object.assign(new Error('refused'), { status }) : error;
   }
 }
+// Everyone on an account, or who may ask for it, reaches every server it is
+// on: with Two administrators on, putting it on more waits (ADR 0019).
+const reachedBy = account => account.people.length > 0 || account.may_ask.length > 0;
+const placeWaits = 'Another administrator must approve this, on Requests: everyone on it, or who may ask for it, would reach these servers too. Nothing changes until then.';
 let placeAccount = null;
 function openPlace(account) {
   if (busy || role !== 'admin') return;
@@ -1669,6 +1673,7 @@ function openPlace(account) {
     'Nobody is on it yet. Whoever you put on it later reaches every server it is on.';
   $('place-proof-field').hidden = account.kind !== 'password'; $('place-proof').required = account.kind === 'password';
   paintPicker($('place-servers'), { kind: account.kind, username: account.username, account });
+  sheetWaits($('place-dialog'), reachedBy(account), $('place-submit'), 'Add servers', placeWaits);
   $('place-dialog').showModal();
 }
 $('place-cancel')?.addEventListener('click', () => $('place-dialog').close());
@@ -1709,7 +1714,8 @@ function paintAccountSubmit() {
   $('account-proof').required = !$('account-proof-field').hidden;
   // With Two administrators on, the account is made at once and each person
   // ticked waits on their own (ADR 0019).
-  sheetWaits($('account-dialog'), accountDoor !== 'have' && Boolean(document.querySelector('#account-people input:checked')), null, '',
+  if (accountDoor === 'have') sheetWaits($('account-dialog'), Boolean(chosen) && reachedBy(chosen), $('account-submit'), 'Put it on', placeWaits);
+  else sheetWaits($('account-dialog'), Boolean(document.querySelector('#account-people input:checked')), null, '',
     'The account is made now. Another administrator must approve each person ticked, on Requests, before they can use it.');
 }
 $('account-people')?.addEventListener('change', paintAccountSubmit);
@@ -2640,8 +2646,9 @@ const textOK = (value, limit) => value === undefined || typeof value === 'string
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
   ['actor_name', 'person_name', 'server_name', 'account_name'].every(key => textOK(e[key], 160)) && textOK(e.source, 64) &&
-  // At most the most details any kind carries: five, a desktop added unchecked into a folder.
-  (e.detail === undefined || typeof e.detail === 'object' && e.detail !== null && Object.entries(e.detail).length <= 9 &&
+  // At most as many details as any kind may carry: ten, for a change asked
+  // for another administrator to approve (ADR 0019).
+  (e.detail === undefined || typeof e.detail === 'object' && e.detail !== null && Object.entries(e.detail).length <= 10 &&
     Object.entries(e.detail).every(([key, value]) => typeof key === 'string' && key.length <= 16 && textOK(value, 4096)));
 const nameListOK = list => Array.isArray(list) && list.length <= 4096 && list.every(item => idOK(item?.id) && typeof item.name === 'string' && item.name.length >= 1 && item.name.length <= 160);
 const activityPageOK = data => typeof data === 'object' && data !== null && Array.isArray(data.entries) && data.entries.length <= 50 && data.entries.every(activityOK) &&
@@ -2824,6 +2831,7 @@ function changeLine(kind, d, person, at, server, whole = false) {
     case 'may-ask-added': return ['let ', person, ' ask for ', ...at];
     case 'approver-added': return ['name ', person, ' an approver of ', ...at];
     case 'longest-changed': return whole ? ['set the longest request for ', ...at, ` to ${timeWords[d.seconds] ?? '?'}`] : ['change the longest request for ', ...at];
+    case 'account-put-on': return whole && Number(d.adding) > 0 ? ['put ', ...at, Number(d.adding) === 1 ? ' on one more server' : ` on ${Number(d.adding)} more servers`] : ['put ', ...at, ' on more servers'];
     case 'person-invited': return whole ? ['invite ', { b: d.name ?? '' }, ` as ${roleNames[d.role] ?? 'a user'}`] : ['invite someone'];
     case 'role-changed': return whole ? ['make ', person, ` ${roleNames[d.role] ?? 'a user'}`] : ['change ', person, '’s role'];
     case 'person-blocked': return ['block ', person];
@@ -3129,7 +3137,7 @@ async function loadRequests() {
 // Each says what it does, from what to what, who asked and until when. Another
 // administrator approves or denies it on a sheet; its asker may withdraw it.
 // Names are text, and an identity is its fingerprint.
-const changeKinds = ['account-person-added', 'access-unblocked', 'access-until', 'may-ask-added', 'approver-added', 'longest-changed', 'person-invited', 'role-changed',
+const changeKinds = ['account-person-added', 'access-unblocked', 'access-until', 'may-ask-added', 'approver-added', 'longest-changed', 'account-put-on', 'person-invited', 'role-changed',
   'person-blocked', 'person-unblocked', 'person-deleted', 'person-restarted', 'server-identity', 'server-address', 'two-admins-off'];
 const printOK = value => typeof value === 'string' && /^SHA256:(?:[A-Za-z0-9+/]{43}|[0-9a-f]{64})$/.test(value);
 const changeOK = c => typeof c === 'object' && c !== null && idOK(c.id) && changeKinds.includes(c.kind) && idOK(c.by) && typeof c.by_name === 'string' && c.by_name.length <= 64 &&
@@ -3137,7 +3145,9 @@ const changeOK = c => typeof c === 'object' && c !== null && idOK(c.id) && chang
   textOK(c.person_name, 64) && textOK(c.name, 64) && textOK(c.account_name, 128) && textOK(c.server_name, 160) && (c.protocol === undefined || ['ssh', 'rdp'].includes(c.protocol)) &&
   ['role', 'was_role'].every(key => c[key] === undefined || Object.hasOwn(roleWords, c[key])) && ['until', 'was_until'].every(key => c[key] === undefined || Number.isSafeInteger(c[key]) && c[key] > 0) &&
   ['seconds', 'was_seconds'].every(key => c[key] === undefined || requestTimes.includes(c[key])) && ['fingerprint', 'was'].every(key => c[key] === undefined || printOK(c[key])) &&
-  (c.to === undefined || typeof c.to === 'string' && /^[0-9a-f.:[\]]{7,48}$/.test(c.to)) && ['unchecked', 'own', 'answer'].every(key => c[key] === undefined || c[key] === true) && !(c.own && c.answer);
+  (c.to === undefined || typeof c.to === 'string' && /^[0-9a-f.:[\]]{7,48}$/.test(c.to)) &&
+  (c.kind === 'account-put-on' ? Array.isArray(c.server_names) && c.server_names.length > 0 && c.server_names.length <= 256 && c.server_names.every(name => typeof name === 'string' && name.length <= 160) : c.server_names === undefined) &&
+  ['unchecked', 'own', 'answer'].every(key => c[key] === undefined || c[key] === true) && !(c.own && c.answer);
 const changesOK = d => typeof d === 'object' && d !== null && typeof d.on === 'boolean' && Array.isArray(d.changes) && d.changes.length <= 32 && d.changes.every(changeOK) &&
   new Set(d.changes.map(c => c.id)).size === d.changes.length && Number.isSafeInteger(d.waiting) && d.waiting >= 0 && d.waiting <= d.changes.length;
 // What a change does, as a line: parts that are strings or elements. People
@@ -3153,6 +3163,7 @@ function changeWhat(c, links = true) {
     case 'may-ask-added': return ['Let ', person, ' ask for ', account];
     case 'approver-added': return ['Name ', person, ' an approver of ', account];
     case 'longest-changed': return ['Let requests for ', account, ` ask for up to ${timeWords[c.seconds]}`];
+    case 'account-put-on': return ['Put ', account, ' on ', ...addedServers(c.server_names ?? [])];
     case 'person-invited': return ['Invite ', make('strong', '', c.name ?? ''), ` as ${roleNames[c.role] ?? 'a user'}`];
     case 'role-changed': return ['Make ', person, ` ${roleNames[c.role] ?? 'a user'}`];
     case 'person-blocked': return ['Block ', person, ', an administrator'];
@@ -3164,6 +3175,12 @@ function changeWhat(c, links = true) {
     case 'two-admins-off': return ['Turn off Two administrators'];
   }
   return ['A change'];
+}
+// The servers a change puts an account on, by name: a few in a row, or how many.
+function addedServers(list) {
+  if (list.length > 3) return [`${list.length} more servers`];
+  const names = list.map(name => name ? make('strong', '', name) : 'a server since removed');
+  return names.flatMap((name, i) => i === 0 ? [name] : [i === names.length - 1 ? ' and ' : ', ', name]);
 }
 const changeText = c => changeWhat(c, false).map(part => typeof part === 'string' ? part : part.textContent).join('');
 // From what to what, where the change replaces a value.

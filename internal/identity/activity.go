@@ -104,7 +104,7 @@ var activityKinds = map[string][]string{
 	"account-removed":        {"servers"},
 	// An account put on one more server, or taken off one (ADR 0018), and a
 	// password typed to put one on that was not its own.
-	"account-put-on":      nil,
+	"account-put-on":      {"asked"}, // asked: put on as a change another administrator approved (ADR 0019)
 	"account-taken-off":   nil,
 	"account-proof-wrong": nil,
 	// A listed person's term on an account (ADR 0016): blocked, unblocked,
@@ -136,7 +136,7 @@ var activityKinds = map[string][]string{
 	// asked for it.
 	"two-admins-on":    nil,
 	"two-admins-off":   {"asked"},
-	"change-asked":     {"change", "kind", "name", "role", "until", "seconds", "fingerprint", "to", "servers"},
+	"change-asked":     {"change", "kind", "name", "role", "until", "seconds", "fingerprint", "to", "adding", "servers"},
 	"change-denied":    {"change", "kind", "servers"},
 	"change-withdrawn": {"change", "kind", "servers"},
 	"change-expired":   {"change", "kind", "why", "servers"},

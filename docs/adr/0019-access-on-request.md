@@ -194,6 +194,8 @@ today.
   trust** waits until **another** administrator approves it:
   - putting anyone on an account, oneself included; unblocking; a later end
     or no end; adding to May ask or Approvers; a longer longest time;
+  - putting an account on more servers while anyone is on it or may ask for
+    it (added 8 December 2026, see below);
   - making someone an approver, since approvers give access;
   - moving a server to a different identity (ADR 0005);
   - making someone an administrator, by invite or by role; blocking,
@@ -208,9 +210,8 @@ today.
   at once.
 - **Everything else** is as today: adding servers, folders, names and
   pictures, accounts, new passwords and keys, backups, the other resets.
-  Putting an account on more servers does not wait: its people reach those
-  servers too, but nobody is given an account they were not on, and a
-  password goes onto a new server only when typed again (ADR 0018).
+  Putting an account that nobody is on, and nobody may ask for, on more
+  servers does not wait: it gives nobody access.
 - **How it waits:**
   - The sheet says **Another administrator must approve this**, and its
     button is **Ask another administrator**.
@@ -276,6 +277,21 @@ Building Part 2 settled these details, within the decision above:
 - **Requests** shows the changes for administrators and auditors, also on an
   installation without servers. The rail's count adds the changes the viewer
   may approve.
+- **Putting an account on more servers** (added 8 December 2026). This first
+  did not wait, because nobody is given an account they were not on. But
+  everyone on the account, and everyone who may ask for it, then reaches a
+  server they did not reach before, which is access. So it waits while
+  anyone is on the account or on its May ask:
+  - A password account still needs its password typed again. It is
+    compared when the change is asked, and never kept.
+  - The waiting change keeps the servers and the generation of the
+    account's secret. Approving carries no password; if the password or
+    key changed meanwhile, the change closes as `lapsed` and is asked again
+    with the new one.
+  - Once asked, it is made as asked on approval, even if nobody reaches the
+    account by then.
+  - Activity records `change-asked` with how many servers it adds, and on
+    approval one `account-put-on` for each server, naming who asked.
 
 ### What a request shows, and to whom
 

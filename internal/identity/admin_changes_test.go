@@ -664,6 +664,94 @@ func TestPeopleOnANewAccountWaitEachOnTheirOwn(t *testing.T) {
 	asks(t, x.alice, "POST", "/api/accounts/"+made.ID+"/grant", personBody(x.bobID))
 }
 
+// Putting an account on more servers waits while anyone is on it or may ask
+// for it: they would reach those servers too. Its password is compared when
+// asked; approving carries none, and closes the change if the password
+// changed meanwhile. An account nobody reaches goes on at once.
+func TestPuttingAnAccountOnMoreServersWaits(t *testing.T) {
+	x := twoAdminFixture(t)
+	const secret = "Synthetic remote password"
+	side, _ := addServerFixture(t, x.alice, x.scans, "Side box", "10.20.0.8:22")
+	back, _ := addServerFixture(t, x.alice, x.scans, "Back box", "10.20.0.9:22")
+	four, _ := addServerFixture(t, x.frank, x.scans, "Four box", "10.20.0.10:22")
+	five, _ := addServerFixture(t, x.frank, x.scans, "Five box", "10.20.0.11:22")
+	six, _ := addServerFixture(t, x.frank, x.scans, "Six box", "10.20.0.12:22")
+	// (Frank adds three: scans are limited per administrator and minute.)
+	put := "/api/accounts/" + x.account + "/servers"
+	on := func(server string) bool {
+		_, _, linked := storedAccountOf(t, x).linkOn(server)
+		return linked
+	}
+	x.on()
+
+	// Nobody reaches it: at once.
+	x.alice.expect("POST", put, putOnSet(secret, side), 204)
+	if !on(side) || len(changesOf(t, x.frank).Changes) != 0 {
+		t.Fatal("an account nobody reaches did not go on at once")
+	}
+
+	// Someone on it: it waits, with the password compared first.
+	approveChange(x.frank, asks(t, x.alice, "POST", x.path("grant"), personBody(x.bobID)), 204)
+	x.alice.expect("POST", put, putOnSet(secret+"-wrong", back), 422)
+	if len(changesOf(t, x.frank).Changes) != 0 {
+		t.Fatal("a wrong password was asked for")
+	}
+	id := asks(t, x.alice, "POST", put, putOnSet(secret, back))
+	if on(back) {
+		t.Fatal("asking put it on")
+	}
+	view := x.shownTo(id, "account-put-on", x.alice, x.frank)
+	if view.AccountName != "deploy" || !slices.Equal(view.ServerNames, []string{"Back box"}) || view.Server != "" || view.Person != "" {
+		t.Fatalf("the view: %+v", view)
+	}
+	if list := entries(t, x.store, kinds("change-asked")); len(list) == 0 || list[0].Detail["kind"] != "account-put-on" || list[0].Detail["adding"] != "1" {
+		t.Fatalf("the asked entry: %+v", list)
+	}
+	x.alice.expect("POST", put, putOnSet(secret, back), 409) // waits already
+	approveChange(x.frank, id, 204)
+	if !on(back) {
+		t.Fatal("approving did not put it on")
+	}
+	if entry := madeBy(t, x.store, "account-put-on", "frank", "alice"); entry.Server != back || entry.Account != x.account {
+		t.Fatalf("the entry: %+v", entry)
+	}
+
+	// Someone who may ask: it waits too, for two servers at once, kept
+	// sorted. Approving makes what was asked even if nobody reaches it by
+	// then, recorded once for each server.
+	x.alice.expect("POST", x.path("revoke"), personBody(x.bobID), 204)
+	approveChange(x.frank, asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.bobID)), 204)
+	id = asks(t, x.frank, "POST", put, putOnSet(secret, five, four))
+	w, e := x.store.waitingChange(id)
+	if e != nil || !slices.Equal(w.Change.Servers, slices.Sorted(slices.Values([]string{five, four}))) || w.Change.Generation != storedAccountOf(t, x).Generation {
+		t.Fatalf("the waiting change: %+v", w)
+	}
+	x.frank.expect("POST", x.path("ask-revoke"), personBody(x.bobID), 204)
+	before := len(entries(t, x.store, kinds("account-put-on")))
+	approveChange(x.alice, id, 204)
+	if !on(four) || !on(five) || len(entries(t, x.store, kinds("account-put-on"))) != before+2 {
+		t.Fatal("approving did not put it on both, once each")
+	}
+	madeBy(t, x.store, "account-put-on", "alice", "frank")
+
+	// The password changes before it is approved: the change closes.
+	approveChange(x.frank, asks(t, x.alice, "POST", x.path("grant"), personBody(x.bobID)), 204)
+	id = asks(t, x.alice, "POST", put, putOnSet(secret, six))
+	x.alice.expect("POST", x.path("password"), inputJSON(map[string]string{"secret": secret + "-2"}), 204)
+	approveChange(x.frank, id, 409)
+	if on(six) {
+		t.Fatal("it went on with a password nobody compared")
+	}
+	if list := entries(t, x.store, kinds("change-expired")); len(list) == 0 || list[0].Detail["why"] != "lapsed" || list[0].Detail["kind"] != "account-put-on" {
+		t.Fatalf("the closed change: %+v", list)
+	}
+	// Asked again with the new password, it waits and goes on.
+	approveChange(x.frank, asks(t, x.alice, "POST", put, putOnSet(secret+"-2", six)), 204)
+	if !on(six) {
+		t.Fatal("asked again, it did not go on")
+	}
+}
+
 // At most maxChanges wait, and the same change waits once.
 func TestTheLimitsOfWaitingChanges(t *testing.T) {
 	x := twoAdminFixture(t)
@@ -739,6 +827,8 @@ func TestTheStoreChecksWaitingChanges(t *testing.T) {
 		{Kind: "person-restarted", Person: id, WasRole: roleAuditor},
 		{Kind: "server-identity", Server: id, Identity: key, WasIdentity: other},
 		{Kind: "server-address", Server: id, Address: "10.20.0.8", Port: 22, Identity: key, WasIdentity: other},
+		{Kind: "account-put-on", Account: id, Servers: []string{id}, Generation: 1},
+		{Kind: "account-put-on", Account: id, Servers: []string{id, strings.Repeat("b", 32)}, Generation: 7},
 		{Kind: "two-admins-off"},
 	}
 	bad := []change{
@@ -759,6 +849,16 @@ func TestTheStoreChecksWaitingChanges(t *testing.T) {
 		{Kind: "server-identity", Server: id, Identity: key},
 		{Kind: "server-address", Server: id, Address: "host.invalid", Port: 22, Identity: key, WasIdentity: other},
 		{Kind: "server-address", Server: id, Address: "10.20.0.8", Identity: key, WasIdentity: other},
+		{Kind: "account-put-on", Account: id, Generation: 1},
+		{Kind: "account-put-on", Account: id, Servers: []string{id}},
+		{Kind: "account-put-on", Servers: []string{id}, Generation: 1},
+		{Kind: "account-put-on", Account: id, Servers: []string{strings.Repeat("b", 32), id}, Generation: 1},
+		{Kind: "account-put-on", Account: id, Servers: []string{id, id}, Generation: 1},
+		{Kind: "account-put-on", Account: id, Servers: []string{"x"}, Generation: 1},
+		{Kind: "account-put-on", Account: id, Servers: slices.Repeat([]string{id}, maxAccountServers+1), Generation: 1},
+		{Kind: "account-put-on", Account: id, Person: id, Servers: []string{id}, Generation: 1},
+		{Kind: "account-person-added", Account: id, Person: id, Servers: []string{id}},
+		{Kind: "account-person-added", Account: id, Person: id, Generation: 1},
 		{Kind: "two-admins-off", Person: id},
 		{Kind: "two-admins-off", Unchecked: true},
 	}
@@ -784,12 +884,16 @@ func TestTheStoreChecksWaitingChanges(t *testing.T) {
 			field.SetString(field.String() + "x")
 		case reflect.Int64:
 			field.SetInt(field.Int() + 1)
-		case reflect.Uint16:
+		case reflect.Uint16, reflect.Uint64:
 			field.SetUint(field.Uint() + 1)
 		case reflect.Bool:
 			field.SetBool(!field.Bool())
 		case reflect.Slice:
-			field.SetBytes(append(slices.Clone(field.Bytes()), 1))
+			if field.Type().Elem().Kind() == reflect.String {
+				field.Set(reflect.Append(field, reflect.ValueOf(id)))
+			} else {
+				field.SetBytes(append(slices.Clone(field.Bytes()), 1))
+			}
 		default:
 			t.Fatalf("a field same does not know: %s", v.Type().Field(i).Name)
 		}
