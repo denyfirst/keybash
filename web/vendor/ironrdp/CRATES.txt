@@ -286,10 +286,10 @@ safe_arch 0.7.4 Zlib OR Apache-2.0 OR MIT
 scopeguard 1.2.0 MIT OR Apache-2.0
 sec1 0.8.1 Apache-2.0 OR MIT
 semver 1.0.28 MIT OR Apache-2.0
-serde 1.0.229 MIT OR Apache-2.0
+serde 1.0.230 MIT OR Apache-2.0
 serde_bytes 0.11.19 MIT OR Apache-2.0
-serde_core 1.0.229 MIT OR Apache-2.0
-serde_derive 1.0.229 MIT OR Apache-2.0
+serde_core 1.0.230 MIT OR Apache-2.0
+serde_derive 1.0.230 MIT OR Apache-2.0
 serde_json 1.0.157 MIT OR Apache-2.0
 serde_urlencoded 0.7.1 MIT/Apache-2.0
 serdect 0.4.3 Apache-2.0 OR MIT
