@@ -2,7 +2,9 @@
 
 Date: 2026-12-08. Status: accepted. This writes down the maintainer's
 decision of 6 December 2026 on an open core, with the details settled from
-7 to 9 December. Nothing in it is built yet except the leak guard.
+7 to 9 December. Nothing in it is built yet except the leak guard. On 9
+December 2026, before any release, the maintainer removed Two administrators
+(ADR 0019) and put a superadmin in the Business edition instead (below).
 
 ## Context
 
@@ -18,15 +20,14 @@ to rule out both.
 ### What stays free, for good
 
 - Everything in this repository today, and everything added to it later.
-- Among others: access on request and approvers (ADR 0019), Two
-  administrators, blocked and time-limited access (ADR 0016), backups,
-  updates, Activity, restricted accounts (`restrict,command=…` keys), and
-  simple OIDC sign-in once built.
+- Among others: access on request and approvers (ADR 0019), blocked and
+  time-limited access (ADR 0016), backups, updates, Activity, restricted
+  accounts (`restrict,command=…` keys), and simple OIDC sign-in once built.
 - **Simple OIDC** means: an administrator invites the person and links their
   identity at the provider; nobody gets an account by signing in; Keybash's
   own second factor stays required; no groups and no provisioning.
 - **A security floor is never Business.** The second factor, Activity,
-  Two administrators, ending access and sessions, backups and updates stay in
+  Needs approval, ending access and sessions, backups and updates stay in
   this repository. So do passkeys and alerts when they are built.
 - **Nothing leaves.** From the first release on, no feature moves from this
   repository to the Business edition, and public code is never moved into the
@@ -39,6 +40,13 @@ to rule out both.
 - **Candidates:** SAML, AD/LDAP, group mapping and automatic provisioning,
   SCIM, SIEM export (outbound only), compliance reports, white-label, and
   high availability. Screen recording, if ever built, comes last (see Limits).
+- **The superadmin** (the maintainer's decision of 9 December 2026; ADR
+  0023 will say how): one person above the administrators, for an
+  organisation with several. They sign in with a password and a phone code,
+  like everyone, and need no hardware key. They manage administrators when
+  one misbehaves, and see what administrators do; auditors keep reading the
+  same record. Personal and Team need no superadmin: there, every
+  administrator's change is made at once and recorded in Activity.
 - **Shipping:** its own signed release, with the same installer shape. A
   licence file is added on the Installation page.
 - **The licence file:**

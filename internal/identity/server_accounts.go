@@ -659,14 +659,6 @@ func (s *Store) addServerAccount(actor string, servers []string, kind, username,
 		if e != nil || len(all) >= maxAllAccounts {
 			return errRefused
 		}
-		// People put on a new account wait for another administrator, each
-		// on their own, while Two administrators is on (ADR 0019): the page
-		// makes it with nobody, then asks for each.
-		if len(people) > 0 {
-			if on, _, e := s.twoAdmins(tx); e != nil || on {
-				return errPeopleWait
-			}
-		}
 		for _, person := range people {
 			if e := s.mayHoldAccess(tx, person); e != nil {
 				return e
@@ -709,28 +701,18 @@ func samePassword(held, typed string) bool {
 // held and never stored: errWrongProof when it differs, before anything else
 // is checked. A key account takes no proof: its key never leaves the gateway.
 func (s *Store) putAccountOn(actor, id string, servers []string, proof string, notes ...activityEntry) error {
-	return s.putAccountOnAct(act{actor: actor}, id, servers, proof, notes...)
-}
-
-// putAccountOnAct is putAccountOn, which waits while Two administrators is on
-// when anyone is on the account, those who need approval too: they would
-// reach the new servers (ADR 0019). The password is compared when the change
-// is asked, and the change keeps the generation of the secret it was
-// compared with: one approved later carries no proof, and goes ahead only if
-// the account still holds that secret.
-func (s *Store) putAccountOnAct(a act, id string, servers []string, proof string, notes ...activityEntry) error {
 	if len(servers) == 0 || len(servers) > maxAccountServers {
 		return errRefused
 	}
-	return s.changeServersAct(a, func(tx *bolt.Tx) error {
+	return s.changeServers(actor, func(tx *bolt.Tx) error {
 		acc, revision, e := s.serverAccount(tx, id)
 		if e != nil {
 			return e
 		}
 		switch {
-		case proof != "" && (a.change != "" || acc.Current.Kind != "password"):
+		case proof != "" && acc.Current.Kind != "password":
 			return errRefused
-		case acc.Current.Kind == "password" && a.change == "" && !samePassword(acc.Current.Secret, proof):
+		case acc.Current.Kind == "password" && !samePassword(acc.Current.Secret, proof):
 			return errWrongProof
 		}
 		all, e := s.serverAccounts(tx, "")
@@ -747,14 +729,6 @@ func (s *Store) putAccountOnAct(a act, id string, servers []string, proof string
 		if e != nil {
 			return e
 		}
-		// Approving goes through the gate even if nobody reaches the account
-		// any more: what was asked is made as asked, or not at all.
-		if len(acc.People) > 0 || a.change != "" {
-			c := change{Kind: "account-put-on", Account: acc.ID, Servers: slices.Sorted(slices.Values(servers)), Generation: acc.Generation}
-			if e := s.gate(tx, a, c); e != nil {
-				return e
-			}
-		}
 		acc.Links = append(acc.Links, links...)
 		sortLinks(acc.Links)
 		for i := range notes {
@@ -768,11 +742,7 @@ func (s *Store) putAccountOnAct(a act, id string, servers []string, proof string
 // when one is given, which it must be on, or wherever it is. stamp says the
 // change is to its secret, which records who made it and when.
 func (s *Store) changeServerAccount(actor, server, id string, now time.Time, stamp bool, change func(tx *bolt.Tx, a *serverAccount) error, notes ...activityEntry) error {
-	return s.changeServerAccountAct(act{actor: actor}, server, id, now, stamp, change, notes...)
-}
-
-func (s *Store) changeServerAccountAct(a act, server, id string, now time.Time, stamp bool, change func(tx *bolt.Tx, a *serverAccount) error, notes ...activityEntry) error {
-	return s.changeServersAct(a, func(tx *bolt.Tx) error {
+	return s.changeServers(actor, func(tx *bolt.Tx) error {
 		acc, revision, e := s.serverAccount(tx, id)
 		if e != nil {
 			return e
@@ -784,7 +754,7 @@ func (s *Store) changeServerAccountAct(a act, server, id string, now time.Time, 
 			return e
 		}
 		if stamp {
-			acc.SetBy, acc.Set = a.actor, now.Unix()
+			acc.SetBy, acc.Set = actor, now.Unix()
 		}
 		s.reach(tx, acc, notes)
 		return s.putServerAccount(tx, acc, revision)
@@ -793,26 +763,17 @@ func (s *Store) changeServerAccountAct(a act, server, id string, now time.Time, 
 
 // setAccountPerson puts a person on an account, or takes them off. Putting
 // someone on says how they connect (ADR 0019): directly, or only within a
-// time a request approved. Either waits for another administrator while Two
-// administrators is on: one gives access, and the other lets one
-// administrator approve the person's request alone. Taking someone off never
-// waits, and their mark and term go with them. errOnAlready: they are on it,
-// and connect the other way.
+// time a request approved. Taking someone off takes their mark and term with
+// them. errOnAlready: they are on it, and connect the other way.
 func (s *Store) setAccountPerson(actor, server, id, person string, allowed, needsApproval bool, now time.Time, notes ...activityEntry) error {
-	return s.setAccountPersonAct(act{actor: actor}, server, id, person, allowed, needsApproval, now, notes...)
-}
-
-func (s *Store) setAccountPersonAct(a act, server, id, person string, allowed, needsApproval bool, now time.Time, notes ...activityEntry) error {
-	if !validID(person) || a.change != "" && !allowed || !allowed && needsApproval {
+	if !validID(person) || !allowed && needsApproval {
 		return errRefused
 	}
-	return s.changeServerAccountAct(a, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
+	return s.changeServerAccount(actor, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
 		at, listed := slices.BinarySearch(acc.People, person)
 		switch {
 		case allowed && listed:
-			// An approved change finds them on it already: it no longer
-			// applies, whichever way they connect.
-			if a.change != "" || acc.needsApproval(person) != needsApproval {
+			if acc.needsApproval(person) != needsApproval {
 				return errOnAlready
 			}
 			return errUnchanged
@@ -822,13 +783,6 @@ func (s *Store) setAccountPersonAct(a act, server, id, person string, allowed, n
 			}
 			if len(acc.People) >= maxAccountPeople {
 				return errRefused
-			}
-			kind := "account-person-added"
-			if needsApproval {
-				kind = "may-ask-added"
-			}
-			if e := s.gate(tx, a, change{Kind: kind, Server: server, Account: id, Person: person}); e != nil {
-				return e
 			}
 			acc.People = slices.Insert(acc.People, at, person)
 			if needsApproval {
@@ -849,20 +803,14 @@ func (s *Store) setAccountPersonAct(a act, server, id, person string, allowed, n
 var errOnAlready = errors.New("on the account already")
 
 // setApproval says how someone on an account connects (ADR 0019). Needing
-// approval takes their direct access away: it never waits, and their
-// sessions through it end at the reload that follows. Connecting directly
-// gives access: it waits for another administrator while Two administrators
-// is on. Either closes a time a request approved. errMissing: they are not
-// on it.
+// approval takes their direct access away, and their sessions through it end
+// at the reload that follows. Either way closes a time a request approved.
+// errMissing: they are not on it.
 func (s *Store) setApproval(actor, server, id, person string, needed bool, now time.Time, notes ...activityEntry) error {
-	return s.setApprovalAct(act{actor: actor}, server, id, person, needed, now, notes...)
-}
-
-func (s *Store) setApprovalAct(a act, server, id, person string, needed bool, now time.Time, notes ...activityEntry) error {
-	if !validID(person) || a.change != "" && needed {
+	if !validID(person) {
 		return errRefused
 	}
-	return s.changeServerAccountAct(a, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
+	return s.changeServerAccount(actor, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
 		if _, listed := slices.BinarySearch(acc.People, person); !listed {
 			return errMissing
 		}
@@ -870,9 +818,6 @@ func (s *Store) setApprovalAct(a act, server, id, person string, needed bool, no
 			return errUnchanged
 		}
 		if !needed {
-			if e := s.gate(tx, a, change{Kind: "approval-lifted", Server: server, Account: id, Person: person}); e != nil {
-				return e
-			}
 			dropID(&acc.NeedsApproval, person)
 		} else {
 			at, _ := slices.BinarySearch(acc.NeedsApproval, person)
@@ -888,18 +833,11 @@ func (s *Store) setApprovalAct(a act, server, id, person string, needed bool, no
 // setAccessTerm blocks or unblocks a listed person on an account, or sets or
 // removes the moment their access ends (ADR 0016). errMissing: they are not
 // on it. An end must be at least a minute and at most 366 days ahead.
-// Unblocking, a later end and no end where there was one give access: they
-// wait for another administrator while Two administrators is on (ADR 0019).
-// Blocking and an earlier end never wait.
-func (s *Store) setAccessTerm(actor, server, id, person string, change func(*accessTerm), now time.Time, notes ...activityEntry) error {
-	return s.setAccessTermAct(act{actor: actor}, server, id, person, change, now, notes...)
-}
-
-func (s *Store) setAccessTermAct(a act, server, id, person string, set func(*accessTerm), now time.Time, notes ...activityEntry) error {
+func (s *Store) setAccessTerm(actor, server, id, person string, set func(*accessTerm), now time.Time, notes ...activityEntry) error {
 	if !validID(person) {
 		return errRefused
 	}
-	return s.changeServerAccountAct(a, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
+	return s.changeServerAccount(actor, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
 		if _, listed := slices.BinarySearch(acc.People, person); !listed {
 			return errMissing
 		}
@@ -915,18 +853,8 @@ func (s *Store) setAccessTermAct(a act, server, id, person string, set func(*acc
 		if t.Until != before.Until && t.Until != 0 && (t.Until < now.Add(untilSoonest).Unix() || t.Until > now.Add(untilLatest).Unix()) {
 			return errRefused
 		}
-		unblocks, later := before.Blocked && !t.Blocked, before.Until != 0 && (t.Until == 0 || t.Until > before.Until)
-		switch {
-		case unblocks && t.Until != before.Until:
+		if before.Blocked && !t.Blocked && t.Until != before.Until {
 			return errRefused // one change at a time
-		case unblocks:
-			if e := s.gate(tx, a, change{Kind: "access-unblocked", Server: server, Account: id, Person: person}); e != nil {
-				return e
-			}
-		case later:
-			if e := s.gate(tx, a, change{Kind: "access-until", Server: server, Account: id, Person: person, Until: t.Until, WasUntil: before.Until}); e != nil {
-				return e
-			}
 		}
 		// Blocking also closes a time a request approved, so unblocking
 		// never brings an approval back by itself (ADR 0019).
@@ -940,16 +868,11 @@ func (s *Store) setAccessTermAct(a act, server, id, person string, set func(*acc
 
 // setAccountApprover names an approver to answer an account's requests, or
 // takes them off (ADR 0019). Only someone whose role is approver is named.
-// Naming one waits for another administrator while Two administrators is on.
 func (s *Store) setAccountApprover(actor, server, id, person string, on bool, now time.Time, notes ...activityEntry) error {
-	return s.setAccountApproverAct(act{actor: actor}, server, id, person, on, now, notes...)
-}
-
-func (s *Store) setAccountApproverAct(a act, server, id, person string, on bool, now time.Time, notes ...activityEntry) error {
-	if !validID(person) || a.change != "" && !on {
+	if !validID(person) {
 		return errRefused
 	}
-	return s.changeServerAccountAct(a, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
+	return s.changeServerAccount(actor, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
 		return s.setListed(tx, &acc.Approvers, person, on, maxApprovers, func(tx *bolt.Tx, person string) error {
 			p, e := s.readAccount(tx, person)
 			if e != nil {
@@ -958,7 +881,7 @@ func (s *Store) setAccountApproverAct(a act, server, id, person string, on bool,
 			if p.Role != roleApprover {
 				return errRefused
 			}
-			return s.gate(tx, a, change{Kind: "approver-added", Server: server, Account: id, Person: person})
+			return nil
 		})
 	}, notes...)
 }
@@ -985,25 +908,14 @@ func (s *Store) setListed(tx *bolt.Tx, list *[]string, person string, on bool, l
 }
 
 // setAccountLongest sets the most a request for the account may ask for,
-// one of requestTimes (ADR 0019). Requests already sent keep their time. A
-// longer time waits for another administrator while Two administrators is
-// on.
+// one of requestTimes (ADR 0019). Requests already sent keep their time.
 func (s *Store) setAccountLongest(actor, server, id string, seconds int64, now time.Time, notes ...activityEntry) error {
-	return s.setAccountLongestAct(act{actor: actor}, server, id, seconds, now, notes...)
-}
-
-func (s *Store) setAccountLongestAct(a act, server, id string, seconds int64, now time.Time, notes ...activityEntry) error {
 	if !slices.Contains(requestTimes, seconds) {
 		return errRefused
 	}
-	return s.changeServerAccountAct(a, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
+	return s.changeServerAccount(actor, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
 		if acc.longest() == seconds {
 			return errUnchanged
-		}
-		if seconds > acc.longest() || a.change != "" {
-			if e := s.gate(tx, a, change{Kind: "longest-changed", Server: server, Account: id, Seconds: seconds, WasSeconds: acc.longest()}); e != nil {
-				return e
-			}
 		}
 		acc.Longest = seconds
 		if seconds == defaultLongest {

@@ -4,9 +4,11 @@ Date: 2026-12-06. Status: accepted, the maintainer's decision of the same
 day, with the Approver role they proposed. It is the roadmap's "access
 requests with approval" (approved on 27 November), and it answers the
 question ADR 0005 and ADR 0018 left open: whether some changes should need a
-second administrator. Both parts are built: Part 1 (the Approver role, the
-account's lists, asking and approving) and Part 2 (Two administrators; see
-"Two administrators, as built" below).
+second administrator. Part 1 (the Approver role, the account's lists, asking
+and approving) is built and stays. Part 2 (Two administrators) was built and
+then removed on 9 December 2026, the maintainer's decision, before any
+release: see "Two administrators removed" at the end. Its sections stay as
+the record of what was built.
 
 ## Context
 
@@ -418,7 +420,7 @@ Following `ENGINEERING.md`, with sabotage both ways:
   - a fresh factor is needed;
   - the end comes through ADR 0016;
   - **End now** by the approver.
-- **Two administrators:**
+- **Two administrators** (removed on 9 December 2026, with its tests):
   - it cannot be turned on with one administrator;
   - each kind of change waits, and its own administrator cannot approve it;
   - an approved change is checked again and refused when out of date;
@@ -437,16 +439,13 @@ Following `ENGINEERING.md`, with sabotage both ways:
   Administrators choose who has the role, and may narrow each account to its
   own approvers. An account that names none can be approved by every
   approver.
-- Two administrators protects against one compromised administrator account,
-  not two, and not against root on the gateway's server.
-- With Two administrators off, one administrator can still put themselves on
-  any account and move a server to a different identity (ADR 0005, ADR 0018).
-  This setting is how to close that.
-- An administrator may need approval, and never approves their own request.
-  With Two administrators off they can still let themselves connect directly
-  again alone, so the rule's sheet, the question before it and a person's
-  sheet name every such administrator and point to the setting (9 December
-  2026), rather than let the mark pass for a control it is not then.
+- One administrator alone can put themselves on any account, lift their own
+  Needs approval, and move a server to a different identity (ADR 0005, ADR
+  0018). Nothing stops it in the free edition; Activity records each, and
+  auditors read it. In the Business edition a superadmin oversees
+  administrators (ADR 0020).
+- An administrator who needs approval connects only for a time approved,
+  like anyone, and never approves their own request.
 - The reason is typed by people and kept as typed (shown escaped). Someone
   could still type a secret there despite the warning.
 - Until alerts exist, a request is answered only as fast as an approver
@@ -456,6 +455,31 @@ Following `ENGINEERING.md`, with sabotage both ways:
 
 1. **Part 1:** the Approver role; May ask, Approvers and the longest time;
    asking and approving: the store, the API and the pages.
-2. **Part 2:** Two administrators.
+2. **Part 2:** Two administrators (built, then removed on 9 December 2026).
 
 Each is its own pull request with its tests and sabotage.
+
+## Two administrators removed (9 December 2026)
+
+The maintainer removed Two administrators before any release. It made
+Keybash harder to use than the protection was worth: one setting changed
+what a dozen sheets did and said, Requests held a second queue, turning it
+off waited too, and a console command was needed for when the other
+administrators had gone. When one of two administrators leaves, the one who
+stays could do nothing until that command was run. Security comes first, and
+ease of use right after it; this cost too much of the second.
+
+- **What changes:** every change an administrator makes happens at once
+  again, as before Part 2, and is recorded in Activity. Nothing waits on
+  Requests, and no sheet asks another administrator.
+- **Needs approval is the same for everyone.** An administrator marked Needs
+  approval connects only for a time approved, like anyone, and lifting the
+  mark lets them connect directly again. The sheets carry no note about
+  administrators.
+- **Oversight:** auditors read Activity, which records every administrator's
+  change. In the Business edition a superadmin, one person who signs in with
+  a password and a phone code, manages administrators and sees what they do
+  (ADR 0020; ADR 0023 will say how). Personal and Team have none.
+- **Data from before:** the setting and any change still waiting are erased
+  when the database opens, and a restore drops them from an earlier backup.
+  `keybash two-admins-off` is gone. Activity entries from before still read.

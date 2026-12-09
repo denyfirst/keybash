@@ -184,27 +184,20 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 	}
 	// The changed account's open sessions and terminals end now, not at their
 	// next request, and who may use each server account is read again: a
-	// deleted person and a new auditor are on none. A change that gives
-	// access or someone's say waits for another administrator while Two
-	// administrators is on (ADR 0019): kept, and answered 202.
+	// deleted person and a new auditor are on none.
 	l.mu.Lock()
-	waiting, e := l.waitsLocked(s, e)
-	if waiting == "" {
-		for _, other := range l.sessions {
-			if other.owner == target {
-				l.refreshLocked(other.username)
-				break
-			}
+	for _, other := range l.sessions {
+		if other.owner == target {
+			l.refreshLocked(other.username)
+			break
 		}
-		if l.remote != nil {
-			_ = l.reloadServersLocked()
-		}
+	}
+	if l.remote != nil {
+		_ = l.reloadServersLocked()
 	}
 	l.mu.Unlock()
 	switch {
-	case waiting != "":
-		waitingReply(w, waiting)
-	case e == errTaken || e == errLastAdmin || e == errNoPhone || e == errDuplicate || e == errStale:
+	case e == errTaken || e == errLastAdmin || e == errNoPhone:
 		refuse(w, 409)
 	case e == errLimited:
 		identityError(w, errLimited)

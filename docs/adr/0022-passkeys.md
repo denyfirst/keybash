@@ -94,9 +94,9 @@ authenticator's binary CBOR encoding.
 - **A restore removes every passkey**, and Passkeys only with them, as it
   already resets every phone (ADR 0015). An older backup would otherwise
   bring back a passkey that was removed because its device was lost.
-- **Two administrators** (ADR 0019): a person's own passkeys and Passkeys
-  only never wait. Like replacing one's phone, they change only one's own
-  factors, behind a fresh proof.
+- **Only one's own:** a person's own passkeys and Passkeys only, like
+  replacing one's phone, change only one's own factors, behind a fresh
+  proof.
 - **Activity** records each addition and removal with the passkey's name,
   and each sign-in and confirmation says it was a passkey and which one.
 

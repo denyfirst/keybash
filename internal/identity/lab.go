@@ -101,9 +101,6 @@ type Lab struct {
 	watchEvery          time.Duration // see WatchCertificates; 0: never
 	// The update check (ADR 0013); see CheckReleases.
 	release releaseCheck
-	// When the next change waiting for a second administrator expires (ADR
-	// 0019); zero for none known.
-	changesNext time.Time
 	// Copies on this server (ADR 0015).
 	backup     backupState
 	background sync.WaitGroup
@@ -227,7 +224,6 @@ func (l *Lab) expirer() {
 			l.accessEndsLocked()
 			// Requests nobody answered in time expire (ADR 0019).
 			l.requestsDueLocked()
-			l.changesDueLocked()
 			l.scheduledBackupLocked()
 			l.mu.Unlock()
 		}

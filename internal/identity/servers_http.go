@@ -422,13 +422,11 @@ func (l *Lab) scanCertificateLocked(ctx context.Context, id [32]byte, s *session
 // server's own console, so a change cannot be accepted without looking there.
 // Returns with l.mu released.
 func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *session) {
-	status, waiting := 204, ""
+	status := 204
 	var result any
 	defer func() {
 		l.mu.Unlock()
 		switch {
-		case waiting != "":
-			waitingReply(w, waiting)
 		case result != nil:
 			jsonReply(w, result)
 		case status == 204:
@@ -1086,17 +1084,12 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		status = 404
 		return
 	}
-	// A change that gives access or trust waits for another administrator
-	// while Two administrators is on (ADR 0019): kept, and answered 202.
-	if waiting, e = l.waitsLocked(s, e); waiting != "" {
-		return
-	}
 	switch {
 	case e == errUnchanged: // nothing to write, and nothing was recorded
 		e = nil
 	case e == errMissing:
 		status = 404
-	case e == errDuplicate, e == errPeopleWait, e == errStale, e == errOnAlready:
+	case e == errDuplicate, e == errOnAlready:
 		status = 409
 	case e == errLimited:
 		status = 429

@@ -1741,48 +1741,13 @@ a.rule-word:hover { text-decoration: underline; text-underline-offset: 0.18em; }
 /* On Accounts, a row someone may ask for says so beside its name. */
 .request-tag { color: var(--tool); }
 .request-tag .chip-glyph .g-dot { fill: currentColor; stroke: none; }
-/* Two administrators (ADR 0019). A sheet whose change waits says so above its
-   buttons, in the quiet amber of waiting, never the red of an alarm. */
-.waits-note, .lift-note { display: flex; align-items: flex-start; gap: 0.55rem; margin: 0.9rem 0 0; padding: 0.6rem 0.8rem; font-size: 0.86rem; color: var(--ink); background: color-mix(in srgb, var(--weak) 7%, var(--paper-sunk)); border: 1px solid color-mix(in srgb, var(--weak) 30%, var(--rule)); border-radius: var(--radius); }
-.waits-note[hidden], .lift-note[hidden] { display: none; }
-/* Who will connect without asking: the same quiet amber, said before Save. */
+/* Who will connect without asking (ADR 0019): said above a sheet's buttons
+   before Save, in a quiet amber, never the red of an alarm. */
+.lift-note { display: flex; align-items: flex-start; gap: 0.55rem; margin: 0.9rem 0 0; padding: 0.6rem 0.8rem; font-size: 0.86rem; color: var(--ink); background: color-mix(in srgb, var(--weak) 7%, var(--paper-sunk)); border: 1px solid color-mix(in srgb, var(--weak) 30%, var(--rule)); border-radius: var(--radius); }
+.lift-note[hidden] { display: none; }
 .lift-note .waits-glyph { stroke: var(--weak); }
 .waits-glyph { flex: none; width: 1.15rem; height: 1.15rem; margin-top: 0.05rem; fill: none; stroke: var(--weak); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-/* Changes waiting, on Requests: laid out as requests are, each with what it
-   changes from and to. A fingerprint is set whole, in the mono face. */
-.change-list { display: grid; gap: 0.6rem; grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.change-row { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; }
-.change-row .record-meta { flex-basis: 100%; }
-.change-row .pill { justify-self: start; margin-top: 0.15rem; }
-.change-row .record-actions { align-self: center; }
-.change-icon { color: var(--weak); }
-.change-glyph { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.change-diff, .change-print { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.5rem; flex-basis: 100%; margin: 0.4rem 0 0; font-size: 0.86rem; color: var(--ink-soft); }
-.change-print + .change-print { margin-top: 0.2rem; }
-.change-label { min-width: 7.5rem; font-size: 0.78rem; font-weight: 600; letter-spacing: 0.02em; color: var(--ink-faint); }
-.change-was { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-faint) 60%, transparent); }
-.change-arrow { color: var(--ink-faint); }
-.change-now { color: var(--ink); font-weight: 650; }
-.change-print code { font-family: var(--mono); font-size: 0.8rem; color: var(--ink); overflow-wrap: anywhere; }
-.change-unchecked { flex-basis: 100%; margin: 0.3rem 0 0; color: var(--weak); }
-#changes-head { margin-top: 0; }
-#changes-head:not([hidden]) ~ #requests-waiting-head { margin-top: 1.6rem; }
-/* The sheet that approves one: the change, as on Requests, set apart. */
-.change-what { margin: 0.4rem 0 0.6rem; padding: 0.75rem 0.95rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-left: 3px solid color-mix(in srgb, var(--weak) 60%, var(--rule)); border-radius: 0 var(--radius) var(--radius) 0; }
-.change-sentence { margin: 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.change-what .change-label { min-width: 6.5rem; }
-@media (max-width: 760px) {
-  .change-list { grid-template-columns: auto minmax(0, 1fr); }
-  .change-row .pill, .change-row .record-actions { grid-column: 1 / -1; }
-  .change-label { min-width: 0; flex-basis: 100%; }
-}
-@media (max-width: 520px) {
-  #install-two-admins .install-card-head { flex-wrap: wrap; }
-  #install-two-admins .release-pill { margin-left: 3.8rem; }
-}
-#changes-head:not([hidden]) ~ #requests-waiting-head[hidden] + #requests-waiting + #requests-done-head { margin-top: 1.6rem; }
 /* A switch that cannot change now still shows which way it is set: on, in a
    quieter accent; off, with its knob drawn in both schemes. */
 .switch-row input:checked:disabled + .switch { background: color-mix(in srgb, var(--accent) 45%, var(--card)); border-color: color-mix(in srgb, var(--accent) 70%, var(--card)); }
 .switch-row input:disabled:not(:checked) + .switch::after { background: var(--rule); box-shadow: none; }
-#install-two-admins > .hint { margin: 0.9rem 0 0; }

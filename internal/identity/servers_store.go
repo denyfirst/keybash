@@ -257,20 +257,11 @@ func (s *Store) listServers() ([]webServer, error) {
 // changeServers runs one change by an administrator who is active when it
 // commits, and keeps the reason fn refused with.
 func (s *Store) changeServers(actor string, fn func(*bolt.Tx) error, notes ...activityEntry) error {
-	return s.changeServersAct(act{actor: actor}, fn, notes...)
-}
-
-// changeServersAct is changeServers for a change that may be a waiting one
-// being approved (ADR 0019): then fn must pass its gate, or nothing commits.
-func (s *Store) changeServersAct(a act, fn func(*bolt.Tx) error, notes ...activityEntry) error {
 	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
-		if by, e := s.readAccount(tx, a.actor); e != nil || !activeAdmin(by) {
+		if by, e := s.readAccount(tx, actor); e != nil || !activeAdmin(by) {
 			return errRefused
 		}
-		if e := fn(tx); e != nil {
-			return e
-		}
-		return s.taken(tx, a)
+		return fn(tx)
 	})
 }
 
@@ -347,11 +338,7 @@ func (s *Store) addWebServer(actor string, w webServer, now time.Time, notes ...
 
 // editServer changes one listed server; change refuses with a reason.
 func (s *Store) editServer(actor, id string, change func(*bolt.Tx, *webServer) error, notes ...activityEntry) error {
-	return s.editServerAct(act{actor: actor}, id, change, notes...)
-}
-
-func (s *Store) editServerAct(a act, id string, change func(*bolt.Tx, *webServer) error, notes ...activityEntry) error {
-	return s.changeServersAct(a, func(tx *bolt.Tx) error {
+	return s.changeServers(actor, func(tx *bolt.Tx) error {
 		w, e := s.server(tx, id)
 		if e != nil {
 			return e
@@ -382,25 +369,14 @@ func (s *Store) renameServer(actor, id, name string, notes ...activityEntry) err
 }
 
 // repinServer replaces an SSH server's pinned host key. Sessions through its
-// accounts end, and new ones are checked against the new key. A different
-// key is a new identity, which waits for another administrator while Two
-// administrators is on (ADR 0019).
+// accounts end, and new ones are checked against the new key.
 func (s *Store) repinServer(actor, id string, hostKey []byte, notes ...activityEntry) error {
-	return s.repinServerAct(act{actor: actor}, id, hostKey, notes...)
-}
-
-func (s *Store) repinServerAct(a act, id string, hostKey []byte, notes ...activityEntry) error {
 	if _, ok := ed25519HostKey(hostKey); !ok {
 		return errRefused
 	}
-	return s.editServerAct(a, id, func(tx *bolt.Tx, w *webServer) error {
+	return s.editServer(actor, id, func(tx *bolt.Tx, w *webServer) error {
 		if w.Protocol != "ssh" {
 			return errRefused
-		}
-		if !bytes.Equal(w.HostKey, hostKey) || a.change != "" {
-			if e := s.gate(tx, a, change{Kind: "server-identity", Server: id, Identity: bytes.Clone(hostKey), WasIdentity: bytes.Clone(w.HostKey)}); e != nil {
-				return e
-			}
 		}
 		w.HostKey = bytes.Clone(hostKey)
 		return nil
@@ -411,21 +387,11 @@ func (s *Store) repinServerAct(a act, id string, hostKey []byte, notes ...activi
 // through its accounts end, and new ones are checked against the new one.
 // Checked on the console, the server is checked from then on; pinned without
 // that check, a new certificate leaves it unchecked, and the same one leaves
-// it as it was. A different certificate waits like a new host key.
+// it as it was.
 func (s *Store) repinCertificate(actor, id string, certificate []byte, unchecked bool, notes ...activityEntry) error {
-	return s.repinCertificateAct(act{actor: actor}, id, certificate, unchecked, notes...)
-}
-
-func (s *Store) repinCertificateAct(a act, id string, certificate []byte, unchecked bool, notes ...activityEntry) error {
-	return s.editServerAct(a, id, func(tx *bolt.Tx, w *webServer) error {
+	return s.editServer(actor, id, func(tx *bolt.Tx, w *webServer) error {
 		if w.Protocol != "rdp" {
 			return errRefused
-		}
-		if !bytes.Equal(w.Certificate, certificate) || a.change != "" {
-			c := change{Kind: "server-identity", Server: id, Identity: bytes.Clone(certificate), WasIdentity: bytes.Clone(w.Certificate), Unchecked: unchecked}
-			if e := s.gate(tx, a, c); e != nil {
-				return e
-			}
 		}
 		w.Unchecked = unchecked && (w.Unchecked || !bytes.Equal(w.Certificate, certificate))
 		w.Certificate = bytes.Clone(certificate)
@@ -436,34 +402,22 @@ func (s *Store) repinCertificateAct(a act, id string, certificate []byte, unchec
 // moveServer puts a server at another literal address or port (ADR 0005),
 // with the identity that answered there. If that identity is the one pinned,
 // the server stays as it was, checked or not. A different one replaces it, and
-// an RDP server is left unchecked only if the administrator chose that; that
-// waits for another administrator while Two administrators is on. was is
-// the identity the administrator's page compared against; if it changed
+// an RDP server is left unchecked only if the administrator chose that. was
+// is the identity the administrator's page compared against; if it changed
 // meanwhile, nothing moves. No other listed server may answer at the new
 // address. Sessions through its accounts end, as when its identity changes.
 func (s *Store) moveServer(actor, id string, was []byte, address string, port uint16, identity []byte, unchecked bool, notes ...activityEntry) error {
-	return s.moveServerAct(act{actor: actor}, id, was, address, port, identity, unchecked, notes...)
-}
-
-func (s *Store) moveServerAct(a act, id string, was []byte, address string, port uint16, identity []byte, unchecked bool, notes ...activityEntry) error {
 	if _, ok := serverAddress(address); !ok || port == 0 {
 		return errRefused
 	}
-	return s.editServerAct(a, id, func(tx *bolt.Tx, w *webServer) error {
+	return s.editServer(actor, id, func(tx *bolt.Tx, w *webServer) error {
 		// Only a server at a literal address moves: one at a DNS name came
-		// from the server file with the addresses its name was pinned to. A
-		// waiting move compares the identity pinned now at its gate.
-		if w.Hostname != "" || a.change == "" && !bytes.Equal(w.identity(), was) || unchecked && w.Protocol != "rdp" {
+		// from the server file with the addresses its name was pinned to.
+		if w.Hostname != "" || !bytes.Equal(w.identity(), was) || unchecked && w.Protocol != "rdp" {
 			return errRefused
 		}
 		if w.Address == address && w.Port == port {
 			return errUnchanged
-		}
-		if !bytes.Equal(identity, was) || a.change != "" {
-			c := change{Kind: "server-address", Server: id, Address: address, Port: port, Identity: bytes.Clone(identity), WasIdentity: bytes.Clone(w.identity()), Unchecked: unchecked}
-			if e := s.gate(tx, a, c); e != nil {
-				return e
-			}
 		}
 		w.Address, w.Port = address, port
 		if !bytes.Equal(identity, was) {
