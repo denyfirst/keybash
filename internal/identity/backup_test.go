@@ -115,9 +115,9 @@ func TestBackupRestoresEveryRecordAndResetsMFA(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture account refused")
 	}
-	// Access on request (ADR 0019): bob may ask for the password account,
-	// for up to a day, and a request of his waits.
-	if s.setAccountAsker(alice.ID, server, passwordID, bob.ID, true, now) != nil || s.setAccountLongest(alice.ID, server, passwordID, 86400, now) != nil {
+	// Access on request (ADR 0019): bob is on the password account needing
+	// approval, for up to a day, and a request of his waits.
+	if s.setAccountPerson(alice.ID, server, passwordID, bob.ID, true, true, now) != nil || s.setAccountLongest(alice.ID, server, passwordID, 86400, now) != nil {
 		t.Fatal("fixture lists refused")
 	}
 	if _, e := s.askAccess(bob.ID, passwordID, 3600, "Synthetic request reason", now); e != nil {

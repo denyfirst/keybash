@@ -24,7 +24,6 @@ type askState struct {
 	request string // the waiting request's ID
 	denied  string // the approver's reason, "-" for none
 	at      int64  // when it was denied
-	gave    int64  // the latest end of access an approved request gave that still runs
 }
 
 // asksLeftLocked reports whether person may send one more request now, and
@@ -79,12 +78,8 @@ func (l *Lab) reloadRequestsLocked() error {
 		}
 	}
 	wait, keep := int64(requestWait/time.Second), int64(requestKeep/time.Second)
-	gave := make(map[string]int64)
 	for _, q := range list {
 		key := q.Account + "/" + q.Person
-		if q.State == requestApproved && q.Until > now.Unix() && q.Until > gave[key] {
-			gave[key] = q.Until
-		}
 		switch {
 		case q.open(now):
 			asks[key] = askState{request: q.ID}
@@ -113,33 +108,8 @@ func (l *Lab) reloadRequestsLocked() error {
 		}
 		asks[key] = askState{denied: note, at: q.Answered}
 	}
-	for key, until := range gave {
-		state := asks[key]
-		state.gave = until
-		asks[key] = state
-	}
 	l.remote.asks, l.remote.requestsNext = asks, next
 	return nil
-}
-
-// standingLocked lists who is on the account's May ask and on the account
-// other than through a request approved for it that still runs: access
-// given before ADR 0019's rule held, or restored from a backup of then. They
-// connect without asking, so the pages show them beside the rule, with Take
-// off. Nothing takes their access away by itself.
-func (l *Lab) standingLocked(a serverAccount) []string {
-	standing, now := make([]string, 0), l.now().Unix()
-	for _, person := range a.MayAsk {
-		if _, on := slices.BinarySearch(a.People, person); !on {
-			continue
-		}
-		t := a.term(person)
-		if gave := l.remote.asks[a.ID+"/"+person].gave; t.Until != 0 && t.Until <= gave && now < t.Until {
-			continue
-		}
-		standing = append(standing, person)
-	}
-	return standing
 }
 
 // requestsDueLocked runs every second: once a request is past its wait or
@@ -156,9 +126,9 @@ func (l *Lab) requestsDueLocked() {
 	_ = l.reloadRequestsLocked()
 }
 
-// askRowLocked is the card of an account s's person may ask for and is not
-// on (ADR 0019): its server as on any card, what their requests say, and
-// nothing it would open.
+// askRowLocked is the card of an account s's person is on needing approval,
+// with no approved time running (ADR 0019): its server as on any card, what
+// their requests say, and nothing it would open.
 func (l *Lab) askRowLocked(s *session, link string, info accountInfo) accessRow {
 	trust := "unavailable"
 	if t, ok := l.remote.targets[info.server]; ok && usableTarget(t, l.now()) && kindFits(t.Protocol, info.kind) {
@@ -236,7 +206,7 @@ func (l *Lab) requestsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 			return
 		}
 		info, listed := l.remote.accounts[fields["account"]]
-		if !listed || !info.mayAsk[s.owner] {
+		if !listed || !info.needsApproval[s.owner] {
 			status = 404
 			return
 		}
@@ -293,7 +263,7 @@ func (l *Lab) requestsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 			status = 400
 			return
 		}
-		e = l.store.answerRequest(s.owner, request, true, "", now, l.noteLocked(s, "request-approved"), l.noteLocked(s, "access-until"))
+		e = l.store.answerRequest(s.owner, request, true, "", now, l.noteLocked(s, "request-approved"))
 	case "deny":
 		fields, ok := readFields(w, r, 2048, "reason")
 		if !ok || fields["reason"] != "" && !reasonText(fields["reason"]) {

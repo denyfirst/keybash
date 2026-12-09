@@ -193,20 +193,24 @@ Requests for access (ADR 0019) have an API of their own:
   newest 60 requests the viewer may see, each with at most three server
   names and the count of the rest; `more` counts those not shown, and
   `waiting` those the viewer may answer. An approved one says `running`
-  while the person is still on the account until the end it gave, and `end`
-  when the viewer may end it now.
+  while the time it opened still runs, and `end` when the viewer may end it
+  now.
 - `POST /api/requests` with `account` (the link ID a card of
   `/api/access` names), `seconds` and `reason`. A ready session is enough:
-  asking gives nothing. 404 when the person may not ask for it, 409 when one
-  waits already, 422 when nobody else could approve it, 429 past a limit.
+  asking gives nothing. 404 when the person does not need approval for it or
+  is within an approved time, 409 when one waits already, 422 when nobody
+  else could approve it, 429 past a limit.
 - `POST /api/requests/{id}/withdraw`, by its asker.
 - `POST /api/requests/{id}/approve`, `/deny` (with an optional `reason`) and
   `/end`: the Approver or Administrator role, a factor proved within the
   fresh window, and the servers limit. 404 for a request the actor cannot
   act on; 409, and the request closes, when it no longer applies.
-- An administrator sets an account's lists with fresh proof:
-  `POST /api/accounts/{id}/ask-grant`, `ask-revoke`, `approver-grant` and
-  `approver-revoke`, each with `person`, and `longest` with `seconds`.
+- An administrator sets how each person on an account connects with fresh
+  proof: `POST /api/accounts/{id}/grant` takes an optional `needs_approval`,
+  `yes` or `no`, and `approval-require` and `approval-lift` take `person`
+  (404 when they are not on it, 409 when they connect that way already).
+  `approver-grant` and `approver-revoke` take `person`, and `longest` takes
+  `seconds`.
 
 Two administrators (ADR 0019, part 2):
 

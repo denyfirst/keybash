@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/terminalweb"
 	bolt "go.etcd.io/bbolt"
 )
 
 // requestLab is an administrator (alice), a user (bob), two approvers (carol
-// and erin) and an auditor (dave), with an account on the server that nobody
-// is on and bob may ask for (ADR 0019).
+// and erin) and an auditor (dave), with an account on the server that bob
+// alone is on, needing approval (ADR 0019).
 type requestLab struct {
 	*adminLab
 	bob, carol, erin, dave          *custodyClient
@@ -36,8 +37,14 @@ func requestFixture(t *testing.T) *requestLab {
 	r.daveID = p.ID
 	r.aliceID = mustLookup(t, r.store, "alice").ID
 	r.account = accountFixture(t, r.l, r.target.ID, "deploy", "Synthetic remote password")
-	r.list(r.account, "ask-grant", r.bobID, 204)
+	r.onNeedingApproval(r.account, r.bobID, 204)
 	return r
+}
+
+// onNeedingApproval is alice putting person on account, needing approval.
+func (r *requestLab) onNeedingApproval(account, person string, status int) {
+	r.t.Helper()
+	r.alice.expect("POST", accountPath(r.target.ID, account, "grant"), inputJSON(map[string]string{"person": person, "needs_approval": "yes"}), status)
 }
 
 // list is alice changing one of an account's lists for one person.
@@ -46,26 +53,34 @@ func (r *requestLab) list(account, action, person string, status int) {
 	r.alice.expect("POST", accountPath(r.target.ID, account, action), inputJSON(map[string]string{"person": person}), status)
 }
 
-// standingBeside puts person on account directly, beside its May ask, as a
-// store from before ADR 0019's rule, or a backup of then, could hold.
-func standingBeside(t *testing.T, f *adminLab, account, person string) {
+// keptBefore writes account as a record from before Needs approval kept it
+// (ADR 0019): its people and terms as given, and May ask as its own list,
+// under its old name. Written raw, as an older Keybash or a backup of then
+// left it, without the checks a write makes now. The gateway then reads its
+// accounts again, and says whether they read.
+func keptBefore(t *testing.T, f *adminLab, account string, people, mayAsk []string, terms []accessTerm) error {
 	t.Helper()
 	if f.store.update(func(tx *bolt.Tx) error {
 		a, revision, e := f.store.serverAccount(tx, account)
 		if e != nil {
 			return e
 		}
-		at, _ := slices.BinarySearch(a.People, person)
-		a.People = slices.Insert(a.People, at, person)
-		return f.store.putServerAccount(tx, a, revision)
+		a.People, a.Terms, a.NeedsApproval, a.OldMayAsk = people, terms, nil, mayAsk
+		plain, e := json.Marshal(a)
+		if e != nil {
+			return e
+		}
+		sealed, e := f.store.seal(tx, "server-account-v2", account, account, revision+1, plain)
+		if e != nil {
+			return e
+		}
+		return tx.Bucket(serverAccountBucket).Put([]byte(account), sealed)
 	}) != nil {
 		t.Fatal("fixture write failed")
 	}
 	f.l.mu.Lock()
 	defer f.l.mu.Unlock()
-	if f.l.reloadServersLocked() != nil {
-		t.Fatal("fixture reload failed")
-	}
+	return f.l.reloadServersLocked()
 }
 
 func askFor(c *custodyClient, account string, seconds int64, reason string, status int) {
@@ -125,7 +140,7 @@ func sweep(f *adminLab) {
 	f.l.mu.Unlock()
 }
 
-// May ask shows the account's server with Ask for access and opens
+// Needing approval shows the account's server with Ask for access and opens
 // nothing. Sending a request gives nothing either: it waits, recorded, for
 // someone else to answer it, and only its asker sees it on their card.
 func TestAskingGivesNothingAndWaitsForAnApprover(t *testing.T) {
@@ -135,11 +150,11 @@ func TestAskingGivesNothingAndWaitsForAnApprover(t *testing.T) {
 		t.Fatalf("the card: %+v", row)
 	}
 	if mayUse(r.adminLab, r.bobID, r.account) {
-		t.Fatal("May ask opened the account")
+		t.Fatal("needing approval opened the account")
 	}
 	r.bob.expect("POST", "/api/remote/open", inputJSON(map[string]string{"account": r.account}), 401)
 	if _, shown := rowFor(rowsOf(t, r.erin), r.account); shown {
-		t.Fatal("someone not on May ask sees the account")
+		t.Fatal("someone not on the account sees it")
 	}
 	r.dave.expect("GET", "/api/access", "", 403)
 
@@ -204,10 +219,29 @@ func TestAskingGivesNothingAndWaitsForAnApprover(t *testing.T) {
 	r.erin.expect("POST", "/api/requests/"+id+"/withdraw", "{}", 404)
 }
 
-// Approving puts the person on the account until the moment of approval plus
-// the time asked; from there the end is ADR 0016's. It is an approver's or
-// an administrator's, with a fresh factor, and is recorded with the end.
-func TestApprovingPutsThePersonOnForTheTimeAsked(t *testing.T) {
+// Approving opens a time on the account from the moment of approval for the
+// time asked; it puts nobody on. It is an approver's or an administrator's,
+// with a fresh factor, and is recorded with its end. When the time is up,
+// the person stays on the account and asks again.
+// The end of an approved time ends a session opened through it within a
+// second of the expirer, and leaves the person on the account (ADR 0019).
+func TestTheEndOfAnApprovedTimeEndsItsSessions(t *testing.T) {
+	r := requestFixture(t)
+	askFor(r.bob, r.account, 900, "Read one log line", 204)
+	r.carol.expect("POST", "/api/requests/"+waitingID(t, r.bob, r.account)+"/approve", "{}", 204)
+	r.advance(15*time.Minute - time.Second)
+	bob, _ := r.signIn("bob") // the idle limit outlived his sign-in
+	lease, raw, ctx, started := openLive(t, r.l, bob, r.account, "terminal")
+	defer closeLive(r.l, lease, raw, ctx, started)
+	r.advance(time.Second)
+	expire(r.adminLab)
+	endedWith(t, ctx, terminalweb.ReasonAccessEnded)
+	if term, listed := termOf(t, r.adminLab, r.account, r.bobID); !listed || term.Open != 0 || mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatalf("after the time: listed %v, %+v", listed, term)
+	}
+}
+
+func TestApprovingOpensTheTimeAsked(t *testing.T) {
 	r := requestFixture(t)
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
 	id := waitingID(t, r.bob, r.account)
@@ -222,86 +256,96 @@ func TestApprovingPutsThePersonOnForTheTimeAsked(t *testing.T) {
 	r.carol.expect("POST", path+"/approve", `{"x":"1"}`, 400)
 	r.advance(freshProof)
 	r.carol.expect("POST", path+"/approve", "{}", 428)
-	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed {
-		t.Fatal("an approval without a fresh factor put bob on")
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Open != 0 || mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatal("an approval without a fresh factor opened the account")
 	}
 	carol, _ := r.signIn("carol")
 	approved := r.now
 	carol.expect("POST", path+"/approve", "{}", 204)
 	term, listed := termOf(t, r.adminLab, r.account, r.bobID)
-	if !listed || term.Until != approved.Add(time.Hour).Unix() || term.Blocked {
+	if !listed || term.Open != approved.Add(time.Hour).Unix() || term.Until != 0 || term.Blocked {
 		t.Fatalf("after approval: listed %v, %+v", listed, term)
+	}
+	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || !slices.Equal(a.People, []string{r.bobID}) || !a.needsApproval(r.bobID) {
+		t.Fatal("approving changed who is on the account, or their mark")
 	}
 	if !mayUse(r.adminLab, r.bobID, r.account) {
 		t.Fatal("the approved account does not open")
 	}
-	if row, _ := rowFor(rowsOf(t, r.bob), r.account); row.Ask != "" || row.Until != term.Until || row.Trust != "verified" {
+	if row, _ := rowFor(rowsOf(t, r.bob), r.account); row.Ask != "" || row.Until != term.Open || row.Trust != "verified" {
 		t.Fatalf("the card after approval: %+v", row)
 	}
-	// Newest first: the end, then the approval, in one transaction.
+	// One entry, with the end of the time it gave.
 	said := entries(t, r.store, kinds("request-approved", "access-until"))
-	if len(said) != 2 {
+	if len(said) != 1 || said[0].Kind != "request-approved" || said[0].Actor != r.carolID || said[0].Person != r.bobID || said[0].Account != r.account || said[0].PersonName != "bob" {
 		t.Fatalf("recorded %+v", said)
 	}
-	said[0], said[1] = said[1], said[0]
-	for _, e := range said {
-		if e.Actor != r.carolID || e.Person != r.bobID || e.Account != r.account || e.PersonName != "bob" {
-			t.Fatalf("recorded %+v", e)
-		}
-	}
-	if d := said[0].Detail; said[0].Kind != "request-approved" || d["request"] != id || d["seconds"] != "3600" || d["until"] != strconv.FormatInt(term.Until, 10) {
+	if d := said[0].Detail; d["request"] != id || d["seconds"] != "3600" || d["until"] != strconv.FormatInt(term.Open, 10) {
 		t.Fatalf("recorded %+v", said[0])
-	}
-	if said[1].Kind != "access-until" || said[1].Detail["until"] != strconv.FormatInt(term.Until, 10) {
-		t.Fatalf("recorded %+v", said[1])
 	}
 	carol.expect("POST", path+"/approve", "{}", 409)
 	carol.expect("POST", path+"/deny", `{"reason":""}`, 409)
-	if v, _ := viewOf(requestsOf(t, carol), id); v.State != requestApproved || !v.Running || !v.End || v.Answer || v.ByName != "carol" || v.Until != term.Until {
+	askFor(r.bob, r.account, 3600, "Deploy release 4.3", 403) // nothing to ask while the time runs
+	if v, _ := viewOf(requestsOf(t, carol), id); v.State != requestApproved || !v.Running || !v.End || v.Answer || v.ByName != "carol" || v.Until != term.Open {
 		t.Fatalf("the approved request: %+v", v)
 	}
 	if v, _ := viewOf(requestsOf(t, r.erin), id); v.End || !v.Running {
 		t.Fatalf("to another approver: %+v", v)
 	}
 	// The store itself says it runs until its last second, and not at its
-	// end, before anything takes bob off.
+	// end, before anything closes it.
 	for _, at := range []struct {
 		when    int64
 		running bool
-	}{{term.Until - 1, true}, {term.Until, false}} {
+	}{{term.Open - 1, true}, {term.Open, false}} {
 		list, e := r.store.requestsFor(r.carolID, time.Unix(at.when, 0))
 		if v, _ := viewOf(list, id); e != nil || v.Running != at.running || v.End != at.running {
-			t.Fatalf("at %d: %+v", at.when-term.Until, v)
+			t.Fatalf("at %d: %+v", at.when-term.Open, v)
 		}
 	}
+	if untilFirst(r.adminLab) != term.Open {
+		t.Fatalf("the expirer waits for %d, not the approved time's end", untilFirst(r.adminLab))
+	}
 
-	// At the end, ADR 0016 takes bob off; he stays on May ask.
+	// At the end the time closes, recorded with no actor. Bob stays on the
+	// account, needing approval, and his card asks again.
 	r.advance(time.Hour)
 	carol, _ = r.signIn("carol") // the hour outlived her sign-in
 	if v, _ := viewOf(requestsOf(t, carol), id); v.Running || v.End {
 		t.Fatalf("at its end, before the sweep: %+v", v)
 	}
+	if mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatal("the access outlived the time asked, before the sweep")
+	}
 	expire(r.adminLab)
-	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed || mayUse(r.adminLab, r.bobID, r.account) {
-		t.Fatal("the access outlived the time asked")
+	if term, listed := termOf(t, r.adminLab, r.account, r.bobID); !listed || term.Open != 0 || mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatalf("after the time asked: listed %v, %+v", listed, term)
+	}
+	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || !a.needsApproval(r.bobID) {
+		t.Fatal("the end took bob's mark")
 	}
 	if v, _ := viewOf(requestsOf(t, carol), id); v.Running || v.End || v.State != requestApproved {
 		t.Fatalf("after its end: %+v", v)
 	}
-	if got := entries(t, r.store, kinds("access-expired")); len(got) != 1 || got[0].Person != r.bobID {
+	if got := entries(t, r.store, kinds("approved-time-ended", "access-expired")); len(got) != 1 || got[0].Kind != "approved-time-ended" || got[0].Actor != "" ||
+		got[0].Person != r.bobID || got[0].Account != r.account || got[0].Detail["until"] != strconv.FormatInt(term.Open, 10) {
 		t.Fatalf("the end recorded %+v", got)
 	}
-	a, e := r.store.readServerAccount(r.target.ID, r.account)
-	if e != nil || !a.mayAsk(r.bobID) {
-		t.Fatal("the end took bob off May ask")
+	if untilFirst(r.adminLab) != 0 {
+		t.Fatal("the expirer still waits for a closed time")
 	}
+	bob, _ := r.signIn("bob")
+	if row, _ := rowFor(rowsOf(t, bob), r.account); row.Ask != "ask" || row.Until != 0 {
+		t.Fatalf("the card after the time asked: %+v", row)
+	}
+	askFor(bob, r.account, 3600, "Deploy release 4.3", 204)
 }
 
 // Nobody approves their own request, whatever their role: it goes to the
 // others. When nobody else could, the card says so and none is sent.
 func TestNobodyApprovesTheirOwnRequest(t *testing.T) {
 	r := requestFixture(t)
-	r.list(r.account, "ask-grant", r.carolID, 204)
+	r.onNeedingApproval(r.account, r.carolID, 204)
 	askFor(r.carol, r.account, 900, "Read the deploy logs", 204)
 	id := waitingID(t, r.carol, r.account)
 	if v, _ := viewOf(requestsOf(t, r.carol), id); !v.Own || v.Answer {
@@ -310,12 +354,12 @@ func TestNobodyApprovesTheirOwnRequest(t *testing.T) {
 	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 403)
 	r.carol.expect("POST", "/api/requests/"+id+"/deny", `{"reason":""}`, 403)
 	r.erin.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
-	if _, listed := termOf(t, r.adminLab, r.account, r.carolID); !listed {
-		t.Fatal("erin's approval did not put carol on")
+	if !mayUse(r.adminLab, r.carolID, r.account) {
+		t.Fatal("erin's approval did not open carol's time")
 	}
 
 	// An administrator's own request goes to the approvers.
-	r.list(r.account, "ask-grant", r.aliceID, 204)
+	r.onNeedingApproval(r.account, r.aliceID, 204)
 	askFor(r.alice, r.account, 900, "Check the release", 204)
 	id = waitingID(t, r.alice, r.account)
 	r.alice.expect("POST", "/api/requests/"+id+"/approve", "{}", 403)
@@ -327,7 +371,7 @@ func TestNobodyApprovesTheirOwnRequest(t *testing.T) {
 // approver, and never the person who asked. An answered one says neither.
 func TestARequestSaysWhoMayAnswerIt(t *testing.T) {
 	r := requestFixture(t)
-	r.list(r.account, "ask-grant", r.carolID, 204)
+	r.onNeedingApproval(r.account, r.carolID, 204)
 	askFor(r.bob, r.account, 900, "Read the deploy logs", 204)
 	bobs := waitingID(t, r.bob, r.account)
 	askFor(r.carol, r.account, 900, "Check the release", 204)
@@ -372,7 +416,7 @@ func TestARequestNobodyElseCouldApproveIsNotSent(t *testing.T) {
 	f := adminFixture(t)
 	alice := mustLookup(t, f.store, "alice").ID
 	account := accountFixture(t, f.l, f.target.ID, "deploy", "Synthetic remote password")
-	f.alice.expect("POST", accountPath(f.target.ID, account, "ask-grant"), inputJSON(map[string]string{"person": alice}), 204)
+	f.alice.expect("POST", accountPath(f.target.ID, account, "grant"), inputJSON(map[string]string{"person": alice, "needs_approval": "yes"}), 204)
 	if row, _ := rowFor(rowsOf(t, f.alice), account); row.Ask != "ask" || !row.Alone {
 		t.Fatalf("the card: %+v", row)
 	}
@@ -438,23 +482,47 @@ func TestNamedApproversAloneAnswerTheirAccounts(t *testing.T) {
 	carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
 }
 
-// May ask and the longest time are an administrator's, with a fresh factor,
-// recorded once per change; auditors cannot ask, so they are not listed.
-func TestTheListsAndTheLongestTimeAreAnAdministrators(t *testing.T) {
+// Who needs approval, and the longest time, are an administrator's, with a
+// fresh factor, recorded once per change; auditors reach no server, so they
+// are put on no account.
+func TestTheMarksAndTheLongestTimeAreAnAdministrators(t *testing.T) {
 	r := requestFixture(t)
+	gated := inputJSON(map[string]string{"person": r.erinID, "needs_approval": "yes"})
 	for _, c := range []*custodyClient{r.bob, r.carol, r.dave} {
-		c.expect("POST", accountPath(r.target.ID, r.account, "ask-grant"), inputJSON(map[string]string{"person": r.erinID}), 403)
+		c.expect("POST", accountPath(r.target.ID, r.account, "grant"), gated, 403)
+		c.expect("POST", accountPath(r.target.ID, r.account, "approval-lift"), inputJSON(map[string]string{"person": r.bobID}), 403)
+		c.expect("POST", accountPath(r.target.ID, r.account, "approval-require"), inputJSON(map[string]string{"person": r.bobID}), 403)
 		c.expect("POST", accountPath(r.target.ID, r.account, "longest"), `{"seconds":"3600"}`, 403)
 	}
-	r.list(r.account, "ask-grant", r.daveID, 403)
-	r.list(r.account, "ask-grant", strings.Repeat("0", 32), 404)
-	r.list(r.account, "ask-grant", r.bobID, 204)
-	r.alice.expect("POST", "/api/accounts/"+r.account+"/ask-grant", inputJSON(map[string]string{"person": r.erinID}), 204)
-	r.list(r.account, "ask-revoke", r.erinID, 204)
-	r.list(r.account, "ask-revoke", r.erinID, 204)
-	if got := entries(t, r.store, kinds("may-ask-added", "may-ask-removed")); len(got) != 3 || got[0].Kind != "may-ask-removed" || got[1].Person != r.erinID || got[2].Person != r.bobID {
+	for _, body := range []string{inputJSON(map[string]string{"person": r.erinID, "needs_approval": "maybe"}), inputJSON(map[string]string{"person": r.erinID, "needs_approval": ""}),
+		inputJSON(map[string]string{"person": r.erinID, "needs_approval": "yes", "x": "1"}), `{"needs_approval":"yes"}`} {
+		r.alice.expect("POST", accountPath(r.target.ID, r.account, "grant"), body, 400)
+	}
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "revoke"), gated, 400) // taking off says nothing of approval
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "approval-lift"), `{}`, 400)
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "approval-require"), `{"person":"x"}`, 400)
+	r.onNeedingApproval(r.account, r.daveID, 403)
+	r.onNeedingApproval(r.account, strings.Repeat("0", 32), 404)
+	r.onNeedingApproval(r.account, r.bobID, 204) // as he is: nothing changes, nothing recorded
+	r.list(r.account, "grant", r.bobID, 409)     // the other way: that is its own change
+	r.list(r.account, "approval-lift", r.erinID, 404)
+	r.alice.expect("POST", "/api/accounts/"+r.account+"/grant", gated, 204)
+	r.list(r.account, "approval-lift", r.erinID, 204)
+	r.list(r.account, "approval-lift", r.erinID, 204)
+	r.list(r.account, "approval-require", r.erinID, 204)
+	r.list(r.account, "revoke", r.erinID, 204)
+	got := entries(t, r.store, kinds("may-ask-added", "account-person-added", "approval-lifted", "approval-required", "account-person-removed"))
+	if len(got) != 5 || got[0].Kind != "account-person-removed" || got[1].Kind != "approval-required" || got[2].Kind != "approval-lifted" || got[3].Kind != "may-ask-added" || got[4].Kind != "may-ask-added" ||
+		got[4].Person != r.bobID || slices.ContainsFunc(got[:4], func(e activityEntry) bool {
+		return e.Person != r.erinID || e.Actor != r.aliceID || e.Account != r.account
+	}) {
 		t.Fatalf("recorded %+v", got)
 	}
+	// So many changes reach the servers change limit: the rest starts a new
+	// count.
+	r.l.mu.Lock()
+	delete(r.l.attempts, "servers:alice")
+	r.l.mu.Unlock()
 
 	for _, body := range []string{`{}`, `{"seconds":"7200"}`, `{"seconds":"abc"}`, `{"seconds":"03600"}`, `{"seconds":3600}`, `{"seconds":"3600","x":"1"}`} {
 		r.alice.expect("POST", accountPath(r.target.ID, r.account, "longest"), body, 400)
@@ -475,107 +543,217 @@ func TestTheListsAndTheLongestTimeAreAnAdministrators(t *testing.T) {
 	askFor(bob, r.account, 604800, "Migrate the database", 403)
 	askFor(bob, r.account, 3600, "Migrate the database", 409)
 
-	// Both lists and the time show on the account, to administrators and
-	// auditors alike.
+	// Who needs approval, the approvers and the time show on the account,
+	// to administrators and auditors alike.
 	var data struct{ Accounts []accountView }
 	for _, c := range []*custodyClient{r.alice, r.dave} {
 		if json.Unmarshal(c.expect("GET", "/api/servers", "", 200).Body.Bytes(), &data) != nil {
 			t.Fatal("the servers did not read")
 		}
 		i := slices.IndexFunc(data.Accounts, func(a accountView) bool { return a.ID == r.account })
-		if i < 0 || !slices.Equal(data.Accounts[i].MayAsk, []string{r.bobID}) || len(data.Accounts[i].Approvers) != 0 || data.Accounts[i].Longest != 86400 {
+		if i < 0 || !slices.Equal(data.Accounts[i].NeedsApproval, []string{r.bobID}) || !slices.Equal(data.Accounts[i].People, []string{r.bobID}) ||
+			len(data.Accounts[i].Approvers) != 0 || data.Accounts[i].Longest != 86400 {
 			t.Fatalf("the account shows %+v", data.Accounts)
 		}
 	}
 }
 
-// Someone on an account's May ask reaches it only through a request approved
-// for it, until that request's end (ADR 0019). An administrator cannot put
-// them on directly, give that access a later end or none, or unblock them
-// with no end; nor put someone who is on the account on May ask. Each
-// refusal changes and records nothing. Access a store from before the rule
-// holds is shown beside the rule, to administrators and auditors, until it
-// is taken off.
-func TestMayAskIsTheOnlyWayInForItsPeople(t *testing.T) {
-	r := requestFixture(t) // bob is on May ask
-	// Standing follows May ask, which is kept sorted by ID.
-	shown := func(want ...string) {
+// Needing approval is a mark on someone on an account (ADR 0019): within a
+// time a request approved they connect, and without one they ask. Coming to
+// need approval takes direct access away at once and ends their sessions;
+// connecting directly gives it. A changed mark, a block or taking them off
+// closes an approved time, and their own end on the account bounds it.
+// Nothing refuses an end or an unblock any more: there are no two lists to
+// keep apart.
+func TestNeedsApprovalIsAMarkOnThePeopleOfAnAccount(t *testing.T) {
+	r := requestFixture(t) // bob is on it, needing approval
+	card := func(c *custodyClient, ask string) accessRow {
 		t.Helper()
-		for _, c := range []*custodyClient{r.alice, r.dave} {
-			var data struct{ Accounts []accountView }
-			if json.Unmarshal(c.expect("GET", "/api/servers", "", 200).Body.Bytes(), &data) != nil {
-				t.Fatal("the servers did not read")
-			}
-			i := slices.IndexFunc(data.Accounts, func(a accountView) bool { return a.ID == r.account })
-			if i < 0 || data.Accounts[i].Standing == nil || !slices.Equal(data.Accounts[i].Standing, slices.Sorted(slices.Values(want))) {
-				t.Fatalf("shown beside the rule, want %v: %+v", want, data.Accounts)
-			}
+		row, shown := rowFor(rowsOf(t, c), r.account)
+		if !shown || row.Ask != ask {
+			t.Fatalf("the card, want %q: %+v", ask, row)
 		}
+		return row
 	}
-	refused := func(action string, body map[string]string) {
+	approve := func() string {
 		t.Helper()
-		before := len(entries(t, r.store, activityFilter{}))
-		r.alice.expect("POST", accountPath(r.target.ID, r.account, action), inputJSON(body), 409)
-		if len(entries(t, r.store, activityFilter{})) != before {
-			t.Fatalf("a refused %s was recorded", action)
+		askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
+		id := waitingID(t, r.bob, r.account)
+		r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
+		return id
+	}
+	running := func(id string) bool {
+		t.Helper()
+		v, _ := viewOf(requestsOf(t, r.alice), id)
+		return v.Running
+	}
+	until := func(person string, at int64) {
+		t.Helper()
+		value := ""
+		if at != 0 {
+			value = strconv.FormatInt(at, 10)
 		}
-	}
-	at := func(d time.Duration) string { return strconv.FormatInt(r.now.Add(d).Unix(), 10) }
-	shown()
-
-	// Not put on directly while on May ask.
-	refused("grant", map[string]string{"person": r.bobID})
-	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed || mayUse(r.adminLab, r.bobID, r.account) {
-		t.Fatal("bob was put on beside May ask")
+		r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": person, "until": value}), 204)
 	}
 
-	// Access a request gave ends at its end or sooner, never later.
-	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
-	id := waitingID(t, r.bob, r.account)
-	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
-	end := storedRequest(t, r.store, id).Until
-	shown()
-	refused("until", map[string]string{"person": r.bobID, "until": strconv.FormatInt(end+60, 10)})
-	refused("until", map[string]string{"person": r.bobID, "until": ""})
-	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Until != end {
-		t.Fatalf("the end moved: %+v", term)
-	}
-	r.list(r.account, "block", r.bobID, 204)
-	r.list(r.account, "unblock", r.bobID, 204) // the end it had still holds
-	sooner := end - 600
-	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": strconv.FormatInt(sooner, 10)}), 204)
-	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Until != sooner {
-		t.Fatalf("the sooner end: %+v", term)
-	}
-	shown() // still the request's access, ending sooner
-	r.list(r.account, "revoke", r.bobID, 204)
-
-	// Someone on the account is not put on May ask.
+	// Carol connects directly. Coming to need approval ends her session
+	// through the account at once, and her card asks.
 	r.list(r.account, "grant", r.carolID, 204)
-	refused("ask-grant", map[string]string{"person": r.carolID})
-	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || slices.Contains(a.MayAsk, r.carolID) {
-		t.Fatal("carol was put on May ask beside her access")
+	lease, raw, ctx, started := openLive(t, r.l, r.carol, r.account, "terminal")
+	defer closeLive(r.l, lease, raw, ctx, started)
+	r.list(r.account, "approval-require", r.carolID, 204)
+	endedWith(t, ctx, terminalweb.ReasonAccessEnded)
+	if mayUse(r.adminLab, r.carolID, r.account) {
+		t.Fatal("needing approval left carol's direct access")
 	}
-	r.list(r.account, "revoke", r.carolID, 204)
-	r.list(r.account, "ask-grant", r.carolID, 204)
+	card(r.carol, "ask")
+	if got := entries(t, r.store, kinds("approval-required")); len(got) != 1 || got[0].Person != r.carolID || got[0].Actor != r.aliceID || got[0].Account != r.account {
+		t.Fatalf("recorded %+v", got)
+	}
 
-	// Access from before the rule: shown, refused more, and gone once taken
-	// off. Taking someone off May ask leaves the access, and it is no longer
-	// shown beside a rule they are not in.
-	standingBeside(t, r.adminLab, r.account, r.bobID)
-	standingBeside(t, r.adminLab, r.account, r.carolID)
-	shown(r.bobID, r.carolID)
+	// Connecting directly gives access, with no request.
+	r.list(r.account, "approval-lift", r.bobID, 204)
+	if !mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatal("connecting directly did not open the account")
+	}
+	card(r.bob, "")
+	r.list(r.account, "approval-require", r.bobID, 204)
+	card(r.bob, "ask")
+
+	// An approved time closes when the mark changes, when bob is blocked,
+	// and when he is taken off; unblocking brings none back.
+	id := approve()
+	r.list(r.account, "approval-lift", r.bobID, 204)
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Open != 0 || running(id) {
+		t.Fatalf("connecting directly kept the approved time: %+v", term)
+	}
+	r.list(r.account, "approval-require", r.bobID, 204)
+	id = approve()
 	r.list(r.account, "block", r.bobID, 204)
-	refused("unblock", map[string]string{"person": r.bobID})
-	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.carolID, "until": at(time.Hour)}), 204)
-	refused("until", map[string]string{"person": r.carolID, "until": at(2 * time.Hour)})
-	shown(r.bobID, r.carolID) // an end set by hand is not a request's
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Open != 0 || !term.Blocked || running(id) {
+		t.Fatalf("blocking kept the approved time: %+v", term)
+	}
+	if row := card(r.bob, ""); !row.Blocked { // blocked: the card says so, and offers no request
+		t.Fatalf("the blocked card: %+v", row)
+	}
+	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 403)
+	r.list(r.account, "unblock", r.bobID, 204)
+	if mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatal("unblocking brought the approval back")
+	}
+	card(r.bob, "ask")
+	id = approve()
 	r.list(r.account, "revoke", r.bobID, 204)
-	shown(r.carolID)
-	r.list(r.account, "ask-revoke", r.carolID, 204)
-	shown()
-	if _, listed := termOf(t, r.adminLab, r.account, r.carolID); !listed {
-		t.Fatal("taking carol off May ask took her access")
+	if running(id) || mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatal("taking bob off kept the approved time")
+	}
+	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || slices.Contains(a.People, r.bobID) || a.needsApproval(r.bobID) || a.term(r.bobID) != (accessTerm{Person: r.bobID}) {
+		t.Fatal("taking bob off left his mark or his term")
+	}
+	if _, shown := rowFor(rowsOf(t, r.bob), r.account); shown {
+		t.Fatal("bob sees an account he is off")
+	}
+
+	// His own end on the account bounds an approved time. A later end, or
+	// none, is an administrator's to give. When his end comes, ADR 0016
+	// takes him off, mark and all.
+	r.onNeedingApproval(r.account, r.bobID, 204)
+	soon := r.now.Add(30 * time.Minute).Unix()
+	until(r.bobID, soon)
+	id = approve()
+	if q := storedRequest(t, r.store, id); q.Until != soon {
+		t.Fatalf("the approved time outlasts bob's end: %+v", q)
+	}
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Open != soon || term.Until != soon {
+		t.Fatalf("the term: %+v", term)
+	}
+	if row := card(r.bob, ""); row.Until != soon {
+		t.Fatalf("the card: %+v", row)
+	}
+	until(r.bobID, r.now.Add(2*time.Hour).Unix())
+	until(r.bobID, 0)
+	until(r.bobID, soon)
+	r.advance(30 * time.Minute)
+	expire(r.adminLab)
+	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed || mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatal("bob's end did not take him off")
+	}
+	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || a.needsApproval(r.bobID) {
+		t.Fatal("bob's mark outlived him on the account")
+	}
+	if got := entries(t, r.store, kinds("access-expired", "approved-time-ended")); len(got) != 1 || got[0].Kind != "access-expired" || got[0].Person != r.bobID {
+		t.Fatalf("recorded %+v", got)
+	}
+}
+
+// storedJSON is an account's record as stored, its fields by name.
+func storedJSON(t *testing.T, s *Store, account string) map[string]json.RawMessage {
+	t.Helper()
+	var raw map[string]json.RawMessage
+	if s.view(func(tx *bolt.Tx) error {
+		plain, _, e := s.unseal("server-account-v2", account, account, tx.Bucket(serverAccountBucket).Get([]byte(account)))
+		if e != nil {
+			return e
+		}
+		defer clear(plain)
+		return json.Unmarshal(plain, &raw)
+	}) != nil {
+		t.Fatal("the record does not read")
+	}
+	return raw
+}
+
+// A record from before Needs approval kept May ask as its own list (ADR
+// 0019). Reading it puts each person on May ask on the account, needing
+// approval; an end someone on both had becomes their approved time; and
+// someone on both with no end, who connected without asking, now needs
+// approval. The next write keeps the new form alone. One whose May ask is
+// not in order is refused, as any bad record is.
+func TestRecordsFromBeforeNeedsApprovalAreRead(t *testing.T) {
+	r := requestFixture(t)
+	end := r.now.Add(time.Hour).Unix()
+	sorted := func(ids ...string) []string { return slices.Sorted(slices.Values(ids)) }
+	// Bob may ask; carol was approved until end; erin was put on directly
+	// beside May ask; alice is on it, and on no May ask.
+	asking := sorted(r.bobID, r.carolID, r.erinID)
+	if keptBefore(t, r.adminLab, r.account, sorted(r.aliceID, r.carolID, r.erinID), asking, []accessTerm{{Person: r.carolID, Until: end}}) != nil {
+		t.Fatal("the record from before did not read")
+	}
+	a, e := r.store.readServerAccount(r.target.ID, r.account)
+	if e != nil || !slices.Equal(a.People, sorted(r.aliceID, r.bobID, r.carolID, r.erinID)) || !slices.Equal(a.NeedsApproval, asking) || a.OldMayAsk != nil {
+		t.Fatalf("read %v: %+v", e, a)
+	}
+	if got := a.term(r.carolID); got.Open != end || got.Until != 0 || got.Blocked {
+		t.Fatalf("carol's term: %+v", got)
+	}
+	for person, may := range map[string]bool{r.aliceID: true, r.bobID: false, r.carolID: true, r.erinID: false} {
+		if mayUse(r.adminLab, person, r.account) != may {
+			t.Fatalf("%s may use it: %v", person, !may)
+		}
+	}
+	if row, _ := rowFor(rowsOf(t, r.erin), r.account); row.Ask != "ask" {
+		t.Fatalf("erin's card: %+v", row)
+	}
+	if row, _ := rowFor(rowsOf(t, r.carol), r.account); row.Ask != "" || row.Until != end {
+		t.Fatalf("carol's card: %+v", row)
+	}
+	// Carol's time ends as one approved now does, and the write that closes
+	// it keeps the new form.
+	r.advance(time.Hour)
+	expire(r.adminLab)
+	if term, listed := termOf(t, r.adminLab, r.account, r.carolID); !listed || term.Open != 0 || mayUse(r.adminLab, r.carolID, r.account) {
+		t.Fatalf("carol after her time: listed %v, %+v", listed, term)
+	}
+	raw := storedJSON(t, r.store, r.account)
+	if _, old := raw["may_ask"]; old || raw["needs_approval"] == nil {
+		t.Fatalf("the written record: %s", raw["needs_approval"])
+	}
+
+	if keptBefore(t, r.adminLab, r.account, nil, []string{asking[2], asking[0]}, nil) == nil {
+		t.Fatal("a May ask out of order read")
+	}
+	if _, e := r.store.readServerAccount(r.target.ID, r.account); e == nil {
+		t.Fatal("a May ask out of order was taken")
 	}
 }
 
@@ -597,8 +775,8 @@ func TestDenyingWithdrawingAndExpiring(t *testing.T) {
 	if got := entries(t, r.store, kinds("request-denied")); len(got) != 1 || got[0].Actor != r.carolID || got[0].Person != r.bobID || got[0].Detail["reason"] != "Not this week" {
 		t.Fatalf("recorded %+v", got)
 	}
-	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed {
-		t.Fatal("a denial put bob on")
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Open != 0 || mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatal("a denial opened the account")
 	}
 
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2, again", 204)
@@ -675,12 +853,13 @@ func TestADenialInTheSecondOfAnEarlierApprovalShows(t *testing.T) {
 }
 
 // A request that no longer applies when answered closes, recorded with no
-// actor: here its asker became an auditor, who reaches no server.
+// actor: here its asker was taken off the account, then blocked on it, then
+// came to connect directly.
 func TestARequestThatNoLongerAppliesCloses(t *testing.T) {
 	r := requestFixture(t)
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
 	id := waitingID(t, r.bob, r.account)
-	r.list(r.account, "ask-revoke", r.bobID, 204)
+	r.list(r.account, "revoke", r.bobID, 204)
 	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 409)
 	q := storedRequest(t, r.store, id)
 	if q.State != requestExpired || q.By != "" {
@@ -697,25 +876,22 @@ func TestARequestThatNoLongerAppliesCloses(t *testing.T) {
 		t.Fatal("a request that no longer applied put bob on")
 	}
 
-	// An administrator cannot put someone on May ask on the account directly.
-	// Nor is a request approved for someone on it already, as a store from
-	// before that rule could hold: not on top of that access.
-	r.list(r.account, "ask-grant", r.bobID, 204)
-	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
-	id = waitingID(t, r.bob, r.account)
-	r.list(r.account, "grant", r.bobID, 409)
-	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed {
-		t.Fatal("bob was put on beside May ask")
+	// Blocked on it, or connecting directly, nothing is left to approve.
+	for _, change := range []string{"block", "approval-lift"} {
+		r.onNeedingApproval(r.account, r.bobID, 204)
+		askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
+		id = waitingID(t, r.bob, r.account)
+		r.list(r.account, change, r.bobID, 204)
+		r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 409)
+		if q := storedRequest(t, r.store, id); q.State != requestExpired || q.By != "" || q.Until != 0 {
+			t.Fatalf("after %s, stored %+v", change, q)
+		}
+		if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Open != 0 {
+			t.Fatalf("after %s, an approved time: %+v", change, term)
+		}
+		r.list(r.account, "revoke", r.bobID, 204)
 	}
-	standingBeside(t, r.adminLab, r.account, r.bobID)
-	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 409)
-	if q := storedRequest(t, r.store, id); q.State != requestExpired || q.By != "" || q.Until != 0 {
-		t.Fatalf("stored %+v", q)
-	}
-	if term, listed := termOf(t, r.adminLab, r.account, r.bobID); !listed || term.Until != 0 {
-		t.Fatalf("bob's standing access changed: %+v", term)
-	}
-	r.list(r.account, "revoke", r.bobID, 204)
+	r.onNeedingApproval(r.account, r.bobID, 204)
 
 	// A request that still applies stays open after a refused answer.
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
@@ -731,7 +907,7 @@ func TestARequestThatNoLongerAppliesCloses(t *testing.T) {
 // request still waits for someone who may answer it.
 func TestTheStoreRefusesAnswersItself(t *testing.T) {
 	r := requestFixture(t)
-	r.list(r.account, "ask-grant", r.carolID, 204)
+	r.onNeedingApproval(r.account, r.carolID, 204)
 	askFor(r.carol, r.account, 900, "Read the deploy logs", 204)
 	id := waitingID(t, r.carol, r.account)
 	for _, actor := range []string{r.bobID, r.daveID, r.carolID} {
@@ -752,9 +928,10 @@ func TestTheStoreRefusesAnswersItself(t *testing.T) {
 	}
 }
 
-// End now is the approver's own: it takes the person off at once and ends
-// their sessions through the account, recorded. Nobody else ends it, and
-// access changed meanwhile is not theirs to end.
+// End now is the approver's own: it closes the approved time at once and
+// ends the person's sessions through the account, recorded; they stay on
+// it, and ask again. Nobody else ends it, and access changed meanwhile is not
+// theirs to end.
 func TestEndNowIsTheApproversOwn(t *testing.T) {
 	r := requestFixture(t)
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
@@ -790,8 +967,11 @@ func TestEndNowIsTheApproversOwn(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("ending the access left its session open")
 	}
-	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed || mayUse(r.adminLab, r.bobID, r.account) {
-		t.Fatal("End now left bob on")
+	if term, listed := termOf(t, r.adminLab, r.account, r.bobID); !listed || term.Open != 0 || mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatalf("End now: listed %v, %+v", listed, term)
+	}
+	if row, _ := rowFor(rowsOf(t, r.bob), r.account); row.Ask != "ask" {
+		t.Fatalf("the card after End now: %+v", row)
 	}
 	if got := entries(t, r.store, kinds("request-ended")); len(got) != 1 || got[0].Actor != r.carolID || got[0].Person != r.bobID || got[0].Detail["request"] != id {
 		t.Fatalf("recorded %+v", got)
@@ -802,40 +982,39 @@ func TestEndNowIsTheApproversOwn(t *testing.T) {
 		t.Fatalf("stored %+v", ended)
 	}
 	running(false)
-	// Put on again by hand with the very end it had, once off May ask, bob's
-	// access is not the ended request's.
-	r.list(r.account, "ask-revoke", r.bobID, 204)
-	r.alice.expect("POST", accountPath(r.target.ID, r.account, "grant"), inputJSON(map[string]string{"person": r.bobID}), 204)
-	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": strconv.FormatInt(ended.Until, 10)}), 204)
-	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Until != ended.Until {
-		t.Fatalf("the hand-set end: %+v", term)
-	}
-	running(false)
-	r.alice.expect("POST", accountPath(r.target.ID, r.account, "revoke"), inputJSON(map[string]string{"person": r.bobID}), 204)
-	r.list(r.account, "ask-grant", r.bobID, 204)
 
-	// Access an administrator changed since is not the approval's to end: an
-	// earlier end, the one change it may take while bob is on May ask.
+	// An earlier end on the account, set since, ends the approved time
+	// sooner: the request says so, and End now still ends it.
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
 	id = waitingID(t, r.bob, r.account)
 	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
 	running(true)
 	sooner := storedRequest(t, r.store, id).Until - 600
 	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": strconv.FormatInt(sooner, 10)}), 204)
-	running(false)
-	r.carol.expect("POST", "/api/requests/"+id+"/end", "{}", 409)
-	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); !listed {
-		t.Fatal("End now took off access it did not give")
-	}
-
-	// Taken off by an administrator, it no longer runs either.
-	r.alice.expect("POST", accountPath(r.target.ID, r.account, "revoke"), inputJSON(map[string]string{"person": r.bobID}), 204)
-	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
-	id = waitingID(t, r.bob, r.account)
-	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
 	running(true)
-	r.alice.expect("POST", accountPath(r.target.ID, r.account, "revoke"), inputJSON(map[string]string{"person": r.bobID}), 204)
+	if v, _ := viewOf(requestsOf(t, r.carol), id); v.Until != sooner {
+		t.Fatalf("the request's end, with an earlier one on the account: %+v", v)
+	}
+	r.carol.expect("POST", "/api/requests/"+id+"/end", "{}", 204)
 	running(false)
+
+	// Access an administrator changed since is not the approval's to end:
+	// connecting directly, or taken off.
+	for _, change := range []string{"approval-lift", "revoke"} {
+		askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
+		id = waitingID(t, r.bob, r.account)
+		r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
+		running(true)
+		r.list(r.account, change, r.bobID, 204)
+		running(false)
+		r.carol.expect("POST", "/api/requests/"+id+"/end", "{}", 409)
+		if change == "approval-lift" {
+			if !mayUse(r.adminLab, r.bobID, r.account) {
+				t.Fatal("End now took access it did not give")
+			}
+			r.list(r.account, "approval-require", r.bobID, 204)
+		}
+	}
 }
 
 // One request waits per account, eight per person, and twenty go out per
@@ -845,7 +1024,7 @@ func TestAskingHasItsLimits(t *testing.T) {
 	accounts := []string{r.account}
 	for i := 1; i <= maxOpenRequests; i++ {
 		account := accountFixture(t, r.l, r.target.ID, fmt.Sprintf("deploy%d", i), "Synthetic remote password")
-		r.list(account, "ask-grant", r.bobID, 204)
+		r.onNeedingApproval(account, r.bobID, 204)
 		accounts = append(accounts, account)
 	}
 	for _, account := range accounts[:maxOpenRequests] {
@@ -899,11 +1078,12 @@ func TestTheApproverRoleIsAUserWhoAnswers(t *testing.T) {
 	carol, _ = r.signIn("carol")
 	requestsOf(t, carol)
 
-	// Deleting a person takes them off May ask and Approvers.
+	// Deleting a person takes them off the account, with their mark, and off
+	// Approvers.
 	r.list(r.account, "approver-grant", r.erinID, 204)
-	r.list(r.account, "ask-grant", r.erinID, 204)
+	r.onNeedingApproval(r.account, r.erinID, 204)
 	r.alice.expect("DELETE", "/api/users/"+r.erinID, "{}", 204)
-	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || a.mayAsk(r.erinID) || slices.Contains(a.Approvers, r.erinID) {
+	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || slices.Contains(a.People, r.erinID) || a.needsApproval(r.erinID) || slices.Contains(a.Approvers, r.erinID) {
 		t.Fatal("a deleted person stayed on a list")
 	}
 }
@@ -932,7 +1112,9 @@ func TestTheStoreChecksRequestsItself(t *testing.T) {
 	ok := accessRequest{ID: a, Account: b, Person: c, Seconds: 3600, Reason: "Deploy", Asked: 1000, State: requestWaiting}
 	approved := ok
 	approved.State, approved.By, approved.Answered, approved.Until = requestApproved, a, 1100, 4700
-	for name, q := range map[string]accessRequest{"waiting": ok, "approved": approved} {
+	shorter := approved
+	shorter.Until -= 600 // the person's own end on the account came first
+	for name, q := range map[string]accessRequest{"waiting": ok, "approved": approved, "shorter": shorter} {
 		if !q.valid() {
 			t.Fatalf("a good %s request is refused", name)
 		}
@@ -945,6 +1127,7 @@ func TestTheStoreChecksRequestsItself(t *testing.T) {
 		"waiting by":    func(q *accessRequest) { q.By = a },
 		"approved self": func(q *accessRequest) { *q = approved; q.By = c },
 		"approved end":  func(q *accessRequest) { *q = approved; q.Until++ },
+		"approved none": func(q *accessRequest) { *q = approved; q.Until = q.Answered },
 		"approved note": func(q *accessRequest) { *q = approved; q.Note = "Fine" },
 		"denied until":  func(q *accessRequest) { *q = approved; q.State = requestDenied },
 		"withdrawn by":  func(q *accessRequest) { q.State, q.By, q.Answered = requestWithdrawn, a, 1100 },
@@ -980,19 +1163,55 @@ func TestTheStoreChecksRequestsItself(t *testing.T) {
 		return ids
 	}
 	for name, account := range map[string]serverAccount{
-		"may ask":   {MayAsk: list(maxAccountAskers + 1)},
+		"not on it": {People: []string{a}, NeedsApproval: []string{b}},
 		"approvers": {Approvers: list(maxApprovers + 1)},
-		"order":     {MayAsk: []string{b, a}},
+		"order":     {People: []string{a, b}, NeedsApproval: []string{b, a}},
 		"twice":     {Approvers: []string{a, a}},
-		"id":        {MayAsk: []string{"x"}},
+		"id":        {People: []string{"x"}, NeedsApproval: []string{"x"}},
 		"longest":   {Longest: 7200},
+		"may ask":   {People: []string{a}, OldMayAsk: []string{a}},
 	} {
 		if account.listsValid() {
 			t.Fatalf("an account with bad %s is accepted", name)
 		}
 	}
-	if !(serverAccount{MayAsk: list(maxAccountAskers), Approvers: list(maxApprovers), Longest: 604800}).listsValid() {
+	if !(serverAccount{People: list(maxAccountPeople), NeedsApproval: list(maxAccountPeople), Approvers: list(maxApprovers), Longest: 604800}).listsValid() {
 		t.Fatal("full lists are refused")
+	}
+	// An approved time is for someone who needs approval, and in range.
+	open := serverAccount{People: []string{a}, NeedsApproval: []string{a}, Terms: []accessTerm{{Person: a, Open: 5000}}}
+	if !open.termsValid() {
+		t.Fatal("an approved time is refused")
+	}
+	for name, change := range map[string]func(*serverAccount){
+		"direct":   func(x *serverAccount) { x.NeedsApproval = nil },
+		"negative": func(x *serverAccount) { x.Terms[0].Open = -1 },
+		"far":      func(x *serverAccount) { x.Terms[0].Open = 1 << 40 },
+	} {
+		x := open
+		x.Terms = slices.Clone(open.Terms)
+		change(&x)
+		if x.termsValid() {
+			t.Fatalf("a %s approved time is accepted", name)
+		}
+	}
+
+	// May ask from before: its people are put on, needing approval, unless
+	// the account is full; one not in order is left for the checks to refuse.
+	full := serverAccount{People: list(maxAccountPeople), OldMayAsk: []string{a}}
+	full.convertMayAsk()
+	if len(full.People) != maxAccountPeople || slices.Contains(full.People, a) || full.NeedsApproval != nil || full.OldMayAsk != nil || !full.listsValid() {
+		t.Fatalf("a full account converted to %d people, %v", len(full.People), full.NeedsApproval)
+	}
+	mixed := serverAccount{People: []string{b}, OldMayAsk: []string{b, c}, Terms: []accessTerm{{Person: b, Until: 4700, Blocked: true}}}
+	mixed.convertMayAsk()
+	if !slices.Equal(mixed.People, []string{b, c}) || !slices.Equal(mixed.NeedsApproval, []string{b, c}) || mixed.term(b) != (accessTerm{Person: b, Blocked: true, Open: 4700}) || !mixed.listsValid() || !mixed.termsValid() {
+		t.Fatalf("converted to %+v", mixed)
+	}
+	unordered := serverAccount{OldMayAsk: []string{b, a}}
+	unordered.convertMayAsk()
+	if unordered.listsValid() {
+		t.Fatal("a May ask out of order converted")
 	}
 }
 

@@ -234,8 +234,10 @@ func (l *Lab) approveLocked(ctx context.Context, id [32]byte, s *session, change
 	var reply any
 	var cert *x509.Certificate // an RDP certificate read again, to remember once pinned
 	switch c.Kind {
-	case "account-person-added":
-		e = l.store.setAccountPersonAct(a, c.Server, c.Account, c.Person, true, l.now(), note)
+	case "account-person-added", "may-ask-added":
+		e = l.store.setAccountPersonAct(a, c.Server, c.Account, c.Person, true, c.Kind == "may-ask-added", l.now(), note)
+	case "approval-lifted":
+		e = l.store.setApprovalAct(a, c.Server, c.Account, c.Person, false, l.now(), note)
 	case "access-unblocked":
 		e = l.store.setAccessTermAct(a, c.Server, c.Account, c.Person, func(t *accessTerm) { t.Blocked = false }, l.now(), note)
 	case "access-until":
@@ -243,8 +245,6 @@ func (l *Lab) approveLocked(ctx context.Context, id [32]byte, s *session, change
 			note.Detail["until"] = strconv.FormatInt(c.Until, 10)
 		}
 		e = l.store.setAccessTermAct(a, c.Server, c.Account, c.Person, func(t *accessTerm) { t.Until = c.Until }, l.now(), note)
-	case "may-ask-added":
-		e = l.store.setAccountAskerAct(a, c.Server, c.Account, c.Person, true, l.now(), note)
 	case "approver-added":
 		e = l.store.setAccountApproverAct(a, c.Server, c.Account, c.Person, true, l.now(), note)
 	case "longest-changed":

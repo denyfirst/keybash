@@ -113,21 +113,28 @@ var activityKinds = map[string][]string{
 	"access-unblocked": {"servers", "asked"},
 	"access-until":     {"until", "servers", "asked"},
 	"access-expired":   {"until", "servers"},
-	// Access on request (ADR 0019): who may ask for an account and the
-	// approvers named to answer, the most a request may ask for, and each
-	// request: sent, withdrawn, approved or not (with the approver's reason),
-	// expired unanswered (no actor), and ended early by its approver.
-	"may-ask-added":     {"servers", "asked"},
-	"may-ask-removed":   {"servers"},
-	"approver-added":    {"servers", "asked"},
-	"approver-removed":  {"servers"},
-	"longest-changed":   {"seconds", "servers", "asked"},
-	"access-requested":  {"request", "seconds", "reason", "servers"},
-	"request-withdrawn": {"request", "servers"},
-	"request-approved":  {"request", "seconds", "until", "servers"},
-	"request-denied":    {"request", "reason", "servers"},
-	"request-expired":   {"request", "why", "servers"},
-	"request-ended":     {"request", "servers"},
+	// Access on request (ADR 0019): someone put on an account needing
+	// approval (may-ask-added: May ask, before Needs approval, was kept as
+	// its own list), someone on it coming to need approval or to connect
+	// directly, the approvers named to answer, the most a request may ask
+	// for, and each request: sent, withdrawn, approved or not (with the
+	// approver's reason), expired unanswered (no actor), ended early by its
+	// approver, and its time over (no actor). may-ask-removed is no longer
+	// written, and still read.
+	"may-ask-added":       {"servers", "asked"},
+	"may-ask-removed":     {"servers"},
+	"approval-required":   {"servers"},
+	"approval-lifted":     {"servers", "asked"},
+	"approved-time-ended": {"until", "servers"},
+	"approver-added":      {"servers", "asked"},
+	"approver-removed":    {"servers"},
+	"longest-changed":     {"seconds", "servers", "asked"},
+	"access-requested":    {"request", "seconds", "reason", "servers"},
+	"request-withdrawn":   {"request", "servers"},
+	"request-approved":    {"request", "seconds", "until", "servers"},
+	"request-denied":      {"request", "reason", "servers"},
+	"request-expired":     {"request", "why", "servers"},
+	"request-ended":       {"request", "servers"},
 	// Two administrators (ADR 0019): the setting turned on, or off once
 	// another administrator approved it; and each change that waits: asked,
 	// denied, withdrawn by its asker, or expired (no actor), unanswered or

@@ -14,13 +14,13 @@ import (
 )
 
 // Access on request (docs/adr/0019-access-on-request.md). A person on an
-// account's May ask asks for it, for a time and with a reason; asking gives
-// nothing. An approver, or an administrator, who is not the asker approves
-// or denies it. An approval puts the person on the account until the time
-// asked runs out from that moment, and ADR 0016 does the rest: their
-// sessions end then, and they are taken off. Each request is one sealed
-// record, by its own random ID. An optional additive namespace: a database
-// stays as it was until the first request.
+// account who needs approval for it asks, for a time and with a reason;
+// asking gives nothing. An approver, or an administrator, who is not the
+// asker approves or denies it. An approval opens a time from that moment
+// until the time asked runs out, or their own end on the account if sooner.
+// Then their sessions end, and they stay on the account to ask again. Each
+// request is one sealed record, by its own random ID. An optional additive
+// namespace: a database stays as it was until the first request.
 var requestBucket = []byte("access-requests-v1")
 
 const (
@@ -105,13 +105,16 @@ func (q accessRequest) valid() bool {
 	}
 	answered := validID(q.By) && q.Answered > 0
 	ended := validID(q.EndedBy) && q.Ended >= q.Answered
+	// An approved time lasts what was asked, or less when the person's own
+	// end on the account came first (ADR 0019).
+	gave := q.Until > q.Answered && q.Until <= q.Answered+q.Seconds
 	switch q.State {
 	case requestWaiting:
 		return q.By == "" && q.Answered == 0 && q.Note == "" && q.Until == 0 && q.EndedBy == "" && q.Ended == 0
 	case requestApproved:
-		return answered && q.By != q.Person && q.Note == "" && q.Until == q.Answered+q.Seconds && q.EndedBy == "" && q.Ended == 0
+		return answered && q.By != q.Person && q.Note == "" && gave && q.EndedBy == "" && q.Ended == 0
 	case requestEnded:
-		return answered && q.By != q.Person && q.Note == "" && q.Until == q.Answered+q.Seconds && ended && q.Ended < q.Until
+		return answered && q.By != q.Person && q.Note == "" && gave && ended && q.Ended < q.Until
 	case requestDenied:
 		return answered && q.By != q.Person && q.Until == 0 && q.EndedBy == "" && q.Ended == 0
 	case requestWithdrawn:
@@ -125,6 +128,16 @@ func (q accessRequest) valid() bool {
 // open reports whether a request still waits for an answer at now.
 func (q accessRequest) open(now time.Time) bool {
 	return q.State == requestWaiting && now.Unix() < q.Asked+int64(requestWait/time.Second)
+}
+
+// running reports whether the time an approved request gave still runs on
+// account a: its person is on it needing approval, and their approved time is
+// this request's and has not passed. Ending it early, blocking them, a new
+// mark or taking them off closes it.
+func (q accessRequest) running(a serverAccount, now time.Time) bool {
+	_, listed := slices.BinarySearch(a.People, q.Person)
+	t := a.term(q.Person)
+	return q.State == requestApproved && listed && a.needsApproval(q.Person) && t.Open == q.Until && t.approvedAt(now)
 }
 
 // settled is when a request stopped changing, which starts its requestKeep.
@@ -275,13 +288,16 @@ func (s *Store) someoneElseAnswers(tx *bolt.Tx, a serverAccount, person string) 
 	return slices.ContainsFunc(all, func(by durableAccount) bool { return by.ID != person && answers(by, a) }), nil
 }
 
-// mayStillAsk reports whether person may still be given account a through a
-// request: they can sign in and hold access, are on its May ask, and are not
-// on it already.
-func (s *Store) mayStillAsk(tx *bolt.Tx, a serverAccount, person string) bool {
+// mayStillAsk reports whether a request may still give person a time on
+// account a (ADR 0019): they can sign in and hold access, are on it needing
+// approval, are not blocked on it or past their end there, and no time a
+// request approved runs for them now.
+func (s *Store) mayStillAsk(tx *bolt.Tx, a serverAccount, person string, now time.Time) bool {
 	p, e := s.readAccount(tx, person)
 	_, listed := slices.BinarySearch(a.People, person)
-	return e == nil && !p.Disabled && !p.Invited && p.Role != roleAuditor && a.mayAsk(person) && !listed
+	t := a.term(person)
+	return e == nil && !p.Disabled && !p.Invited && p.Role != roleAuditor && listed && a.needsApproval(person) &&
+		!t.Blocked && (t.Until == 0 || now.Unix() < t.Until) && !t.approvedAt(now)
 }
 
 // errNobodyElse: nobody but the asker may answer requests for this account,
@@ -289,10 +305,10 @@ func (s *Store) mayStillAsk(tx *bolt.Tx, a serverAccount, person string) bool {
 var errNobodyElse = errors.New("nobody else may approve it")
 
 // askAccess sends person's request for an account: for seconds, at most its
-// longest time, with a reason. They must be on its May ask and not on it,
-// with no other request for it waiting and fewer than maxOpenRequests in
-// all, and someone else must be able to approve it. When maxRequests are
-// kept, the oldest answered one leaves to make room.
+// longest time, with a reason. They must be on it, needing approval, outside
+// an approved time, with no other request for it waiting and fewer than
+// maxOpenRequests in all, and someone else must be able to approve it. When
+// maxRequests are kept, the oldest answered one leaves to make room.
 func (s *Store) askAccess(person, account string, seconds int64, reason string, now time.Time, notes ...activityEntry) (string, error) {
 	id, e := randomID()
 	if e != nil {
@@ -306,7 +322,7 @@ func (s *Store) askAccess(person, account string, seconds int64, reason string, 
 		if e != nil {
 			return errMissing
 		}
-		if !s.mayStillAsk(tx, a, person) || seconds > a.longest() {
+		if !s.mayStillAsk(tx, a, person, now) || seconds > a.longest() {
 			return errRefused
 		}
 		if other, e := s.someoneElseAnswers(tx, a, person); e != nil || !other {
@@ -373,12 +389,10 @@ func (s *Store) changeRequest(id string, change func(tx *bolt.Tx, q *accessReque
 			return e
 		}
 		// What each note says is known only now: whose request it was, and
-		// the end an approval set.
+		// the end of the time an approval gave.
 		for i := range notes {
 			d := map[string]string{"request": q.ID}
 			switch notes[i].Kind {
-			case "access-until":
-				d = map[string]string{"until": strconv.FormatInt(q.Until, 10)}
 			case "request-approved":
 				d["seconds"], d["until"] = strconv.FormatInt(q.Seconds, 10), strconv.FormatInt(q.Until, 10)
 			case "request-denied":
@@ -442,13 +456,18 @@ func (s *Store) answerRequest(actor, id string, approve bool, note string, now t
 			q.State, q.Note = requestDenied, note
 			return false, nil
 		}
-		if !s.mayStillAsk(tx, *a, q.Person) || len(a.People) >= maxAccountPeople {
+		if !s.mayStillAsk(tx, *a, q.Person, now) {
 			return false, errStale
 		}
+		// Their time starts now, and ends no later than their own end on
+		// the account. It opens nothing else: they are on it already.
+		t := a.term(q.Person)
 		q.State, q.Until = requestApproved, now.Unix()+q.Seconds
-		at, _ := slices.BinarySearch(a.People, q.Person)
-		a.People = slices.Insert(a.People, at, q.Person)
-		a.setTerm(accessTerm{Person: q.Person, Until: q.Until})
+		if t.Until != 0 && t.Until < q.Until {
+			q.Until = t.Until
+		}
+		t.Open = q.Until
+		a.setTerm(t)
 		return true, nil
 	}, notes...)
 }
@@ -460,7 +479,7 @@ func (s *Store) answerRequest(actor, id string, approve bool, note string, now t
 func (s *Store) lapseRequest(id string, now time.Time) error {
 	note := activityEntry{Time: now.Unix(), Kind: "request-expired"}
 	return s.changeRequest(id, func(tx *bolt.Tx, q *accessRequest, a *serverAccount, found bool) (bool, error) {
-		if !q.open(now) || found && s.mayStillAsk(tx, *a, q.Person) && len(a.People) < maxAccountPeople {
+		if !q.open(now) || found && s.mayStillAsk(tx, *a, q.Person, now) {
 			return false, errUnchanged
 		}
 		q.State, q.Answered = requestExpired, now.Unix()
@@ -468,10 +487,10 @@ func (s *Store) lapseRequest(id string, now time.Time) error {
 	}, note)
 }
 
-// endRequest is the approver of a request ending the access it gave before
-// its end: the person is taken off the account. It applies only while that
-// access is the one the request gave, and only by its approver while they
-// may still answer for the account.
+// endRequest is the approver of a request ending the time it gave before its
+// end: the person stays on the account, and may ask again. It applies only
+// while that time is the one the request gave, and only by its approver
+// while they may still answer for the account.
 func (s *Store) endRequest(actor, id string, now time.Time, notes ...activityEntry) error {
 	return s.changeRequest(id, func(tx *bolt.Tx, q *accessRequest, a *serverAccount, found bool) (bool, error) {
 		if q.State != requestApproved || q.By != actor {
@@ -480,12 +499,12 @@ func (s *Store) endRequest(actor, id string, now time.Time, notes ...activityEnt
 		if !found || !s.mayAnswer(tx, actor, *a) {
 			return false, errRefused
 		}
-		at, listed := slices.BinarySearch(a.People, q.Person)
-		if !listed || a.term(q.Person).Until != q.Until || now.Unix() >= q.Until {
+		if !q.running(*a, now) {
 			return false, errStale
 		}
-		a.People = slices.Delete(a.People, at, at+1)
-		a.setTerm(accessTerm{Person: q.Person})
+		t := a.term(q.Person)
+		t.Open = 0
+		a.setTerm(t)
 		q.State, q.EndedBy, q.Ended = requestEnded, actor, now.Unix()
 		return true, nil
 	}, notes...)
@@ -679,8 +698,10 @@ func (s *Store) requestsFor(viewer string, now time.Time) (requestList, error) {
 				slices.SortFunc(v.Servers, func(x, y requestServer) int { return strings.Compare(x.Name, y.Name) })
 				v.Reaches, v.Servers = len(v.Servers), v.Servers[:min(len(v.Servers), requestServerNames)]
 				v.Answer = may && !own && q.open(now)
-				_, listed := slices.BinarySearch(a.People, q.Person)
-				v.Running = q.State == requestApproved && listed && a.term(q.Person).Until == q.Until && now.Unix() < q.Until
+				v.Running = q.running(*a, now)
+				if t := a.term(q.Person); v.Running && t.Until != 0 && t.Until < v.Until {
+					v.Until = t.Until // an earlier end on the account, set since, comes first
+				}
 				v.End = may && v.Running && q.By == viewer
 				if v.State == requestWaiting {
 					v.To, v.AnyApprover = answerersOf(*a, q.Person, byID, approvers)

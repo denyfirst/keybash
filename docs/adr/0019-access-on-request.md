@@ -153,8 +153,9 @@ second administrator (below).
 
 ### May ask is the only way in for its people
 
-*Added on 8 December 2026, after a live test.* An administrator put a person
-on an account directly, then named them on its May ask. The person kept
+*Added on 8 December 2026, after a live test. Replaced on 9 December 2026 by
+"Needs approval: a mark on the people of an account", below.* An administrator
+put a person on an account directly, then named them on its May ask. The person kept
 connecting without asking, while the rule's sheet said they reached nothing
 until a request was approved. One person is now on one side of the line for
 each account: someone on May ask reaches it only through a request approved
@@ -180,6 +181,76 @@ for it, until that request's end.
   - Who may ask does not offer someone on the account.
   - Give access does not offer an account its person may ask for.
   - The access sheet of someone who may ask offers an earlier end only.
+
+### Needs approval: a mark on the people of an account
+
+*Added on 9 December 2026, after the maintainer's live test of Part 1.* Two
+lists for one account, who is on it and who may ask, read as two kinds of
+access. Moving someone from one to the other took their access away and gave
+it back. Larger access managers work the other way round: a person is first
+given the account, and a rule then says how they connect. The maintainer
+chose that way. It replaces the May ask list and the section above.
+
+- **Who signs in comes first.** Only someone on an account can need approval
+  for it. Each person on it either **connects directly** or **needs
+  approval**. May ask becomes this mark on the people already there.
+- **Approval opens a time, not a place.** Approving a request lets the person
+  connect from the approval until the time asked has passed, or until their
+  own end on the account if that comes first. Then their sessions through it
+  end and `approved-time-ended` is recorded. They stay on the account, and
+  its card says **Ask for access** again. **End now** closes the time the same
+  way. Approving never puts anyone on an account, and the end of an approved
+  time never takes anyone off.
+- **One check decides access:** on the account, not blocked, not past their
+  end, and, for someone who needs approval, within an approved time. Every
+  way in asks it: Your servers, opening a session, Files, and the check that
+  ends sessions every second.
+- **Putting someone on** says how they connect. On an account where anyone
+  needs approval, the sheets choose **Needs approval** unless the
+  administrator changes it. Both wait while Two administrators is on:
+  connecting directly gives access, and needing approval lets one
+  administrator approve the person's request alone. Putting someone on who
+  needs approval is recorded as `may-ask-added`, as before.
+- **Changing how someone connects:**
+  - **To Needs approval** takes access away. It never waits, ends their open
+    sessions through the account at once, and is recorded as
+    `approval-required`. The sheets ask first when that person connects
+    directly now; Cancel leaves them as they are.
+  - **To Connects directly** gives access. It waits while Two administrators
+    is on, and is recorded as `approval-lifted`. The sheets warn first,
+    naming who will connect without asking.
+  - **Deleting a rule** makes everyone on it connect directly, each change on
+    its own. They stay on the account, so the sheet warns and names them. To
+    keep them out, take them off instead.
+- **Take off** removes the person and their mark together. **Block** keeps
+  both, and also closes an approved time that is still running, so
+  unblocking never brings an approval back by itself.
+- **The rule's sheet** lists everyone on the account, including those who
+  connect directly. People not on it are not listed: the sheet says to put
+  them on first, on Who signs in, where Needs approval can be chosen.
+- **Earlier records** keep May ask under its old name. Reading one converts
+  it, and writing the account stores the new form:
+  - each person on May ask is on the account and needs approval;
+  - an end such a person had on the account becomes their approved time,
+    since only a request, or an earlier end, could set it;
+  - someone on both lists, the standing access the section above showed,
+    now needs approval, and their direct access stops.
+
+  Backups convert the same way when restored.
+- **Gone:** the refusals of the section above, since there are no two sides
+  to keep apart; the line about standing access; the May ask API, replaced by
+  `approval-require` and `approval-lift` on an account. On the pages, "May
+  ask" becomes "Needs approval".
+- **Limits:** 256 people on an account, as before. Needing approval is a
+  mark on them, so it has no limit of its own.
+- **Not in this decision:** an approval that lets someone connect directly
+  until the rule is deleted; approval for only some people's requests;
+  groups from a directory carrying the mark (a later Business feature).
+- **Tests,** with sabotage both ways: someone who needs approval and has no
+  approved time is refused at every way in, and connects within one; the end
+  of an approved time ends their sessions within a second and leaves them on
+  the account; End now and Block close the time; the conversion of earlier
+  records; each change of mark, what waits and what does not.
 
 ### Two administrators
 
@@ -371,6 +442,11 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - With Two administrators off, one administrator can still put themselves on
   any account and move a server to a different identity (ADR 0005, ADR 0018).
   This setting is how to close that.
+- An administrator may need approval, and never approves their own request.
+  With Two administrators off they can still let themselves connect directly
+  again alone, so the rule's sheet, the question before it and a person's
+  sheet name every such administrator and point to the setting (9 December
+  2026), rather than let the mark pass for a control it is not then.
 - The reason is typed by people and kept as typed (shown escaped). Someone
   could still type a secret there despite the warning.
 - Until alerts exist, a request is answered only as fast as an approver

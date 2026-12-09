@@ -55,6 +55,11 @@ func (x *twoAdminLab) path(action string) string { return accountPath(x.server, 
 
 func personBody(id string) string { return inputJSON(map[string]string{"person": id}) }
 
+// gatedBody puts someone on an account needing approval (ADR 0019).
+func gatedBody(id string) string {
+	return inputJSON(map[string]string{"person": id, "needs_approval": "yes"})
+}
+
 // asks is c making a change that waits: 202 and its ID, nothing changed.
 func asks(t *testing.T, c *custodyClient, method, path, body string) string {
 	t.Helper()
@@ -244,15 +249,26 @@ func TestAccountChangesThatGiveAccessWait(t *testing.T) {
 		t.Fatal("approving left an end")
 	}
 
-	// May ask, a named approver, and a longer longest time. Someone on the
-	// account is not put on May ask (ADR 0019), so carol is taken off first,
-	// which never waits.
+	// Putting someone on needing approval, letting them connect directly, a
+	// named approver, and a longer longest time (ADR 0019). Carol is taken
+	// off first, which never waits.
 	x.alice.expect("POST", x.path("revoke"), personBody(x.carolID), 204)
-	x.alice.expect("POST", x.path("ask-grant"), personBody(x.daveID), 403) // checked before it waits: an auditor may not ask
-	id = asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.carolID))
-	x.alice.expect("POST", x.path("ask-grant"), personBody(x.carolID), 409) // the same change waits already
+	x.alice.expect("POST", x.path("grant"), gatedBody(x.daveID), 403) // checked before it waits: an auditor is on no account
+	id = asks(t, x.alice, "POST", x.path("grant"), gatedBody(x.carolID))
+	x.alice.expect("POST", x.path("grant"), gatedBody(x.carolID), 409) // the same change waits already
 	x.shownTo(id, "may-ask-added", x.alice, x.frank)
 	approveChange(x.frank, id, 204)
+	if a := storedAccountOf(t, x); !slices.Contains(a.People, x.carolID) || !a.needsApproval(x.carolID) || mayUse(x.adminLab, x.carolID, x.account) {
+		t.Fatalf("carol after approval: %+v", a)
+	}
+	madeBy(t, x.store, "may-ask-added", "frank", "alice")
+	id = asks(t, x.alice, "POST", x.path("approval-lift"), personBody(x.carolID))
+	x.shownTo(id, "approval-lifted", x.alice, x.frank)
+	if mayUse(x.adminLab, x.carolID, x.account) {
+		t.Fatal("connecting directly did not wait")
+	}
+	approveChange(x.frank, id, 204)
+	madeBy(t, x.store, "approval-lifted", "frank", "alice")
 	id = asks(t, x.alice, "POST", x.path("approver-grant"), personBody(x.carolID))
 	x.shownTo(id, "approver-added", x.alice, x.frank)
 	approveChange(x.frank, id, 204)
@@ -262,11 +278,11 @@ func TestAccountChangesThatGiveAccessWait(t *testing.T) {
 	}
 	approveChange(x.frank, id, 204)
 	a := storedAccountOf(t, x)
-	if !slices.Contains(a.MayAsk, x.carolID) || !slices.Contains(a.Approvers, x.carolID) || a.longest() != 86400 {
+	if !slices.Contains(a.People, x.carolID) || a.needsApproval(x.carolID) || !mayUse(x.adminLab, x.carolID, x.account) || !slices.Contains(a.Approvers, x.carolID) || a.longest() != 86400 {
 		t.Fatalf("the account after approvals: %+v", a)
 	}
 	madeBy(t, x.store, "longest-changed", "frank", "alice")
-	if got := len(entries(t, x.store, kinds("change-asked"))); got != 7 {
+	if got := len(entries(t, x.store, kinds("change-asked"))); got != 8 {
 		t.Fatalf("%d changes asked were recorded", got)
 	}
 }
@@ -277,16 +293,20 @@ func TestWhatTakesAccessAwayNeverWaits(t *testing.T) {
 	x := twoAdminFixture(t)
 	x.alice.expect("POST", x.path("grant"), personBody(x.bobID), 204)
 	x.alice.expect("POST", x.path("until"), inputJSON(map[string]string{"person": x.bobID, "until": strconv.FormatInt(x.now.Add(48*time.Hour).Unix(), 10)}), 204)
-	x.alice.expect("POST", x.path("ask-grant"), personBody(x.carolID), 204)
+	x.alice.expect("POST", x.path("grant"), gatedBody(x.carolID), 204)
 	x.alice.expect("POST", x.path("approver-grant"), personBody(x.carolID), 204)
 	x.alice.expect("POST", x.path("longest"), `{"seconds":"86400"}`, 204)
 	other := accountFixture(t, x.l, x.server, "backup", "Synthetic remote password")
 	x.on()
 
 	x.alice.expect("POST", x.path("until"), inputJSON(map[string]string{"person": x.bobID, "until": strconv.FormatInt(x.now.Add(time.Hour).Unix(), 10)}), 204)
+	x.alice.expect("POST", x.path("approval-require"), personBody(x.bobID), 204)
+	if mayUse(x.adminLab, x.bobID, x.account) {
+		t.Fatal("needing approval waited")
+	}
 	x.alice.expect("POST", x.path("block"), personBody(x.bobID), 204)
 	x.alice.expect("POST", x.path("revoke"), personBody(x.bobID), 204)
-	x.alice.expect("POST", x.path("ask-revoke"), personBody(x.carolID), 204)
+	x.alice.expect("POST", x.path("revoke"), personBody(x.carolID), 204)
 	x.alice.expect("POST", x.path("approver-revoke"), personBody(x.carolID), 204)
 	x.alice.expect("POST", x.path("longest"), `{"seconds":"3600"}`, 204)
 	x.alice.expect("DELETE", accountPath(x.server, other), "{}", 204)
@@ -298,7 +318,7 @@ func TestWhatTakesAccessAwayNeverWaits(t *testing.T) {
 	x.alice.expect("POST", "/api/users", inputJSON(map[string]string{"username": "gail", "role": "auditor"}), 200)
 	x.alice.expect("DELETE", "/api/servers/"+x.server, "{}", 204)
 	a, e := x.store.readServerAccount("", x.account)
-	if e == nil && (len(a.People) != 0 || len(a.MayAsk) != 0 || len(a.Approvers) != 0) {
+	if e == nil && (len(a.People) != 0 || len(a.NeedsApproval) != 0 || len(a.Approvers) != 0) {
 		t.Fatalf("the account kept people: %+v", a)
 	}
 	if got := len(entries(t, x.store, kinds("change-asked"))); got != 0 {
@@ -452,19 +472,19 @@ func TestAnApprovedChangeIsCheckedAgain(t *testing.T) {
 		t.Fatalf("the closed changes: %+v", list)
 	}
 
-	// The asker can no longer administer. Bob is taken off first: someone on
-	// the account is not put on May ask (ADR 0019).
+	// The asker can no longer administer. Bob is taken off first, so the
+	// change is one that could still be made.
 	x.alice.expect("POST", x.path("revoke"), personBody(x.bobID), 204)
-	asker := asks(t, x.frank, "POST", x.path("ask-grant"), personBody(x.bobID))
+	asker := asks(t, x.frank, "POST", x.path("grant"), gatedBody(x.bobID))
 	disable(t, x.store, "frank")
 	approveChange(x.alice, asker, 409)
-	if slices.Contains(storedAccountOf(t, x).MayAsk, x.bobID) {
+	if slices.Contains(storedAccountOf(t, x).People, x.bobID) {
 		t.Fatal("a blocked administrator's change was made")
 	}
 
 	// A day on, an unanswered change has expired: gone from the page, refused,
 	// and recorded with no actor.
-	expiring := asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.bobID))
+	expiring := asks(t, x.alice, "POST", x.path("grant"), gatedBody(x.bobID))
 	x.advance(changeWait)
 	dave, _ := x.signIn("dave")
 	if _, shown := changeOf(changesOf(t, dave), expiring); shown {
@@ -481,29 +501,33 @@ func TestAnApprovedChangeIsCheckedAgain(t *testing.T) {
 	}
 }
 
-// May ask's rule holds when a waiting change is approved too (ADR 0019):
-// someone put on May ask meanwhile is not put on the account, and someone
-// put on the account meanwhile is not put on May ask. Each closes as lapsed.
-func TestMayAskHoldsWhenAChangeIsApproved(t *testing.T) {
+// How someone connects holds when a waiting change is approved too (ADR
+// 0019): someone put on one way meanwhile is not put on again the other way,
+// and a change to connect directly does not apply once they were taken off,
+// or to their new place when put on again. Each closes as lapsed.
+func TestHowSomeoneConnectsHoldsWhenAChangeIsApproved(t *testing.T) {
 	x := twoAdminFixture(t)
 	x.on()
 	put := asks(t, x.alice, "POST", x.path("grant"), personBody(x.bobID))
-	asking := asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.bobID))
-	approveChange(x.frank, asking, 204)
+	gated := asks(t, x.alice, "POST", x.path("grant"), gatedBody(x.bobID))
+	approveChange(x.frank, gated, 204)
 	approveChange(x.frank, put, 409)
-	if a := storedAccountOf(t, x); slices.Contains(a.People, x.bobID) || !slices.Contains(a.MayAsk, x.bobID) || mayUse(x.adminLab, x.bobID, x.account) {
-		t.Fatalf("bob was put on beside May ask: %+v", a)
+	if a := storedAccountOf(t, x); !slices.Contains(a.People, x.bobID) || !a.needsApproval(x.bobID) || mayUse(x.adminLab, x.bobID, x.account) {
+		t.Fatalf("bob was made to connect directly: %+v", a)
 	}
 
-	x.alice.expect("POST", x.path("ask-revoke"), personBody(x.bobID), 204) // taking off never waits
-	asking = asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.bobID))
-	put = asks(t, x.alice, "POST", x.path("grant"), personBody(x.bobID))
-	approveChange(x.frank, put, 204)
-	approveChange(x.frank, asking, 409)
-	if a := storedAccountOf(t, x); !slices.Contains(a.People, x.bobID) || slices.Contains(a.MayAsk, x.bobID) {
-		t.Fatalf("bob was put on May ask beside his access: %+v", a)
+	lift := asks(t, x.alice, "POST", x.path("approval-lift"), personBody(x.bobID))
+	x.alice.expect("POST", x.path("revoke"), personBody(x.bobID), 204) // taking off never waits
+	approveChange(x.frank, lift, 409)
+	if slices.Contains(storedAccountOf(t, x).People, x.bobID) {
+		t.Fatal("a change to connect directly put bob back on")
 	}
-	if list := entries(t, x.store, kinds("change-expired")); len(list) != 2 || list[0].Detail["why"] != "lapsed" || list[1].Detail["why"] != "lapsed" {
+	approveChange(x.frank, asks(t, x.alice, "POST", x.path("grant"), gatedBody(x.carolID)), 204)
+	lift = asks(t, x.alice, "POST", x.path("approval-lift"), personBody(x.carolID))
+	x.alice.expect("POST", x.path("revoke"), personBody(x.carolID), 204)
+	approveChange(x.frank, asks(t, x.alice, "POST", x.path("grant"), personBody(x.carolID)), 204)
+	approveChange(x.frank, lift, 409)
+	if list := entries(t, x.store, kinds("change-expired")); len(list) != 3 || slices.ContainsFunc(list, func(e activityEntry) bool { return e.Detail["why"] != "lapsed" }) {
 		t.Fatalf("the closed changes: %+v", list)
 	}
 	if len(changesOf(t, x.frank).Changes) != 0 {
@@ -716,17 +740,17 @@ func TestPuttingAnAccountOnMoreServersWaits(t *testing.T) {
 		t.Fatalf("the entry: %+v", entry)
 	}
 
-	// Someone who may ask: it waits too, for two servers at once, kept
+	// Someone who needs approval: it waits too, for two servers at once, kept
 	// sorted. Approving makes what was asked even if nobody reaches it by
 	// then, recorded once for each server.
 	x.alice.expect("POST", x.path("revoke"), personBody(x.bobID), 204)
-	approveChange(x.frank, asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.bobID)), 204)
+	approveChange(x.frank, asks(t, x.alice, "POST", x.path("grant"), gatedBody(x.bobID)), 204)
 	id = asks(t, x.frank, "POST", put, putOnSet(secret, five, four))
 	w, e := x.store.waitingChange(id)
 	if e != nil || !slices.Equal(w.Change.Servers, slices.Sorted(slices.Values([]string{five, four}))) || w.Change.Generation != storedAccountOf(t, x).Generation {
 		t.Fatalf("the waiting change: %+v", w)
 	}
-	x.frank.expect("POST", x.path("ask-revoke"), personBody(x.bobID), 204)
+	x.frank.expect("POST", x.path("revoke"), personBody(x.bobID), 204)
 	before := len(entries(t, x.store, kinds("account-put-on")))
 	approveChange(x.alice, id, 204)
 	if !on(four) || !on(five) || len(entries(t, x.store, kinds("account-put-on"))) != before+2 {
@@ -782,25 +806,26 @@ func TestApprovingTakesTheChangeOrNothing(t *testing.T) {
 	id := asks(t, x.alice, "POST", x.path("grant"), personBody(x.carolID))
 	a := act{actor: x.frankID, change: id, now: x.now}
 	for name, e := range map[string]error{
-		"another kind":   x.store.setAccountAskerAct(a, x.server, x.account, x.carolID, true, x.now),
-		"another person": x.store.setAccountPersonAct(a, x.server, x.account, x.daveID, true, x.now),
-		"nothing to do":  x.store.setAccountPersonAct(a, x.server, x.account, x.bobID, true, x.now),
-		"taking off":     x.store.setAccountPersonAct(a, x.server, x.account, x.bobID, false, x.now),
-		"its asker":      x.store.setAccountPersonAct(act{actor: x.aliceID, change: id, now: x.now}, x.server, x.account, x.carolID, true, x.now),
-		"too late":       x.store.setAccountPersonAct(act{actor: x.frankID, change: id, now: x.now.Add(changeWait)}, x.server, x.account, x.carolID, true, x.now),
+		"another kind":   x.store.setAccountPersonAct(a, x.server, x.account, x.carolID, true, true, x.now),
+		"another person": x.store.setAccountPersonAct(a, x.server, x.account, x.daveID, true, false, x.now),
+		"nothing to do":  x.store.setAccountPersonAct(a, x.server, x.account, x.bobID, true, false, x.now),
+		"taking off":     x.store.setAccountPersonAct(a, x.server, x.account, x.bobID, false, false, x.now),
+		"needing it":     x.store.setApprovalAct(a, x.server, x.account, x.bobID, true, x.now),
+		"its asker":      x.store.setAccountPersonAct(act{actor: x.aliceID, change: id, now: x.now}, x.server, x.account, x.carolID, true, false, x.now),
+		"too late":       x.store.setAccountPersonAct(act{actor: x.frankID, change: id, now: x.now.Add(changeWait)}, x.server, x.account, x.carolID, true, false, x.now),
 	} {
 		if e == nil {
 			t.Fatalf("%s was made", name)
 		}
 	}
 	acc := storedAccountOf(t, x)
-	if slices.Contains(acc.People, x.carolID) || slices.Contains(acc.MayAsk, x.carolID) || !slices.Contains(acc.People, x.bobID) {
+	if slices.Contains(acc.People, x.carolID) || acc.needsApproval(x.bobID) || !slices.Contains(acc.People, x.bobID) {
 		t.Fatalf("a refused approval wrote: %+v", acc)
 	}
 	if _, e := x.store.waitingChange(id); e != nil {
 		t.Fatal("a refused approval took the change")
 	}
-	if e := x.store.setAccountPersonAct(a, x.server, x.account, x.carolID, true, x.now); e != nil || !slices.Contains(storedAccountOf(t, x).People, x.carolID) {
+	if e := x.store.setAccountPersonAct(a, x.server, x.account, x.carolID, true, false, x.now); e != nil || !slices.Contains(storedAccountOf(t, x).People, x.carolID) {
 		t.Fatal("the change itself was not made")
 	}
 	if _, e := x.store.waitingChange(id); e != errMissing {

@@ -42,8 +42,8 @@ A card's state:
   on its own screen.
 - **Blocked:** an administrator blocked you on this account. It opens nothing
   until they unblock you.
-- **On request:** you may ask for this account, and reach it only once a
-  request is approved (below).
+- **On request:** you are on this account but need approval for it: you
+  reach it only for a time a request approved (below).
 - **Waiting:** your request for it waits for an answer.
 
 A card may also show when your access to it ends: **Until Thu 3 Dec, 18:00**,
@@ -277,7 +277,9 @@ line is not on that server yet, or has not opened a session there.
 
 **Who signs in with it.** **Change who** chooses the people. They reach every
 server it is on. Taking someone off ends their open sessions through it at
-once.
+once. Each person ticked who is not on it yet comes with how they connect:
+**Connects directly**, or **Needs approval** (ADR 0019). On an account with a
+rule, the sheet starts at Needs approval.
 
 **Block, or set an end.** Choose a person's name (ADR 0016):
 - **Block** keeps them out of this account, on all of its servers, until you
@@ -289,12 +291,20 @@ once.
   of your own, up to a year ahead, in your own time. At that moment their
   sessions through it end and Keybash takes them off it. **Remove end** keeps
   them on with no end.
+- **How they connect** says Connects directly or Needs approval, and while a
+  request's time runs, until when. **Require approval** asks first, then ends
+  their sessions through it at once; from then on they ask. **Let connect
+  directly** lets them in without asking: to keep someone out, take them off
+  instead.
 
-**On request.** The account's rule for asking rather than standing access
-(ADR 0019), as one sentence, the same as on [Requests](#requests): *carol may
-ask for kbtest on Desk and Side for up to 1 day, approved by any approver.*
-Administrators change each part by clicking its word. With no rule, **Let
-people ask** makes one. On **Accounts**, a row with a rule says **On request**.
+A person's name on the account says **needs approval**, or **approved until**
+a time while one runs.
+
+**On request.** The account's rule (ADR 0019), as one sentence, the same as on
+[Requests](#requests): *carol needs approval for kbtest on Desk and Side, for
+up to 1 day each time, approved by any approver.* Administrators change each
+part by clicking its word. With no rule, **Make a rule** makes one. On
+**Accounts**, a row with a rule says **On request**.
 
 **Remove account** removes it from every server it is on. Open sessions
 through it end at once, and a key is destroyed: take its line off those
@@ -360,54 +370,61 @@ Everything about access on request is on this one page, from the top:
   changes you may approve.
 - **Access running now:** who has which account through a request, with a bar
   of the time left and when it ends.
-- **Who may ask:** the rules, one per account, for administrators and
+- **Who needs approval:** the rules, one per account, for administrators and
   auditors.
 - **Answered:** the rest, newest first.
 
 Approvers and administrators answer requests; auditors see everything and
 answer none. Approvers see the requests they may answer, and their own.
 
-**Rules.** A rule says, in one sentence, who may ask for which account, for
-how long at most, and who approves:
+**Rules.** Someone is first put on an account, on its page. Each person on it
+then either connects directly or needs approval. A rule says, in one sentence,
+who on the account needs approval, for how long at most each time, and who
+approves:
 
-*carol may ask for kbtest on Desk and Side for up to 1 day, approved by any
-approver.*
+*carol needs approval for kbtest on Desk and Side, for up to 1 day each time,
+approved by any approver.*
 
-- **New rule** opens a sheet: choose the account, tick who may ask, choose the
-  longest time, and tick the approvers. The sentence at its top changes as
-  you choose, and says what the people ticked will see. Choosing an account
-  that has a rule starts from it.
+- **New rule** opens a sheet: choose the account, tick who on it needs
+  approval, choose the longest time, and tick the approvers. The sentence at
+  its top changes as you choose, and says what the people ticked will see.
+  Choosing an account that has a rule starts from it.
+- The sheet lists everyone on the account, those who connect directly too.
+  Someone not on it is not listed: put them on first, with **Change who** on
+  the account's page, where you can choose Needs approval.
+- Ticking someone who connects directly asks first: saving stops their direct
+  access at once and ends their sessions through it. **Cancel** leaves them as
+  they are. Unticking someone shows, by name, who will connect without asking.
+- An administrator may need approval too, yourself included, and never
+  approves their own request. While [Two administrators](#two-administrators)
+  is off, though, an administrator can let themselves connect directly again
+  alone, so the sheets say so by name: turn it on to make the rule hold.
 - Click a word of a rule to change that part: the people, the longest time
-  (15 minutes to 7 days; 4 hours unless changed), or the approvers. Access
-  approved already keeps its end.
-- The people who may ask see the account's servers on Your servers with
+  (15 minutes to 7 days; 4 hours unless changed), or the approvers. An
+  approved time running now keeps its end.
+- The people who need approval see the account's servers on Your servers with
   **Ask for access**, and reach nothing until a request is approved, for the
-  time it asked. Auditors cannot ask: they reach no server. Up to 256 people.
-- Someone who may ask is never also put on the account by hand.
-  - The sheets do not offer it either way: take someone off the account
-    before naming them, or off who may ask before putting them on.
-  - Access a request gave can end sooner, never later. For more time, they
-    ask again.
-  - Someone put on directly before this rule shows under the rule ("carol
-    also reaches kbtest without asking"), with **Take off**.
+  time it asked. Auditors are on no account, so they never ask.
 - Approvers are chosen among the people with the Approver role, up to 16.
   With none ticked, every approver answers. Administrators always may.
-- **Stop requests** takes everyone off it: nobody may ask for the account, and
-  requests waiting for it can no longer be approved.
+- **Delete rule** lets everyone on it connect directly. They stay on the
+  account, so the sheet names them first: to keep someone out, take them off
+  instead. Requests waiting for it can no longer be approved.
 
 **Requests.** A request is one person asking for one account, for a time.
 Each row says who asks, the account, the servers it signs in on, for how
 long, when, and why, in their words. While it waits, it also says who may
 answer it besides the administrators: the approvers the account names, or
 any approver.
-- **Approve** puts them on the account from now for the time asked. Their
-  card shows Connect, and at the end their sessions through it end and they
-  come off it, as with **Access ends** on an account's page. They stay on May
-  ask, so they can ask again.
+- **Approve** opens a time from now for the time asked, or until their own end
+  on the account if that comes first. Their card shows Connect. At the end
+  their sessions through it end, and they stay on the account: their card
+  says Ask for access again.
 - **Deny** says no, with your reason if you give one. Their card shows it.
-- **End now**, under Access running now on access you approved, takes them
-  off at once and ends their sessions through it. Administrators also have
-  Take off and Block, on the account's page.
+- **End now**, under Access running now, closes the time at once and ends
+  their sessions through it. They stay on the account and can ask again.
+  Administrators also have Take off and Block, on the account's page; Block
+  closes a running time too.
 
 Each answer needs your phone if you have not confirmed with it in the last ten
 minutes, and each is in [Activity](#activity), under **Requests for access**.
@@ -416,9 +433,9 @@ Nobody answers their own request: yours shows here with **Withdraw**, for the
 others to answer. An approver answers the accounts that name them as an
 approver, and those that name none. An administrator answers any.
 
-When something changed since the ask (the person was put on the account,
-taken off May ask, blocked or deleted, or the account was removed), answering
-is refused and the request closes: it no longer applies.
+When something changed since the ask (the person was taken off the account,
+came to connect directly, was blocked or deleted, or the account was
+removed), answering is refused and the request closes: it no longer applies.
 
 A request nobody answers expires after 24 hours. Answered requests stay here
 for 30 days, and in Activity for good. The page shows the newest 60. The list
@@ -610,14 +627,16 @@ access or trust: the change waits on [Requests](#requests) until another
 administrator approves it. This protects against one administrator's account
 falling into the wrong hands.
 
-- **What waits:** putting anyone on an account (yourself too), unblocking, a
-  later end or no end, May ask and Approvers, a longer longest time; putting
-  an account on more servers while anyone is on it or may ask for it; making
-  someone an administrator or an approver, by invite or by role; changing,
-  blocking or deleting an administrator; **Reset access → Both**; moving a
-  server to a different identity; and turning Two administrators off.
+- **What waits:** putting anyone on an account (yourself too), however they
+  connect; letting someone connect directly; unblocking, a later end or no
+  end; Approvers and a longer longest time; putting an account on more
+  servers while anyone is on it; making someone an administrator or an
+  approver, by invite or by role; changing, blocking or deleting an
+  administrator; **Reset access → Both**; moving a server to a different
+  identity; and turning Two administrators off. Deleting a rule waits for
+  each person on it, who needs approval until then.
 - **What never waits:** whatever takes access away: Take off, Block, End, End
-  and block, an earlier end, taking someone off May ask or Approvers,
+  and block, an earlier end, requiring approval, taking someone off Approvers,
   removing an account or a server. In an incident one administrator still
   acts at once. Everything else, such as servers, accounts, folders, names,
   passwords, keys and backups, is as before.
