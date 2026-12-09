@@ -8,11 +8,15 @@ convenience in everything here. How the project is built and checked is in
 
 ## Security problems
 
-Please do not open a public issue. Email `security@denyfirst.dev`.
+Please do not open a public issue.
 
-- **Encrypting the report:** you may encrypt it with the key at
-  [`https://denyfirst.dev/pgp-key.txt`](https://denyfirst.dev/pgp-key.txt).
-- **Its fingerprint:**
+- **Preferred:** GitHub's private vulnerability reporting. Open this
+  repository's *Security* tab, then *Report a vulnerability*. Only you and
+  the maintainer see the report, the discussion and the fix until it is
+  disclosed.
+- **Alternative:** email `security@denyfirst.dev`. You may encrypt it with the
+  key at [`https://denyfirst.dev/pgp-key.txt`](https://denyfirst.dev/pgp-key.txt).
+- **The key's fingerprint:**
 
       75B7 A18A 8971 5E37 75DB  CA2E A8D9 94D1 221A A045
 
