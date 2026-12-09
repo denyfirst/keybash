@@ -1693,6 +1693,17 @@ a.rule-word:hover { text-decoration: underline; text-underline-offset: 0.18em; }
 :is(button, a).rule-word:focus-visible { outline: 2px solid var(--tool); outline-offset: 2px; }
 .rule-word.rule-blank { font-weight: 500; color: var(--ink-faint); background: transparent; border-style: dashed; border-color: var(--ink-faint); }
 .rule-none { margin: 0; }
+/* Someone on the rule who reaches the account without a request: one quiet
+   amber line under the sentence, with Take off at its end. */
+.rule-standing { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.55rem; margin: 0.55rem 0 0; padding: 0.45rem 0.7rem; font-size: 0.88rem; color: var(--ink);
+  background: color-mix(in srgb, var(--weak) 7%, var(--paper-sunk)); border: 1px solid color-mix(in srgb, var(--weak) 32%, var(--rule)); border-radius: var(--radius); }
+.rule-standing-glyph { flex: none; width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: var(--weak); }
+.rule-standing-text { flex: 1 1 16rem; }
+.rule-standing-off { min-height: 0; margin-inline-start: auto; padding: 0.25rem 0.6rem; font-size: 0.85rem; }
+/* A choice a sheet does not offer: dimmed, with why in place of the role. */
+.role-option:has(input:disabled) { cursor: default; color: var(--ink-soft); background: var(--paper-sunk); }
+.role-option:has(input:disabled) .role-text span { color: var(--weak); }
+.term-asked { margin: 0 0 0.6rem; color: var(--weak); }
 /* On a phone the pill stays the size of its words, as in the sentence, and
    its target still reaches 44 px; the lines part enough that targets do not
    overlap. */

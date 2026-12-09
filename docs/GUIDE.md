@@ -383,6 +383,13 @@ approver.*
 - The people who may ask see the account's servers on Your servers with
   **Ask for access**, and reach nothing until a request is approved, for the
   time it asked. Auditors cannot ask: they reach no server. Up to 256 people.
+- Someone who may ask is never also put on the account by hand.
+  - The sheets do not offer it either way: take someone off the account
+    before naming them, or off who may ask before putting them on.
+  - Access a request gave can end sooner, never later. For more time, they
+    ask again.
+  - Someone put on directly before this rule shows under the rule ("carol
+    also reaches kbtest without asking"), with **Take off**.
 - Approvers are chosen among the people with the Approver role, up to 16.
   With none ticked, every approver answers. Administrators always may.
 - **Stop requests** takes everyone off it: nobody may ask for the account, and

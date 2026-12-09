@@ -46,6 +46,28 @@ func (r *requestLab) list(account, action, person string, status int) {
 	r.alice.expect("POST", accountPath(r.target.ID, account, action), inputJSON(map[string]string{"person": person}), status)
 }
 
+// standingBeside puts person on account directly, beside its May ask, as a
+// store from before ADR 0019's rule, or a backup of then, could hold.
+func standingBeside(t *testing.T, f *adminLab, account, person string) {
+	t.Helper()
+	if f.store.update(func(tx *bolt.Tx) error {
+		a, revision, e := f.store.serverAccount(tx, account)
+		if e != nil {
+			return e
+		}
+		at, _ := slices.BinarySearch(a.People, person)
+		a.People = slices.Insert(a.People, at, person)
+		return f.store.putServerAccount(tx, a, revision)
+	}) != nil {
+		t.Fatal("fixture write failed")
+	}
+	f.l.mu.Lock()
+	defer f.l.mu.Unlock()
+	if f.l.reloadServersLocked() != nil {
+		t.Fatal("fixture reload failed")
+	}
+}
+
 func askFor(c *custodyClient, account string, seconds int64, reason string, status int) {
 	c.t.Helper()
 	c.expect("POST", "/api/requests", inputJSON(map[string]string{"account": account, "seconds": strconv.FormatInt(seconds, 10), "reason": reason}), status)
@@ -423,6 +445,96 @@ func TestTheListsAndTheLongestTimeAreAnAdministrators(t *testing.T) {
 	}
 }
 
+// Someone on an account's May ask reaches it only through a request approved
+// for it, until that request's end (ADR 0019). An administrator cannot put
+// them on directly, give that access a later end or none, or unblock them
+// with no end; nor put someone who is on the account on May ask. Each
+// refusal changes and records nothing. Access a store from before the rule
+// holds is shown beside the rule, to administrators and auditors, until it
+// is taken off.
+func TestMayAskIsTheOnlyWayInForItsPeople(t *testing.T) {
+	r := requestFixture(t) // bob is on May ask
+	// Standing follows May ask, which is kept sorted by ID.
+	shown := func(want ...string) {
+		t.Helper()
+		for _, c := range []*custodyClient{r.alice, r.dave} {
+			var data struct{ Accounts []accountView }
+			if json.Unmarshal(c.expect("GET", "/api/servers", "", 200).Body.Bytes(), &data) != nil {
+				t.Fatal("the servers did not read")
+			}
+			i := slices.IndexFunc(data.Accounts, func(a accountView) bool { return a.ID == r.account })
+			if i < 0 || data.Accounts[i].Standing == nil || !slices.Equal(data.Accounts[i].Standing, slices.Sorted(slices.Values(want))) {
+				t.Fatalf("shown beside the rule, want %v: %+v", want, data.Accounts)
+			}
+		}
+	}
+	refused := func(action string, body map[string]string) {
+		t.Helper()
+		before := len(entries(t, r.store, activityFilter{}))
+		r.alice.expect("POST", accountPath(r.target.ID, r.account, action), inputJSON(body), 409)
+		if len(entries(t, r.store, activityFilter{})) != before {
+			t.Fatalf("a refused %s was recorded", action)
+		}
+	}
+	at := func(d time.Duration) string { return strconv.FormatInt(r.now.Add(d).Unix(), 10) }
+	shown()
+
+	// Not put on directly while on May ask.
+	refused("grant", map[string]string{"person": r.bobID})
+	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed || mayUse(r.adminLab, r.bobID, r.account) {
+		t.Fatal("bob was put on beside May ask")
+	}
+
+	// Access a request gave ends at its end or sooner, never later.
+	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
+	id := waitingID(t, r.bob, r.account)
+	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
+	end := storedRequest(t, r.store, id).Until
+	shown()
+	refused("until", map[string]string{"person": r.bobID, "until": strconv.FormatInt(end+60, 10)})
+	refused("until", map[string]string{"person": r.bobID, "until": ""})
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Until != end {
+		t.Fatalf("the end moved: %+v", term)
+	}
+	r.list(r.account, "block", r.bobID, 204)
+	r.list(r.account, "unblock", r.bobID, 204) // the end it had still holds
+	sooner := end - 600
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": strconv.FormatInt(sooner, 10)}), 204)
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Until != sooner {
+		t.Fatalf("the sooner end: %+v", term)
+	}
+	shown() // still the request's access, ending sooner
+	r.list(r.account, "revoke", r.bobID, 204)
+
+	// Someone on the account is not put on May ask.
+	r.list(r.account, "grant", r.carolID, 204)
+	refused("ask-grant", map[string]string{"person": r.carolID})
+	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || slices.Contains(a.MayAsk, r.carolID) {
+		t.Fatal("carol was put on May ask beside her access")
+	}
+	r.list(r.account, "revoke", r.carolID, 204)
+	r.list(r.account, "ask-grant", r.carolID, 204)
+
+	// Access from before the rule: shown, refused more, and gone once taken
+	// off. Taking someone off May ask leaves the access, and it is no longer
+	// shown beside a rule they are not in.
+	standingBeside(t, r.adminLab, r.account, r.bobID)
+	standingBeside(t, r.adminLab, r.account, r.carolID)
+	shown(r.bobID, r.carolID)
+	r.list(r.account, "block", r.bobID, 204)
+	refused("unblock", map[string]string{"person": r.bobID})
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.carolID, "until": at(time.Hour)}), 204)
+	refused("until", map[string]string{"person": r.carolID, "until": at(2 * time.Hour)})
+	shown(r.bobID, r.carolID) // an end set by hand is not a request's
+	r.list(r.account, "revoke", r.bobID, 204)
+	shown(r.carolID)
+	r.list(r.account, "ask-revoke", r.carolID, 204)
+	shown()
+	if _, listed := termOf(t, r.adminLab, r.account, r.carolID); !listed {
+		t.Fatal("taking carol off May ask took her access")
+	}
+}
+
 // A denial says its reason on the card for a day; a request can be
 // withdrawn by its asker alone; one nobody answers expires after a day, and
 // one settled leaves after 30 days. Activity keeps them all.
@@ -541,12 +653,17 @@ func TestARequestThatNoLongerAppliesCloses(t *testing.T) {
 		t.Fatal("a request that no longer applied put bob on")
 	}
 
-	// Nor does one whose person an administrator put on the account
-	// meanwhile: it is not approved on top of that.
+	// An administrator cannot put someone on May ask on the account directly.
+	// Nor is a request approved for someone on it already, as a store from
+	// before that rule could hold: not on top of that access.
 	r.list(r.account, "ask-grant", r.bobID, 204)
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
 	id = waitingID(t, r.bob, r.account)
-	r.list(r.account, "grant", r.bobID, 204)
+	r.list(r.account, "grant", r.bobID, 409)
+	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); listed {
+		t.Fatal("bob was put on beside May ask")
+	}
+	standingBeside(t, r.adminLab, r.account, r.bobID)
 	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 409)
 	if q := storedRequest(t, r.store, id); q.State != requestExpired || q.By != "" || q.Until != 0 {
 		t.Fatalf("stored %+v", q)
@@ -641,8 +758,9 @@ func TestEndNowIsTheApproversOwn(t *testing.T) {
 		t.Fatalf("stored %+v", ended)
 	}
 	running(false)
-	// Put on again by hand with the very end it had, bob's access is not the
-	// ended request's.
+	// Put on again by hand with the very end it had, once off May ask, bob's
+	// access is not the ended request's.
+	r.list(r.account, "ask-revoke", r.bobID, 204)
 	r.alice.expect("POST", accountPath(r.target.ID, r.account, "grant"), inputJSON(map[string]string{"person": r.bobID}), 204)
 	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": strconv.FormatInt(ended.Until, 10)}), 204)
 	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Until != ended.Until {
@@ -650,13 +768,16 @@ func TestEndNowIsTheApproversOwn(t *testing.T) {
 	}
 	running(false)
 	r.alice.expect("POST", accountPath(r.target.ID, r.account, "revoke"), inputJSON(map[string]string{"person": r.bobID}), 204)
+	r.list(r.account, "ask-grant", r.bobID, 204)
 
-	// Access an administrator changed since is not the approval's to end.
+	// Access an administrator changed since is not the approval's to end: an
+	// earlier end, the one change it may take while bob is on May ask.
 	askFor(r.bob, r.account, 3600, "Deploy release 4.2", 204)
 	id = waitingID(t, r.bob, r.account)
 	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
 	running(true)
-	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": ""}), 204)
+	sooner := storedRequest(t, r.store, id).Until - 600
+	r.alice.expect("POST", accountPath(r.target.ID, r.account, "until"), inputJSON(map[string]string{"person": r.bobID, "until": strconv.FormatInt(sooner, 10)}), 204)
 	running(false)
 	r.carol.expect("POST", "/api/requests/"+id+"/end", "{}", 409)
 	if _, listed := termOf(t, r.adminLab, r.account, r.bobID); !listed {

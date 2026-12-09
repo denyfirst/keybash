@@ -1270,6 +1270,25 @@ try {
   assert.equal(await askCards.count(), 0, 'the approved account still asks');
   assert.equal(await carol.locator('#access .server-card').getByRole('link', { name: 'Connect', exact: true }).count(), 2);
   assert.match(await carol.locator('#access .server-card .term-chip').first().textContent(), /^Until /);
+  // Access a request gave ends at its end or sooner (ADR 0019): on kbtest's
+  // page carol's sheet offers no later end and no Remove end, and a later
+  // moment typed in is refused on the page, before anything is sent.
+  stage = 'requests: may ask holds';
+  const kbAccount = await rules.getAttribute('data-account');
+  await page.goto(`${config.Origin}/accounts/${kbAccount}`); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-view-panel .person-chip', { hasText: 'carol' }).click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#term-asked').textContent(), 'carol may ask for this account, so their access ends at this time or sooner. For more time they ask again.');
+  assert(await page.locator('#term-clear').isHidden(), 'Remove end was offered for access a request gave');
+  const preset = name => page.locator('#term-presets button', { hasText: name });
+  assert(await preset('In 1 hour').isEnabled() && await preset('In 8 hours').isDisabled() && await preset('In 7 days').isDisabled(), 'a later end was offered');
+  let untils = 0; const countUntil = request => { if (/\/api\/accounts\/[0-9a-f]{32}\/until$/.test(request.url())) untils++; };
+  page.on('request', countUntil);
+  await page.locator('#term-until').evaluate(input => { const at = new Date(Date.now() + 2 * 86400000); input.value = new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, 16); input.dispatchEvent(new Event('input')); });
+  await page.locator('#term-set').click();
+  await page.locator('#term-dialog .dialog-notice').filter({ hasText: /^They may ask for this account, so their access ends when a request says, or sooner. For more time they ask again.$/ }).waitFor();
+  page.off('request', countUntil); assert.equal(untils, 0, 'a later end was sent');
+  await page.locator('#term-cancel').click(); await page.locator('#term-dialog').waitFor({ state: 'hidden' });
+  await page.goto(config.Origin + '/requests'); await running.first().waitFor(); await settled();
   // End now takes it back.
   await running.getByRole('button', { name: 'End now', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#delete-title').textContent(), 'End this access now?'); assert.equal(await page.locator('#delete-name').textContent(), 'carol on kbtest');
@@ -1277,6 +1296,37 @@ try {
   assert.equal(await running.count(), 0); assert(await page.locator('#requests-running-head').isHidden());
   assert.deepEqual(await states(), ['Ended early', 'Withdrawn']);
   assert.equal(await doneAs('Ended early').getByRole('button').count(), 0, 'ended access could be ended again');
+  // Off kbtest now, carol may still ask for it, so Who signs in as kbtest
+  // does not offer her; and someone on it is not offered for May ask.
+  await page.goto(`${config.Origin}/accounts/${kbAccount}`); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-change-who').click(); await page.locator('#people-dialog').waitFor({ state: 'visible' });
+  const carolChoice = page.locator('#people-choices .role-option', { hasText: 'carol' });
+  assert(await carolChoice.locator('input').isDisabled(), 'carol could be put on beside May ask');
+  assert.equal(await carolChoice.locator('.role-text span').textContent(), 'May ask for it. Take them off who may ask first.');
+  const bobChoice = page.locator('#people-choices .role-option', { hasText: 'bob' });
+  assert(await bobChoice.locator('input').isEnabled(), 'bob, who may not ask, could not be put on');
+  await bobChoice.locator('input').check(); await page.locator('#people-submit').click(); await page.locator('#people-dialog').waitFor({ state: 'hidden' }); await settled();
+  await page.locator('#account-request').getByRole('button', { name: 'Change who may ask for kbtest', exact: true }).click(); await page.locator('#lists-dialog').waitFor({ state: 'visible' });
+  const bobAsk = page.locator('#lists-choices .role-option', { hasText: 'bob' });
+  assert(await bobAsk.locator('input').isDisabled(), 'bob, on kbtest, was offered for May ask');
+  assert.equal(await bobAsk.locator('.role-text span').textContent(), 'On this account now. Take them off it first.');
+  assert(await page.locator('#lists-choices .role-option', { hasText: 'carol' }).locator('input').isChecked(), 'carol left May ask');
+  await page.locator('#lists-cancel').click();
+  await page.locator('#account-change-who').click(); await page.locator('#people-dialog').waitFor({ state: 'visible' });
+  await bobChoice.locator('input').uncheck(); await page.locator('#people-submit').click(); await page.locator('#people-dialog').waitFor({ state: 'hidden' }); await settled();
+  // Access put on before the rule held shows beside it, on Requests and on
+  // the account, to be taken off; nothing takes it away by itself.
+  assert.equal((await page.request.post(`${config.Origin}/__fixture/standing?account=${kbAccount}&person=carol`, { headers: { 'X-Fixture-Control': config.Control } })).status(), 204);
+  await page.reload(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#account-request .rule-standing-text').textContent(), 'carol also reaches kbtest without asking: they were put on it directly.');
+  await page.goto(config.Origin + '/requests'); await page.locator('#requests-panel').waitFor({ state: 'visible' }); await settled();
+  const standing = rules.locator('.rule-standing');
+  assert.equal(await standing.count(), 1); assert.equal(await standing.locator('.rule-standing-text').textContent(), 'carol also reaches kbtest without asking: they were put on it directly.');
+  await standing.getByRole('button', { name: 'Take off', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#delete-title').textContent(), 'Take them off this account?'); assert.equal(await page.locator('#delete-name').textContent(), 'carol as kbtest on 2 servers');
+  await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Taken off: carol as kbtest on 2 servers\.$/ }).waitFor(); await settled();
+  assert.equal(await rules.locator('.rule-standing').count(), 0, 'the line stayed once carol was taken off');
+  assert.equal(await rules.locator('.rule-sentence').textContent(), 'carol may ask for kbtest on Desk and Side for up to 1 day, approved by any approver.');
   // Carol asks again; alice denies it, with a reason carol is shown.
   await carol.reload(); await askCards.first().waitFor(); await carolSettled();
   await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).click(); await carol.locator('#ask-dialog').waitFor({ state: 'visible' });

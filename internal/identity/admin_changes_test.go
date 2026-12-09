@@ -244,7 +244,10 @@ func TestAccountChangesThatGiveAccessWait(t *testing.T) {
 		t.Fatal("approving left an end")
 	}
 
-	// May ask, a named approver, and a longer longest time.
+	// May ask, a named approver, and a longer longest time. Someone on the
+	// account is not put on May ask (ADR 0019), so carol is taken off first,
+	// which never waits.
+	x.alice.expect("POST", x.path("revoke"), personBody(x.carolID), 204)
 	x.alice.expect("POST", x.path("ask-grant"), personBody(x.daveID), 403) // checked before it waits: an auditor may not ask
 	id = asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.carolID))
 	x.alice.expect("POST", x.path("ask-grant"), personBody(x.carolID), 409) // the same change waits already
@@ -449,7 +452,9 @@ func TestAnApprovedChangeIsCheckedAgain(t *testing.T) {
 		t.Fatalf("the closed changes: %+v", list)
 	}
 
-	// The asker can no longer administer.
+	// The asker can no longer administer. Bob is taken off first: someone on
+	// the account is not put on May ask (ADR 0019).
+	x.alice.expect("POST", x.path("revoke"), personBody(x.bobID), 204)
 	asker := asks(t, x.frank, "POST", x.path("ask-grant"), personBody(x.bobID))
 	disable(t, x.store, "frank")
 	approveChange(x.alice, asker, 409)
@@ -473,6 +478,36 @@ func TestAnApprovedChangeIsCheckedAgain(t *testing.T) {
 	}
 	if _, e := x.store.waitingChange(expiring); e != errMissing {
 		t.Fatal("the expired change stayed")
+	}
+}
+
+// May ask's rule holds when a waiting change is approved too (ADR 0019):
+// someone put on May ask meanwhile is not put on the account, and someone
+// put on the account meanwhile is not put on May ask. Each closes as lapsed.
+func TestMayAskHoldsWhenAChangeIsApproved(t *testing.T) {
+	x := twoAdminFixture(t)
+	x.on()
+	put := asks(t, x.alice, "POST", x.path("grant"), personBody(x.bobID))
+	asking := asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.bobID))
+	approveChange(x.frank, asking, 204)
+	approveChange(x.frank, put, 409)
+	if a := storedAccountOf(t, x); slices.Contains(a.People, x.bobID) || !slices.Contains(a.MayAsk, x.bobID) || mayUse(x.adminLab, x.bobID, x.account) {
+		t.Fatalf("bob was put on beside May ask: %+v", a)
+	}
+
+	x.alice.expect("POST", x.path("ask-revoke"), personBody(x.bobID), 204) // taking off never waits
+	asking = asks(t, x.alice, "POST", x.path("ask-grant"), personBody(x.bobID))
+	put = asks(t, x.alice, "POST", x.path("grant"), personBody(x.bobID))
+	approveChange(x.frank, put, 204)
+	approveChange(x.frank, asking, 409)
+	if a := storedAccountOf(t, x); !slices.Contains(a.People, x.bobID) || slices.Contains(a.MayAsk, x.bobID) {
+		t.Fatalf("bob was put on May ask beside his access: %+v", a)
+	}
+	if list := entries(t, x.store, kinds("change-expired")); len(list) != 2 || list[0].Detail["why"] != "lapsed" || list[1].Detail["why"] != "lapsed" {
+		t.Fatalf("the closed changes: %+v", list)
+	}
+	if len(changesOf(t, x.frank).Changes) != 0 {
+		t.Fatal("a lapsed change still waits")
 	}
 }
 
