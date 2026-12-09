@@ -1,6 +1,6 @@
 import { systems } from '/systems.mjs';
 const $ = id => document.getElementById(id);
-let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, twoAdmins = false, requestsWaiting = 0, changesWaiting = 0, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '';
+let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, twoAdmins = false, requestsWaiting = 0, changesWaiting = 0, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '', myName = '';
 // The page's answer goes where the person is looking: into the open sheet
 // that asked, or under the page.
 const notice = text => {
@@ -549,9 +549,12 @@ function openAsk(row) {
   dialogNotice(''); $('ask-form').reset();
   $('ask-title').textContent = `Ask for ${row.username}`;
   const where = row.reaches > 1 ? `${row.name} and ${row.reaches - 1} more ${row.reaches === 2 ? 'server' : 'servers'}` : row.name;
-  $('ask-lead').textContent = `On ${where}. An approver or administrator answers, and your time starts when they approve.`;
+  $('ask-lead').textContent = `On ${where}. An approver or an administrator answers it; a request nobody answers expires after 24 hours.`;
+  // The times are how long the access lasts once approved, not how long the
+  // approvers have to answer: the sheet says so under them.
   const allowed = requestTimes.filter(t => t <= row.longest), first = allowed.includes(3600) ? 3600 : allowed[0];
-  $('ask-times').replaceChildren(make('legend', '', 'For how long'), ...allowed.map(t => timeOption('ask-time', t, t === first)));
+  $('ask-times').replaceChildren(make('legend', '', 'How long you need it'), ...allowed.map(t => timeOption('ask-time', t, t === first)));
+  $('ask-times-hint').textContent = `Your time starts when it is approved, not now. ${row.username} allows up to ${timeWords[row.longest] ?? 'its longest time'}.`;
   $('ask-dialog').showModal(); $('ask-reason').focus();
 }
 function timeOption(name, seconds, checked) {
@@ -3038,7 +3041,9 @@ const requestOK = q => typeof q === 'object' && q !== null && idOK(q.id) && idOK
   Number.isInteger(q.reaches) && q.reaches >= q.servers.length && q.reaches <= 256 && idOK(q.person) && textOK(q.person_name, 64) && requestTimes.includes(q.seconds) && reasonOK(q.reason) &&
   Number.isSafeInteger(q.asked) && q.asked > 0 && Object.hasOwn(requestStates, q.state) && [q.expires, q.answered, q.until, q.ended].every(n => n === undefined || Number.isSafeInteger(n) && n > 0) &&
   textOK(q.by_name, 64) && textOK(q.ended_name, 64) && (q.note === undefined || reasonOK(q.note)) && ['answer', 'end', 'own', 'lapsed', 'running'].every(key => q[key] === undefined || q[key] === true) &&
-  (q.lapsed === undefined || q.state === 'expired') && (q.running === undefined || q.state === 'approved' && q.answered !== undefined && q.until > q.answered) && (q.end === undefined || q.running === true);
+  (q.lapsed === undefined || q.state === 'expired') && (q.running === undefined || q.state === 'approved' && q.answered !== undefined && q.until > q.answered) && (q.end === undefined || q.running === true) &&
+  (q.to === undefined || Array.isArray(q.to) && q.to.length >= 1 && q.to.length <= 16 && q.to.every(name => typeof name === 'string' && name.length >= 1 && name.length <= 64) && q.state === 'waiting') &&
+  (q.any_approver === undefined || q.any_approver === true && q.to === undefined && q.state === 'waiting');
 const requestsOK = d => typeof d === 'object' && d !== null && Array.isArray(d.requests) && d.requests.length <= 60 && d.requests.every(requestOK) &&
   new Set(d.requests.map(q => q.id)).size === d.requests.length && Number.isSafeInteger(d.more) && d.more >= 0 && Number.isSafeInteger(d.waiting) && d.waiting >= 0;
 let requestsTimer = 0;
@@ -3058,11 +3063,17 @@ async function checkRequests() {
   } catch { /* the Requests page itself reports this */ }
 }
 const serverNames = q => q.reaches > q.servers.length ? `${q.servers.map(w => w.name).join(', ')} and ${q.reaches - q.servers.length} more` : nameList(q.servers.map(w => w.name));
+// Who may answer a waiting request: the approvers the server names (you,
+// when one is the viewer), or any approver, and always an administrator.
+function answerersWords(q) {
+  const named = (q.to ?? []).map(name => name === myName ? 'you' : name).sort((a, b) => (b === 'you') - (a === 'you') || a.localeCompare(b));
+  return named.length ? `${nameList(named)}, or an administrator` : q.any_approver ? 'any approver, or an administrator' : 'an administrator; no approver can answer it';
+}
 // What became of it, after the ask, in one line.
 function requestAfter(q) {
   const by = q.by_name || 'someone since deleted', now = Math.floor(Date.now() / 1000);
   switch (q.state) {
-    case 'waiting': return q.own ? `Yours: another approver or an administrator answers it. It expires ${momentWords(q.expires)} if nobody does.` : `Expires ${momentWords(q.expires)} if nobody answers.`;
+    case 'waiting': return `${q.own ? 'Yours: it goes' : 'Goes'} to ${answerersWords(q)}. It expires ${momentWords(q.expires)} if nobody answers.`;
     case 'approved': return q.until > now ? `Approved by ${by}, ${momentWords(q.answered)}. An administrator has changed that access since.` : `Approved by ${by}, ${momentWords(q.answered)}. Access ended ${momentWords(q.until)}.`;
     case 'denied': return q.note ? [`Denied by ${by}, ${momentWords(q.answered)}: `, make('q', '', q.note)] : `Denied by ${by}, ${momentWords(q.answered)}, with no reason given.`;
     case 'withdrawn': return `Withdrawn ${momentWords(q.answered)}.`;
@@ -3705,7 +3716,7 @@ window.addEventListener('popstate', () => { if (document.body.dataset.stage === 
 async function loadAccount() {
   const data = await request('/api/session');
   if (typeof data?.username !== 'string' || !/^[a-z0-9._-]{1,64}$/.test(data.username) || typeof data.csrf !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(data.csrf) || !['enroll', 'challenge', 'ready'].includes(data.stage) || !Object.hasOwn(access, data.role)) throw new Error('invalid session');
-  csrf = data.csrf; role = data.role; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username; document.body.dataset.stage = data.stage;
+  csrf = data.csrf; role = data.role; myName = data.username; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username; document.body.dataset.stage = data.stage;
   document.querySelectorAll('.avatar').forEach(avatar => { avatar.textContent = data.username[0]; });
   remoteEnabled = data.remote === true;
   setupRequired = data.stage === 'enroll' && data.setup === true; $('setup-proof').hidden = !setupRequired;

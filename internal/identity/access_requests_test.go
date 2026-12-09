@@ -322,6 +322,50 @@ func TestNobodyApprovesTheirOwnRequest(t *testing.T) {
 	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
 }
 
+// Each waiting request says who besides the administrators may answer it
+// now: the account's named approvers who still can, by name, or any
+// approver, and never the person who asked. An answered one says neither.
+func TestARequestSaysWhoMayAnswerIt(t *testing.T) {
+	r := requestFixture(t)
+	r.list(r.account, "ask-grant", r.carolID, 204)
+	askFor(r.bob, r.account, 900, "Read the deploy logs", 204)
+	bobs := waitingID(t, r.bob, r.account)
+	askFor(r.carol, r.account, 900, "Check the release", 204)
+	carols := waitingID(t, r.carol, r.account)
+	seen := func(id string) requestView {
+		t.Helper()
+		v, shown := viewOf(requestsOf(t, r.alice), id)
+		if !shown {
+			t.Fatal("the request is not shown")
+		}
+		return v
+	}
+	says := func(id string, to []string, any bool) {
+		t.Helper()
+		if v := seen(id); !slices.Equal(v.To, to) || v.AnyApprover != any {
+			t.Fatalf("request %s says %v/%v, not %v/%v", id, v.To, v.AnyApprover, to, any)
+		}
+	}
+	// None named: any approver. With erin blocked, carol is the only one,
+	// so her own request goes to an administrator alone.
+	says(bobs, nil, true)
+	says(carols, nil, true)
+	r.alice.expect("POST", "/api/users/"+r.erinID+"/block", "{}", 204)
+	says(bobs, nil, true)
+	says(carols, nil, false)
+	r.alice.expect("POST", "/api/users/"+r.erinID+"/unblock", "{}", 204)
+	// Named: those who still answer, sorted; the person who asked is not.
+	r.list(r.account, "approver-grant", r.erinID, 204)
+	r.list(r.account, "approver-grant", r.carolID, 204)
+	says(bobs, []string{"carol", "erin"}, false)
+	says(carols, []string{"erin"}, false)
+	r.alice.expect("POST", "/api/users/"+r.erinID+"/block", "{}", 204)
+	says(bobs, []string{"carol"}, false)
+	says(carols, nil, false)
+	r.alice.expect("POST", "/api/requests/"+bobs+"/approve", "{}", 204)
+	says(bobs, nil, false)
+}
+
 // With one administrator and no approver, nobody but that administrator
 // could approve their own request: the card says so, and it cannot be sent.
 func TestARequestNobodyElseCouldApproveIsNotSent(t *testing.T) {

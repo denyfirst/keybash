@@ -1208,7 +1208,9 @@ try {
   assert.equal(await askCards.getByRole('link').count(), 0, 'a card one may only ask for opens something');
   await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).click(); await carol.locator('#ask-dialog').waitFor({ state: 'visible' });
   assert.equal(await carol.locator('#ask-title').textContent(), 'Ask for kbtest');
-  assert.match(await carol.locator('#ask-lead').textContent(), /^On (Desk|Side) and 1 more server\. An approver or administrator answers, and your time starts when they approve\.$/);
+  assert.match(await carol.locator('#ask-lead').textContent(), /^On (Desk|Side) and 1 more server\. An approver or an administrator answers it; a request nobody answers expires after 24 hours\.$/);
+  assert.equal(await carol.locator('#ask-times legend').textContent(), 'How long you need it');
+  assert.equal(await carol.locator('#ask-times-hint').textContent(), 'Your time starts when it is approved, not now. kbtest allows up to 1 day.');
   assert.deepEqual(await carol.locator('#ask-times .time-option span').allTextContents(), ['15 minutes', '1 hour', '4 hours', '8 hours', '1 day']);
   assert(await carol.locator('#ask-times input[value="3600"]').isChecked(), 'the sheet does not start at an hour');
   let asks = 0; carol.on('request', request => { if (request.url() === config.Origin + '/api/requests' && request.method() === 'POST') asks++; });
@@ -1230,7 +1232,7 @@ try {
   const own = carol.locator('#requests-waiting .request-row');
   assert.equal(await own.count(), 1); assert.equal(await own.locator('.record-name').textContent(), 'carol (you) asks for kbtest');
   assert.deepEqual(await own.locator('.record-actions button').allTextContents(), ['Withdraw'], 'her own request could be answered by her');
-  assert.match(await own.locator('.request-after').textContent(), /^Yours: another approver or an administrator answers it\./);
+  assert.match(await own.locator('.request-after').textContent(), /^Yours: it goes to an administrator; no approver can answer it\. It expires [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2} if nobody answers\.$/, 'carol, the only approver, was told another could answer');
   assert(await carol.locator('#rail-requests').isHidden(), 'her own request is counted for her to answer');
 
   // Alice sees it waiting, and approves it.
@@ -1243,6 +1245,7 @@ try {
   assert.equal(await waiting.locator('.record-name').textContent(), 'carol asks for kbtest');
   assert.match(await waiting.locator('.record-meta').textContent(), /^On Desk and Side · For 8 hours · asked [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
   assert.equal(await waiting.locator('.request-reason').textContent(), 'Check the backup job');
+  assert.match(await waiting.locator('.request-after').textContent(), /^Goes to an administrator; no approver can answer it\. It expires /, 'the row does not say who answers');
   assert.equal(await waiting.locator('.request-state').textContent(), 'Waiting');
   assert.equal(await done.first().locator('.request-state').textContent(), 'Withdrawn');
   await waiting.getByRole('button', { name: 'Approve', exact: true }).click(); await page.locator('#answer-dialog').waitFor({ state: 'visible' });

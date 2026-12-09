@@ -219,6 +219,27 @@ func answers(by durableAccount, a serverAccount) bool {
 	return false
 }
 
+// answerersOf names who besides the administrators may answer a person's
+// request for an account now: the account's named approvers who still answer,
+// or, with none named, any approver, so long as one is someone else.
+// approvers counts the active ones. Nobody answers their own request.
+func answerersOf(a serverAccount, person string, people map[string]durableAccount, approvers int) ([]string, bool) {
+	if len(a.Approvers) == 0 {
+		if p, ok := people[person]; ok && answers(p, a) && p.Role == roleApprover {
+			approvers--
+		}
+		return nil, approvers > 0
+	}
+	to := make([]string, 0, len(a.Approvers))
+	for _, id := range a.Approvers {
+		if p, ok := people[id]; ok && id != person && answers(p, a) {
+			to = append(to, p.Username)
+		}
+	}
+	slices.Sort(to)
+	return to, false
+}
+
 // listAnswerers is everyone who may answer some account's requests now: the
 // active administrators and approvers, each as their ID and role alone.
 func (s *Store) listAnswerers() ([]durableAccount, error) {
@@ -556,11 +577,18 @@ type requestView struct {
 	Answer  bool `json:"answer,omitempty"`
 	End     bool `json:"end,omitempty"`
 	Own     bool `json:"own,omitempty"`
+	// To names who may answer a waiting request now, besides the
+	// administrators: the account's named approvers, or, with none named,
+	// AnyApprover. Neither counts the person who asked. Both empty: only an
+	// administrator can.
+	To          []string `json:"to,omitempty"`
+	AnyApprover bool     `json:"any_approver,omitempty"`
 }
 
 // The Requests page shows at most requestsShown requests, and of each the
 // first requestServerNames servers: with every name and reason at its
-// longest, the answer stays under the page's 512 KiB.
+// longest, and 16 approvers named on each, the answer stays under the
+// page's 512 KiB.
 const (
 	requestsShown      = 60
 	requestServerNames = 3
@@ -600,9 +628,12 @@ func (s *Store) requestsFor(viewer string, now time.Time) (requestList, error) {
 		if e != nil {
 			return errRefused
 		}
-		names := make(map[string]string, len(people))
+		names, byID, approvers := make(map[string]string, len(people)), make(map[string]durableAccount, len(people)), 0
 		for _, p := range people {
-			names[p.ID] = p.Username
+			names[p.ID], byID[p.ID] = p.Username, p
+			if p.Role == roleApprover && !p.Disabled && !p.Invited {
+				approvers++
+			}
 		}
 		servers, e := s.servers(tx)
 		if e != nil {
@@ -651,6 +682,9 @@ func (s *Store) requestsFor(viewer string, now time.Time) (requestList, error) {
 				_, listed := slices.BinarySearch(a.People, q.Person)
 				v.Running = q.State == requestApproved && listed && a.term(q.Person).Until == q.Until && now.Unix() < q.Until
 				v.End = may && v.Running && q.By == viewer
+				if v.State == requestWaiting {
+					v.To, v.AnyApprover = answerersOf(*a, q.Person, byID, approvers)
+				}
 			}
 			list = append(list, v)
 		}
