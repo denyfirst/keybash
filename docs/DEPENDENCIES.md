@@ -64,18 +64,19 @@ uses the build from step 3.
     pixels, and H.264 and alpha updates go to the handler undecoded;
   - `ironrdp-web` gains a renderer that hands each frame's surface commands to
     the page in one batch;
-  - 611 lines added, 18 removed (597 and 7 before the move to `abfc97b`,
+  - 617 lines added, 24 removed (597 and 7 before the move to `abfc97b`,
     where the web session's dynamic channels also take upstream's camera
     channels; in the lock, two of each move `pin-project-lite` since
-    3 December and two `serde_json` since 8 December). IronRDP's clippy
+    3 December, two `serde_json` since 8 December, and six `serde`,
+    `serde_core` and `serde_derive` since 9 December). IronRDP's clippy
     lints pass for the browser target, and `ironrdp-egfx`'s 68 tests pass.
 - The built module is vendored in `web/vendor/ironrdp/`
   (`scripts/vendor-ironrdp-web.py`), with IronRDP's licences, the crate list
   and a manifest of the pin. CI rebuilds it and fails unless the vendored
-  bytes are that build's. On 8 December `ironrdp_web_bg.wasm` is 6,358,557
-  bytes (SHA-256 `a071aad2…`, as CI builds it) and `ironrdp_web.js` 71,831
-  bytes. Before `serde_json` moved, the wasm was 6,358,085 bytes
-  (`49dda193…`). On 19 November, before `pin-project-lite` moved, it was
+  bytes are that build's. On 9 December `ironrdp_web_bg.wasm` is 6,358,652
+  bytes (SHA-256 `664147fe…`, as CI builds it) and `ironrdp_web.js` 71,831
+  bytes. Before `serde` moved, the wasm was 6,358,557 bytes (`a071aad2…`);
+  before `serde_json` moved, 6,358,085 bytes (`49dda193…`). On 19 November, before `pin-project-lite` moved, it was
   6,355,712 bytes (`ee732622…`).
 - Toolchain: Rust 1.94.1, which IronRDP's `rust-toolchain.toml` names, and
   wasm-bindgen 0.2.129, which its `Cargo.lock` holds. The script refuses any
@@ -163,6 +164,17 @@ uses the build from step 3.
     - The proxy's lock and the test peer's take it directly.
     - Keybash's patch moves IronRDP's entry, as it does for
       `pin-project-lite`.
+    - The module is rebuilt on the test VM as CI builds it.
+  - On 8 December `serde`, `serde_core` and `serde_derive` 1.0.229 were
+    yanked, with no reason given, as 1.0.230 came out from the same
+    publisher. 1.0.229 had moved `serde_derive` to `syn` 3, which needs
+    Rust 1.71, while `serde` and `serde_core` still declared 1.56.
+    1.0.230 declares 1.71 for all three and drops `#[automatically_derived]`
+    from inherent impls; its dependencies are 1.0.229's. Keybash builds
+    with Rust 1.94.1. A yanked crate is not reviewed away, so every lock
+    moves to 1.0.230, the three entries' versions and checksums in each:
+    - The proxy's lock and the test peer's take it directly.
+    - Keybash's patch moves IronRDP's three entries.
     - The module is rebuilt on the test VM as CI builds it.
   - The proxy in step 2 compiles other crates, so it gets its own list and
     its own review.
