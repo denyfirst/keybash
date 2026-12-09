@@ -77,6 +77,11 @@ type change struct {
 	Address     string `json:"address,omitempty"`
 	Port        uint16 `json:"port,omitempty"`
 	Unchecked   bool   `json:"unchecked,omitempty"` // RDP: pinned without the console check
+	// Putting an account on more servers: which, sorted, and the generation
+	// of its secret, for which a password typed again was compared when it
+	// was asked.
+	Servers    []string `json:"servers,omitempty"`
+	Generation uint64   `json:"generation,omitempty"`
 }
 
 // same reports whether two changes change exactly the same.
@@ -84,7 +89,7 @@ func (c change) same(o change) bool {
 	return c.Kind == o.Kind && c.Server == o.Server && c.Account == o.Account && c.Person == o.Person && c.Name == o.Name &&
 		c.Role == o.Role && c.WasRole == o.WasRole && c.Until == o.Until && c.WasUntil == o.WasUntil && c.Seconds == o.Seconds &&
 		c.WasSeconds == o.WasSeconds && bytes.Equal(c.Identity, o.Identity) && bytes.Equal(c.WasIdentity, o.WasIdentity) &&
-		c.Address == o.Address && c.Port == o.Port && c.Unchecked == o.Unchecked
+		c.Address == o.Address && c.Port == o.Port && c.Unchecked == o.Unchecked && slices.Equal(c.Servers, o.Servers) && c.Generation == o.Generation
 }
 
 // valid checks a change's shape: the fields its kind uses, and nothing else.
@@ -123,6 +128,10 @@ func (c change) valid() bool {
 		_, literal := serverAddress(c.Address)
 		ok = validID(c.Server) && literal && c.Port != 0 && identity(c.Identity) && identity(c.WasIdentity) && !bytes.Equal(c.Identity, c.WasIdentity)
 		rest.Server, rest.Address, rest.Port, rest.Identity, rest.WasIdentity, rest.Unchecked = "", "", 0, nil, nil, false
+	case "account-put-on":
+		ok = validID(c.Account) && len(c.Servers) > 0 && len(c.Servers) <= maxAccountServers && !slices.ContainsFunc(c.Servers, func(id string) bool { return !validID(id) }) &&
+			slices.IsSorted(c.Servers) && len(slices.Compact(slices.Clone(c.Servers))) == len(c.Servers) && c.Generation > 0
+		rest.Account, rest.Servers, rest.Generation = "", nil, 0
 	case "two-admins-off":
 		ok = true
 	}
@@ -434,6 +443,8 @@ func (s *Store) changeNotes(tx *bolt.Tx, w waitingChange, notes []activityEntry)
 				}
 			case "longest-changed":
 				d["seconds"] = strconv.FormatInt(c.Seconds, 10)
+			case "account-put-on":
+				d["adding"] = strconv.Itoa(len(c.Servers))
 			case "server-identity", "server-address":
 				d["fingerprint"] = identityFingerprint(RemoteTarget{Protocol: identityProtocol(c.Identity), Identity: c.Identity})
 				if c.Kind == "server-address" {
@@ -628,7 +639,9 @@ type changeView struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Was         string `json:"was,omitempty"` // the fingerprint pinned when it was asked
 	To          string `json:"to,omitempty"`  // a move's new address
-	Unchecked   bool   `json:"unchecked,omitempty"`
+	// Putting an account on more servers: their names, "" for one since removed.
+	ServerNames []string `json:"server_names,omitempty"`
+	Unchecked   bool     `json:"unchecked,omitempty"`
 	// Own: the viewer asked for it. Answer: the viewer may approve or deny it.
 	Own    bool `json:"own,omitempty"`
 	Answer bool `json:"answer,omitempty"`
@@ -693,6 +706,13 @@ func (s *Store) changesFor(viewer string, now time.Time) (changeList, error) {
 				if srv, e := s.server(tx, c.Server); e == nil && !srv.Removed {
 					v.ServerName, v.Protocol = srv.Name, srv.Protocol
 				}
+			}
+			for _, server := range c.Servers {
+				name := ""
+				if srv, e := s.server(tx, server); e == nil && !srv.Removed {
+					name = srv.Name
+				}
+				v.ServerNames = append(v.ServerNames, name)
 			}
 			if len(c.Identity) > 0 {
 				protocol := identityProtocol(c.Identity)

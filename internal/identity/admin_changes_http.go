@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -249,6 +250,15 @@ func (l *Lab) approveLocked(ctx context.Context, id [32]byte, s *session, change
 	case "longest-changed":
 		note.Detail["seconds"] = strconv.FormatInt(c.Seconds, 10)
 		e = l.store.setAccountLongestAct(a, c.Server, c.Account, c.Seconds, l.now(), note)
+	case "account-put-on":
+		// Recorded as when made at once: one entry for each server.
+		notes := make([]activityEntry, 0, len(c.Servers))
+		for _, on := range c.Servers {
+			n := l.serverNoteLocked(s, c.Kind, on, c.Account)
+			n.Detail = maps.Clone(note.Detail)
+			notes = append(notes, n)
+		}
+		e = l.store.putAccountOnAct(a, c.Account, c.Servers, "", notes...)
 	case "person-invited":
 		note.Detail["role"] = roleWord(c.Role)
 		var made, code string

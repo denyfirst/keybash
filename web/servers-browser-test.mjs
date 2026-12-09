@@ -1472,6 +1472,25 @@ try {
   await dave.locator('#change-submit').click(); await dave.locator('#change-dialog').waitFor({ state: 'hidden' });
   await dave.locator('#notice').filter({ hasText: /^Approved: Put carol on kbtest\.$/ }).waitFor(); await daveSettled();
   assert.equal(await daveChanges.count(), 0); assert(await dave.locator('#rail-requests').isHidden());
+  // Putting kbtest on one more server waits too, now that carol is on it:
+  // she would reach that server. Its password is still typed, and compared
+  // before it waits.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#account-list .account-row', { hasText: 'kbtest' }).getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-add-servers').click(); await page.locator('#place-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#place-dialog .waits-note').textContent(), 'Another administrator must approve this, on Requests: everyone on it, or who may ask for it, would reach these servers too. Nothing changes until then.');
+  assert.equal(await page.locator('#place-submit').textContent(), 'Ask another administrator');
+  const free = page.locator('#place-servers .pick-server').filter({ has: page.locator('input:not(:disabled)') }).first();
+  const freeName = await free.locator('strong').textContent(); await free.locator('input').check();
+  await page.locator('#place-proof').fill(`${sharedPassword}-2`); await page.locator('#place-submit').click(); await page.locator('#place-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^Another administrator must approve this, on Requests\. Nothing changes until then; it waits 24 hours at most\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#place-proof').inputValue(), '', 'the typed password stayed on the page');
+  assert.equal(await page.locator('#account-places .place-row').filter({ hasText: freeName }).count(), 0, 'asking put it on');
+  await dave.reload(); await daveSettled(); await daveChanges.first().waitFor();
+  assert.equal(await daveChanges.locator('.record-name').textContent(), `Put kbtest on ${freeName}`);
+  await daveChanges.getByRole('button', { name: 'Approve', exact: true }).click(); await dave.locator('#change-dialog').waitFor({ state: 'visible' });
+  await dave.locator('#change-submit').click(); await dave.locator('#notice').filter({ hasText: new RegExp(`^Approved: Put kbtest on ${freeName}\\.$`) }).waitFor(); await daveSettled();
+  await page.reload(); await settled(); await page.locator('#account-places .place-row').filter({ hasText: freeName }).waitFor();
   // Turning it off waits for dave too.
   await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await settled();
   await page.locator('label[for=two-admins]').click();
@@ -1488,6 +1507,7 @@ try {
   const twoWords = (await page.locator('.activity-sentence').allTextContents()).join('\n');
   for (const line of [/^alice turned on Two administrators: changes that give access or trust wait for another administrator$/m,
     /^alice asked another administrator to put carol on kbtest \(on 2 servers\)$/m, /^dave put carol on kbtest \(on 2 servers\), approving alice’s change$/m,
+    /^alice asked another administrator to put kbtest \(on 2 servers\) on one more server$/m, new RegExp(`^dave put the account kbtest on ${freeName}, approving alice’s change$`, 'm'),
     /^alice asked another administrator to turn off Two administrators$/m, /^dave turned off Two administrators, approving alice’s change$/m]) assert.match(twoWords, line);
   await daveContext.close();
 

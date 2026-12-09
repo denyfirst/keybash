@@ -609,7 +609,8 @@ administrator approves it. This protects against one administrator's account
 falling into the wrong hands.
 
 - **What waits:** putting anyone on an account (yourself too), unblocking, a
-  later end or no end, May ask and Approvers, a longer longest time; making
+  later end or no end, May ask and Approvers, a longer longest time; putting
+  an account on more servers while anyone is on it or may ask for it; making
   someone an administrator or an approver, by invite or by role; changing,
   blocking or deleting an administrator; **Reset access → Both**; moving a
   server to a different identity; and turning Two administrators off.

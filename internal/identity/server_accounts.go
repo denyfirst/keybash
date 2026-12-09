@@ -657,44 +657,58 @@ func samePassword(held, typed string) bool {
 // held and never stored: errWrongProof when it differs, before anything else
 // is checked. A key account takes no proof: its key never leaves the gateway.
 func (s *Store) putAccountOn(actor, id string, servers []string, proof string, notes ...activityEntry) error {
+	return s.putAccountOnAct(act{actor: actor}, id, servers, proof, notes...)
+}
+
+// putAccountOnAct is putAccountOn, which waits while Two administrators is on
+// when anyone is on the account or may ask for it: they would reach the new
+// servers (ADR 0019). The password is compared when the change is asked, and
+// the change keeps the generation of the secret it was compared with: one
+// approved later carries no proof, and goes ahead only if the account still
+// holds that secret.
+func (s *Store) putAccountOnAct(a act, id string, servers []string, proof string, notes ...activityEntry) error {
 	if len(servers) == 0 || len(servers) > maxAccountServers {
 		return errRefused
 	}
-	return s.changeServers(actor, func(tx *bolt.Tx) error {
-		a, revision, e := s.serverAccount(tx, id)
+	return s.changeServersAct(a, func(tx *bolt.Tx) error {
+		acc, revision, e := s.serverAccount(tx, id)
 		if e != nil {
 			return e
 		}
-		switch a.Current.Kind {
-		case "password":
-			if !samePassword(a.Current.Secret, proof) {
-				return errWrongProof
-			}
-		default:
-			if proof != "" {
-				return errRefused
-			}
+		switch {
+		case proof != "" && (a.change != "" || acc.Current.Kind != "password"):
+			return errRefused
+		case acc.Current.Kind == "password" && a.change == "" && !samePassword(acc.Current.Secret, proof):
+			return errWrongProof
 		}
 		all, e := s.serverAccounts(tx, "")
 		if e != nil {
 			return errRefused
 		}
-		if e := s.mayPlace(tx, all, a, servers); e != nil {
+		if e := s.mayPlace(tx, all, acc, servers); e != nil {
 			return e
 		}
-		if len(a.Links)+len(servers) > maxAccountServers {
+		if len(acc.Links)+len(servers) > maxAccountServers {
 			return errRefused
 		}
 		links, e := newLinks(all, servers, "")
 		if e != nil {
 			return e
 		}
-		a.Links = append(a.Links, links...)
-		sortLinks(a.Links)
-		for i := range notes {
-			notes[i].Account, notes[i].AccountName = a.ID, a.Current.Username
+		// Approving goes through the gate even if nobody reaches the account
+		// any more: what was asked is made as asked, or not at all.
+		if len(acc.People) > 0 || len(acc.MayAsk) > 0 || a.change != "" {
+			c := change{Kind: "account-put-on", Account: acc.ID, Servers: slices.Sorted(slices.Values(servers)), Generation: acc.Generation}
+			if e := s.gate(tx, a, c); e != nil {
+				return e
+			}
 		}
-		return s.putServerAccount(tx, a, revision)
+		acc.Links = append(acc.Links, links...)
+		sortLinks(acc.Links)
+		for i := range notes {
+			notes[i].Account, notes[i].AccountName = acc.ID, acc.Current.Username
+		}
+		return s.putServerAccount(tx, acc, revision)
 	}, notes...)
 }
 
