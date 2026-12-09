@@ -1,17 +1,17 @@
 # 0020 — The free edition, and a Business edition beside it
 
 Date: 2026-12-08. Status: accepted. This writes down the maintainer's
-decision of 6 December 2026 on an open core, with the details settled on
-7 and 8 December. Nothing in it is built yet except the leak guard.
+decision of 6 December 2026 on an open core, with the details settled from
+7 to 9 December. Nothing in it is built yet except the leak guard.
 
 ## Context
 
-Keybash is AGPL-3.0, self-hosted, and not yet released. The maintainer wants
-a paid edition for organisations that need directory sign-in, provisioning
-and reports, without weakening what people get for free. The usual failure
-of an open core is a free edition that slowly loses features, or a paid one
-that holds the security people need. This decision is written to rule out
-both.
+Keybash is a Denyfirst product: AGPL-3.0, self-hosted, and not yet released.
+Denyfirst wants a paid edition for organisations that need directory sign-in,
+provisioning and reports, without weakening what people get for free. The
+usual failure of an open core is a free edition that slowly loses features,
+or a paid one that holds the security people need. This decision is written
+to rule out both.
 
 ## Decision
 
@@ -49,8 +49,8 @@ both.
   - Every page's footer says "Licensed to" and the organisation's name.
   - The private signing key is never generated, received or stored in either
     repository or in CI.
-- **When:** the private repository and the licence file wait until the
-  maintainer creates that repository. The first Business module waits for a
+- **When:** the private repository and the licence file wait until
+  Denyfirst creates that repository. The first Business module waits for a
   pilot customer who needs AD.
 
 ### Personal and Team are one edition
@@ -84,21 +84,33 @@ both.
 
 ### Contributions
 
-- **Code from outside is not taken for now.** The Business edition is built on
-  top of this code, so its maintainer must hold the rights to all of it.
-  Taking outside code needs a contributor agreement first, and none exists.
-- **Welcome meanwhile:** bug reports, ideas, and security reports (private,
-  as `CONTRIBUTING.md` says).
+- **Keybash's code is written by Denyfirst.** Pull requests with code from
+  outside Denyfirst are closed unmerged; the bug or idea can be described in
+  an issue instead.
+- **Why, first: security.** Keybash holds the keys and passwords to other
+  people's servers. Every line it ships is written and reviewed by the people
+  who answer for it; a change from outside can hide a weakness that review
+  misses.
+- **Why, second: rights.** The Business edition is built on top of this code.
+  Denyfirst can ship Keybash's own code in both editions only because
+  Denyfirst wrote all of it. Third-party libraries stay dependencies under
+  their own licences (see Dependencies' licences above).
+- **So no contributor agreement is needed.** Taking outside code would be a
+  new decision, with its own ADR and a contributor agreement read by a lawyer
+  in place first.
+- **Welcome:** bug reports, ideas, and security reports (private, as
+  `CONTRIBUTING.md` says).
 
 ### Names
 
-- The AGPL gives everyone the code, not the names "Keybash" and "Denyfirst".
+- The AGPL gives everyone the code, not the names "Keybash" and "Denyfirst",
+  which belong to Denyfirst.
 - `TRADEMARKS.md` says what is fine:
   - saying a fork is based on Keybash;
   - writing "works with Keybash";
   - calling the signed releases by their name.
 - It also says what is not: a changed build named Keybash, or anything that
-  suggests the maintainer made or endorses it.
+  suggests Denyfirst made or endorses it.
 
 ## Consequences
 
@@ -106,8 +118,8 @@ both.
   everything it contains. The Business edition adds; it never patches.
 - People who self-host for themselves or a team never meet a paywall on
   security, and never see a licence check.
-- The maintainer keeps the right to ship this code inside the Business
-  edition, because no outside code is in it.
+- Denyfirst keeps the right to ship this code inside the Business edition,
+  because no outside code is in it.
 
 ## Limits
 
