@@ -50,9 +50,17 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
 
 - **To a team:** Installation has **Use with a team**. It shows the team pages
   at once and changes no data. Inviting someone needs it first.
-- **Back to just me:** allowed only while one person can sign in and no
-  invite waits, so that nobody's access is ever hidden from the
-  administrator. Otherwise the button is disabled and says why.
+- **Back to just me** (the maintainer's rule of 9 December 2026): allowed
+  only when the administrator is the only person left. Every other person
+  must be deleted, not just blocked, and no invite may wait. Then nobody's
+  access can be hidden from the administrator.
+  - **While others remain,** the gateway refuses (409, nothing recorded).
+  - **On the page,** the button is disabled. A card in the same style as
+    Two administrators says why and what to do: how many people still have
+    an account here, "Delete them on People first: then you can go back to
+    just me", with a link to People.
+  - **The gateway checks again** when the move is made. A person invited
+    meanwhile refuses it.
 - **Recording:** each move is recorded in Activity (`mode-changed`).
 - **Fresh factor:** a move needs a factor proved within ten minutes, like
   other changes to the installation.
@@ -89,8 +97,9 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
 - **Store:**
   - the record;
   - no record and a record that cannot be read count as a team;
-  - going back to just me is refused while two people can sign in or an
-    invite waits, and records nothing.
+  - going back to just me is refused, recording nothing, while any other
+    person exists (active, blocked, an approver, an auditor) or an invite
+    waits; it is allowed once they are deleted.
 - **API:**
   - the choice is made once;
   - a move needs fresh proof and is recorded;
@@ -99,9 +108,11 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
   - the question after setup;
   - the short menu, and a new account that puts its administrator on it;
   - Use with a team, then an invite, and the way back refused while the
-    invite waits.
+    invite waits, with the card that says how many people remain and links
+    to People;
+  - the way back allowed once the other people are deleted.
 - **Sabotage, in both directions:**
   - a page hidden in Team mode;
   - a check skipped in Personal mode;
-  - going back allowed with two people;
+  - going back allowed with a second person, or with one only blocked;
   - an unreadable record taken as Personal.
