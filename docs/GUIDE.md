@@ -76,9 +76,9 @@ page left open keeps nobody signed in.
 than keep you on it (ADR 0019). Its servers then show here with **Ask for
 access** where Connect would be, and the card says how many servers the
 account signs in on: approval opens all of them.
-- The sheet asks for how long, up to the longest the account allows, and why,
-  in a few words on one line. The approvers read them and Activity keeps
-  them: never type a password there.
+- The sheet asks how long you need the access, up to the longest the account
+  allows, and why, in a few words on one line. The approvers read your words
+  and Activity keeps them: never type a password there.
 - Asking gives you nothing yet. The card says **Waiting**, with **Withdraw**.
 - Once an approver approves, the card shows **Connect** with its end. Your
   time is counted from the approval, not from the ask. At that end your
@@ -397,7 +397,9 @@ approver.*
 
 **Requests.** A request is one person asking for one account, for a time.
 Each row says who asks, the account, the servers it signs in on, for how
-long, when, and why, in their words.
+long, when, and why, in their words. While it waits, it also says who may
+answer it besides the administrators: the approvers the account names, or
+any approver.
 - **Approve** puts them on the account from now for the time asked. Their
   card shows Connect, and at the end their sessions through it end and they
   come off it, as with **Access ends** on an account's page. They stay on May
