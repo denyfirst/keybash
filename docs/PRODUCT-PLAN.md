@@ -177,9 +177,9 @@ trust boundary.
 
 - Local accounts with a password plus TOTP MFA, and one-time recovery codes. No
   external e-mail or identity provider is needed for daily work.
-- Passkeys are a later candidate; they are not required until relying-party,
-  domain and backup questions are settled. TOTP is not claimed to resist
-  phishing the way passkeys do.
+- Passkeys, as ADR 0022 settles them: only where browsers reach Keybash by a
+  name, unlocked by the person, with no outside library. TOTP is not claimed
+  to resist phishing the way passkeys do.
 - The first account is created only with a one-time secret given to the local
   administrator. There is no default password and no open registration.
 - Secure, HttpOnly, SameSite cookies, CSRF protection, sign-in rate limits and
@@ -374,7 +374,6 @@ secure" are never made without evidence.
 - Trademark clearance of the Keybash name.
 - Per-user server access and shared keys: their design.
 - Asking for a key's passphrase on every connection, as an option.
-- When passkeys come.
 - SSH bastion and SFTP.
 - Server sizes and the official browser matrix.
 - KB-05: whether to keep a monotonic counter outside the gateway owner's
