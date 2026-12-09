@@ -1534,20 +1534,24 @@ function warnLifted(note, lifted, account) {
 let approvalAt = null;
 function askApproval(input, account, person = input?.value, onYes = null) {
   const name = nameOf(person);
-  approvalAt = { input, onYes, kept: false };
+  approvalAt = { input, onYes };
   $('approval-title').textContent = `Make ${name} need approval?`;
   $('approval-hint').textContent = `${name} connects to ${account.username} directly now. ${input ? 'Saving stops' : 'This stops'} that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.`;
   $('approval-confirm').textContent = input ? 'Yes, needs approval' : 'Require approval';
   $('approval-dialog').showModal();
 }
-$('approval-confirm')?.addEventListener('click', () => { if (approvalAt) { approvalAt.kept = true; if (approvalAt.input) ruleAt?.confirmed.add(approvalAt.input.value); } $('approval-dialog').close(); });
-$('approval-cancel')?.addEventListener('click', () => $('approval-dialog').close());
-$('approval-dialog')?.addEventListener('close', () => {
+// endApproval settles the question once: at the button pressed, at once, for
+// the close event comes a task later; Escape settles it as Cancel.
+function endApproval(kept) {
   const at = approvalAt; approvalAt = null;
-  if (at?.input && !at.kept) at.input.checked = false;
-  if (at?.kept && at.onYes) at.onYes();
+  if (!at) return;
+  if (at.input) { if (kept) ruleAt?.confirmed.add(at.input.value); else at.input.checked = false; }
+  if (kept && at.onYes) at.onYes();
   if (ruleAt) paintRulePreview();
-});
+}
+$('approval-confirm')?.addEventListener('click', () => { $('approval-dialog').close(); endApproval(true); });
+$('approval-cancel')?.addEventListener('click', () => { $('approval-dialog').close(); endApproval(false); });
+$('approval-dialog')?.addEventListener('close', () => endApproval(false));
 $('rule-account')?.addEventListener('change', () => { dialogNotice(''); paintRuleChoices(); });
 $('rule-form')?.addEventListener('change', event => {
   if (!ruleAt || event.target.id === 'rule-account') return;
