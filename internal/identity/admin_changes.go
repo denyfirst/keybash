@@ -40,10 +40,12 @@ const (
 
 // The kinds of change that wait are each named as the entry that records it
 // once approved; valid lists them, and nothing else is kept:
-//   - account-person-added: putting anyone on an account;
+//   - account-person-added: putting anyone on an account to connect directly;
 //   - access-unblocked: unblocking someone on an account;
 //   - access-until: a later end, or no end;
-//   - may-ask-added, approver-added;
+//   - may-ask-added: putting someone on an account needing approval;
+//   - approval-lifted: someone on an account to connect directly;
+//   - approver-added;
 //   - longest-changed: a longer longest time;
 //   - person-invited: as an administrator or an approver;
 //   - role-changed: to administrator or approver, or from administrator;
@@ -98,7 +100,7 @@ func (c change) valid() bool {
 	identity := func(b []byte) bool { return len(b) > 0 && len(b) <= rdpcert.MaxCertificate }
 	rest, ok := c, false
 	switch c.Kind {
-	case "account-person-added", "access-unblocked", "may-ask-added", "approver-added":
+	case "account-person-added", "access-unblocked", "may-ask-added", "approval-lifted", "approver-added":
 		ok = optional(c.Server) && validID(c.Account) && validID(c.Person)
 		rest.Server, rest.Account, rest.Person = "", "", ""
 	case "access-until":

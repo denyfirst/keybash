@@ -77,16 +77,17 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   - A key account becomes a password account at once, and its key is
     destroyed; a password account on terminals alone becomes a key account
     through a key that waits until the switch. Open sessions stay either way.
-- Access on request (ADR 0019). An administrator lets people ask for
-  an account rather than keep them on it, names who answers its requests,
-  and sets the longest time a request may ask for.
+- Access on request (ADR 0019). Each person on an account either connects
+  directly or needs approval; an administrator names who answers its
+  requests, and sets the longest time a request may ask for.
   - Asking gives nothing: the person's card says Waiting, and they reach the
     account only once an approver or administrator approves, for the time
-    asked, counted from the approval. Then it ends by itself (ADR 0016).
+    asked, counted from the approval. Then the time ends by itself, and they
+    stay on the account to ask again.
   - The Requests page holds all of it: requests waiting for an answer, access
     running now with the time left, and each account's rule as one sentence
-    ("carol may ask for kbtest for up to 1 day, approved by any approver"),
-    changed word by word.
+    ("carol needs approval for kbtest, for up to 1 day each time, approved by
+    any approver"), changed word by word.
   - Approvers connect like users and answer requests on the Requests page;
     nobody answers their own. Each answer needs a fresh phone code and is
     recorded with the reason given.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -147,6 +148,23 @@ func readFields(w http.ResponseWriter, r *http.Request, limit int, names ...stri
 		return nil, false
 	}
 	defer clear(data)
+	return parseFields(data, limit, names...)
+}
+
+// readFieldsOr is readFields that also takes the request with every field in
+// more as well: each set exactly as readFields sets them, nothing else.
+func readFieldsOr(w http.ResponseWriter, r *http.Request, limit int, names, more []string) (map[string]string, bool) {
+	if r.Header.Get("Content-Type") != "application/json" {
+		return nil, false
+	}
+	data, e := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(limit)))
+	if e != nil {
+		return nil, false
+	}
+	defer clear(data)
+	if fields, ok := parseFields(data, limit, slices.Concat(names, more)...); ok {
+		return fields, true
+	}
 	return parseFields(data, limit, names...)
 }
 func parseFields(data []byte, limit int, names ...string) (map[string]string, bool) {

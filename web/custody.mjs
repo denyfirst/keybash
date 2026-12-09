@@ -109,18 +109,9 @@ async function request(path, method = 'GET', value, retried = false) {
 async function mayWait(path, method, value) {
   try { await request(path, method, value); return false; }
   catch (error) {
-    if (error?.status !== 'waits') throw asksInstead(error, path);
+    if (error?.status !== 'waits') throw error;
     return true;
   }
-}
-// Someone who may ask for an account reaches it only through a request (ADR
-// 0019): the gateway refuses to put them on it directly, and to put someone on
-// it on May ask. The sheets leave neither to choose; one refused meanwhile is
-// said in its own words. With Two administrators on, a 409 may also be the
-// same change waiting already, which the general words cover.
-function asksInstead(error, path) {
-  if (error?.status !== 409 || twoAdmins || !/^\/api\/accounts\/[0-9a-f]{32}\/(ask-grant|grant)$/.test(path)) return error;
-  return Object.assign(new Error('asks instead'), { status: path.endsWith('/ask-grant') ? 'ask-has-access' : 'grant-may-ask' });
 }
 // With Two administrators on, a sheet whose change gives access or trust
 // says so before it is sent, and its button asks instead of doing (ADR 0019).
@@ -238,10 +229,7 @@ function errorMessage(error) {
   if (error.status === 'ask-waiting') return 'A request of yours for this account waits already. Withdraw it on its card to ask again.';
   if (error.status === 'ask-alone') return 'Nobody but you could approve a request for this account, so it was not sent. Ask an administrator to name an approver.';
   if (error.status === 'ask-limit') return 'You have sent the most requests for now: eight may wait at once, and twenty go out in an hour. Withdraw one, or try later.';
-  if (error.status === 'ask-gone') return 'You may no longer ask for this account, or you are on it already. Reload the page.';
-  if (error.status === 'ask-has-access') return 'Someone you ticked is on this account now. Take them off it first: someone who may ask reaches it only through a request.';
-  if (error.status === 'grant-may-ask') return 'Someone you chose may ask for this account, so they reach it only through a request. Take them off who may ask first to put them on directly.';
-  if (error.status === 'until-asked') return 'They may ask for this account, so their access ends when a request says, or sooner. For more time they ask again.';
+  if (error.status === 'ask-gone') return 'You no longer need approval for this account, or an approved time runs already. Reload the page.';
   if (error.status === 'waits') return 'Another administrator must approve this, on Requests. Nothing changes until then; it waits 24 hours at most.';
   if (error.status === 'change-stale') return 'This change no longer applies: something it depends on changed, or it was answered, withdrawn or expired. It is closed; ask again if it is still wanted.';
   if (error.status === 'change-unread') return 'The server could not be read again, so nothing changed. The change still waits: approve it again once the server answers.';
@@ -439,6 +427,17 @@ function chipTerm(term) {
   tag.title = term.blocked ? 'Blocked on this account' : `Access ends ${momentWords(term.until)}`;
   return tag;
 }
+// Someone who needs approval (ADR 0019): within an approved time, until when
+// it runs; otherwise that they ask.
+const approvedNow = term => Number.isSafeInteger(term.open) && term.open > Date.now() / 1000;
+function chipApproval(term) {
+  const tag = make('span', 'chip-term'), open = approvedNow(term);
+  tag.dataset.term = open ? 'approved' : 'approval';
+  if (open) tag.append(glyph('clock', 'chip-glyph'), make('span', '', `approved until ${new Date(term.open * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`));
+  else tag.append(glyph('ask', 'chip-glyph'), make('span', '', 'needs approval'));
+  tag.title = open ? `A request approved lets them connect until ${momentWords(term.open)}` : 'Connects only within a time a request approved';
+  return tag;
+}
 const make = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
 const buttonIn = (parent, text, style, act) => { const b = make('button', style, text); b.type = 'button'; b.addEventListener('click', act); parent.append(b); return b; };
 // A link inside the workspace: it changes the page without leaving it.
@@ -473,8 +472,8 @@ const timeWords = { 900: '15 minutes', 3600: '1 hour', 14400: '4 hours', 28800: 
 const reasonOK = text => typeof text === 'string' && text.trim() === text && [...text].length >= 3 && [...text].length <= 200 && !/[\p{Cc}\p{Cf}\uFFFD]/u.test(text);
 // One line, as typed: runs of spaces become one.
 const oneLine = text => text.trim().replace(/\s+/g, ' ');
-// A card of an account the person may ask for and is not on: what their
-// requests say of it, and nothing it would open.
+// A card of an account the person needs approval for, outside an approved
+// time: what their requests say of it, and nothing it would open.
 const askOK = x => x.ask === undefined ? ['request', 'longest', 'reaches', 'denied', 'alone'].every(key => x[key] === undefined) :
   ['ask', 'waiting'].includes(x.ask) && (x.ask === 'waiting' ? idOK(x.request) : x.request === undefined) && requestTimes.includes(x.longest) &&
   Number.isInteger(x.reaches) && x.reaches >= 1 && x.reaches <= 256 && (x.denied === undefined || x.ask === 'ask' && (x.denied === '-' || reasonOK(x.denied))) &&
@@ -513,9 +512,10 @@ function accessCard(row) {
   }
   return card;
 }
-// An account one may ask for (ADR 0019): its server as on any card, with Ask
-// for access, or Waiting and Withdraw while a request waits. An account on
-// more than one server has a card on each, and asking from any asks for all.
+// An account one needs approval for (ADR 0019), outside an approved time: its
+// server as on any card, with Ask for access, or Waiting and Withdraw while a
+// request waits. An account on more than one server has a card on each, and
+// asking from any asks for all.
 function askCard(row) {
   const card = make('article', 'server-card ask-card'); card.dataset.account = row.account; card.dataset.access = row.ask;
   card.dataset.find = [row.name, row.username, row.folder ?? ''].join(' ').toLowerCase();
@@ -525,7 +525,7 @@ function askCard(row) {
   head.append(serverTile(row), titles, state); card.append(head, serverScreen(row.username, row.name, row.protocol));
   const all = row.reaches > 1 ? ` It signs in on ${row.reaches} servers, and approval opens all of them.` : '';
   if (row.ask === 'waiting') card.append(make('p', 'server-help', `Your request waits for an approver. Connect shows here once it is approved.${all}`));
-  else if (row.alone) card.append(make('p', 'server-help', 'You may ask for this account, but nobody else could approve a request for it. Ask an administrator to name an approver.'));
+  else if (row.alone) card.append(make('p', 'server-help', 'You need approval for this account, but nobody else could approve a request for it. Ask an administrator to name an approver.'));
   else {
     card.append(make('p', 'server-help', `Ask, and an approver can let you in for up to ${timeWords[row.longest]}.${all}`));
     if (row.denied) {
@@ -707,22 +707,24 @@ const fingerprintOK = value => typeof value === 'string' && (sshPrintOK(value) |
 // A key's line for the account's authorized_keys, as Keybash writes it.
 const lineOK = value => typeof value === 'string' && value.length < 240 && /^restrict,pty ssh-ed25519 [A-Za-z0-9+/]+={0,2} keybash$/.test(value);
 // The terms of people on an account (ADR 0016): each for someone listed, one
-// each, in order, and with something set.
-const termsOK = (terms, people) => Array.isArray(terms) && terms.length <= people.length && terms.every((t, i) => typeof t === 'object' && t !== null &&
-  Object.keys(t).every(key => ['person', 'blocked', 'until'].includes(key)) && people.includes(t.person) && termOK(t.blocked, t.until) &&
-  (t.blocked || t.until) && (i === 0 || terms[i - 1].person < t.person));
+// each, in order, and with something set; an approved time (open) only for
+// someone who needs approval (ADR 0019).
+const termsOK = (terms, people, gated) => Array.isArray(terms) && terms.length <= people.length && terms.every((t, i) => typeof t === 'object' && t !== null &&
+  Object.keys(t).every(key => ['person', 'blocked', 'until', 'open'].includes(key)) && people.includes(t.person) && termOK(t.blocked, t.until) &&
+  (t.open === undefined || Number.isSafeInteger(t.open) && t.open > 0 && gated.includes(t.person)) &&
+  (t.blocked || t.until || t.open) && (i === 0 || terms[i - 1].person < t.person));
 // An account is on one or more servers (ADR 0018): each once, in ID order,
 // with whether its key has opened a session there.
 const placesOK = (places, kind) => Array.isArray(places) && places.length >= 1 && places.length <= 256 &&
   places.every((p, i) => typeof p === 'object' && p !== null && Object.keys(p).every(key => key === 'server' || key === 'used') && idOK(p.server) &&
     (p.used === undefined || p.used === true && kind === 'ssh-key') && (i === 0 || places[i - 1].server < p.server));
-// Its lists of who may ask for it and who answers (ADR 0019): IDs, each
-// once, in order, within their limits.
+// Who on it needs approval and who answers (ADR 0019): IDs, each once, in
+// order, within their limits; everyone who needs approval is on it.
 const idListOK = (list, most) => Array.isArray(list) && list.length <= most && list.every((id, i) => idOK(id) && (i === 0 || list[i - 1] < id));
 const accountOK = a => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
-  idListOK(a.may_ask, 256) && idListOK(a.approvers, 16) && requestTimes.includes(a.longest) &&
-  idListOK(a.standing, 256) && a.standing.every(id => a.may_ask.includes(id) && a.people.includes(id)) &&
-  Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && termsOK(a.terms, a.people) && idOK(a.set_by) && Number.isInteger(a.set) && placesOK(a.servers, a.kind) &&
+  Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && idListOK(a.needs_approval, 256) && a.needs_approval.every(id => a.people.includes(id)) &&
+  idListOK(a.approvers, 16) && requestTimes.includes(a.longest) &&
+  termsOK(a.terms, a.people, a.needs_approval) && idOK(a.set_by) && Number.isInteger(a.set) && placesOK(a.servers, a.kind) &&
   (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint) &&
   // A password account may have a key waiting to replace it (ADR 0018).
   (a.kind === 'ssh-key' ? lineOK(a.line) && sshPrintOK(a.fingerprint) : a.kind === 'password' && a.line === undefined && a.fingerprint === undefined);
@@ -1226,12 +1228,17 @@ function peopleChips(account, open) {
   who.append(label);
   if (!account.people.length) who.append(make('span', 'chips-none', 'Nobody yet'));
   for (const id of [...account.people].sort((a, b) => nameOf(a).localeCompare(nameOf(b)))) {
-    const term = termOf(account, id);
+    const term = termOf(account, id), gated = account.needs_approval.includes(id);
     const chip = make(open ? 'button' : 'span', 'person-chip'); chip.dataset.person = id;
     if (term.blocked) chip.dataset.term = 'blocked';
     else if (term.until) chip.dataset.term = term.until - Math.floor(Date.now() / 1000) < soon ? 'soon' : 'until';
+    if (gated) chip.dataset.approval = approvedNow(term) ? 'approved' : 'needed';
     chip.append(make('span', 'chip-avatar', (names.get(id) ?? '?')[0]), make('span', 'chip-name', nameOf(id)));
-    if (term.blocked || term.until) chip.append(chipTerm(term));
+    // Blocked says the most; then how someone who needs approval connects;
+    // then the end of their access.
+    if (term.blocked) chip.append(chipTerm(term));
+    else if (gated) chip.append(chipApproval(term));
+    else if (term.until) chip.append(chipTerm(term));
     if (open) { chip.type = 'button'; chip.title = 'Block, or set when their access ends'; chip.addEventListener('click', () => openTerm(account, id)); }
     who.append(chip);
   }
@@ -1312,16 +1319,16 @@ function accountRow(account) {
   name.append(pageLink(`/accounts/${account.id}`, account.username, 'record-link'));
   titles.append(name, make('p', 'record-meta', `${kindName(account)} kept by Keybash · ${whereWords(account)}`));
   const who = make('p', 'server-access server-accounts', peopleWords(account)); who.dataset.empty = String(!account.people.length); titles.append(who);
-  if (account.may_ask.length) name.append(requestTag(account));
+  if (account.needs_approval.length) name.append(requestTag(account));
   const actions = make('div', 'record-actions');
   actions.append(pageLink(`/accounts/${account.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
   row.append(kindTile(account), titles, keyPill(account), actions);
   return row;
 }
-// On request: someone may ask for it (ADR 0019).
+// On request: someone on it needs approval (ADR 0019).
 function requestTag(account) {
   const tag = make('span', 'chip-term request-tag'); tag.append(glyph('ask', 'chip-glyph'), make('span', '', 'On request'));
-  tag.title = `${account.may_ask.length === 1 ? '1 person may' : `${account.may_ask.length} people may`} ask for it`;
+  tag.title = `${account.needs_approval.length === 1 ? '1 person needs' : `${account.needs_approval.length} people need`} approval for it`;
   return tag;
 }
 function paintAccounts() {
@@ -1411,19 +1418,19 @@ function paintAccountPage(account) {
   if (many) who.append(make('p', 'server-account-set', `Each person here reaches all ${servers.length} servers.`));
   $('account-who').append(who);
   $('account-change-who').textContent = account.people.length ? 'Change who' : 'Choose who';
-  $('account-request').replaceChildren(account.may_ask.length ? ruleRow(account, true) : make('p', 'hint rule-none', admin ?
-    'Nobody may ask for it. Let people ask when they should get it for a time, approved each time, rather than stay on it.' : 'Nobody may ask for it.'));
-  $('account-make-rule').hidden = !admin || account.may_ask.length > 0;
+  $('account-request').replaceChildren(account.needs_approval.length ? ruleRow(account, true) : make('p', 'hint rule-none', admin ?
+    'Everyone on it connects directly. Make a rule when someone should connect only for a time, approved each time.' : 'Everyone on it connects directly.'));
+  $('account-make-rule').hidden = !admin || account.needs_approval.length > 0;
   $('account-remove-hint').textContent = `Ends its sessions${many ? ` on all ${servers.length} servers` : ''} and ${account.kind === 'password' ? 'forgets its password' : 'destroys its key'}.`;
 }
 // On request (ADR 0019): one rule per account, written as the sentence it
-// means. Its words are the account's own settings: who may ask, the longest
-// time and who approves. An administrator changes each by its word; auditors
-// read them.
+// means. Its words are the account's own settings: who on it needs approval,
+// the longest time and who approves. An administrator changes each by its
+// word; auditors read them.
 const sortedNames = ids => [...ids].map(nameOf).sort((a, b) => a.localeCompare(b));
 // Approvers in a sentence: any one of them answers.
 const orList = (list, shown = 3) => list.length <= shown ? list.join(', ').replace(/, ([^,]*)$/, ' or $1') : `${list.slice(0, shown - 1).join(', ')} or ${list.length - shown + 1} more`;
-const ruleOf = account => ({ account: account.id, username: account.username, people: sortedNames(account.may_ask), servers: placesOf(account).map(s => s.name),
+const ruleOf = account => ({ account: account.id, username: account.username, people: sortedNames(account.needs_approval), servers: placesOf(account).map(s => s.name),
   longest: account.longest, approvers: sortedNames(account.approvers) });
 // One word of a rule: a button that changes it, or the word alone. A blank
 // one marks what is still to choose.
@@ -1434,40 +1441,28 @@ function ruleWord(text, act, label, blank = false) {
 }
 function ruleSentence(rule, acts = {}) {
   const line = make('p', 'rule-sentence'), named = rule.username ?? 'the account';
-  line.append(ruleWord(rule.people.length ? nameList(rule.people, 4) : 'Who?', acts.people, `Change who may ask for ${named}`, !rule.people.length), ' may ask for ');
+  line.append(ruleWord(rule.people.length ? nameList(rule.people, 4) : 'Who?', acts.people, `Change who needs approval for ${named}`, !rule.people.length),
+    rule.people.length > 1 ? ' need approval for ' : ' needs approval for ');
   line.append(rule.username && acts.link ? pageLink(`/accounts/${rule.account}`, rule.username, 'rule-word rule-link') : ruleWord(rule.username ?? 'which account?', null, '', !rule.username));
   if (rule.servers.length) line.append(` on ${nameList(rule.servers)}`);
-  line.append(' for up to ', ruleWord(timeWords[rule.longest], acts.longest, `Change the longest request for ${named}`), ', approved by ',
+  line.append(', for up to ', ruleWord(timeWords[rule.longest], acts.longest, `Change the longest request for ${named}`), ' each time, approved by ',
     ruleWord(rule.approvers.length ? orList(rule.approvers) : 'any approver', acts.approvers, `Change who approves requests for ${named}`), '.');
   return line;
 }
-// Someone on the rule who reaches the account without a request: put on it
-// before May ask's rule held, or restored from a backup of then. The rule
-// does not hold for them until they are taken off, so it says so, with Take
-// off for administrators. Nothing takes the access away by itself.
-function standingLine(account, person, admin) {
-  const term = termOf(account, person), line = make('p', 'rule-standing');
-  line.dataset.person = person;
-  const says = make('span', 'rule-standing-text');
-  says.append(make('strong', '', nameOf(person)), ` also reaches ${account.username} without asking: they were put on it directly${term.until ? `, until ${momentWords(term.until)}` : ''}${term.blocked ? ', and are blocked now' : ''}.`);
-  line.append(glyph('alert', 'rule-standing-glyph'), says);
-  if (admin) {
-    const off = make('button', 'ghost destructive rule-standing-off', 'Take off'); off.type = 'button';
-    off.addEventListener('click', () => askConfirm('revoke', { id: account.id, name: `${nameOf(person)} as ${account.username} on ${whereWords(account)}`, person }));
-    line.append(off);
-  }
-  return line;
-}
 // A rule as a row. On Requests its account's name opens the account's page;
-// on that page it does not. Stop requests empties who may ask.
+// on that page it does not. Delete rule lets everyone on it connect
+// directly, so its sheet names them first.
 function ruleRow(account, onItsPage = false) {
   const row = make('article', 'record rule-row'); row.dataset.account = account.id;
   const mark = make('span', 'record-icon rule-icon'); mark.setAttribute('aria-hidden', 'true'); mark.append(glyph('ask', 'server-glyph'));
   const admin = role === 'admin', titles = make('div', 'record-titles'), actions = make('div', 'record-actions');
-  titles.append(ruleSentence(ruleOf(account), admin ? { link: !onItsPage, people: () => openLists(account, 'ask'), longest: () => openLongest(account), approvers: () => openLists(account, 'approvers') } : { link: !onItsPage }));
-  for (const person of account.standing) titles.append(standingLine(account, person, admin));
+  titles.append(ruleSentence(ruleOf(account), admin ? { link: !onItsPage, people: () => openRule(account), longest: () => openLongest(account), approvers: () => openLists(account) } : { link: !onItsPage }));
   row.append(mark, titles);
-  if (admin) { buttonIn(actions, 'Stop requests', 'ghost destructive', () => askConfirm('norule', { id: account.id, name: account.username, people: [...account.may_ask] })); row.append(actions); }
+  if (admin) {
+    buttonIn(actions, 'Delete rule', 'ghost destructive', () => askConfirm('norule', { id: account.id, name: account.username, people: [...account.needs_approval],
+      names: sortedNames(account.needs_approval), waits: true }));
+    row.append(actions);
+  }
   return row;
 }
 // A new rule, or the whole of one, on one sheet. The sentence at its top
@@ -1475,19 +1470,20 @@ function ruleRow(account, onItsPage = false) {
 // from that account's rule as it is.
 let ruleAt = null;
 const tickedIn = id => [...document.querySelectorAll(`#${id} input:checked`)].map(input => input.value).filter(idOK);
-// Someone who may ask for an account reaches it only through a request (ADR
-// 0019), so the sheets keep the two apart: who is on it is not offered for
-// May ask, and who may ask is not offered to put on it.
-const onItNow = account => new Map((account?.people ?? []).map(id => [id, 'On this account now. Take them off it first.']));
-const mayAskNow = account => new Map((account?.may_ask ?? []).map(id => [id, 'May ask for it. Take them off who may ask first.']));
+// Who needs approval is chosen among the people on the account, the ones who
+// connect directly too (ADR 0019). Ticking someone who connects directly asks
+// first, since it stops their access when saved; Cancel leaves them as they
+// are. Unticking someone lets them connect directly, which the sheet warns of.
+// Someone not on the account is put on it first, on Who signs in.
 const approverPeople = () => [...people.values()].filter(person => person.role === 'approver').sort((a, b) => a.username.localeCompare(b.username));
+const membersOf = account => (account?.people ?? []).map(id => people.get(id) ?? { id, username: nameOf(id), role: '' }).sort((a, b) => a.username.localeCompare(b.username));
 function openRule(account = null) {
   if (busy || role !== 'admin' || !accountList.length) return;
-  ruleAt = { fixed: account?.id ?? '' }; dialogNotice(''); $('rule-form').reset();
-  $('rule-title').textContent = account ? `Let people ask for ${account.username}` : 'New rule';
+  ruleAt = { fixed: account?.id ?? '', confirmed: new Set() }; dialogNotice(''); $('rule-form').reset();
+  $('rule-title').textContent = !account ? 'New rule' : account.needs_approval.length ? `The rule for ${account.username}` : `Make a rule for ${account.username}`;
   const option = (value, text) => { const item = make('option', '', text); item.value = value; return item; };
   const sorted = [...accountList].sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id));
-  $('rule-account').replaceChildren(option('', 'Choose an account'), ...sorted.map(a => option(a.id, `${a.username} · ${nameList(placesOf(a).map(s => s.name))}${a.may_ask.length ? ' · has a rule' : ''}`)));
+  $('rule-account').replaceChildren(option('', 'Choose an account'), ...sorted.map(a => option(a.id, `${a.username} · ${nameList(placesOf(a).map(s => s.name))}${a.needs_approval.length ? ' · has a rule' : ''}`)));
   $('rule-account').value = account?.id ?? '';
   $('rule-account-field').hidden = Boolean(account);
   paintRuleChoices();
@@ -1495,8 +1491,16 @@ function openRule(account = null) {
   if (!account) $('rule-account').focus();
 }
 function paintRuleChoices() {
-  const account = accountById($('rule-account').value), approvers = approverPeople();
-  peopleChoices($('rule-people'), 'Who may ask', new Set(account?.may_ask ?? []), eligible(), onItNow(account));
+  const account = accountById($('rule-account').value), approvers = approverPeople(), members = membersOf(account);
+  if (ruleAt) ruleAt.confirmed = new Set();
+  peopleChoices($('rule-people'), 'Needs approval', new Set(account?.needs_approval ?? []), members);
+  for (const label of $('rule-people').querySelectorAll('.role-option')) {
+    const id = label.querySelector('input').value;
+    label.querySelector('.role-text span').textContent = account?.needs_approval.includes(id) ? 'Needs approval now' : 'Connects directly now';
+  }
+  $('rule-people').hidden = !members.length;
+  $('rule-people-hint').textContent = !account ? '' : members.length ? 'Only people on this account are listed. To add someone, put them on it first, with Change who on its page.' :
+    'Nobody is on this account yet. Put people on it first, with Change who on its page, where you can choose Needs approval.';
   $('rule-times').replaceChildren(make('legend', '', 'For up to'), ...requestTimes.map(t => timeOption('rule-time', t, t === (account?.longest ?? 14400))));
   peopleChoices($('rule-approvers'), 'Approved by', new Set(account?.approvers ?? []), approvers);
   $('rule-approvers').hidden = !approvers.length;
@@ -1508,14 +1512,50 @@ function paintRulePreview() {
   const account = accountById($('rule-account').value), asking = tickedIn('rule-people'), longest = Number($('rule-times').querySelector('input:checked')?.value);
   $('rule-preview').replaceChildren(ruleSentence({ account: account?.id, username: account?.username, people: sortedNames(asking), servers: account ? placesOf(account).map(s => s.name) : [],
     longest: requestTimes.includes(longest) ? longest : 14400, approvers: sortedNames(tickedIn('rule-approvers')) }));
-  const cards = account?.servers.length ?? 0;
-  const gives = Boolean(account) && (longest > account.longest || tickedIn('rule-approvers').some(id => !account.approvers.includes(id)) || asking.some(id => !account.may_ask.includes(id)));
-  sheetWaits($('rule-dialog'), gives, $('rule-submit'), 'Save rule', 'Another administrator must approve who may ask, a new approver and a longer time, on Requests. Taking anyone off is saved at once.');
-  $('rule-effect').textContent = !account || !asking.length ? 'Choose an account and who may ask.' :
-    `${asking.length === 1 ? `${nameOf(asking[0])} sees` : 'They see'} Ask for access on ${cards === 1 ? 'its card' : `its ${cards} cards`} in Your servers, and ${asking.length === 1 ? 'reaches' : 'reach'} nothing until a request is approved.`;
+  const cards = account?.servers.length ?? 0, lifted = (account?.needs_approval ?? []).filter(id => !asking.includes(id));
+  const gives = Boolean(account) && (longest > account.longest || tickedIn('rule-approvers').some(id => !account.approvers.includes(id)) || lifted.length > 0);
+  sheetWaits($('rule-dialog'), gives, $('rule-submit'), 'Save rule', 'Another administrator must approve letting someone connect directly, a new approver and a longer time, on Requests. Needing approval is saved at once.');
+  warnLifted($('rule-lift'), lifted, account);
+  $('rule-effect').textContent = !account ? 'Choose an account, then who on it needs approval.' : !asking.length ? 'Tick who on it needs approval.' :
+    `${asking.length === 1 ? `${nameOf(asking[0])} sees` : 'They see'} Ask for access on ${cards === 1 ? 'its card' : `its ${cards} cards`} in Your servers, and ${asking.length === 1 ? 'connects' : 'connect'} only for a time a request approved.`;
 }
+// The warning before someone who needs approval comes to connect directly:
+// who, by name, and the way to keep them out instead.
+function warnLifted(note, lifted, account) {
+  note.hidden = !account || !lifted.length;
+  if (note.hidden) return;
+  const says = make('span', 'waits-text');
+  says.append(make('strong', '', nameList(sortedNames(lifted), 4)), ` will connect to ${account.username} without asking. To keep ${lifted.length === 1 ? 'them' : 'them all'} out, take ${lifted.length === 1 ? 'them' : 'them'} off it instead.`);
+  note.replaceChildren(glyph('alert', 'waits-glyph'), says);
+}
+// Making someone who connects directly need approval asks first (ADR 0019).
+// On the rule's sheet Yes keeps the tick, and Save does it; Cancel, or
+// closing the question, takes the tick back. On a person's sheet Yes does it.
+let approvalAt = null;
+function askApproval(input, account, person = input?.value, onYes = null) {
+  const name = nameOf(person);
+  approvalAt = { input, onYes, kept: false };
+  $('approval-title').textContent = `Make ${name} need approval?`;
+  $('approval-hint').textContent = `${name} connects to ${account.username} directly now. ${input ? 'Saving stops' : 'This stops'} that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.`;
+  $('approval-confirm').textContent = input ? 'Yes, needs approval' : 'Require approval';
+  $('approval-dialog').showModal();
+}
+$('approval-confirm')?.addEventListener('click', () => { if (approvalAt) { approvalAt.kept = true; if (approvalAt.input) ruleAt?.confirmed.add(approvalAt.input.value); } $('approval-dialog').close(); });
+$('approval-cancel')?.addEventListener('click', () => $('approval-dialog').close());
+$('approval-dialog')?.addEventListener('close', () => {
+  const at = approvalAt; approvalAt = null;
+  if (at?.input && !at.kept) at.input.checked = false;
+  if (at?.kept && at.onYes) at.onYes();
+  if (ruleAt) paintRulePreview();
+});
 $('rule-account')?.addEventListener('change', () => { dialogNotice(''); paintRuleChoices(); });
-$('rule-form')?.addEventListener('change', event => { if (ruleAt && event.target.id !== 'rule-account') { dialogNotice(''); paintRulePreview(); } });
+$('rule-form')?.addEventListener('change', event => {
+  if (!ruleAt || event.target.id === 'rule-account') return;
+  dialogNotice('');
+  const account = accountById($('rule-account').value), input = event.target;
+  if (account && input.closest?.('#rule-people') && input.checked && !account.needs_approval.includes(input.value) && !ruleAt.confirmed.has(input.value)) askApproval(input, account);
+  paintRulePreview();
+});
 $('rule-cancel')?.addEventListener('click', () => $('rule-dialog').close());
 $('rule-dialog')?.addEventListener('close', () => { ruleAt = null; });
 bind('rule-form', async () => {
@@ -1523,17 +1563,19 @@ bind('rule-form', async () => {
   if (!at) return;
   if (!account || at.fixed && account.id !== at.fixed) { notice('Choose an account.'); return; }
   const asking = new Set(tickedIn('rule-people')), approving = new Set(tickedIn('rule-approvers')), longest = Number($('rule-times').querySelector('input:checked')?.value);
-  if (!asking.size) { notice('Tick at least one person who may ask.'); return; }
+  if (!asking.size && !account.needs_approval.length) { notice(account.people.length ? 'Tick at least one person who needs approval.' : 'Put people on this account first, on its page.'); return; }
   if (approving.size > 16) { notice('An account names at most 16 approvers.'); return; }
   if (!requestTimes.includes(longest)) { notice('Choose the longest time.'); return; }
-  // The longest time and who answers go first, so nobody asks under half a rule.
-  // With Two administrators on, what gives waits, each on its own (ADR 0019).
+  // The longest time and who answers go first, so nobody asks under half a
+  // rule; then who comes to need approval, at once; then who comes to
+  // connect directly. With Two administrators on, what gives waits, each on
+  // its own (ADR 0019).
   const base = `/api/accounts/${account.id}`, sends = [];
   if (longest !== account.longest) sends.push([`${base}/longest`, { seconds: String(longest) }]);
   for (const id of approving) if (!account.approvers.includes(id)) sends.push([`${base}/approver-grant`, { person: id }]);
   for (const id of account.approvers) if (!approving.has(id)) sends.push([`${base}/approver-revoke`, { person: id }]);
-  for (const id of asking) if (!account.may_ask.includes(id)) sends.push([`${base}/ask-grant`, { person: id }]);
-  for (const id of account.may_ask) if (!asking.has(id)) sends.push([`${base}/ask-revoke`, { person: id }]);
+  for (const id of asking) if (!account.needs_approval.includes(id)) sends.push([`${base}/approval-require`, { person: id }]);
+  for (const id of account.needs_approval) if (!asking.has(id)) sends.push([`${base}/approval-lift`, { person: id }]);
   let waited = 0;
   for (const [path, body] of sends) if (await mayWait(path, 'POST', body)) waited++;
   $('rule-dialog').close(); await refreshPage();
@@ -1541,21 +1583,19 @@ bind('rule-form', async () => {
 });
 $('new-rule')?.addEventListener('click', () => openRule());
 $('account-make-rule')?.addEventListener('click', () => { if (shownAccount) openRule(shownAccount); });
-// Ticking who may ask, or who answers. Each change sent alone, as for the
-// people on it: one factor, then each is recorded.
+// Ticking who answers. Each change sent alone, as for the people on it: one
+// factor, then each is recorded.
 let listsAt = null;
-function openLists(account, which) {
+function openLists(account) {
   if (busy || role !== 'admin') return;
-  const asking = which === 'ask', had = asking ? account.may_ask : account.approvers;
-  listsAt = { account: account.id, which, had: [...had], name: account.username }; dialogNotice('');
-  $('lists-title').textContent = asking ? `Who may ask for ${account.username}?` : `Who answers requests for ${account.username}?`;
-  $('lists-lead').textContent = asking ? 'The people ticked see its servers on Your servers with Ask for access. They reach nothing until a request is approved, and only for the time asked.' :
-    'Only the approvers ticked, and administrators, answer its requests. With none ticked, every approver can. At most 16.';
-  const choices = asking ? eligible() : [...people.values()].filter(person => person.role === 'approver').sort((a, b) => a.username.localeCompare(b.username));
-  peopleChoices($('lists-choices'), asking ? 'People' : 'Approvers', new Set(had), choices, asking ? onItNow(account) : new Map());
+  listsAt = { account: account.id, had: [...account.approvers], name: account.username }; dialogNotice('');
+  $('lists-title').textContent = `Who answers requests for ${account.username}?`;
+  $('lists-lead').textContent = 'Only the approvers ticked, and administrators, answer its requests. With none ticked, every approver can. At most 16.';
+  const choices = approverPeople();
+  peopleChoices($('lists-choices'), 'Approvers', new Set(account.approvers), choices);
   $('lists-choices').hidden = !choices.length; $('lists-none').hidden = choices.length > 0;
   paintListsWaits();
-  $('lists-none').textContent = asking ? 'Nobody else can be added: auditors reach no server.' : 'Nobody has the Approver role yet. Give it on a person’s page, with Change role.';
+  $('lists-none').textContent = 'Nobody has the Approver role yet. Give it on a person’s page, with Change role.';
   $('lists-dialog').showModal();
 }
 function paintListsWaits() {
@@ -1570,13 +1610,13 @@ bind('lists-form', async () => {
   const at = listsAt;
   if (!at) return;
   const chosen = new Set([...document.querySelectorAll('#lists-choices input:checked')].map(input => input.value).filter(idOK));
-  if (at.which === 'approvers' && chosen.size > 16) { notice('An account names at most 16 approvers.'); return; }
-  const base = `/api/accounts/${at.account}/${at.which === 'ask' ? 'ask' : 'approver'}`;
+  if (chosen.size > 16) { notice('An account names at most 16 approvers.'); return; }
+  const base = `/api/accounts/${at.account}/approver`;
   const sends = [...[...chosen].filter(id => !at.had.includes(id)).map(id => [`${base}-grant`, id]), ...at.had.filter(id => !chosen.has(id)).map(id => [`${base}-revoke`, id])];
   let waited = 0;
   for (const [path, person] of sends) if (await mayWait(path, 'POST', { person })) waited++;
   $('lists-dialog').close(); await refreshPage();
-  notice(waitWords(at.which === 'ask' ? `Saved who may ask for ${at.name}.` : `Saved who answers requests for ${at.name}.`, waited, sends.length));
+  notice(waitWords(`Saved who answers requests for ${at.name}.`, waited, sends.length));
 });
 let longestAt = null;
 function openLongest(account) {
@@ -1663,10 +1703,11 @@ async function putOn(account, servers, proof) {
     throw status ? Object.assign(new Error('refused'), { status }) : error;
   }
 }
-// Everyone on an account, or who may ask for it, reaches every server it is
-// on: with Two administrators on, putting it on more waits (ADR 0019).
-const reachedBy = account => account.people.length > 0 || account.may_ask.length > 0;
-const placeWaits = 'Another administrator must approve this, on Requests: everyone on it, or who may ask for it, would reach these servers too. Nothing changes until then.';
+// Everyone on an account reaches every server it is on, those who need
+// approval within an approved time: with Two administrators on, putting it on
+// more waits (ADR 0019).
+const reachedBy = account => account.people.length > 0;
+const placeWaits = 'Another administrator must approve this, on Requests: everyone on it would reach these servers too. Nothing changes until then.';
 let placeAccount = null;
 function openPlace(account) {
   if (busy || role !== 'admin') return;
@@ -1950,20 +1991,36 @@ bind('secret-form', async () => {
 });
 
 // ── Who signs in with an account ─────────────────────────────────────────
+// Someone ticked who is not on it yet comes with how they connect (ADR 0019):
+// on an account where anyone needs approval, Needs approval unless changed.
 let peopleAccount = null;
+function modeBox(gated) {
+  const box = make('span', 'select-box mode-box'), select = make('select', 'person-mode');
+  select.setAttribute('aria-label', 'How they connect');
+  for (const [value, words] of [['yes', 'Needs approval'], ['no', 'Connects directly']]) { const option = make('option', '', words); option.value = value; select.append(option); }
+  select.value = gated ? 'yes' : 'no';
+  box.append(select); return box;
+}
 function openPeople(account) {
   if (busy) return;
-  const count = account.servers.length;
+  const count = account.servers.length, rule = account.needs_approval.length > 0;
   peopleAccount = { account: account.id, had: [...account.people], name: account.username, where: whereOn(account) }; dialogNotice('');
   $('people-title').textContent = `Who signs in as ${account.username}?`;
-  $('people-lead').textContent = `The people ticked sign in as this account${count > 1 ? `, and reach all ${count} servers it is on` : ''}. Taking someone off ends their open sessions through it at once.`;
-  peopleChoices($('people-choices'), 'People', new Set(account.people), eligible(), mayAskNow(account));
+  $('people-lead').textContent = `The people ticked sign in as this account${count > 1 ? `, and reach all ${count} servers it is on` : ''}${rule ? ', those who need approval only for a time approved' : ''}. Taking someone off ends their open sessions through it at once.`;
+  peopleChoices($('people-choices'), 'People', new Set(account.people), eligible());
+  for (const label of $('people-choices').querySelectorAll('.role-option')) {
+    const id = label.querySelector('input').value, words = label.querySelector('.role-text span');
+    if (account.people.includes(id)) { if (rule) words.textContent = `${words.textContent} · ${account.needs_approval.includes(id) ? 'needs approval' : 'connects directly'}`; }
+    else label.querySelector('.role-text').append(modeBox(rule));
+  }
   paintPeopleWaits(); $('people-dialog').showModal();
 }
 function paintPeopleWaits() {
   const at = peopleAccount;
-  if (at) sheetWaits($('people-dialog'), [...document.querySelectorAll('#people-choices input:checked')].some(input => !at.had.includes(input.value)), $('people-submit'), 'Save',
-    'Another administrator must approve each person put on, on Requests. Taking anyone off is saved at once.');
+  if (!at) return;
+  for (const box of document.querySelectorAll('#people-choices .mode-box')) box.hidden = !box.closest('.role-option').querySelector('input').checked;
+  sheetWaits($('people-dialog'), [...document.querySelectorAll('#people-choices input:checked')].some(input => !at.had.includes(input.value)), $('people-submit'), 'Save',
+    'Another administrator must approve each person put on, on Requests, however they connect. Taking anyone off is saved at once.');
 }
 $('people-form')?.addEventListener('change', paintPeopleWaits);
 $('people-cancel')?.addEventListener('click', () => $('people-dialog').close());
@@ -1973,9 +2030,11 @@ bind('people-form', async () => {
   if (!at) return;
   const chosen = new Set([...document.querySelectorAll('#people-choices input:checked')].map(input => input.value).filter(idOK));
   const base = `/api/accounts/${at.account}`;
-  const sends = [...[...chosen].filter(id => !at.had.includes(id)).map(id => [`${base}/grant`, id]), ...at.had.filter(id => !chosen.has(id)).map(id => [`${base}/revoke`, id])];
+  const modeOf = id => [...document.querySelectorAll('#people-choices input:checked')].find(input => input.value === id)?.closest('.role-option').querySelector('.person-mode')?.value === 'yes' ? 'yes' : 'no';
+  const sends = [...[...chosen].filter(id => !at.had.includes(id)).map(id => [`${base}/grant`, { person: id, needs_approval: modeOf(id) }]),
+    ...at.had.filter(id => !chosen.has(id)).map(id => [`${base}/revoke`, { person: id }])];
   let waited = 0;
-  for (const [path, person] of sends) if (await mayWait(path, 'POST', { person })) waited++;
+  for (const [path, body] of sends) if (await mayWait(path, 'POST', body)) waited++;
   $('people-dialog').close(); await refreshPage(); notice(waitWords(`Saved who signs in as ${at.name}${at.where}.`, waited, sends.length));
 });
 
@@ -1983,7 +2042,10 @@ bind('people-form', async () => {
 // The sheet reads the account as the list has it now, and follows it after
 // each change; it closes when the person is no longer on it.
 let termAt = null;
-const termGlyphs = () => { $('term-block-icon')?.replaceChildren(glyph('lock', 'term-icon-glyph')); $('term-until-icon')?.replaceChildren(glyph('clock', 'term-icon-glyph')); };
+const termGlyphs = () => {
+  $('term-block-icon')?.replaceChildren(glyph('lock', 'term-icon-glyph')); $('term-approval-icon')?.replaceChildren(glyph('ask', 'term-icon-glyph'));
+  $('term-until-icon')?.replaceChildren(glyph('clock', 'term-icon-glyph'));
+};
 termGlyphs();
 // A moment as a datetime-local field takes it: the viewer's own time, to the minute.
 function localField(seconds) {
@@ -2009,14 +2071,18 @@ function paintTerm() {
   $('term-block').className = term.blocked ? 'secondary' : 'secondary destructive';
   $('term-until-part').dataset.term = term.until ? 'until' : 'none';
   $('term-until-state').textContent = term.until ? `Until ${momentWords(term.until)}` : 'No end set';
-  const asked = account.may_ask.includes(termAt.person);
-  $('term-clear').hidden = !term.until || asked; $('term-clear').textContent = twoAdmins ? 'Ask to remove end' : 'Remove end';
-  $('term-asked').hidden = !asked;
-  $('term-asked').textContent = term.until ? `${nameOf(termAt.person)} may ask for this account, so their access ends at this time or sooner. For more time they ask again.` :
-    `${nameOf(termAt.person)} may ask for this account, but was put on it directly with no end. Set an end, or take them off on its rule.`;
-  $('term-block').disabled = asked && term.blocked && !term.until;
-  document.querySelectorAll('#term-presets button').forEach(button => { button.disabled = asked && Boolean(term.until) && presetAt(button) > term.until * 1000; });
-  sheetWaits($('term-dialog'), term.blocked || Boolean(term.until), null, '', 'Another administrator must approve unblocking, a later end and removing the end, on Requests. Blocking and an earlier end happen at once.');
+  $('term-clear').hidden = !term.until; $('term-clear').textContent = twoAdmins ? 'Ask to remove end' : 'Remove end';
+  // How they connect (ADR 0019): needing approval takes access away at once,
+  // after a question; connecting directly gives it, and may wait.
+  const gated = account.needs_approval.includes(termAt.person), who = nameOf(termAt.person);
+  $('term-approval-part').dataset.term = gated ? 'approval' : 'direct';
+  $('term-approval-state').textContent = !gated ? 'Connects directly' : approvedNow(term) ? `Approved until ${momentWords(term.open)}` : 'Needs approval';
+  $('term-approval').textContent = !gated ? 'Require approval' : twoAdmins ? 'Ask to connect directly' : 'Let connect directly';
+  $('term-approval').className = gated ? 'secondary' : 'secondary destructive';
+  $('term-approval-hint').textContent = gated ? `${who} connects only for a time a request approved. Letting them connect directly lets them in without asking: to keep them out, take them off instead.` :
+    `${who} connects without asking. Requiring approval ends their sessions through it at once; from then on they ask, and connect for the time approved.`;
+  sheetWaits($('term-dialog'), term.blocked || Boolean(term.until) || gated, null, '',
+    'Another administrator must approve unblocking, a later end, removing the end and connecting directly, on Requests. Blocking, an earlier end and requiring approval happen at once.');
   const [soonest, latest] = untilBounds();
   $('term-until').min = localField(soonest); $('term-until').max = localField(latest);
   $('term-until').value = term.until ? localField(term.until) : '';
@@ -2043,13 +2109,19 @@ async function changeTerm(action, body, words) {
   try { await request(`/api/accounts/${at.account}/${action}`, 'POST', { person: at.person, ...body }); }
   catch (error) {
     if (error?.status === 400 && action === 'until') error.status = 'until-bounds';
-    if (error?.status === 409 && !twoAdmins && ['until', 'unblock'].includes(action)) error.status = 'until-asked';
     throw error;
   }
   await refreshPage();
   if (termAt === at) paintTerm();
   notice(words);
 }
+click('term-approval', async () => {
+  const account = termAccount();
+  if (!account) return;
+  const at = termAt, who = nameOf(at.person), as = account.username;
+  if (account.needs_approval.includes(at.person)) { await changeTerm('approval-lift', {}, `${who} connects to ${as} directly now.`); return; }
+  askApproval(null, account, at.person, () => { void run(() => changeTerm('approval-require', {}, `${who} needs approval for ${as} now. Their sessions through it ended.`)); });
+});
 click('term-block', async () => {
   const account = termAccount();
   if (!account) return;
@@ -2076,8 +2148,6 @@ bind('term-form', async () => {
   if (!termAt) return;
   const chosen = Math.floor(new Date($('term-until').value).getTime() / 1000), [soonest, latest] = untilBounds();
   if (!Number.isSafeInteger(chosen) || chosen < soonest - 30 || chosen > latest) { notice(errorMessage({ status: 'until-bounds' })); return; }
-  const account = termAccount(), was = account ? termOf(account, termAt.person).until : 0;
-  if (account?.may_ask.includes(termAt.person) && was && chosen > was) { notice(errorMessage({ status: 'until-asked' })); return; }
   await changeTerm('until', { until: String(chosen) }, `${nameOf(termAt.person)} can use it until ${momentWords(chosen)}.`);
 });
 
@@ -2527,11 +2597,11 @@ function paintGive() {
   const legend = make('legend', '', 'Account on the server');
   const choices = (server?.accounts ?? []).map((account, i) => {
     const label = make('label', 'role-option'), input = make('input'); input.type = 'radio'; input.name = 'give-account'; input.value = account.id;
-    const on = account.people.includes(person.id), asks = !on && account.may_ask.includes(person.id), open = a => !a.people.includes(person.id) && !a.may_ask.includes(person.id);
-    input.disabled = on || asks; input.checked = open(account) && !$('give-accounts').querySelector('input:checked:not(:disabled)') && i === server.accounts.findIndex(open);
+    const on = account.people.includes(person.id), open = a => !a.people.includes(person.id);
+    input.disabled = on; input.checked = open(account) && !$('give-accounts').querySelector('input:checked:not(:disabled)') && i === server.accounts.findIndex(open);
     const others = account.servers.length - 1;
-    const text = make('span', 'role-text'); text.append(make('strong', '', account.username), make('span', '', on ? `${person.username} is on it already` : asks ? `${person.username} may ask for it: they reach it through a request` :
-      `${kindName(account)} kept by Keybash${others ? ` · also on ${others === 1 ? '1 other server' : `${others} other servers`}` : ''}`));
+    const text = make('span', 'role-text'); text.append(make('strong', '', account.username), make('span', '', on ? `${person.username} is on it already` :
+      `${kindName(account)} kept by Keybash${others ? ` · also on ${others === 1 ? '1 other server' : `${others} other servers`}` : ''}${account.needs_approval.length ? ' · has a rule' : ''}`));
     label.append(input, text); return label;
   });
   $('give-accounts').replaceChildren(legend, ...choices);
@@ -2539,7 +2609,17 @@ function paintGive() {
   $('give-none').hidden = !none; $('give-accounts').hidden = none;
   if (none && server) $('give-none').replaceChildren(`${server.name} has no account yet. Add one on `, pageLink(`/servers/${server.id}`, 'its page', ''), '.');
   $('give-submit').disabled = !choices.some(label => label.querySelector('input:not(:disabled)'));
+  paintGiveMode(true);
 }
+// How they connect (ADR 0019): on an account with a rule, Needs approval
+// unless the administrator changes it.
+function paintGiveMode(fresh = false) {
+  const account = accountById($('give-accounts').querySelector('input:checked:not(:disabled)')?.value);
+  $('give-mode').hidden = !account;
+  if (!account) return;
+  if (fresh || !$('give-mode').querySelector('input:checked')) $('give-mode').querySelector(`input[value="${account.needs_approval.length ? 'yes' : 'no'}"]`).checked = true;
+}
+$('give-accounts')?.addEventListener('change', () => paintGiveMode(true));
 function openGive(person) {
   if (busy) return;
   givePerson = person; dialogNotice('');
@@ -2555,11 +2635,11 @@ $('give-dialog')?.addEventListener('close', () => { givePerson = null; });
 bind('give-form', async () => {
   const person = givePerson, server = serverById($('give-server').value), account = accountById($('give-accounts').querySelector('input:checked:not(:disabled)')?.value);
   if (!person || !server || !account) return;
-  try { await request(`/api/accounts/${account.id}/grant`, 'POST', { person: person.id }); }
-  catch (error) { throw asksInstead(error, `/api/accounts/${account.id}/grant`); }
+  const gated = $('give-mode').querySelector('input:checked')?.value === 'yes';
+  await request(`/api/accounts/${account.id}/grant`, 'POST', { person: person.id, needs_approval: gated ? 'yes' : 'no' });
   $('give-dialog').close(); await loadPersonPage(person.id);
-  const count = account.servers.length;
-  notice(count > 1 ? `${person.username} can connect as ${account.username} to its ${count} servers now.` : `${person.username} can connect to ${server.name} now.`);
+  const count = account.servers.length, where = count > 1 ? ` as ${account.username} to its ${count} servers` : ` to ${server.name}`;
+  notice(gated ? `${person.username} is on ${account.username} and asks for access${where} each time.` : `${person.username} can connect${where} now.`);
 });
 
 // ── One sheet asks before anything is deleted or taken away ─────────────
@@ -2574,15 +2654,26 @@ const confirmKinds = {
   endsession: { title: 'End this session?', hint: 'It closes at once, and their page says an administrator ended it. They can open it again: to keep them out, use End and block.', path: x => `/api/sessions/${x.id}/end`, method: 'POST', word: 'End session' },
   endblock: { title: 'End this session and block them?', hint: 'It closes at once, and they cannot connect through this account until you unblock them. They stay on it, marked blocked.', path: x => `/api/sessions/${x.id}/block`, method: 'POST', word: 'End and block' },
   folder: { title: 'Delete this folder?', hint: 'Its servers move out of it, to Other servers. They keep their accounts, and everyone keeps their access.', path: x => `/api/servers/folders/${x.id}`, word: 'Delete folder' },
-  endrequest: { title: 'End this access now?', hint: 'They come off the account at once, and their sessions through it end. They can ask again.', path: x => `/api/requests/${x.id}/end`, method: 'POST', word: 'End now' },
-  norule: { title: 'Stop requests for this account?', hint: 'Nobody can ask for it any more, and requests waiting for it can no longer be approved. Access approved already keeps its end.', path: x => `/api/accounts/${x.id}/ask-revoke`, method: 'POST', word: 'Stop requests' },
+  endrequest: { title: 'End this approved time now?', hint: 'Their sessions through the account end at once. They stay on it, and can ask again.', path: x => `/api/requests/${x.id}/end`, method: 'POST', word: 'End now' },
+  norule: { title: 'Delete this rule?', hint: '', path: x => `/api/accounts/${x.id}/approval-lift`, method: 'POST', word: 'Delete rule' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once, on every server it is on. You can put them on again later.', path: x => `/api/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
 };
 function askConfirm(kind, record) {
   pendingDelete = { kind, ...record };
   $('delete-title').textContent = confirmKinds[kind].title; $('delete-hint').textContent = confirmKinds[kind].hint; $('delete-name').textContent = record.name;
-  sheetWaits($('delete-dialog'), ['block', 'person'].includes(kind) && record.waits === true, $('confirm-delete'), confirmKinds[kind].word ?? 'Delete',
-    'Another administrator must approve this, on Requests: it takes away an administrator’s say. Nothing changes until then.');
+  // Deleting a rule lets everyone on it connect directly (ADR 0019): the
+  // sheet names them, as a warning, and says how to keep them out instead.
+  const lift = $('delete-lift');
+  lift.hidden = kind !== 'norule' || !record.names?.length;
+  if (!lift.hidden) {
+    const says = make('span', 'waits-text');
+    says.append(make('strong', '', nameList(record.names, 4)), ` will connect to ${record.name} directly, without asking. To keep ${record.names.length === 1 ? 'them' : 'any of them'} out, take them off it instead.`);
+    lift.replaceChildren(glyph('alert', 'waits-glyph'), says);
+    $('delete-hint').textContent = 'They stay on the account. Requests waiting for it can no longer be approved, and an approved time running now ends.';
+  }
+  sheetWaits($('delete-dialog'), ['block', 'person'].includes(kind) && record.waits === true || kind === 'norule', $('confirm-delete'), confirmKinds[kind].word ?? 'Delete',
+    kind === 'norule' ? 'Another administrator must approve each person connecting directly, on Requests. Until then they still need approval.' :
+      'Another administrator must approve this, on Requests: it takes away an administrator’s say. Nothing changes until then.');
   $('delete-dialog').showModal();
 }
 click('confirm-delete', async () => {
@@ -2597,18 +2688,20 @@ click('confirm-delete', async () => {
     return;
   }
   if (pending.kind === 'norule') {
-    // Each person comes off May ask; one taken off meanwhile is not an error.
-    for (const person of pending.people ?? []) {
-      if (!idOK(person)) continue;
-      try { await request(kind.path(pending), 'POST', { person }); } catch (error) { if (![404, 409].includes(error?.status)) throw error; }
+    // Each person comes to connect directly, each change on its own; one
+    // taken off or changed meanwhile is not an error.
+    const people = (pending.people ?? []).filter(idOK);
+    let waited = 0;
+    for (const person of people) {
+      try { if (await mayWait(kind.path(pending), 'POST', { person })) waited++; } catch (error) { if (![404, 409].includes(error?.status)) throw error; }
     }
-    await refreshPage(); notice(`Nobody may ask for ${pending.name} now.`);
+    await refreshPage(); notice(waitWords(`Deleted the rule for ${pending.name}: everyone on it connects directly.`, waited, people.length));
     return;
   }
   if (pending.kind === 'endrequest') {
     // Access that ended or changed meanwhile is not an error.
-    try { await request(kind.path(pending), 'POST', {}); notice(`Ended: ${pending.name}.`); }
-    catch (error) { if (![404, 409].includes(error?.status)) throw error; notice('That access had ended or changed meanwhile.'); }
+    try { await request(kind.path(pending), 'POST', {}); notice(`Ended: ${pending.name}. They stay on the account and can ask again.`); }
+    catch (error) { if (![404, 409].includes(error?.status)) throw error; notice('That approved time had ended or changed meanwhile.'); }
     await loadRequests();
     return;
   }
@@ -2643,6 +2736,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
   'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
+  'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
   'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
@@ -2800,8 +2894,13 @@ function sentence(e, oneServer = false) {
     case 'backup-failed': return [...(e.actor ? [who, '’s backup failed: '] : ['A scheduled backup failed: ']), backupWhyShort[d.why] ?? 'it could not be made'];
     // Access on request (ADR 0019). A request nobody answered expires with no
     // actor; the reasons are as typed, in quotes.
-    case 'may-ask-added': return [who, ' let ', person, ' ask for ', ...at];
+    // Putting someone on who needs approval keeps its earlier kind; taking
+    // someone off May ask is from before Needs approval (ADR 0019).
+    case 'may-ask-added': return [who, ' put ', person, ' on ', ...at, ', needing approval'];
     case 'may-ask-removed': return [who, ' took ', person, ' off who may ask for ', ...at];
+    case 'approval-required': return [who, ' made ', person, ' need approval for ', ...at];
+    case 'approval-lifted': return [who, ' let ', person, ' connect directly to ', ...at];
+    case 'approved-time-ended': return [person, '’s approved time on ', ...at, ' ended'];
     case 'approver-added': return [who, ' named ', person, ' an approver of ', ...at];
     case 'approver-removed': return [who, ' took ', person, ' off the approvers of ', ...at];
     case 'longest-changed': return [who, ' set the longest request for ', ...at, ` to ${timeWords[d.seconds] ?? '?'}`];
@@ -2810,7 +2909,7 @@ function sentence(e, oneServer = false) {
     case 'request-approved': return [who, ' approved ', person, '’s request for ', ...at, Number(d.until) > 0 ? `, until ${momentWords(Number(d.until))}` : ''];
     case 'request-denied': return [who, ' denied ', person, '’s request for ', ...at, d.reason ? `: “${d.reason}”` : ''];
     case 'request-expired': return d.why === 'lapsed' ? [person, '’s request for ', ...at, ' closed: it no longer applied when it was answered'] : [person, '’s request for ', ...at, ' expired: nobody answered it in 24 hours'];
-    case 'request-ended': return [who, ' ended ', person, '’s approved access to ', ...at, ' early'];
+    case 'request-ended': return [who, ' ended ', person, '’s approved time on ', ...at, ' early'];
     // Two administrators (ADR 0019): the setting, and each change that waits.
     case 'two-admins-on': return [who, ' turned on Two administrators: changes that give access or trust wait for another administrator'];
     case 'two-admins-off': return [who, ' turned off Two administrators'];
@@ -2831,7 +2930,8 @@ function changeLine(kind, d, person, at, server, whole = false) {
     case 'account-person-added': return ['put ', person, ' on ', ...at];
     case 'access-unblocked': return ['unblock ', person, ' on ', ...at];
     case 'access-until': return !whole ? ['change when ', person, '’s access to ', ...at, ' ends'] : Number(d.until) > 0 ? ['let ', person, ' use ', ...at, ` until ${momentWords(Number(d.until))}`] : ['remove the end of ', person, '’s access to ', ...at];
-    case 'may-ask-added': return ['let ', person, ' ask for ', ...at];
+    case 'may-ask-added': return ['put ', person, ' on ', ...at, ', needing approval'];
+    case 'approval-lifted': return ['let ', person, ' connect directly to ', ...at];
     case 'approver-added': return ['name ', person, ' an approver of ', ...at];
     case 'longest-changed': return whole ? ['set the longest request for ', ...at, ` to ${timeWords[d.seconds] ?? '?'}`] : ['change the longest request for ', ...at];
     case 'account-put-on': return whole && Number(d.adding) > 0 ? ['put ', ...at, Number(d.adding) === 1 ? ' on one more server' : ` on ${Number(d.adding)} more servers`] : ['put ', ...at, ' on more servers'];
@@ -2850,7 +2950,7 @@ function changeLine(kind, d, person, at, server, whole = false) {
 // Why a copy failed, as Activity says it in a line.
 const backupWhyShort = { folder: 'the backup folder could not be used', room: 'not enough free disk space', write: 'the copy could not be written',
   check: 'the copy did not read back as it was written, so it was removed', store: 'the database could not be read whole', record: 'it could not be recorded, so the copy was removed' };
-const activityGroupOf = kind => /^(request|access-requested|may-ask|approver|longest|change-|two-admins)/.test(kind) ? 'requests' : kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
+const activityGroupOf = kind => /^(request|access-requested|may-ask|approv|longest|change-|two-admins)/.test(kind) ? 'requests' : kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
   : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates'
   : kind.startsWith('backup') ? 'backups' : 'sign';
 const activityIcons = {
@@ -3123,11 +3223,11 @@ async function loadRequests() {
   $('changes').replaceChildren(...changes.changes.map(changeRow));
   $('changes-head').hidden = !changes.changes.length; $('changes-count').textContent = String(changes.changes.length);
   const waiting = data.requests.filter(q => q.state === 'waiting'), running = data.requests.filter(q => q.running), done = data.requests.filter(q => q.state !== 'waiting' && !q.running);
-  const rules = reads ? accountList.filter(a => a.may_ask.length).sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id)) : [];
+  const rules = reads ? accountList.filter(a => a.needs_approval.length).sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id)) : [];
   const nothing = !data.requests.length && !rules.length && !changes.changes.length;
   $('requests-waiting').replaceChildren(...waiting.map(requestRow)); $('requests-running').replaceChildren(...running.map(runningRow));
   $('requests-rules').replaceChildren(...rules.map(account => ruleRow(account))); $('requests-done').replaceChildren(...done.map(requestRow));
-  if (role === 'admin' && !rules.length && !nothing) $('requests-rules').append(make('p', 'hint rule-none', 'Nobody may ask for any account now.'));
+  if (role === 'admin' && !rules.length && !nothing) $('requests-rules').append(make('p', 'hint rule-none', 'Nobody needs approval for any account now.'));
   $('requests-waiting-head').hidden = !waiting.length; $('requests-running-head').hidden = !running.length; $('requests-done-head').hidden = !done.length;
   $('requests-rules-head').hidden = nothing || !rules.length && role !== 'admin';
   $('new-rule').hidden = role !== 'admin' || !accountList.length;
@@ -3136,9 +3236,10 @@ async function loadRequests() {
   if (nothing) {
     let start;
     if (role === 'admin' && accountList.length) { start = make('button', '', 'New rule'); start.type = 'button'; start.addEventListener('click', () => openRule()); }
-    $('requests-empty').append(emptyState(role === 'approver' ? 'No requests yet' : 'Nobody may ask yet', role === 'approver' ? 'When someone asks for an account you approve for, their request waits here for your answer.' :
-      role === 'auditor' ? 'When an administrator lets people ask for an account, the rule shows here, and every request and its answer too.' : accountList.length ?
-      'Make a rule: who may ask for which account, for how long, and who approves. They ask on Your servers, and their requests wait here.' : 'Make an account first, on Accounts. Then a rule says who may ask for it.', 'ask', start));
+    $('requests-empty').append(emptyState(role === 'approver' ? 'No requests yet' : 'No rules yet', role === 'approver' ? 'When someone asks for an account you approve for, their request waits here for your answer.' :
+      role === 'auditor' ? 'When an administrator makes people on an account need approval, the rule shows here, and every request and its answer too.' : accountList.length ?
+      'Make a rule: who on an account needs approval, for how long each time, and who approves. They ask on Your servers, and their requests wait here.' :
+      'Make an account first, on Accounts, and put people on it. Then a rule says who on it needs approval.', 'ask', start));
   }
   $('requests-more').hidden = !data.more;
   $('requests-more').textContent = `${data.more} more ${data.more === 1 ? 'request is' : 'requests are'} not shown here. Activity keeps every one.`;
@@ -3148,7 +3249,7 @@ async function loadRequests() {
 // Each says what it does, from what to what, who asked and until when. Another
 // administrator approves or denies it on a sheet; its asker may withdraw it.
 // Names are text, and an identity is its fingerprint.
-const changeKinds = ['account-person-added', 'access-unblocked', 'access-until', 'may-ask-added', 'approver-added', 'longest-changed', 'account-put-on', 'person-invited', 'role-changed',
+const changeKinds = ['account-person-added', 'access-unblocked', 'access-until', 'may-ask-added', 'approval-lifted', 'approver-added', 'longest-changed', 'account-put-on', 'person-invited', 'role-changed',
   'person-blocked', 'person-unblocked', 'person-deleted', 'person-restarted', 'server-identity', 'server-address', 'two-admins-off'];
 const printOK = value => typeof value === 'string' && /^SHA256:(?:[A-Za-z0-9+/]{43}|[0-9a-f]{64})$/.test(value);
 const changeOK = c => typeof c === 'object' && c !== null && idOK(c.id) && changeKinds.includes(c.kind) && idOK(c.by) && typeof c.by_name === 'string' && c.by_name.length <= 64 &&
@@ -3171,7 +3272,8 @@ function changeWhat(c, links = true) {
     case 'account-person-added': return ['Put ', person, ' on ', account];
     case 'access-unblocked': return ['Unblock ', person, ' on ', account];
     case 'access-until': return c.until ? ['Let ', person, ' use ', account, ` until ${momentWords(c.until)}`] : ['Remove the end of ', person, '’s access to ', account];
-    case 'may-ask-added': return ['Let ', person, ' ask for ', account];
+    case 'may-ask-added': return ['Put ', person, ' on ', account, ', needing approval'];
+    case 'approval-lifted': return ['Let ', person, ' connect directly to ', account];
     case 'approver-added': return ['Name ', person, ' an approver of ', account];
     case 'longest-changed': return ['Let requests for ', account, ` ask for up to ${timeWords[c.seconds]}`];
     case 'account-put-on': return ['Put ', account, ' on ', ...addedServers(c.server_names ?? [])];
@@ -3319,7 +3421,7 @@ function openAnswer(q, approve) {
   const who = q.person_name || 'someone since deleted', where = q.servers.length ? ` on ${serverNames(q)}` : '';
   answerAt = { id: q.id, approve, who, username: q.username, seconds: q.seconds }; dialogNotice(''); $('answer-form').reset();
   $('answer-title').textContent = approve ? `Approve ${who}’s request?` : `Deny ${who}’s request?`;
-  $('answer-lead').textContent = approve ? `${who} can connect as ${q.username}${where} for ${timeWords[q.seconds]}, from now. Then their sessions through it end, and they come off it.` :
+  $('answer-lead').textContent = approve ? `${who} can connect as ${q.username}${where} for ${timeWords[q.seconds]}, from now. Then their sessions through it end. They stay on it, and can ask again.` :
     `${who} does not get ${q.username}. Their card shows your reason, if you give one, and they can ask again.`;
   $('answer-reason').replaceChildren(make('q', '', q.reason));
   $('answer-note-field').hidden = approve;

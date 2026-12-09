@@ -35,13 +35,12 @@ const (
 	maxAllAccounts    = 2048 // on every server together
 	maxAccountPeople  = 256
 	maxAccountServers = maxServers // the servers one account is on
-	maxAccountAskers  = 256        // on its May ask (ADR 0019)
 	maxApprovers      = 16         // named to answer its requests
 	// maxAccountRecord is the largest account record written and read, the
 	// same limit both ways, and the most a sealed record holds. The largest
 	// the rules allow, the longest password escaped in full with every
-	// person listed, a term for each, every server linked, a full May ask
-	// and every approver named, is about 85 KiB
+	// person listed, a term for each, everyone needing approval, every
+	// server linked and every approver named, is about 85 KiB
 	// (TestTheLargestAccountRecordReadsBack).
 	maxAccountRecord = 96 * 1024
 )
@@ -80,13 +79,17 @@ type serverAccount struct {
 	Terms []accessTerm `json:"terms,omitempty"`
 	SetBy string       `json:"set_by"`
 	Set   int64        `json:"set"`
-	// MayAsk are the people who may ask for access to it, and Approvers the
-	// approvers named to answer them, each sorted (ADR 0019): with none
-	// named, every approver may. Longest is the most a request may ask for,
-	// in seconds, 0 for defaultLongest.
-	MayAsk    []string `json:"may_ask,omitempty"`
-	Approvers []string `json:"approvers,omitempty"`
-	Longest   int64    `json:"longest,omitempty"`
+	// NeedsApproval are the people on it who reach it only within a time a
+	// request approved, and Approvers the approvers named to answer their
+	// requests, each sorted (ADR 0019): with none named, every approver may.
+	// Longest is the most a request may ask for, in seconds, 0 for
+	// defaultLongest.
+	NeedsApproval []string `json:"needs_approval,omitempty"`
+	Approvers     []string `json:"approvers,omitempty"`
+	Longest       int64    `json:"longest,omitempty"`
+	// OldMayAsk is May ask as records kept it before Needs approval: read,
+	// converted (convertMayAsk), and never written.
+	OldMayAsk []string `json:"may_ask,omitempty"`
 }
 
 // longest is the most a request for the account may ask for, in seconds.
@@ -97,21 +100,58 @@ func (a serverAccount) longest() int64 {
 	return a.Longest
 }
 
-// mayAsk reports whether person is on the account's May ask.
-func (a serverAccount) mayAsk(person string) bool {
-	_, on := slices.BinarySearch(a.MayAsk, person)
+// needsApproval reports whether person needs approval for the account: they
+// reach it only within a time a request approved.
+func (a serverAccount) needsApproval(person string) bool {
+	_, on := slices.BinarySearch(a.NeedsApproval, person)
 	return on
 }
 
-// listsValid: May ask and Approvers sorted, each person once and within
-// their limits, and the longest time one a request may ask for.
+// listsValid: Needs approval and Approvers sorted, each person once and
+// within their limits, everyone who needs approval on the account, nothing
+// left under May ask's old name, and the longest time one a request may ask
+// for.
 func (a serverAccount) listsValid() bool {
-	for _, list := range [][]string{a.MayAsk, a.Approvers} {
+	for _, list := range [][]string{a.NeedsApproval, a.Approvers} {
 		if !increasing(list) || slices.ContainsFunc(list, func(id string) bool { return !validID(id) }) {
 			return false
 		}
 	}
-	return len(a.MayAsk) <= maxAccountAskers && len(a.Approvers) <= maxApprovers && (a.Longest == 0 || slices.Contains(requestTimes, a.Longest))
+	return a.OldMayAsk == nil && len(a.Approvers) <= maxApprovers && (a.Longest == 0 || slices.Contains(requestTimes, a.Longest)) &&
+		!slices.ContainsFunc(a.NeedsApproval, func(id string) bool { _, on := slices.BinarySearch(a.People, id); return !on })
+}
+
+// convertMayAsk reads a record kept before Needs approval (ADR 0019): each
+// person on May ask is on the account and needs approval, and the end such a
+// person had on it becomes their approved time, which only a request, or an
+// earlier end, set. Someone who was on both reaches it only within an
+// approved time from now on. A record without May ask stays as it is, and one
+// whose lists are not in order is left for listsValid to refuse. Anyone who
+// would not fit on the account any more stays off it: they had no access,
+// and lose only the asking.
+func (a *serverAccount) convertMayAsk() {
+	old := a.OldMayAsk
+	if old == nil || !increasing(old) || slices.ContainsFunc(old, func(id string) bool { return !validID(id) }) || a.NeedsApproval != nil || !increasing(a.People) {
+		return
+	}
+	a.OldMayAsk = nil
+	for _, person := range old {
+		at, listed := slices.BinarySearch(a.People, person)
+		if !listed {
+			if len(a.People) >= maxAccountPeople {
+				continue
+			}
+			a.People = slices.Insert(a.People, at, person)
+		}
+		a.NeedsApproval = append(a.NeedsApproval, person)
+		if t := a.term(person); t.Until != 0 {
+			t.Open, t.Until = t.Until, 0
+			a.setTerm(t)
+		}
+	}
+	if len(a.NeedsApproval) == 0 {
+		a.NeedsApproval = nil
+	}
 }
 
 // accountLink is an account on one server. Its ID is what a person opens
@@ -133,6 +173,9 @@ type accessTerm struct {
 	Person  string `json:"person"`
 	Blocked bool   `json:"blocked,omitempty"`
 	Until   int64  `json:"until,omitempty"` // Unix seconds; 0: no end
+	// Open is when the time a request approved ends, for someone who needs
+	// approval (ADR 0019), Unix seconds; 0: none approved.
+	Open int64 `json:"open,omitempty"`
 }
 
 // The moments an end may be set to: at least a minute ahead, at most 366
@@ -152,25 +195,32 @@ func (a serverAccount) term(person string) accessTerm {
 }
 
 // reaches reports whether a listed person's term lets them through now:
-// not blocked, and not past its end.
-func (t accessTerm) reaches(now time.Time) bool {
-	return !t.Blocked && (t.Until == 0 || now.Unix() < t.Until)
+// not blocked, not past its end, and, when they need approval, within the
+// time a request approved (ADR 0019). It is the one check of access through
+// an account: every way in asks it.
+func (t accessTerm) reaches(now time.Time, needsApproval bool) bool {
+	return !t.Blocked && (t.Until == 0 || now.Unix() < t.Until) && (!needsApproval || t.approvedAt(now))
+}
+
+// approvedAt reports whether a time a request approved runs at now.
+func (t accessTerm) approvedAt(now time.Time) bool {
+	return t.Open != 0 && now.Unix() < t.Open
 }
 
 // mayReach reports whether person may use the account now: listed, and
 // their term lets them through.
 func (a serverAccount) mayReach(person string, now time.Time) bool {
 	_, listed := slices.BinarySearch(a.People, person)
-	return listed && a.term(person).reaches(now)
+	return listed && a.term(person).reaches(now, a.needsApproval(person))
 }
 
 // setTerm stores person's term, or drops it when nothing is set.
 func (a *serverAccount) setTerm(t accessTerm) {
 	at, found := slices.BinarySearchFunc(a.Terms, t.Person, func(x accessTerm, p string) int { return strings.Compare(x.Person, p) })
 	switch {
-	case !t.Blocked && t.Until == 0 && found:
+	case !t.Blocked && t.Until == 0 && t.Open == 0 && found:
 		a.Terms = slices.Delete(a.Terms, at, at+1)
-	case !t.Blocked && t.Until == 0:
+	case !t.Blocked && t.Until == 0 && t.Open == 0:
 	case found:
 		a.Terms[at] = t
 	default:
@@ -182,10 +232,11 @@ func (a *serverAccount) setTerm(t accessTerm) {
 }
 
 // termsValid: each term for a listed person, at most one each, in order, and
-// with something set.
+// with something set; an approved time only for someone who needs approval.
 func (a serverAccount) termsValid() bool {
 	for i, t := range a.Terms {
-		if _, listed := slices.BinarySearch(a.People, t.Person); !listed || !t.Blocked && t.Until == 0 || t.Until < 0 || t.Until >= 1<<40 ||
+		if _, listed := slices.BinarySearch(a.People, t.Person); !listed || !t.Blocked && t.Until == 0 && t.Open == 0 || t.Until < 0 || t.Until >= 1<<40 ||
+			t.Open < 0 || t.Open >= 1<<40 || t.Open != 0 && !a.needsApproval(t.Person) ||
 			i > 0 && strings.Compare(a.Terms[i-1].Person, t.Person) >= 0 {
 			return false
 		}
@@ -293,6 +344,7 @@ func (s *Store) readAccountRecord(tx *bolt.Tx, id string, servers map[string]web
 	if decodeRecord(plain, &a, maxAccountRecord) != nil || a.ID != id || len(a.Links) > maxAccountServers {
 		return serverAccount{}, 0, errRefused
 	}
+	a.convertMayAsk() // a record kept before Needs approval (ADR 0019)
 	if servers == nil {
 		servers = s.linkServers(tx, a)
 	}
@@ -661,11 +713,11 @@ func (s *Store) putAccountOn(actor, id string, servers []string, proof string, n
 }
 
 // putAccountOnAct is putAccountOn, which waits while Two administrators is on
-// when anyone is on the account or may ask for it: they would reach the new
-// servers (ADR 0019). The password is compared when the change is asked, and
-// the change keeps the generation of the secret it was compared with: one
-// approved later carries no proof, and goes ahead only if the account still
-// holds that secret.
+// when anyone is on the account, those who need approval too: they would
+// reach the new servers (ADR 0019). The password is compared when the change
+// is asked, and the change keeps the generation of the secret it was
+// compared with: one approved later carries no proof, and goes ahead only if
+// the account still holds that secret.
 func (s *Store) putAccountOnAct(a act, id string, servers []string, proof string, notes ...activityEntry) error {
 	if len(servers) == 0 || len(servers) > maxAccountServers {
 		return errRefused
@@ -697,7 +749,7 @@ func (s *Store) putAccountOnAct(a act, id string, servers []string, proof string
 		}
 		// Approving goes through the gate even if nobody reaches the account
 		// any more: what was asked is made as asked, or not at all.
-		if len(acc.People) > 0 || len(acc.MayAsk) > 0 || a.change != "" {
+		if len(acc.People) > 0 || a.change != "" {
 			c := change{Kind: "account-put-on", Account: acc.ID, Servers: slices.Sorted(slices.Values(servers)), Generation: acc.Generation}
 			if e := s.gate(tx, a, c); e != nil {
 				return e
@@ -740,37 +792,95 @@ func (s *Store) changeServerAccountAct(a act, server, id string, now time.Time, 
 }
 
 // setAccountPerson puts a person on an account, or takes them off. Putting
-// someone on waits for another administrator while Two administrators is on
-// (ADR 0019); taking someone off never waits.
-func (s *Store) setAccountPerson(actor, server, id, person string, allowed bool, now time.Time, notes ...activityEntry) error {
-	return s.setAccountPersonAct(act{actor: actor}, server, id, person, allowed, now, notes...)
+// someone on says how they connect (ADR 0019): directly, or only within a
+// time a request approved. Either waits for another administrator while Two
+// administrators is on: one gives access, and the other lets one
+// administrator approve the person's request alone. Taking someone off never
+// waits, and their mark and term go with them. errOnAlready: they are on it,
+// and connect the other way.
+func (s *Store) setAccountPerson(actor, server, id, person string, allowed, needsApproval bool, now time.Time, notes ...activityEntry) error {
+	return s.setAccountPersonAct(act{actor: actor}, server, id, person, allowed, needsApproval, now, notes...)
 }
 
-func (s *Store) setAccountPersonAct(a act, server, id, person string, allowed bool, now time.Time, notes ...activityEntry) error {
-	if !validID(person) || a.change != "" && !allowed {
+func (s *Store) setAccountPersonAct(a act, server, id, person string, allowed, needsApproval bool, now time.Time, notes ...activityEntry) error {
+	if !validID(person) || a.change != "" && !allowed || !allowed && needsApproval {
 		return errRefused
 	}
 	return s.changeServerAccountAct(a, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
 		at, listed := slices.BinarySearch(acc.People, person)
 		switch {
-		case allowed && !listed:
+		case allowed && listed:
+			// An approved change finds them on it already: it no longer
+			// applies, whichever way they connect.
+			if a.change != "" || acc.needsApproval(person) != needsApproval {
+				return errOnAlready
+			}
+			return errUnchanged
+		case allowed:
 			if e := s.mayHoldAccess(tx, person); e != nil {
 				return e
-			}
-			if acc.mayAsk(person) {
-				return errAsksInstead
 			}
 			if len(acc.People) >= maxAccountPeople {
 				return errRefused
 			}
-			if e := s.gate(tx, a, change{Kind: "account-person-added", Server: server, Account: id, Person: person}); e != nil {
+			kind := "account-person-added"
+			if needsApproval {
+				kind = "may-ask-added"
+			}
+			if e := s.gate(tx, a, change{Kind: kind, Server: server, Account: id, Person: person}); e != nil {
 				return e
 			}
 			acc.People = slices.Insert(acc.People, at, person)
-		case !allowed && listed:
+			if needsApproval {
+				mark, _ := slices.BinarySearch(acc.NeedsApproval, person)
+				acc.NeedsApproval = slices.Insert(acc.NeedsApproval, mark, person)
+			}
+		case listed:
 			acc.People = slices.Delete(acc.People, at, at+1)
+			dropID(&acc.NeedsApproval, person)
 			acc.setTerm(accessTerm{Person: person}) // their term goes with them
 		}
+		return nil
+	}, notes...)
+}
+
+// errOnAlready: the person is on the account already, and connects the
+// other way: changing that is its own change (setApproval).
+var errOnAlready = errors.New("on the account already")
+
+// setApproval says how someone on an account connects (ADR 0019). Needing
+// approval takes their direct access away: it never waits, and their
+// sessions through it end at the reload that follows. Connecting directly
+// gives access: it waits for another administrator while Two administrators
+// is on. Either closes a time a request approved. errMissing: they are not
+// on it.
+func (s *Store) setApproval(actor, server, id, person string, needed bool, now time.Time, notes ...activityEntry) error {
+	return s.setApprovalAct(act{actor: actor}, server, id, person, needed, now, notes...)
+}
+
+func (s *Store) setApprovalAct(a act, server, id, person string, needed bool, now time.Time, notes ...activityEntry) error {
+	if !validID(person) || a.change != "" && needed {
+		return errRefused
+	}
+	return s.changeServerAccountAct(a, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
+		if _, listed := slices.BinarySearch(acc.People, person); !listed {
+			return errMissing
+		}
+		if acc.needsApproval(person) == needed {
+			return errUnchanged
+		}
+		if !needed {
+			if e := s.gate(tx, a, change{Kind: "approval-lifted", Server: server, Account: id, Person: person}); e != nil {
+				return e
+			}
+			dropID(&acc.NeedsApproval, person)
+		} else {
+			at, _ := slices.BinarySearch(acc.NeedsApproval, person)
+			acc.NeedsApproval = slices.Insert(acc.NeedsApproval, at, person)
+		}
+		t := acc.term(person)
+		t.Open = 0
+		acc.setTerm(t)
 		return nil
 	}, notes...)
 }
@@ -799,6 +909,9 @@ func (s *Store) setAccessTermAct(a act, server, id, person string, set func(*acc
 		if t == before {
 			return errUnchanged
 		}
+		if t.Person != before.Person || t.Open != before.Open {
+			return errRefused // only the block and the end change here
+		}
 		if t.Until != before.Until && t.Until != 0 && (t.Until < now.Add(untilSoonest).Unix() || t.Until > now.Add(untilLatest).Unix()) {
 			return errRefused
 		}
@@ -806,8 +919,6 @@ func (s *Store) setAccessTermAct(a act, server, id, person string, set func(*acc
 		switch {
 		case unblocks && t.Until != before.Until:
 			return errRefused // one change at a time
-		case acc.mayAsk(person) && (later || unblocks && t.Until == 0):
-			return errAsksInstead
 		case unblocks:
 			if e := s.gate(tx, a, change{Kind: "access-unblocked", Server: server, Account: id, Person: person}); e != nil {
 				return e
@@ -817,34 +928,13 @@ func (s *Store) setAccessTermAct(a act, server, id, person string, set func(*acc
 				return e
 			}
 		}
+		// Blocking also closes a time a request approved, so unblocking
+		// never brings an approval back by itself (ADR 0019).
+		if t.Blocked {
+			t.Open = 0
+		}
 		acc.setTerm(t)
 		return nil
-	}, notes...)
-}
-
-// setAccountAsker puts a person on an account's May ask, or takes them off
-// (ADR 0019). Anyone who may be put on an account may ask for one: not an
-// auditor. Taking someone off leaves any access they were given as it is.
-// Putting someone on waits for another administrator while Two
-// administrators is on.
-func (s *Store) setAccountAsker(actor, server, id, person string, on bool, now time.Time, notes ...activityEntry) error {
-	return s.setAccountAskerAct(act{actor: actor}, server, id, person, on, now, notes...)
-}
-
-func (s *Store) setAccountAskerAct(a act, server, id, person string, on bool, now time.Time, notes ...activityEntry) error {
-	if !validID(person) || a.change != "" && !on {
-		return errRefused
-	}
-	return s.changeServerAccountAct(a, server, id, now, false, func(tx *bolt.Tx, acc *serverAccount) error {
-		return s.setListed(tx, &acc.MayAsk, person, on, maxAccountAskers, func(tx *bolt.Tx, person string) error {
-			if e := s.mayHoldAccess(tx, person); e != nil {
-				return e
-			}
-			if _, listed := slices.BinarySearch(acc.People, person); listed {
-				return errAsksInstead
-			}
-			return s.gate(tx, a, change{Kind: "may-ask-added", Server: server, Account: id, Person: person})
-		})
 	}, notes...)
 }
 
@@ -927,15 +1017,10 @@ func (s *Store) setAccountLongestAct(a act, server, id string, seconds int64, no
 // nothing recorded.
 var errUnchanged = errors.New("already so")
 
-// errAsksInstead: someone on an account's May ask reaches it only through a
-// request approved for it, until that request's end (ADR 0019). So nobody on
-// May ask is put on the account directly, given a later end or none, or
-// unblocked with no end; and nobody on the account is put on May ask.
-var errAsksInstead = errors.New("they may ask for this account instead")
-
 // expireAccess takes a person off an account once the end set for them has
-// passed (ADR 0016), recorded with no administrator. It does nothing when
-// their end moved or went since it was seen: until must be the one stored.
+// passed (ADR 0016), recorded with no administrator; their mark goes with
+// them. It does nothing when their end moved or went since it was seen:
+// until must be the one stored.
 func (s *Store) expireAccess(id, person string, until int64, now time.Time, note activityEntry) error {
 	notes := []activityEntry{note}
 	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
@@ -948,7 +1033,31 @@ func (s *Store) expireAccess(id, person string, until int64, now time.Time, note
 			return errMissing
 		}
 		a.People = slices.Delete(a.People, at, at+1)
+		dropID(&a.NeedsApproval, person)
 		a.setTerm(accessTerm{Person: person})
+		s.reach(tx, a, notes)
+		return s.putServerAccount(tx, a, revision)
+	})
+}
+
+// endApprovedTime closes the time a request approved for someone who needs
+// approval once it has passed (ADR 0019), recorded with no administrator.
+// They stay on the account, and may ask again. It does nothing when the time
+// moved or went since it was seen: open must be the one stored.
+func (s *Store) endApprovedTime(id, person string, open int64, now time.Time, note activityEntry) error {
+	notes := []activityEntry{note}
+	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
+		a, revision, e := s.serverAccount(tx, id)
+		if e != nil {
+			return e
+		}
+		_, listed := slices.BinarySearch(a.People, person)
+		t := a.term(person)
+		if !listed || open == 0 || t.Open != open || now.Unix() < open {
+			return errMissing
+		}
+		t.Open = 0
+		a.setTerm(t)
 		s.reach(tx, a, notes)
 		return s.putServerAccount(tx, a, revision)
 	})
@@ -1141,17 +1250,18 @@ func (s *Store) dropServerAccounts(tx *bolt.Tx, server string) error {
 	return nil
 }
 
-// dropPerson takes a person off every account, its May ask and its
+// dropPerson takes a person off every account, with their mark, and off its
 // approvers, in the transaction that deletes them or makes them an auditor.
 func (s *Store) dropPerson(tx *bolt.Tx, person string) error {
 	return s.dropFromAccounts(tx, func(a *serverAccount) bool {
 		at, listed := slices.BinarySearch(a.People, person)
 		if listed {
 			a.People = slices.Delete(a.People, at, at+1)
+			dropID(&a.NeedsApproval, person)
 			a.setTerm(accessTerm{Person: person})
 		}
-		asked, approved := dropID(&a.MayAsk, person), dropID(&a.Approvers, person)
-		return listed || asked || approved
+		approved := dropID(&a.Approvers, person)
+		return listed || approved
 	})
 }
 
@@ -1302,15 +1412,13 @@ type accountView struct {
 	// Servers are the servers it is on (ADR 0018), in ID order, each with
 	// whether its key has opened a session there.
 	Servers []accountPlace `json:"servers"`
-	// MayAsk, Approvers and Longest are who may ask for it, the approvers
-	// named to answer, and the most a request may ask for, in seconds (ADR
-	// 0019).
-	MayAsk    []string `json:"may_ask"`
-	Approvers []string `json:"approvers"`
-	Longest   int64    `json:"longest"`
-	// Standing: who is on May ask and also reaches the account without a
-	// request that still runs (standingLocked).
-	Standing []string `json:"standing"`
+	// NeedsApproval, Approvers and Longest are who on it needs approval, the
+	// approvers named to answer their requests, and the most a request may
+	// ask for, in seconds (ADR 0019). A term's open is the end of a time a
+	// request approved.
+	NeedsApproval []string `json:"needs_approval"`
+	Approvers     []string `json:"approvers"`
+	Longest       int64    `json:"longest"`
 }
 
 // accountPlace is one server an account is on, and whether its key has
@@ -1325,7 +1433,7 @@ type accountPlace struct {
 func (a serverAccount) view() accountView {
 	v := accountView{ID: a.ID, Kind: a.Current.Kind, Username: a.Current.Username, Line: accountLine(a.Current), Fingerprint: a.Current.Fingerprint,
 		People: append([]string{}, a.People...), Terms: append([]accessTerm{}, a.Terms...), SetBy: a.SetBy, Set: a.Set, Servers: make([]accountPlace, 0, len(a.Links)),
-		MayAsk: append([]string{}, a.MayAsk...), Approvers: append([]string{}, a.Approvers...), Longest: a.longest()}
+		NeedsApproval: append([]string{}, a.NeedsApproval...), Approvers: append([]string{}, a.Approvers...), Longest: a.longest()}
 	for _, link := range a.Links {
 		v.Servers = append(v.Servers, accountPlace{Server: link.Server, Used: link.Used})
 	}

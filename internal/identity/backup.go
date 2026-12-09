@@ -322,7 +322,7 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 	}
 	here := map[string][]string{}
 	for _, a := range list {
-		for _, person := range slices.Concat(a.People, a.MayAsk) {
+		for _, person := range a.People {
 			if !accounts[person] || s.mayHoldAccess(tx, person) != nil {
 				return BackupSummary{}, errRefused
 			}

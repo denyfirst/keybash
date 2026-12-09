@@ -141,13 +141,15 @@ func (l *Lab) reloadServersLocked() error {
 		for _, person := range a.People {
 			people[person] = a.term(person)
 		}
-		mayAsk := make(map[string]bool, len(a.MayAsk))
-		for _, person := range a.MayAsk {
-			mayAsk[person] = true
+		needsApproval := make(map[string]bool, len(a.NeedsApproval))
+		for _, person := range a.NeedsApproval {
+			needsApproval[person] = true
 		}
 		for _, t := range a.Terms {
-			if t.Until != 0 && (untilFirst == 0 || t.Until < untilFirst) {
-				untilFirst = t.Until
+			for _, at := range []int64{t.Until, t.Open} {
+				if at != 0 && (untilFirst == 0 || at < untilFirst) {
+					untilFirst = at
+				}
 			}
 		}
 		// One entry per link, by its ID (ADR 0018): what a person opens on
@@ -163,7 +165,7 @@ func (l *Lab) reloadServersLocked() error {
 				folder = folders.Folders[at].Name
 			}
 			infos[link.ID] = accountInfo{account: a.ID, server: w.ID, name: w.Name, protocol: w.Protocol, system: w.System, files: w.Files, folder: folder,
-				username: a.Current.Username, kind: a.Current.Kind, people: people, mayAsk: mayAsk, approvers: a.Approvers, longest: a.longest(), reaches: len(a.Links)}
+				username: a.Current.Username, kind: a.Current.Kind, people: people, needsApproval: needsApproval, approvers: a.Approvers, longest: a.longest(), reaches: len(a.Links)}
 		}
 	}
 	l.remote.targets, l.remote.unchecked, l.remote.accounts, l.remote.untilFirst = targets, unchecked, infos, untilFirst
@@ -272,10 +274,8 @@ func (l *Lab) serversViewLocked(admin bool) (serversView, error) {
 	// Every account is on a listed server: a link to a removed one does not
 	// read (serverAccount.valid).
 	for _, a := range accountList {
-		v := a.view()
-		v.Standing = l.standingLocked(a)
-		view.Accounts = append(view.Accounts, v)
-		for _, id := range slices.Concat(a.People, a.MayAsk, a.Approvers, []string{a.SetBy}) {
+		view.Accounts = append(view.Accounts, a.view())
+		for _, id := range slices.Concat(a.People, a.Approvers, []string{a.SetBy}) {
 			named(id)
 		}
 	}
@@ -890,21 +890,46 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			status = 422
 			return
 		}
+	// Putting someone on says how they connect (ADR 0019): needs_approval
+	// "yes" for only within a time a request approved, "no" or absent for
+	// directly.
+	// Taking someone off ends their sessions through it, at the reload below.
 	case (action == "account-grant" || action == "account-revoke") && r.Method == "POST":
+		var more []string
+		if action == "account-grant" {
+			more = []string{"needs_approval"}
+		}
+		fields, ok := readFieldsOr(w, r, 1024, []string{"person"}, more)
+		gated, set := fields["needs_approval"]
+		if !ok || !validID(fields["person"]) || set && gated != "yes" && gated != "no" {
+			status = 400
+			return
+		}
+		note := l.serverNoteLocked(s, "account-person-removed", server, account)
+		switch {
+		case action == "account-grant" && gated == "yes":
+			note.Kind = "may-ask-added"
+		case action == "account-grant":
+			note.Kind = "account-person-added"
+		}
+		note.Person = fields["person"]
+		e = l.store.setAccountPerson(actor, server, account, fields["person"], action == "account-grant", gated == "yes", l.now(), note)
+	// How someone on the account connects (ADR 0019): needing approval takes
+	// their direct access away, and their sessions through it end at the
+	// reload below; connecting directly gives access.
+	case (action == "account-approval-require" || action == "account-approval-lift") && r.Method == "POST":
 		fields, ok := readFields(w, r, 1024, "person")
 		if !ok || !validID(fields["person"]) {
 			status = 400
 			return
 		}
-		// Taking someone off ends their sessions through it, at the reload below.
-		note := l.serverNoteLocked(s, "account-person-removed", server, account)
-		if action == "account-grant" {
-			note.Kind = "account-person-added"
+		needed := action == "account-approval-require"
+		note := l.serverNoteLocked(s, "approval-lifted", server, account)
+		if needed {
+			note.Kind = "approval-required"
 		}
-		if validID(fields["person"]) {
-			note.Person = fields["person"]
-		}
-		e = l.store.setAccountPerson(actor, server, account, fields["person"], action == "account-grant", l.now(), note)
+		note.Person = fields["person"]
+		e = l.store.setApproval(actor, server, account, fields["person"], needed, l.now(), note)
 	// A listed person's term (ADR 0016): blocked or not, and the moment their
 	// access ends. Their sessions through the account end at the reload below.
 	case (action == "account-block" || action == "account-unblock") && r.Method == "POST":
@@ -939,23 +964,21 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			note.Detail = map[string]string{"until": fields["until"]}
 		}
 		e = l.store.setAccessTerm(actor, server, account, fields["person"], func(t *accessTerm) { t.Until = until }, l.now(), note)
-	// Who may ask for the account, and the approvers named to answer (ADR
-	// 0019). Neither gives anyone access by itself.
-	case (action == "account-ask-grant" || action == "account-ask-revoke" || action == "account-approver-grant" || action == "account-approver-revoke") && r.Method == "POST":
+	// The approvers named to answer the account's requests (ADR 0019). They
+	// give nobody access by themselves.
+	case (action == "account-approver-grant" || action == "account-approver-revoke") && r.Method == "POST":
 		fields, ok := readFields(w, r, 1024, "person")
 		if !ok || !validID(fields["person"]) {
 			status = 400
 			return
 		}
-		on := strings.HasSuffix(action, "-grant")
-		kind := map[string]string{"account-ask-grant": "may-ask-added", "account-ask-revoke": "may-ask-removed", "account-approver-grant": "approver-added", "account-approver-revoke": "approver-removed"}[action]
-		note := l.serverNoteLocked(s, kind, server, account)
-		note.Person = fields["person"]
-		if strings.HasPrefix(action, "account-ask-") {
-			e = l.store.setAccountAsker(actor, server, account, fields["person"], on, l.now(), note)
-		} else {
-			e = l.store.setAccountApprover(actor, server, account, fields["person"], on, l.now(), note)
+		on := action == "account-approver-grant"
+		note := l.serverNoteLocked(s, "approver-removed", server, account)
+		if on {
+			note.Kind = "approver-added"
 		}
+		note.Person = fields["person"]
+		e = l.store.setAccountApprover(actor, server, account, fields["person"], on, l.now(), note)
 	case action == "account-longest" && r.Method == "POST":
 		fields, ok := readFields(w, r, 1024, "seconds")
 		seconds, pe := strconv.ParseInt(fields["seconds"], 10, 64)
@@ -1073,7 +1096,7 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		e = nil
 	case e == errMissing:
 		status = 404
-	case e == errDuplicate, e == errPeopleWait, e == errStale, e == errAsksInstead:
+	case e == errDuplicate, e == errPeopleWait, e == errStale, e == errOnAlready:
 		status = 409
 	case e == errLimited:
 		status = 429

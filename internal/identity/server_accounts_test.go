@@ -185,7 +185,7 @@ func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
 	list := accounts(f.alice, keyServer)
 	want := accountView{ID: keyAccount, Kind: "ssh-key", Username: "deploy", Line: "restrict,pty " + first.Current.Public + " keybash", Fingerprint: first.Current.Fingerprint,
 		People: []string{b.ID}, Terms: []accessTerm{}, SetBy: alice.ID, Set: f.now.Unix(), Servers: []accountPlace{{Server: keyServer}},
-		MayAsk: []string{}, Approvers: []string{}, Longest: defaultLongest, Standing: []string{}}
+		NeedsApproval: []string{}, Approvers: []string{}, Longest: defaultLongest}
 	if len(list) != 1 || !reflect.DeepEqual(list[0], want) {
 		t.Fatalf("the administrator's view: %+v", list)
 	}
