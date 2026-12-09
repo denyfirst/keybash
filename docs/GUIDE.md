@@ -395,6 +395,10 @@ approved by any approver.*
 - Ticking someone who connects directly asks first: saving stops their direct
   access at once and ends their sessions through it. **Cancel** leaves them as
   they are. Unticking someone shows, by name, who will connect without asking.
+- An administrator may need approval too, yourself included, and never
+  approves their own request. While [Two administrators](#two-administrators)
+  is off, though, an administrator can let themselves connect directly again
+  alone, so the sheets say so by name: turn it on to make the rule hold.
 - Click a word of a rule to change that part: the people, the longest time
   (15 minutes to 7 days; 4 hours unless changed), or the approvers. An
   approved time running now keeps its end.

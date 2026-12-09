@@ -1516,6 +1516,9 @@ function paintRulePreview() {
   const gives = Boolean(account) && (longest > account.longest || tickedIn('rule-approvers').some(id => !account.approvers.includes(id)) || lifted.length > 0);
   sheetWaits($('rule-dialog'), gives, $('rule-submit'), 'Save rule', 'Another administrator must approve letting someone connect directly, a new approver and a longer time, on Requests. Needing approval is saved at once.');
   warnLifted($('rule-lift'), lifted, account);
+  const admins = adminsWhoMayLift(asking), note = $('rule-admins');
+  note.hidden = !admins.length;
+  if (admins.length) { const says = make('span', 'waits-text'); says.append(make('strong', '', nameList(sortedNames(admins), 4)), adminLiftWords(admins.length)); note.replaceChildren(glyph('alert', 'waits-glyph'), says); }
   $('rule-effect').textContent = !account ? 'Choose an account, then who on it needs approval.' : !asking.length ? 'Tick who on it needs approval.' :
     `${asking.length === 1 ? `${nameOf(asking[0])} sees` : 'They see'} Ask for access on ${cards === 1 ? 'its card' : `its ${cards} cards`} in Your servers, and ${asking.length === 1 ? 'connects' : 'connect'} only for a time a request approved.`;
 }
@@ -1528,6 +1531,12 @@ function warnLifted(note, lifted, account) {
   says.append(make('strong', '', nameList(sortedNames(lifted), 4)), ` will connect to ${account.username} without asking. To keep ${lifted.length === 1 ? 'them' : 'them all'} out, take ${lifted.length === 1 ? 'them' : 'them'} off it instead.`);
   note.replaceChildren(glyph('alert', 'waits-glyph'), says);
 }
+// An administrator who needs approval can let themselves connect directly
+// again, alone, while Two administrators is off: the page says so, rather
+// than let the mark look like a control it is not then (ADR 0019).
+const adminsWhoMayLift = ids => twoAdmins ? [] : ids.filter(id => people.get(id)?.role === 'admin');
+const adminLiftWords = count => ` ${count === 1 ? 'is an administrator' : 'are administrators'}, and can let themselves connect directly again at any time. To make this hold, turn on Two administrators on the Installation page.`;
+const adminLiftSentence = person => adminsWhoMayLift([person]).length ? ` ${nameOf(person)}${adminLiftWords(1)}` : '';
 // Making someone who connects directly need approval asks first (ADR 0019).
 // On the rule's sheet Yes keeps the tick, and Save does it; Cancel, or
 // closing the question, takes the tick back. On a person's sheet Yes does it.
@@ -1536,7 +1545,7 @@ function askApproval(input, account, person = input?.value, onYes = null) {
   const name = nameOf(person);
   approvalAt = { input, onYes };
   $('approval-title').textContent = `Make ${name} need approval?`;
-  $('approval-hint').textContent = `${name} connects to ${account.username} directly now. ${input ? 'Saving stops' : 'This stops'} that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.`;
+  $('approval-hint').textContent = `${name} connects to ${account.username} directly now. ${input ? 'Saving stops' : 'This stops'} that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.${adminLiftSentence(person)}`;
   $('approval-confirm').textContent = input ? 'Yes, needs approval' : 'Require approval';
   $('approval-dialog').showModal();
 }
@@ -2083,8 +2092,8 @@ function paintTerm() {
   $('term-approval-state').textContent = !gated ? 'Connects directly' : approvedNow(term) ? `Approved until ${momentWords(term.open)}` : 'Needs approval';
   $('term-approval').textContent = !gated ? 'Require approval' : twoAdmins ? 'Ask to connect directly' : 'Let connect directly';
   $('term-approval').className = gated ? 'secondary' : 'secondary destructive';
-  $('term-approval-hint').textContent = gated ? `${who} connects only for a time a request approved. Letting them connect directly lets them in without asking: to keep them out, take them off instead.` :
-    `${who} connects without asking. Requiring approval ends their sessions through it at once; from then on they ask, and connect for the time approved.`;
+  $('term-approval-hint').textContent = (gated ? `${who} connects only for a time a request approved. Letting them connect directly lets them in without asking: to keep them out, take them off instead.` :
+    `${who} connects without asking. Requiring approval ends their sessions through it at once; from then on they ask, and connect for the time approved.`) + adminLiftSentence(termAt.person);
   sheetWaits($('term-dialog'), term.blocked || Boolean(term.until) || gated, null, '',
     'Another administrator must approve unblocking, a later end, removing the end and connecting directly, on Requests. Blocking, an earlier end and requiring approval happen at once.');
   const [soonest, latest] = untilBounds();

@@ -1180,9 +1180,19 @@ try {
   await aliceRule.check(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#approval-title').textContent(), 'Make alice (you) need approval?');
   assert.equal(await page.locator('#approval-hint').textContent(),
-    'alice (you) connects to kbtest directly now. Saving stops that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.');
+    'alice (you) connects to kbtest directly now. Saving stops that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows. ' +
+    'alice (you) is an administrator, and can let themselves connect directly again at any time. To make this hold, turn on Two administrators on the Installation page.');
   await page.locator('#approval-cancel').click(); await page.locator('#approval-dialog').waitFor({ state: 'hidden' });
   assert(!await aliceRule.isChecked(), 'Cancel left alice ticked');
+  assert.equal(await preview(), 'Who? needs approval for kbtest on Desk and Side, for up to 4 hours each time, approved by any approver.');
+  // An administrator ticked can lift it alone while Two administrators is
+  // off: the sheet says so by name, and only while one is ticked.
+  assert(await page.locator('#rule-admins').isHidden(), 'the administrator note showed with no administrator ticked');
+  await aliceRule.check(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
+  await page.locator('#approval-confirm').click(); await page.locator('#approval-dialog').waitFor({ state: 'hidden' });
+  assert(await aliceRule.isChecked(), 'Yes took alice off the rule');
+  assert.equal(await page.locator('#rule-admins').textContent(), 'alice (you) is an administrator, and can let themselves connect directly again at any time. To make this hold, turn on Two administrators on the Installation page.');
+  await aliceRule.uncheck(); assert(await page.locator('#rule-admins').isHidden(), 'the administrator note stayed after unticking');
   assert.equal(await preview(), 'Who? needs approval for kbtest on Desk and Side, for up to 4 hours each time, approved by any approver.');
   await page.locator('#rule-cancel').click(); await page.locator('#rule-dialog').waitFor({ state: 'hidden' });
   assert.equal(ruleChanges, 0, 'half a rule was sent');
@@ -1360,6 +1370,7 @@ try {
   assert.equal(await page.locator('#term-approval-state').textContent(), 'Connects directly'); assert.equal(await page.locator('#term-approval').textContent(), 'Require approval');
   await page.locator('#term-approval').click(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#approval-confirm').textContent(), 'Require approval');
+  assert.equal(await page.locator('#approval-hint').textContent(), 'bob connects to kbtest directly now. This stops that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.', 'bob was called an administrator');
   await page.locator('#approval-cancel').click(); await page.locator('#approval-dialog').waitFor({ state: 'hidden' }); await settled();
   assert.equal(await page.locator('#term-approval-state').textContent(), 'Connects directly');
   await page.locator('#term-approval').click(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
@@ -1526,6 +1537,13 @@ try {
   await dave.locator('#change-submit').click(); await dave.locator('#change-dialog').waitFor({ state: 'hidden' });
   await dave.locator('#notice').filter({ hasText: /^Approved: Put carol on kbtest\.$/ }).waitFor(); await daveSettled();
   assert.equal(await daveChanges.count(), 0); assert(await dave.locator('#rail-requests').isHidden());
+  // With Two administrators on, an administrator cannot let themselves connect
+  // directly alone, so a person's sheet no longer warns of it.
+  await dave.goto(`${config.Origin}/accounts/${kbAccount}`); await dave.locator('#account-view-panel').waitFor({ state: 'visible' }); await daveSettled();
+  await dave.locator('#account-view-panel .person-chip', { hasText: 'alice' }).click(); await dave.locator('#term-dialog').waitFor({ state: 'visible' });
+  assert.equal(await dave.locator('#term-approval-hint').textContent(), 'alice connects without asking. Requiring approval ends their sessions through it at once; from then on they ask, and connect for the time approved.');
+  await dave.locator('#term-cancel').click(); await dave.locator('#term-dialog').waitFor({ state: 'hidden' });
+  await dave.goto(config.Origin + '/requests'); await daveSettled();
   // Putting kbtest on one more server waits too, now that carol is on it:
   // she would reach that server. Its password is still typed, and compared
   // before it waits.

@@ -442,6 +442,11 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - With Two administrators off, one administrator can still put themselves on
   any account and move a server to a different identity (ADR 0005, ADR 0018).
   This setting is how to close that.
+- An administrator may need approval, and never approves their own request.
+  With Two administrators off they can still let themselves connect directly
+  again alone, so the rule's sheet, the question before it and a person's
+  sheet name every such administrator and point to the setting (9 December
+  2026), rather than let the mark pass for a control it is not then.
 - The reason is typed by people and kept as typed (shown escaped). Someone
   could still type a secret there despite the warning.
 - Until alerts exist, a request is answered only as fast as an approver
