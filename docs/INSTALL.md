@@ -116,7 +116,10 @@ shred -u "$HOME/keybash-tls/key.pem"
 
 Open the printed address in the browser, for example
 `https://keybash.lan:8443/login`. Create the first account with the bootstrap
-code, then set up the phone and save the recovery codes.
+code, then set up the phone and save the recovery codes. Last, answer who will
+use this Keybash: **Just me** or **A team**. Just me leaves People, Requests
+and Sessions out of the menu; Installation shows them again whenever you need
+them (`GUIDE.md`, "Who uses it").
 
 If the bootstrap code has expired:
 

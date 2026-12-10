@@ -51,7 +51,7 @@ try {
   const seed = await account.locator('#seed').textContent(); await settle();
   await account.locator('#enrollment-code').fill(otp(seed, Math.floor(Date.now() / 30000))); await account.locator('#enrollment button').click();
   await account.locator('#recovery').waitFor({ state: 'visible' }); await settle();
-  await account.locator('#saved-recovery').click(); await account.locator('#vault').waitFor({ state: 'visible' }); await settle();
+  await account.locator('#saved-recovery').click(); await account.locator('#choose .choose-option', { hasText: 'A team' }).click(); await account.locator('#choose-done').click(); await account.locator('#vault').waitFor({ state: 'visible' }); await settle();
 
   stage = 'the server\'s account';
   // An account on the desktop with its password, with alice on it (ADR 0010).

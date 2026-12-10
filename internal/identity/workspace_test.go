@@ -23,6 +23,11 @@ func TestWorkspaceArrivesInTheSessionStage(t *testing.T) {
 		}
 		return found[0][1]
 	}
+	// A new copy's administrator meets the question first (ADR 0021).
+	if stage := stageOf(c, "/servers"); stage != "choose" {
+		t.Fatalf("the question's page arrived as %q", stage)
+	}
+	chooseMode(c, modeTeam, 204)
 	for _, path := range []string{"/", "/account", "/installation", "/users", "/servers", "/users/" + strings.Repeat("b", 32), "/servers/" + strings.Repeat("c", 32)} {
 		if stage := stageOf(c, path); stage != "ready" {
 			t.Fatalf("%s arrived as %q for a ready session", path, stage)
@@ -48,8 +53,8 @@ func TestWorkspaceArrivesInTheSessionStage(t *testing.T) {
 	}
 	carol.session("enroll")
 	(&custodyClient{t: t, l: c.l}).expect("GET", "/servers/"+strings.Repeat("c", 32), "", 303)
-	// Only the three stages are ever written into the page.
-	for _, stage := range []string{"", "admin", "Ready", `ready" hidden="`, "ready "} {
+	// Only the four stages are ever written into the page.
+	for _, stage := range []string{"", "admin", "Ready", `ready" hidden="`, "ready ", "Choose", "ask"} {
 		w := httptest.NewRecorder()
 		serveWorkspace(w, stage, preferences{})
 		if w.Code != 500 || strings.Contains(w.Body.String(), "data-stage") {

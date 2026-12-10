@@ -46,6 +46,11 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   No administrator can become someone else.
 - `keybash account-recover --admin` on the server, for when no administrator
   can sign in.
+- Just me or a team (ADR 0021), asked once after setup. Just me leaves
+  People, Requests and Sessions out of the menu, and a new account is its
+  administrator's; the server allows and records the same either way. The
+  way back to just me waits until nobody else has an account, and anyone
+  added at the console shows the team pages at once.
 
 **Servers and their accounts** (ADR 0010)
 - A person reaches a server only through an account on it that lists them, and

@@ -260,8 +260,9 @@ page; the button opens the pages and Sign out, and Escape or a tap elsewhere
 folds them again. Before the first connection a short guide lists the three
 steps. Until the second factor is done (phone setup, the code, the first
 recovery codes) the page is its card alone in the middle, with no menu, and
-Sign out under it. Deleting a key, a password or a connection first asks in a
-sheet.
+Sign out under it. On a copy set up since ADR 0021, the first administrator
+then answers who will use it, Just me or A team, on a card of the same kind.
+Deleting a key, a password or a connection first asks in a sheet.
 
 Each account chooses its look: System, Light or Dark (System until chosen),
 and the menu open or collapsed to its icons. The choice is kept with the

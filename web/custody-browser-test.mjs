@@ -58,7 +58,14 @@ try {
   await page.locator('#enrollment-code').pressSequentially(otp(Math.floor(seconds / 30) - 1));
   assert.deepEqual(await page.locator('#enrollment .code-boxes').evaluate(box => [box.scrollLeft, box.querySelector('span').getBoundingClientRect().left >= box.getBoundingClientRect().left]), [0, true], 'the code boxes scrolled');
   await page.locator('#enrollment button').click(); await page.locator('#recovery').waitFor({ state: 'visible' }); codes = (await page.locator('#recovery-codes').inputValue()).split('\n'); assert.equal(codes.length, 10); await settled();
-  await alone(); await page.locator('#saved-recovery').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
+  await alone(); await page.locator('#saved-recovery').click();
+  // Then one question, alone on the page like the phone's setup, with no
+  // answer picked: who will use this Keybash (ADR 0021). An address does not
+  // skip it. This copy is for a team; Personal mode has its own driver.
+  await page.locator('#choose').waitFor({ state: 'visible' }); await settled(); await alone();
+  assert.equal(await page.locator('h1').textContent(), 'Who will use this Keybash?'); assert.equal(await page.locator('#choose-done').getAttribute('aria-disabled'), 'true');
+  await page.goto(config.Origin + '/users'); await page.locator('#choose').waitFor({ state: 'visible' }); await settled(); assert(!(await page.locator('#users-panel').isVisible()), 'an address skipped the question');
+  await page.locator('#choose .choose-option', { hasText: 'A team' }).click(); await page.locator('#choose-done').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
   assert(await page.locator('.rail').isVisible() && !(await page.locator('#focus-logout').isVisible()), 'the ready workspace has no menu');
   assert.equal(await page.locator('#recovery-codes').inputValue(), '');
   assert.equal(await page.locator('#reauth, #reauth-password').count(), 0, 'standing re-verification form');

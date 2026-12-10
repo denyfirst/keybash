@@ -41,11 +41,12 @@ func workspacePage(path string) bool {
 // serveWorkspace sends the workspace already in the layout of the session's
 // stage, so moving between pages never shows the second-factor layout for a
 // moment, and in the account's chosen look, so it never flashes the other
-// scheme. The stage only picks a layout: every API call checks it again. The
-// look is written only from its few fixed words.
+// scheme. The stage only picks a layout: every API call checks it again.
+// "choose" is a ready administrator's while the question of ADR 0021 waits.
+// The look is written only from its few fixed words.
 func serveWorkspace(w http.ResponseWriter, stage string, look preferences) {
 	data, err := web.Assets.ReadFile("custody-workspace.html")
-	if err != nil || bytes.Count(data, []byte(workspaceBody)) != 1 || bytes.Count(data, []byte(workspaceRoot)) != 1 || stage != "enroll" && stage != "challenge" && stage != "ready" || !look.valid() {
+	if err != nil || bytes.Count(data, []byte(workspaceBody)) != 1 || bytes.Count(data, []byte(workspaceRoot)) != 1 || stage != "enroll" && stage != "challenge" && stage != "ready" && stage != "choose" || !look.valid() {
 		refuse(w, http.StatusInternalServerError)
 		return
 	}
@@ -381,8 +382,13 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if page {
-		stage, owner := s.stage, s.owner
+		stage, owner, admin := s.stage, s.owner, s.stage == "ready" && l.roleLocked(s) == roleAdmin
 		l.mu.Unlock()
+		// The question waits alone, so the menu never shows for a moment
+		// before it.
+		if admin && l.store.currentMode() == modeAsk {
+			stage = "choose"
+		}
 		look := l.store.preferencesOf(owner)
 		// The browser's copy of the scheme follows the account's choice.
 		if look.valid() && requestLook(r) != look.Theme {
@@ -403,12 +409,21 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			Update string `json:"update,omitempty"`
 			// The last backup failed (ADR 0015), told to administrators only.
 			BackupFailed bool `json:"backup_failed,omitempty"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false}
-		if s.stage == "ready" && l.roleLocked(s) == roleAdmin {
+			// Who this Keybash is for (ADR 0021), told to administrators
+			// only: "ask", "personal" or "team". It changes what the pages
+			// show, never what the server allows.
+			Mode string `json:"mode,omitempty"`
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, ""}
+		admin := s.stage == "ready" && l.roleLocked(s) == roleAdmin
+		if admin {
 			data.Update = l.newerLocked()
 			data.BackupFailed = l.backupFailedLocked()
 		}
+		store := l.store
 		l.mu.Unlock()
+		if admin && store != nil {
+			data.Mode = store.currentMode()
+		}
 		jsonReply(w, data)
 		return
 	}
@@ -657,9 +672,17 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		l.backupsHTTP(w, r, id, s)
 		return
 	}
+	// Just me or a team (ADR 0021): administrators only.
+	if strings.HasPrefix(r.URL.Path, "/api/mode/") {
+		l.modeHTTP(w, r, id, s)
+		return
+	}
 	if r.URL.Path == "/api/installation" && r.Method == "GET" {
-		data := l.installationLocked()
+		data, owner, store := l.installationLocked(), s.owner, l.store
 		l.mu.Unlock()
+		if store != nil {
+			data.Mode, data.Others = store.currentMode(), store.peopleBesides(owner)
+		}
 		jsonReply(w, data)
 		return
 	}

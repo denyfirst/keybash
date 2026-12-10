@@ -36,7 +36,7 @@ try {
   await page.waitForURL(config.Origin + '/'); await settled();
   await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); const seed = await page.locator('#seed').textContent(); await settled();
   await page.locator('#enrollment-code').fill(otp(seed, Math.floor(Date.now() / 30000))); await page.locator('#enrollment button').click(); await page.locator('#recovery').waitFor({ state: 'visible' }); await settled();
-  await page.locator('#saved-recovery').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#saved-recovery').click(); await page.locator('#choose .choose-option', { hasText: 'A team' }).click(); await page.locator('#choose-done').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
 
   stage = 'servers page';
   await page.locator('.rail-item[data-page=servers]').click(); await page.waitForURL(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
@@ -1003,7 +1003,7 @@ try {
   assert.equal(await page.locator('.activity-day').first().textContent(), 'Today');
   // Filters narrow it; Show everything takes them away.
   await page.locator('#activity-what').selectOption('people'); await settled();
-  for (const text of await page.locator('.activity-sentence').allTextContents()) assert.match(text, /invited|made|blocked|unblocked|reset|started|deleted|gave/, `the people filter showed: ${text}`);
+  for (const text of await page.locator('.activity-sentence').allTextContents()) assert.match(text, /invited|made|blocked|unblocked|reset|started|deleted|gave|who uses Keybash/, `the people filter showed: ${text}`);
   // No terminal was opened here, so there are no command lines, and the page says so.
   await page.locator('#activity-what').selectOption('commands'); await settled();
   assert.equal(await page.locator('.activity-entry').count(), 0, 'the command lines filter showed entries no terminal wrote');

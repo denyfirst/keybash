@@ -20,6 +20,11 @@ type installationView struct {
 	SSH      bool   `json:"ssh"`
 	RDP      bool   `json:"rdp"`
 	Servers  int    `json:"servers"`
+	// Who this Keybash is for (ADR 0021), and how many people besides the
+	// administrator reading it have an account here: the way back to just
+	// me waits until there are none.
+	Mode   string `json:"mode"`
+	Others int    `json:"others"`
 }
 
 func (l *Lab) installationLocked() installationView {

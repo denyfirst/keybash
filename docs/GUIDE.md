@@ -592,6 +592,32 @@ What this copy runs, and how to update it.
   key. Nobody is ever shown them: they leave only to sign people in.
 - **Sent to us:** nothing. This copy reports to no one.
 
+### Who uses it
+
+Right after setting up the phone, the first administrator answers one
+question: **Who will use this Keybash?** Nothing is picked for you.
+
+- **Just me:** People, Requests and Sessions stay out of the menu. A new
+  account is yours at once ("You sign in with it"), and an account's page
+  offers no approval rule: there is nobody else to approve.
+- **A team:** every page, as for several people.
+
+Either way every rule is the same: the phone, recovery codes, Activity,
+backups and updates. Only the pages differ.
+
+- **Use with a team** shows the team pages at once and changes nothing
+  else. Invite people on People after that. When they join, decide on each
+  account who connects directly and who needs approval.
+- **Back to just me** works only while you are the only person here. Delete
+  everyone else on People first, invites that wait included: blocking is not
+  enough. Until then the card says how many remain.
+- **Someone added another way,** at the server's console, shows the team
+  pages at once, so nobody's access is hidden from you.
+
+A move asks for your authentication code if you have not entered one in the
+last ten minutes; the first answer never does. Activity records each, under
+People.
+
 ### Signed releases
 
 Administrators only. Keybash asks GitHub for the latest release only when you

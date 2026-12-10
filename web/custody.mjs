@@ -1,6 +1,11 @@
 import { systems } from '/systems.mjs';
 const $ = id => document.getElementById(id);
 let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '', myName = '';
+// Who this Keybash is for (ADR 0021), told to administrators only: 'ask'
+// until the first answer, then 'personal' or 'team'. It changes which pages
+// show, never what the server allows.
+let useMode = '';
+const personal = () => role === 'admin' && useMode === 'personal';
 // The page's answer goes where the person is looking: into the open sheet
 // that asked, or under the page.
 const notice = text => {
@@ -8,7 +13,7 @@ const notice = text => {
   if (sheet) { sheet.textContent = text; $('notice').textContent = ''; } else $('notice').textContent = text;
 };
 const dialogNotice = text => document.querySelectorAll('.dialog-notice').forEach(el => { el.textContent = text; });
-const sections = ['enroll', 'challenge', 'recovery', 'vault'];
+const sections = ['enroll', 'challenge', 'recovery', 'choose', 'vault'];
 const idOK = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 // A typed password or code leaves the page as soon as it is sent, and when the
 // page goes out of view.
@@ -1351,7 +1356,9 @@ function paintAccountPage(account) {
   for (const id of ['account-view-card', 'account-places', 'account-who', 'account-request']) $(id).replaceChildren();
   const admin = role === 'admin';
   $('account-add-servers').hidden = $('account-change-who').hidden = $('account-settings').hidden = $('account-make-rule').hidden = !account || !admin;
-  $('account-request-part').hidden = !account;
+  // Just me (ADR 0021) has nobody to approve: the rule shows only when one
+  // is still set, so it can be lifted.
+  $('account-request-part').hidden = !account || personal() && account.needs_approval.length === 0;
   if (!account) { $('heading').textContent = 'Account not found'; $('lead').textContent = 'It was removed, or the address is wrong.'; return; }
   const servers = placesOf(account), many = servers.length > 1;
   $('heading').textContent = account.username; document.title = `Keybash · ${account.username}`; $('topbar-page').textContent = account.username;
@@ -1364,7 +1371,7 @@ function paintAccountPage(account) {
   $('account-change-who').textContent = account.people.length ? 'Change who' : 'Choose who';
   $('account-request').replaceChildren(account.needs_approval.length ? ruleRow(account, true) : make('p', 'hint rule-none', admin ?
     'Everyone on it connects directly. Make a rule when someone should connect only for a time, approved each time.' : 'Everyone on it connects directly.'));
-  $('account-make-rule').hidden = !admin || account.needs_approval.length > 0;
+  $('account-make-rule').hidden = !admin || account.needs_approval.length > 0 || personal();
   $('account-remove-hint').textContent = `Ends its sessions${many ? ` on all ${servers.length} servers` : ''} and ${account.kind === 'password' ? 'forgets its password' : 'destroys its key'}.`;
 }
 // On request (ADR 0019): one rule per account, written as the sentence it
@@ -1742,8 +1749,10 @@ function openAccountForm(server = null, added = '') {
   const keys = server ? server.protocol === 'ssh' : serverList.some(s => s.protocol === 'ssh');
   $('account-kind').hidden = !keys;
   // Someone alone here is ticked already: there is nobody else to choose.
-  const others = eligible();
+  // Just me (ADR 0021) says so in a line in place of the list.
+  const others = eligible(), alone = personal() && others.length === 1 && others[0].id === self;
   peopleChoices($('account-people'), 'Who signs in with it', new Set(others.length === 1 ? [others[0].id] : []));
+  $('account-people').hidden = alone; $('account-just-me').hidden = !alone;
   chooseAccountKind(keys ? 'ssh-key' : 'password'); chooseDoor('new');
   $('account-dialog').showModal(); $('account-user').focus();
 }
@@ -2614,7 +2623,7 @@ async function reloadPersonOrList(id) { if (route.name === 'person') await loadP
 // by its kind's word alone.
 const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'confirmed', 'confirm-refused', 'signed-out', 'invite-taken', 'reset-taken',
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
-  'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed',
+  'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
@@ -2709,6 +2718,11 @@ function sentence(e, oneServer = false) {
     case 'password-reset': return [who, ' gave ', person, ' a password reset code'];
     case 'person-restarted': return [who, ' started ', person, ' over with a new invitation'];
     case 'person-deleted': return [who, ' deleted ', person];
+    // Who this Keybash is for (ADR 0021); a move with no actor came from a
+    // person added at the server's console.
+    case 'mode-chosen': return [who, ' chose who uses Keybash: ', { b: d.to === 'personal' ? 'just me' : 'a team' }];
+    case 'mode-changed': return e.actor ? [who, ' changed who uses Keybash to ', { b: d.to === 'personal' ? 'just me' : 'a team' }] :
+      ['A person added on the server’s console changed who uses Keybash to ', { b: 'a team' }];
     case 'server-added': return [who, ' added ', server, ` (${d.protocol === 'rdp' ? 'desktop' : 'terminal'} at ${d.address ?? '?'})`, ...(d.folder ? [' into the folder ', { b: d.folder }] : []), d.unchecked ? ', without checking it on its own screen' : ''];
     case 'server-renamed': return [who, ' renamed ', server, ' to ', { b: d.to ?? '' }];
     case 'server-picture': return [who, ' set what runs on ', server, `: ${systems[d.system]?.title ?? 'none'}`];
@@ -3196,7 +3210,9 @@ async function loadInstallation() {
   // A release's name, or a dry run's (ADR 0013); empty for a build from source.
   if (typeof data?.version !== 'string' || !/^(?:v\d{1,4}\.\d{1,4}\.\d{1,4}(?:-rc\d{1,4})?)?$/.test(data.version) || data.version && !data.revision ||
     typeof data?.revision !== 'string' || !/^(?:[0-9a-f]{40})?$/.test(data.revision) || typeof data.built !== 'string' || data.built !== '' && Number.isNaN(Date.parse(data.built)) ||
-    typeof data.modified !== 'boolean' || typeof data.ssh !== 'boolean' || typeof data.rdp !== 'boolean' || !Number.isInteger(data.servers) || data.servers < 0 || data.servers > 256) throw new Error('invalid installation');
+    typeof data.modified !== 'boolean' || typeof data.ssh !== 'boolean' || typeof data.rdp !== 'boolean' || !Number.isInteger(data.servers) || data.servers < 0 || data.servers > 256 ||
+    !['ask', 'personal', 'team'].includes(data.mode) || !Number.isInteger(data.others) || data.others < 0 || data.others > 256) throw new Error('invalid installation');
+  showMode(data.mode, data.others);
   if (data.revision) {
     const link = document.createElement('a'); link.href = `https://github.com/denyfirst/keybash/commit/${data.revision}`; link.target = '_blank'; link.rel = 'noopener noreferrer';
     link.append(make('code', '', data.revision.slice(0, 7)));
@@ -3216,6 +3232,34 @@ async function loadInstallation() {
   if (!updateWayChosen) showUpdateWay(runningVersion && !/-rc/.test(runningVersion) ? 'release' : 'source');
   await loadReleases();
 }
+
+// Who uses it (ADR 0021): the pill, the words, and the move either way. The
+// way back to just me waits until nobody else has an account here, and the
+// server checks that again when the move is made.
+function showMode(mode, others) {
+  useMode = mode;
+  const team = mode !== 'personal', waiting = team && others > 0;
+  $('mode-pill').dataset.state = 'mode'; $('mode-pill').textContent = team ? 'A team' : 'Just me';
+  $('mode-state').textContent = team ? 'Everyone signs in with their own account. People, Requests and Sessions are in the menu.' :
+    'Only you sign in. People, Requests and Sessions are out of the menu, and every rule still applies.';
+  $('mode-others').hidden = !waiting;
+  $('mode-others-count').textContent = waiting ? `${others} ${others === 1 ? 'other person still has' : 'other people still have'} an account here.` : '';
+  $('mode-move').textContent = team ? 'Back to just me' : 'Use with a team'; $('mode-move').setAttribute('aria-disabled', String(waiting));
+  $('mode-hint').textContent = waiting ? '' : team ? 'Takes People, Requests and Sessions out of the menu. Nothing is removed. It asks for your authentication code.' :
+    'Shows People, Requests and Sessions, and changes nothing else. When people join, decide on each account who connects directly and who needs approval. It asks for your authentication code.';
+}
+click('mode-move', async () => {
+  if ($('mode-move').getAttribute('aria-disabled') === 'true') return;
+  const to = useMode === 'personal' ? 'team' : 'personal';
+  try { await request('/api/mode/change', 'POST', { mode: to }); } catch (error) {
+    if (error.status !== 409) throw error;
+    // Someone was added meanwhile, or another tab moved it first.
+    await loadInstallation(); showPage(true);
+    notice(to === 'personal' ? 'Someone else has an account here now, so the team pages stay.' : 'The team pages are shown already.'); return;
+  }
+  useMode = to; showPage(true); await loadInstallation();
+  notice(to === 'personal' ? 'Just you again: People, Requests and Sessions are out of the menu.' : 'People, Requests and Sessions are in the menu now. Invite someone on People.');
+});
 
 // ── Signed releases (ADR 0013) ──────────────────────────────────────────
 // The gateway asks the update checker, checks the list's signature itself,
@@ -3465,7 +3509,9 @@ function pageOf(path) {
 }
 function showPage(ready) {
   // Without servers there is nothing to connect to or manage.
-  const allowed = access[role].filter(key => !['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'requests', 'sessions'].includes(key) || remoteEnabled);
+  // Just me (ADR 0021) leaves the team pages out of the menu.
+  const allowed = access[role].filter(key => (!['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'requests', 'sessions'].includes(key) || remoteEnabled) &&
+    !(personal() && ['users', 'person', 'requests', 'sessions'].includes(key)));
   let { name, id } = pageOf(location.pathname);
   if (!allowed.includes(name)) { name = allowed[0]; id = ''; }
   route.name = name; route.id = id;
@@ -3511,7 +3557,7 @@ async function loadPage() {
   else if (page === 'requests') await loadRequests();
   else if (page === 'activity') await loadActivity();
   if (!['servers', 'server'].includes(page) && role === 'admin' && remoteEnabled) void checkAttention();
-  if (page !== 'requests' && ['admin', 'approver'].includes(role) && remoteEnabled) void checkRequests();
+  if (page !== 'requests' && ['admin', 'approver'].includes(role) && remoteEnabled && !personal()) void checkRequests();
 }
 // Moving between pages keeps the document: the address changes, the page
 // shows, and its data loads.
@@ -3533,27 +3579,51 @@ window.addEventListener('popstate', () => { if (document.body.dataset.stage === 
 async function loadAccount() {
   const data = await request('/api/session');
   if (typeof data?.username !== 'string' || !/^[a-z0-9._-]{1,64}$/.test(data.username) || typeof data.csrf !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(data.csrf) || !['enroll', 'challenge', 'ready'].includes(data.stage) || !Object.hasOwn(access, data.role)) throw new Error('invalid session');
-  csrf = data.csrf; role = data.role; myName = data.username; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username; document.body.dataset.stage = data.stage;
+  // The mode, said to administrators only (ADR 0021).
+  if (data.mode !== undefined && (data.role !== 'admin' || !['ask', 'personal', 'team'].includes(data.mode))) throw new Error('invalid session');
+  csrf = data.csrf; role = data.role; myName = data.username; useMode = data.mode ?? ''; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username;
+  // A new copy's administrator answers one question before anything else:
+  // the page shows it alone, like the phone's setup, and cannot be skipped.
+  const asking = data.stage === 'ready' && useMode === 'ask', ready = data.stage === 'ready' && !asking;
+  document.body.dataset.stage = asking ? 'choose' : data.stage;
   document.querySelectorAll('.avatar').forEach(avatar => { avatar.textContent = data.username[0]; });
   remoteEnabled = data.remote === true;
   setupRequired = data.stage === 'enroll' && data.setup === true; $('setup-proof').hidden = !setupRequired;
   sections.forEach(id => { $(id).hidden = true; });
   $('heading').textContent = data.stage === 'enroll' ? 'Set up your authenticator' : 'Confirm it’s you';
-  showPage(data.stage === 'ready');
+  showPage(ready);
   // A newer release, told to administrators only; the server says it only to them.
   if (data.update !== undefined && !releaseName.test(data.update)) throw new Error('invalid session');
-  showUpdate(data.stage === 'ready' ? data.update ?? '' : '');
+  showUpdate(ready ? data.update ?? '' : '');
   // The last backup failed, told to administrators only (ADR 0015).
   if (data.backup_failed !== undefined && data.backup_failed !== true) throw new Error('invalid session');
-  showBackupFailed(data.stage === 'ready' && data.backup_failed === true);
-  $(data.stage === 'ready' ? 'vault' : data.stage).hidden = false; document.body.dataset.loaded = '';
+  showBackupFailed(ready && data.backup_failed === true);
+  $(ready ? 'vault' : asking ? 'choose' : data.stage).hidden = false; document.body.dataset.loaded = '';
   // The code is typed at once, with no click into the field first.
   if (data.stage === 'challenge') { codeMode($('challenge'), 'phone'); $('factor-code').focus(); }
+  if (asking) { showChoice(); return; }
   if (data.stage !== 'ready') return;
   // Who "you" is, to mark yourself among people.
   if (role === 'admin') { try { self = (await loadPeople()).self; } catch { self = ''; } }
   await loadPage();
 }
+
+// ── Just me or a team (ADR 0021) ─────────────────────────────────────────
+// Asked once, with nothing picked for them; Continue waits for an answer. It
+// is marked, not disabled: every button comes back on after an action.
+function showChoice() {
+  $('heading').textContent = 'Who will use this Keybash?'; document.title = 'Keybash · Who will use it?';
+  document.querySelectorAll('input[name="use-mode"]').forEach(input => { input.checked = false; });
+  $('choose-done').setAttribute('aria-disabled', 'true');
+}
+document.querySelectorAll('input[name="use-mode"]').forEach(input => input.addEventListener('change', () => { $('choose-done').setAttribute('aria-disabled', String(!document.querySelector('input[name="use-mode"]:checked'))); }));
+click('choose-done', async () => {
+  const mode = document.querySelector('input[name="use-mode"]:checked')?.value;
+  if (!['personal', 'team'].includes(mode)) return;
+  // Answered already, as in another tab: the page shows what was chosen.
+  try { await request('/api/mode/choose', 'POST', { mode }); } catch (error) { if (error.status !== 409) throw error; }
+  await loadAccount();
+});
 
 bind('signin', async () => {
   const username = $('username').value, password = $('password').value; clearInputs();

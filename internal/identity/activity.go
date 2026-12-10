@@ -82,6 +82,11 @@ var activityKinds = map[string][]string{
 	"password-reset":   nil,
 	"person-restarted": {"asked"},
 	"person-deleted":   {"asked"},
+	// Who this Keybash is for (ADR 0021): the first answer, and each move
+	// after it ("to" is personal or team). A move with no actor came from a
+	// person added at the server's console.
+	"mode-chosen":  {"to"},
+	"mode-changed": {"to"},
 	// Servers and their accounts.
 	"server-added":    {"protocol", "fingerprint", "address", "unchecked", "folder"},
 	"server-renamed":  {"to"},

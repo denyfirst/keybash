@@ -141,6 +141,9 @@ func (s *Store) inviteAccount(actor, name, role string, hash PasswordHash, now t
 		if e != nil {
 			return e
 		}
+		if e = s.teamForNewPerson(tx, now, actor); e != nil {
+			return e
+		}
 		id, code = made.ID, setup
 		for i := range notes {
 			notes[i].Person = made.ID
