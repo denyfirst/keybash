@@ -1,14 +1,14 @@
 {
   "project": "IronRDP browser client (ironrdp-web), with Keybash's patch",
   "commit": "abfc97b299f04622cb7860f344a35bbea9bd4361",
-  "patch_sha256": "ef33d4479f0a8328fc1c8cf6b1d1e2d13da5b94e19311f010ac9b4012acd2986",
+  "patch_sha256": "44d6b9d2aff21d19636f68bfb80824822fefb50493f170d7e14182b95bff367a",
   "rust": "1.94.1",
   "wasm_bindgen": "0.2.129",
   "files": {
     "ironrdp_web.js": "d554e258417b4678960bc57c097b75344968f11e42365b10a01fdb46c79cf071",
-    "ironrdp_web_bg.wasm": "fa821c46974316764769e3c5eb002641b818d22afa935ef291cffe877caf6521",
+    "ironrdp_web_bg.wasm": "f2acf4eb1476dd8790339a53a43ae8a737c879eafc8dd149f3f30d82fe736cc0",
     "IRONRDP-LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
     "IRONRDP-LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-    "CRATES.txt": "6251d220b9bd63ec782c6053ec418f0197207ba1b476682bb4fc78eca7a15a18"
+    "CRATES.txt": "6f8719be0af34b271e387e6b4e6e068d476506669973ee3f8126bffe18e2935b"
   }
 }
