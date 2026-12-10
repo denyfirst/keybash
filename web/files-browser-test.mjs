@@ -34,7 +34,7 @@ try {
   await page.waitForURL(config.Origin + '/'); await settled();
   await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); const seed = await page.locator('#seed').textContent(); await settled();
   await page.locator('#enrollment-code').fill(otp(seed, Math.floor(Date.now() / 30000))); await page.locator('#enrollment button').click(); await page.locator('#recovery').waitFor({ state: 'visible' }); await settled();
-  await page.locator('#saved-recovery').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#saved-recovery').click(); await page.locator('#choose .choose-option', { hasText: 'A team' }).click(); await page.locator('#choose-done').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
 
   stage = 'the Files page';
   const { account } = await fixture('/__fixture/account');
@@ -173,9 +173,14 @@ try {
   await files.goto(config.Origin + `/remote/files/${account}`); await files.waitForFunction(() => document.body.dataset.stage === 'ready');
   await page.bringToFront(); await page.goto(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
   await page.locator('.server-row').first().getByRole('link').first().click(); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
-  const chip = page.locator('.server-account', { hasText: 'deploy' }).locator('button.person-chip');
+  // The server's page shows who signs in as an account; its own page, which
+  // the card's Edit opens, changes it (ADR 0018).
+  const deployCard = page.locator('.server-account', { hasText: 'deploy' });
+  assert.equal(await deployCard.locator('button.person-chip').count(), 0, 'a chip on the server page opened a sheet');
+  await deployCard.getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  const chip = page.locator('#account-who button.person-chip');
   assert.equal(await chip.count(), 1);
-  assert.match(await page.locator('.server-account', { hasText: 'deploy' }).locator('.chips-label').textContent(), /choose a name to block them or set an end$/);
+  assert.match(await page.locator('#account-who .chips-label').textContent(), /choose a name to block them or set an end$/);
   await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#term-title').textContent(), 'alice (you) on deploy');
   assert.equal(await page.locator('#term-block-state').textContent(), 'Can connect');
@@ -195,16 +200,71 @@ try {
   await blocked.waitFor(); assert.equal(await blocked.getAttribute('data-access'), 'blocked');
   assert.equal(await blocked.locator('.trust-state').textContent(), 'Blocked');
   assert.equal(await blocked.locator('a.drive-open').count(), 0, 'a blocked folder opens');
-  await page.goBack(); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  await page.goBack(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
   await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
   await page.locator('#term-block').click(); await page.locator('#term-block-state').filter({ hasText: 'Can connect' }).waitFor(); await settled();
   assert.equal(await chip.getAttribute('data-term'), null);
+  // Files opened again, with no end set. That it shows no clock then is
+  // proved where a read can be waited for: a terminal's title comes from the
+  // same read (owned-browser-test.mjs), and below, once the end is removed.
+  await files.goto(config.Origin + `/remote/files/${account}`); await files.waitForFunction(() => document.body.dataset.stage === 'ready');
+  const ends = files.locator('#session-ends'), reread = () => files.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   // A quick choice fills the field, and Set end sends it.
   await page.locator('#term-presets button', { hasText: 'In 7 days' }).click();
   assert.match(await page.locator('#term-until').inputValue(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
   await page.locator('#term-set').click(); await page.locator('#term-until-state').filter({ hasText: /^Until / }).waitFor(); await settled();
   assert.equal(await page.locator('#term-set').textContent(), 'Change end');
   assert.match(await chip.locator('.chip-term').textContent(), /^until \d{1,2} [A-Z][a-z]{2}$/);
+
+  stage = 'the end on an open page';
+  // ADR 0016, 2026-12-03. The open Files page learns of the end on its next
+  // read, says so, and shows it on its bar: the day, with the whole moment in
+  // its title, and nothing before the tab's title yet.
+  await files.bringToFront(); await reread();
+  const day = '[A-Z][a-z]{2} \\d{1,2} [A-Z][a-z]{2}(?: \\d{4})?';
+  await files.locator('#message').filter({ hasText: new RegExp(`^An administrator set an end to your access to this server: ${day}, \\d{2}:\\d{2}\\.$`) }).waitFor();
+  assert.equal(await ends.getAttribute('data-phase'), 'until');
+  const words = ends.locator('.session-ends-text'), short = ends.locator('.session-ends-short');
+  assert.match(await words.textContent(), new RegExp(`^Until ${day}$`));
+  assert.match(await short.textContent(), /^\d{1,2} [A-Z][a-z]{2}(?: \d{4})?$/);
+  assert.match(await ends.getAttribute('title'), new RegExp(`^Your access to this server ends ${day}, \\d{2}:\\d{2}, as an administrator set\\.$`));
+  assert.match(await files.title(), /^Keybash · Files · /);
+  // The rest counts in the gateway's time: its answers here say an hour
+  // earlier than this browser's clock, and the account's end moves with them.
+  // A page counting by this browser's clock would say the end has come.
+  let shift = 0;
+  await files.route(config.Origin + '/api/access', async route => {
+    const response = await route.fetch(), rows = await response.json(), date = Date.parse(response.headers().date) - 3600e3;
+    for (const row of rows) if (row.account === account) { if (shift) row.until = Math.floor(date / 1000) + shift; else delete row.until; }
+    await route.fulfill({ response, headers: { ...response.headers(), date: new Date(date).toUTCString() }, body: JSON.stringify(rows) });
+  });
+  shift = 9 * 60 + 30; await reread();
+  await files.locator('#message').filter({ hasText: new RegExp(`^An administrator moved the end of your access to this server to (?:${day}, )?\\d{2}:\\d{2}\\. Save your work\\.$`) }).waitFor();
+  assert.equal(await ends.getAttribute('data-phase'), 'soon');
+  assert.equal(await words.textContent(), 'Ends in 10 min');
+  assert.equal(await short.textContent(), '10 min');
+  assert.match(await files.title(), /^10 min left · Keybash · Files · /);
+  // Moving around keeps the word: it is not what an operation did.
+  await row('docs').locator('.name-open').click(); await row('readme.md').waitFor();
+  assert.match(await files.locator('#message').textContent(), /^An administrator moved the end of your access to this server to .+\. Save your work\.$/, 'moving around wiped the word');
+  await files.keyboard.press('Backspace'); await row('docs').waitFor();
+  // The last minute is said once, and counted by the second.
+  shift = 64; await reread();
+  await files.locator('#message').filter({ hasText: /^Your access to this server ends in under a minute\.$/ }).waitFor({ timeout: 15000 });
+  assert.equal(await ends.getAttribute('data-phase'), 'last');
+  assert.match(await words.textContent(), /^Ends in [1-5]?\d s$/);
+  assert.match(await short.textContent(), /^[1-5]?\d s$/);
+  assert.match(await files.title(), /^1 min left · /);
+  // Removed: said, and the clock and the title's lead go.
+  shift = 0; await reread();
+  await files.locator('#message').filter({ hasText: /^An administrator removed the end of your access to this server\.$/ }).waitFor();
+  assert(await ends.isHidden(), 'the clock stayed with no end');
+  assert.match(await files.title(), /^Keybash · Files · /);
+  // The page's ending says why, and a word from before it goes.
+  await files.locator('#disconnect').click(); await files.locator('#ended').waitFor({ state: 'visible' });
+  assert(await files.locator('#message').isHidden(), 'a word on the end outlived the session');
+  await files.unroute(config.Origin + '/api/access');
+  await page.bringToFront();
   await page.locator('#term-clear').click(); await page.locator('#term-until-state').filter({ hasText: 'No end set' }).waitFor(); await settled();
   assert.equal(await chip.locator('.chip-term').count(), 0, 'the chip keeps a removed end');
   await page.locator('#term-cancel').click();

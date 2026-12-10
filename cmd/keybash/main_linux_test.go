@@ -107,6 +107,10 @@ func TestOperatorLinuxInitBootstrapAndOfflineRecovery(t *testing.T) {
 		t.Fatal("administrator recovery refused")
 	}
 	setupCode("administrator recovery")
+	// A command an earlier version had is refused like any unknown one.
+	if call("two-admins-off", "") == nil || output.Len() != 0 {
+		t.Fatal("two-admins-off accepted")
+	}
 	if store, e = identity.OpenFiles(data, key); e != nil {
 		t.Fatal("store refused after recovery")
 	}

@@ -33,17 +33,22 @@ func (s *Store) updateWhy(fn func(*bolt.Tx) error) error {
 	return nil
 }
 
-// Three roles. A user reaches servers with their own keys and passwords. An
-// administrator also manages accounts. An auditor reaches no server and holds
-// no secret: they read what happened. The stored user role is empty, so
-// records from before roles read as users.
+// Four roles. A user reaches servers through the accounts an administrator
+// puts them on. An approver is a user who may also approve other people's
+// requests for access (ADR 0019). An administrator also manages servers,
+// accounts and people. An auditor reaches no server and holds no secret: they
+// read what happened. The stored user role is empty, so records from before
+// roles read as users.
 const (
-	roleUser    = ""
-	roleAdmin   = "admin"
-	roleAuditor = "auditor"
+	roleUser     = ""
+	roleAdmin    = "admin"
+	roleAuditor  = "auditor"
+	roleApprover = "approver"
 )
 
-func validRole(role string) bool { return role == roleUser || role == roleAdmin || role == roleAuditor }
+func validRole(role string) bool {
+	return role == roleUser || role == roleAdmin || role == roleAuditor || role == roleApprover
+}
 
 // roleWord and wordRole translate between the stored role and the word the
 // page uses; an unknown word is no role at all.
@@ -57,7 +62,7 @@ func wordRole(word string) (string, bool) {
 	switch word {
 	case "user":
 		return roleUser, true
-	case roleAdmin, roleAuditor:
+	case roleAdmin, roleAuditor, roleApprover:
 		return word, true
 	}
 	return "", false
@@ -132,12 +137,18 @@ func (s *Store) inviteAccount(actor, name, role string, hash PasswordHash, now t
 		if tx.Bucket(nameBucket).Get(s.nameIndex(name)) != nil {
 			return errTaken
 		}
-		a, setup, e := s.createAccount(tx, name, hash, now, newAccount{role: role, setup: true, invited: true})
-		id, code = a.ID, setup
-		for i := range notes {
-			notes[i].Person = a.ID
+		made, setup, e := s.createAccount(tx, name, hash, now, newAccount{role: role, setup: true, invited: true})
+		if e != nil {
+			return e
 		}
-		return e
+		if e = s.teamForNewPerson(tx, now, actor); e != nil {
+			return e
+		}
+		id, code = made.ID, setup
+		for i := range notes {
+			notes[i].Person = made.ID
+		}
+		return nil
 	})
 	if e != nil {
 		return "", "", e
@@ -179,8 +190,9 @@ func (s *Store) claimInvite(name, code string, hash PasswordHash, now time.Time,
 // themselves here (their own password and factor are on the Account page),
 // and the result must leave at least one active administrator. An auditor
 // reaches no server, so one is taken off every server account in the same
-// transaction.
-func (s *Store) changeAccount(actor, target string, change func(*durableAccount) error, notes ...activityEntry) error {
+// transaction; someone who stops being an approver leaves every account's
+// approvers (ADR 0019).
+func (s *Store) changeAccount(actor, target string, set func(*durableAccount) error, notes ...activityEntry) error {
 	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
 		if actor == target {
 			return errRefused
@@ -189,18 +201,22 @@ func (s *Store) changeAccount(actor, target string, change func(*durableAccount)
 		if e != nil || !activeAdmin(by) {
 			return errRefused
 		}
-		a, e := s.readAccount(tx, target)
+		p, e := s.readAccount(tx, target)
 		if e != nil {
 			return errMissing
 		}
-		if e = change(&a); e != nil {
+		before := p
+		if e = set(&p); e != nil {
 			return e
 		}
-		a.Revision++
-		if s.saveAccount(tx, a) != nil {
+		p.Revision++
+		if s.saveAccount(tx, p) != nil {
 			return errRefused
 		}
-		if a.Role == roleAuditor && s.dropPerson(tx, a.ID) != nil {
+		if p.Role == roleAuditor && s.dropPerson(tx, p.ID) != nil {
+			return errRefused
+		}
+		if before.Role == roleApprover && p.Role != roleApprover && s.dropApprover(tx, p.ID) != nil {
 			return errRefused
 		}
 		return s.anAdminRemains(tx)
@@ -218,17 +234,17 @@ func (s *Store) deleteAccount(actor, target string, notes ...activityEntry) erro
 		if e != nil || !activeAdmin(by) {
 			return errRefused
 		}
-		a, e := s.readAccount(tx, target)
+		p, e := s.readAccount(tx, target)
 		if e != nil {
 			return errMissing
 		}
-		if e = s.deleteOwned(tx, a.ID); e != nil {
+		if e = s.deleteOwned(tx, p.ID); e != nil {
 			return e
 		}
-		if e = s.dropPerson(tx, a.ID); e != nil {
+		if e = s.dropPerson(tx, p.ID); e != nil {
 			return e
 		}
-		if tx.Bucket(nameBucket).Delete(s.nameIndex(a.Username)) != nil || tx.Bucket(accountBucket).Delete([]byte(a.ID)) != nil {
+		if tx.Bucket(nameBucket).Delete(s.nameIndex(p.Username)) != nil || tx.Bucket(accountBucket).Delete([]byte(p.ID)) != nil {
 			return errRefused
 		}
 		return s.anAdminRemains(tx)
@@ -394,20 +410,20 @@ func (s *Store) startOverAccount(actor, target string, hash PasswordHash, now ti
 		if e != nil || !activeAdmin(by) {
 			return errRefused
 		}
-		a, e := s.readAccount(tx, target)
+		p, e := s.readAccount(tx, target)
 		if e != nil {
 			return errMissing
 		}
-		if e = s.deleteOwned(tx, a.ID); e != nil {
+		if e = s.deleteOwned(tx, p.ID); e != nil {
 			return e
 		}
-		a.Hash, a.Invited, a.Seed, a.Recovery, a.LastCounter = storedPassword(hash), true, "", nil, -1
-		a.PasswordReset, a.PasswordResetEnd = nil, 0
-		if code, e = issueEnrollment(&a, now); e != nil {
+		p.Hash, p.Invited, p.Seed, p.Recovery, p.LastCounter = storedPassword(hash), true, "", nil, -1
+		p.PasswordReset, p.PasswordResetEnd = nil, 0
+		if code, e = issueEnrollment(&p, now); e != nil {
 			return errRefused
 		}
-		a.Revision++
-		if s.saveAccount(tx, a) != nil {
+		p.Revision++
+		if s.saveAccount(tx, p) != nil {
 			return errRefused
 		}
 		return s.anAdminRemains(tx)

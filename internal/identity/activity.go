@@ -74,36 +74,85 @@ var activityKinds = map[string][]string{
 	"password-changed": nil,
 	"recovery-renewed": nil,
 	// People.
-	"person-invited":   {"role"},
-	"role-changed":     {"role"},
-	"person-blocked":   nil,
-	"person-unblocked": nil,
+	"person-invited":   {"role", "asked"},
+	"role-changed":     {"role", "asked"},
+	"person-blocked":   {"asked"},
+	"person-unblocked": {"asked"},
 	"phone-reset":      nil,
 	"password-reset":   nil,
-	"person-restarted": nil,
-	"person-deleted":   nil,
+	"person-restarted": {"asked"},
+	"person-deleted":   {"asked"},
+	// Who this Keybash is for (ADR 0021): the first answer, and each move
+	// after it ("to" is personal or team). A move with no actor came from a
+	// person added at the server's console.
+	"mode-chosen":  {"to"},
+	"mode-changed": {"to"},
 	// Servers and their accounts.
-	"server-added":           {"protocol", "fingerprint", "address", "unchecked"},
-	"server-renamed":         {"to"},
-	"server-picture":         {"system"},
-	"server-files":           {"files"},
-	"server-identity":        {"fingerprint"},
-	"server-removed":         nil,
-	"account-added":          {"kind"},
-	"account-person-added":   nil,
-	"account-person-removed": nil,
-	"account-password":       nil,
-	"account-key-made":       nil,
-	"account-key-dropped":    nil,
-	"account-key-switched":   nil,
+	"server-added":    {"protocol", "fingerprint", "address", "unchecked", "folder"},
+	"server-renamed":  {"to"},
+	"server-picture":  {"system"},
+	"server-files":    {"files"},
+	"server-identity": {"fingerprint", "asked"},
+	"server-address":  {"from", "to", "fingerprint", "unchecked", "asked"}, // moved (ADR 0005); fingerprint when the identity changed
+	"server-removed":  nil,
+	// "servers" is how many servers an account change reaches, when more
+	// than one (ADR 0018); with one, the entry names it.
+	"account-added":          {"kind", "servers"},
+	"account-person-added":   {"servers", "asked"},
+	"account-person-removed": {"servers"},
+	"account-password":       {"servers"},
+	"account-key-made":       {"servers", "from"}, // from: "password" for a key to replace one
+	"account-key-dropped":    {"servers", "from"},
+	"account-key-switched":   {"servers", "from"},
+	"account-kind-password":  {"servers"}, // a key account became a password account (ADR 0018)
 	"account-key-used":       nil,
-	"account-removed":        nil,
+	"account-removed":        {"servers"},
+	// An account put on one more server, or taken off one (ADR 0018), and a
+	// password typed to put one on that was not its own.
+	"account-put-on":      {"asked"}, // asked: see two-admins-on below
+	"account-taken-off":   nil,
+	"account-proof-wrong": nil,
 	// A listed person's term on an account (ADR 0016): blocked, unblocked,
 	// their end set or removed, and taken off when it passed (no actor).
-	"access-blocked":   nil,
-	"access-unblocked": nil,
-	"access-until":     {"until"},
-	"access-expired":   {"until"},
+	"access-blocked":   {"servers"},
+	"access-unblocked": {"servers", "asked"},
+	"access-until":     {"until", "servers", "asked"},
+	"access-expired":   {"until", "servers"},
+	// Access on request (ADR 0019): someone put on an account needing
+	// approval (may-ask-added: May ask, before Needs approval, was kept as
+	// its own list), someone on it coming to need approval or to connect
+	// directly, the approvers named to answer, the most a request may ask
+	// for, and each request: sent, withdrawn, approved or not (with the
+	// approver's reason), expired unanswered (no actor), ended early by its
+	// approver, and its time over (no actor). may-ask-removed is no longer
+	// written, and still read.
+	"may-ask-added":       {"servers", "asked"},
+	"may-ask-removed":     {"servers"},
+	"approval-required":   {"servers"},
+	"approval-lifted":     {"servers", "asked"},
+	"approved-time-ended": {"until", "servers"},
+	"approver-added":      {"servers", "asked"},
+	"approver-removed":    {"servers"},
+	"longest-changed":     {"seconds", "servers", "asked"},
+	"access-requested":    {"request", "seconds", "reason", "servers"},
+	"request-withdrawn":   {"request", "servers"},
+	"request-approved":    {"request", "seconds", "until", "servers"},
+	"request-denied":      {"request", "reason", "servers"},
+	"request-expired":     {"request", "why", "servers"},
+	"request-ended":       {"request", "servers"},
+	// Two administrators (ADR 0019), which an earlier version had: the
+	// setting turned on, or off once another administrator approved it; and
+	// each change that waited: asked, denied, withdrawn by its asker, or
+	// expired (no actor). An approved change was recorded as itself, by the
+	// administrator who approved it, with "asked" naming the one who asked
+	// for it. None of these, and no "asked", is written since 9 December
+	// 2026; a record from before still reads.
+	"two-admins-on":    nil,
+	"two-admins-off":   {"asked"},
+	"change-asked":     {"change", "kind", "name", "role", "until", "seconds", "fingerprint", "to", "adding", "servers"},
+	"change-denied":    {"change", "kind", "servers"},
+	"change-withdrawn": {"change", "kind", "servers"},
+	"change-expired":   {"change", "kind", "why", "servers"},
 	// Server folders (ADR 0017): made, renamed (with the old name), removed,
 	// and a server moved into one ("to") or out of one (no detail).
 	"server-folder-made":    {"name"},
@@ -130,6 +179,7 @@ var activityKinds = map[string][]string{
 	"console-account-added":     nil,
 	"console-account-recovered": {"what"},
 	"console-setup-code":        nil,
+	"console-two-admins-off":    nil, // the host turned Two administrators off (an earlier version)
 	"restored":                  nil,
 	"record-trimmed":            {"count", "until"},
 	// The update check (ADR 0013): the daily check turned on or off, and a
@@ -166,7 +216,7 @@ func (e activityEntry) valid() bool {
 	}
 	for key, value := range e.Detail {
 		limit := 256
-		if key == "path" || key == "to" || key == "line" {
+		if key == "path" || key == "to" || key == "line" || key == "reason" {
 			limit = 4096
 		}
 		if !contains(allowed, key) || value == "" || len(value) > limit || !utf8.ValidString(value) {
@@ -273,8 +323,8 @@ func (s *Store) named(tx *bolt.Tx, e activityEntry, now time.Time) activityEntry
 			e.ServerName = w.Name
 		}
 	}
-	if e.Server != "" && e.Account != "" && e.AccountName == "" && tx.Bucket(serverAccountBucket) != nil {
-		if a, _, err := s.serverAccount(tx, e.Server, e.Account); err == nil {
+	if e.Account != "" && e.AccountName == "" && tx.Bucket(serverAccountBucket) != nil {
+		if a, _, err := s.serverAccount(tx, e.Account); err == nil {
 			e.AccountName = a.Current.Username
 		}
 	}

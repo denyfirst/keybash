@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/denyfirst/keybash/web"
 )
 
 type fakeStream struct {
@@ -122,6 +124,59 @@ func (f *fixture) dial(t *testing.T, origin string, cookie *http.Cookie) (*webso
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	return websocket.Dial(ctx, strings.Replace(f.server.URL, "https:", "wss:", 1)+"/lab/socket", &websocket.DialOptions{HTTPClient: f.server.Client(), HTTPHeader: headers})
+}
+
+// The lab's page runs only if every file it loads is served: the page's
+// scripts and styles, each module those modules import, and each file its
+// styles name. One left out (remote.mjs's session-ends.mjs, once) stops the
+// page's script, and the code form then submits as a plain form.
+func TestLabServesEverythingItsPageLoads(t *testing.T) {
+	loads := map[string]*regexp.Regexp{
+		".html": regexp.MustCompile(`\b(?:src|href)="([^"]+)"`),
+		".mjs":  regexp.MustCompile(`(?m)(?:^\s*import\b[^'"]*|\bimport\s*\(\s*)['"]([^'"]+)['"]`),
+		".css":  regexp.MustCompile(`url\(\s*['"]?([^'")]+)['"]?\s*\)`),
+	}
+	seen, queue := map[string]bool{"/": true}, []string{"/"}
+	for len(queue) > 0 {
+		path := queue[0]
+		queue = queue[1:]
+		name, ok := labAssets[path]
+		if !ok {
+			t.Errorf("the page loads %s, which the lab does not serve", path)
+			continue
+		}
+		data, err := web.Assets.ReadFile(name)
+		if err != nil {
+			t.Errorf("the lab serves %s from %s, which is not embedded: %v", path, name, err)
+			continue
+		}
+		pattern := loads[name[strings.LastIndex(name, "."):]]
+		if pattern == nil {
+			continue
+		}
+		for _, match := range pattern.FindAllStringSubmatch(string(data), -1) {
+			load := match[1]
+			if strings.HasPrefix(load, "data:") {
+				continue
+			}
+			if strings.HasPrefix(load, "./") {
+				load = load[1:]
+			}
+			if !strings.HasPrefix(load, "/") || strings.HasPrefix(load, "//") {
+				t.Errorf("%s loads %q, which is not a path on the lab", name, match[1])
+				continue
+			}
+			if !seen[load] {
+				seen[load] = true
+				queue = append(queue, load)
+			}
+		}
+	}
+	for _, path := range []string{"/app.mjs", "/remote.mjs", "/session-ends.mjs", "/paste.mjs", "/vendor/xterm.js"} {
+		if !seen[path] {
+			t.Errorf("the walk never reached %s, so it no longer reads what the page loads", path)
+		}
+	}
 }
 
 func TestLabHTTPSHostOriginAndOneUseGrant(t *testing.T) {

@@ -87,7 +87,7 @@ func accountFixture(t *testing.T, l *Lab, server, username, secret string, peopl
 	}
 	people = slices.Clone(people)
 	slices.Sort(people)
-	id, e := l.store.addServerAccount(admin, server, kind, username, secret, people, time.Now())
+	id, e := l.store.addServerAccount(admin, []string{server}, kind, username, secret, people, time.Now())
 	if e != nil {
 		t.Fatalf("fixture account refused: %v", e)
 	}
@@ -107,11 +107,7 @@ func accountsOf(t *testing.T, c *custodyClient, server string) ([]accountView, s
 	if json.Unmarshal([]byte(answer), &view) != nil {
 		t.Fatal("servers unreadable")
 	}
-	row, ok := serverRow(view, server)
-	if !ok {
-		t.Fatal("server missing")
-	}
-	return row.Accounts, answer
+	return accountsOn(t, view, server), answer
 }
 
 func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
@@ -152,7 +148,7 @@ func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
 	say(bob, "POST", accountPath(keyServer), accountSet("ssh-key", "deploy", ""), 403)
 	say(dave, "POST", accountPath(keyServer), accountSet("ssh-key", "deploy", ""), 403)
 	for _, who := range []durableAccount{b, d} {
-		if _, e := f.store.addServerAccount(who.ID, keyServer, "ssh-key", "deploy", "", nil, f.now); e == nil {
+		if _, e := f.store.addServerAccount(who.ID, []string{keyServer}, "ssh-key", "deploy", "", nil, f.now); e == nil {
 			t.Fatal("the store let a user or an auditor add an account")
 		}
 	}
@@ -188,7 +184,8 @@ func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
 	}
 	list := accounts(f.alice, keyServer)
 	want := accountView{ID: keyAccount, Kind: "ssh-key", Username: "deploy", Line: "restrict,pty " + first.Current.Public + " keybash", Fingerprint: first.Current.Fingerprint,
-		People: []string{b.ID}, Terms: []accessTerm{}, SetBy: alice.ID, Set: f.now.Unix()}
+		People: []string{b.ID}, Terms: []accessTerm{}, SetBy: alice.ID, Set: f.now.Unix(), Servers: []accountPlace{{Server: keyServer}},
+		NeedsApproval: []string{}, Approvers: []string{}, Longest: defaultLongest}
 	if len(list) != 1 || !reflect.DeepEqual(list[0], want) {
 		t.Fatalf("the administrator's view: %+v", list)
 	}
@@ -210,10 +207,11 @@ func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
 	if a, e := f.store.readServerAccount(passwordServer, passwordAccount); e != nil || a.Current.Secret != marker+"-2" || a.Current.Username != "ops" || a.Generation != 2 {
 		t.Fatal("the password was not replaced at once")
 	}
-	// Keys and passwords do not change into each other, and an account is
+	// Change password changes no kind (Use a password instead does, ADR
+	// 0018), a password account has no key to destroy, and an account is
 	// reached only under its own server.
 	say(f.alice, "POST", accountPath(keyServer, keyAccount, "password"), inputJSON(map[string]string{"secret": marker}), 403)
-	say(f.alice, "POST", accountPath(passwordServer, passwordAccount, "next"), "{}", 403)
+	say(f.alice, "POST", accountPath(passwordServer, passwordAccount, "use-password"), inputJSON(map[string]string{"secret": marker}), 403)
 	say(f.alice, "POST", accountPath(passwordServer, keyAccount, "next"), "{}", 404)
 	say(f.alice, "POST", accountPath(keyServer, "deploy", "next"), "{}", 404)
 	say(f.alice, "POST", "/api/servers/"+keyServer+"/account/"+keyAccount+"/next", "{}", 404)
@@ -272,7 +270,7 @@ func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
 
 	// A server holds at most 16 accounts.
 	for i := 2; i <= maxServerAccounts; i++ {
-		if _, e := f.store.addServerAccount(alice.ID, passwordServer, "password", fmt.Sprintf("user%d", i), "Synthetic password", nil, f.now); e != nil {
+		if _, e := f.store.addServerAccount(alice.ID, []string{passwordServer}, "password", fmt.Sprintf("user%d", i), "Synthetic password", nil, f.now); e != nil {
 			t.Fatalf("account %d refused", i)
 		}
 	}
@@ -320,12 +318,17 @@ func TestServerAccountRecordsAreCheckedOnRead(t *testing.T) {
 	f, scans := serversFixture(t)
 	one, _ := addServerFixture(t, f.alice, scans, "One", "10.20.0.7:22")
 	two, _ := addServerFixture(t, f.alice, scans, "Two", "10.20.0.8:22")
+	desk, e := f.store.addRDPServer(mustLookup(t, f.store, "alice").ID, "Desk", "10.20.0.11", 3389, windowsLeaf(t, nil).Raw, false, f.l.now())
+	if e != nil {
+		t.Fatal("fixture desktop refused")
+	}
 	_, b := f.person("bob", roleUser)
 	good := accountFixture(t, f.l, one, "deploy", "", b.ID)
 	verify := func() error {
 		return f.store.view(func(tx *bolt.Tx) error { _, e := f.store.verifyAll(tx); return e })
 	}
-	if verify() != nil {
+	listed := func() error { _, e := f.store.listServerAccounts(); return e }
+	if verify() != nil || listed() != nil {
 		t.Fatal("a store with an account did not verify")
 	}
 	base, e := f.store.readServerAccount(one, good)
@@ -334,37 +337,63 @@ func TestServerAccountRecordsAreCheckedOnRead(t *testing.T) {
 	}
 	other, _ := newGeneratedKey("deploy")
 	id := strings.Repeat("a", 32)
-	write := func(server, key string, a serverAccount) {
+	write := func(key string, a serverAccount) {
 		t.Helper()
 		if e := f.store.update(func(tx *bolt.Tx) error {
 			plain, e := json.Marshal(a)
 			if e != nil {
 				return e
 			}
-			sealed, e := f.store.seal(tx, "server-account", server, key, 1, plain)
+			sealed, e := f.store.seal(tx, "server-account-v2", key, key, 1, plain)
 			if e != nil {
 				return e
 			}
-			return tx.Bucket(serverAccountBucket).Put(accountKey(server, key), sealed)
+			return tx.Bucket(serverAccountBucket).Put([]byte(key), sealed)
 		}); e != nil {
 			t.Fatal(e)
 		}
 	}
-	remove := func(server, key string) {
+	remove := func(key string) {
 		t.Helper()
-		if f.store.update(func(tx *bolt.Tx) error { return tx.Bucket(serverAccountBucket).Delete(accountKey(server, key)) }) != nil {
+		if f.store.update(func(tx *bolt.Tx) error { return tx.Bucket(serverAccountBucket).Delete([]byte(key)) }) != nil {
 			t.Fatal("fixture delete failed")
 		}
 	}
-	base.ID, base.Server = id, two
-	if write(two, id, base); verify() != nil {
+	base.ID, base.Links = id, []accountLink{{ID: id, Server: two}}
+	if write(id, base); verify() != nil || listed() != nil {
 		t.Fatal("a well-formed record did not verify")
 	}
+	// Both servers, in order, each with a link of its own; one already has
+	// a deploy.
+	both := []accountLink{{ID: id, Server: one}, {ID: strings.Repeat("b", 32), Server: two}}
+	sortLinks(both)
+	spread := base
+	spread.Links, spread.Current.Username = both, "deploy2"
+	if write(id, spread); verify() != nil || listed() != nil {
+		t.Fatal("an account on two servers did not verify")
+	}
+	// A key may wait to replace a password, on SSH servers (ADR 0018).
+	instead := base
+	instead.Current, instead.Next = Credential{Kind: "password", Username: "deploy", Secret: "Synthetic password"}, &other
+	if write(id, instead); verify() != nil || listed() != nil {
+		t.Fatal("a key waiting to replace a password did not verify")
+	}
+	write(id, base)
 	variants := map[string]func(a *serverAccount){
+		"a key waiting to replace a password on a desktop": func(a *serverAccount) {
+			a.Current, a.Next, a.Links[0].Server = Credential{Kind: "password", Username: "deploy", Secret: "Synthetic password"}, &other, desk
+		},
+		"a password waiting to replace a key": func(a *serverAccount) {
+			a.Next = &Credential{Kind: "password", Username: "deploy", Secret: "Synthetic password"}
+		},
+		"a key waiting to replace another name's password": func(a *serverAccount) {
+			a.Current, a.Next = Credential{Kind: "password", Username: "ops", Secret: "Synthetic password"}, &other
+		},
 		"a key brought from elsewhere": func(a *serverAccount) { a.Current.Generated = false },
 		"a used password": func(a *serverAccount) {
 			a.Current = Credential{Kind: "password", Username: "ops", Secret: "Synthetic password", Used: true}
 		},
+		"a key marked used as a whole":           func(a *serverAccount) { a.Current.Used = true },
 		"a public half not the key's own":        func(a *serverAccount) { a.Current.Public = other.Public },
 		"a name with spaces around it":           func(a *serverAccount) { a.Current.Username = " deploy" },
 		"no setter":                              func(a *serverAccount) { a.SetBy = "" },
@@ -372,11 +401,32 @@ func TestServerAccountRecordsAreCheckedOnRead(t *testing.T) {
 		"a waiting key for another account":      func(a *serverAccount) { n := other; n.Username = "root"; a.Next = &n },
 		"a waiting key equal to the current one": func(a *serverAccount) { n := a.Current; a.Next = &n },
 		"a waiting key already used":             func(a *serverAccount) { n := other; n.Used = true; a.Next = &n },
-		"another server's record":                func(a *serverAccount) { a.Server = one },
 		"another ID":                             func(a *serverAccount) { a.ID = strings.Repeat("b", 32) },
-		"people out of order":                    func(a *serverAccount) { a.People = []string{strings.Repeat("f", 32), strings.Repeat("0", 32)} },
-		"a person twice":                         func(a *serverAccount) { a.People = []string{b.ID, b.ID} },
-		"a person by name":                       func(a *serverAccount) { a.People = []string{"bob"} },
+		"no server":                              func(a *serverAccount) { a.Links = nil },
+		"a server that is not listed":            func(a *serverAccount) { a.Links[0].Server = strings.Repeat("e", 32) },
+		"a link without an ID":                   func(a *serverAccount) { a.Links[0].ID = "" },
+		"a key on a desktop":                     func(a *serverAccount) { a.Links[0].Server = desk },
+		"one server twice": func(a *serverAccount) {
+			a.Links = []accountLink{{ID: id, Server: two}, {ID: strings.Repeat("b", 32), Server: two}}
+		},
+		"servers out of order": func(a *serverAccount) { a.Links = slices.Clone(both); slices.Reverse(a.Links) },
+		"one link ID twice": func(a *serverAccount) {
+			a.Links = slices.Clone(both)
+			a.Links[1].ID = a.Links[0].ID
+		},
+		"a password marked used on a server": func(a *serverAccount) {
+			a.Current = Credential{Kind: "password", Username: "ops", Secret: "Synthetic password"}
+			a.Links[0].Used = true
+		},
+		"too many servers": func(a *serverAccount) {
+			a.Links = nil
+			for i := range maxAccountServers + 1 {
+				a.Links = append(a.Links, accountLink{ID: fmt.Sprintf("%032x", i+1), Server: fmt.Sprintf("%032x", 1000+i)})
+			}
+		},
+		"people out of order": func(a *serverAccount) { a.People = []string{strings.Repeat("f", 32), strings.Repeat("0", 32)} },
+		"a person twice":      func(a *serverAccount) { a.People = []string{b.ID, b.ID} },
+		"a person by name":    func(a *serverAccount) { a.People = []string{"bob"} },
 		"too many people": func(a *serverAccount) {
 			a.People = nil
 			for i := range maxAccountPeople + 1 {
@@ -386,64 +436,94 @@ func TestServerAccountRecordsAreCheckedOnRead(t *testing.T) {
 	}
 	for name, change := range variants {
 		bad := base
-		bad.People = slices.Clone(base.People)
+		bad.People, bad.Links = slices.Clone(base.People), slices.Clone(base.Links)
 		change(&bad)
-		write(two, id, bad)
-		if _, e := f.store.readServerAccount(two, id); e == nil {
+		write(id, bad)
+		if _, e := f.store.readServerAccount("", id); e == nil {
 			t.Fatalf("%s was read", name)
 		}
-		if verify() == nil {
+		if verify() == nil || listed() == nil {
 			t.Fatalf("a store holding %s verified", name)
 		}
 	}
+	write(id, base)
 	// A record that reads but lists someone who does not exist, or an
 	// auditor, fails the backup check.
 	_, d := f.person("dave", roleAuditor)
 	for name, person := range map[string]string{"someone who does not exist": strings.Repeat("e", 32), "an auditor": d.ID} {
 		listed := base
 		listed.People = []string{person}
-		write(two, id, listed)
+		write(id, listed)
 		if _, e := f.store.readServerAccount(two, id); e != nil || verify() == nil {
 			t.Fatalf("a store with %s on an account verified", name)
 		}
 	}
-	// Two accounts on one server under one name, whatever its case, fail it.
+	write(id, base)
+	// Two accounts on one server under one name, whatever its case, fail it,
+	// and so do two links of one ID, or a link with another account's ID: a
+	// person opens a link by its ID alone.
+	twinID := strings.Repeat("c", 32)
 	twin := base
-	twin.Current = other
+	twin.ID, twin.Current, twin.Links = twinID, other, []accountLink{{ID: twinID, Server: one}}
 	twin.Current.Username = "DEPLOY"
-	twin.Server = one
-	write(one, id, twin)
+	write(twinID, twin)
 	if verify() == nil {
 		t.Fatal("two accounts with one name verified")
 	}
-	remove(one, id)
-	write(two, id, base)
+	twin.Current.Username = "ops"
+	elsewhere := base
+	elsewhere.Links = []accountLink{{ID: strings.Repeat("d", 32), Server: two}}
+	write(id, elsewhere)
+	for name, link := range map[string]accountLink{"a link ID another account's link has": {ID: strings.Repeat("d", 32), Server: one}, "another account's ID": {ID: id, Server: one}} {
+		twin.Links = []accountLink{link}
+		write(twinID, twin)
+		if _, e := f.store.readServerAccount("", twinID); e != nil {
+			t.Fatalf("the record with %s did not read alone", name)
+		}
+		if verify() == nil || listed() == nil {
+			t.Fatalf("a store with %s on a link verified", name)
+		}
+	}
+	remove(twinID)
+	write(id, base)
+	if verify() != nil {
+		t.Fatal("the store did not verify again")
+	}
 	// A key is for SSH alone.
 	if accountSecret("rdp", base.Current) || !accountSecret("ssh", base.Current) {
 		t.Fatal("a key's protocol was not checked")
 	}
-	// A record copied under another server's name does not open, and a record
-	// for no server fails the backup check.
-	move := func(fromServer, toServer string) {
-		t.Helper()
-		if e := f.store.update(func(tx *bolt.Tx) error {
-			bucket := tx.Bucket(serverAccountBucket)
-			raw := append([]byte(nil), bucket.Get(accountKey(fromServer, id))...)
-			if e := bucket.Delete(accountKey(fromServer, id)); e != nil {
-				return e
-			}
-			return bucket.Put(accountKey(toServer, id), raw)
-		}); e != nil {
-			t.Fatal(e)
+	// A record copied under another ID does not open, nor one sealed as an
+	// earlier version's account.
+	if e := f.store.update(func(tx *bolt.Tx) error {
+		bucket := tx.Bucket(serverAccountBucket)
+		raw := append([]byte(nil), bucket.Get([]byte(id))...)
+		if e := bucket.Delete([]byte(id)); e != nil {
+			return e
 		}
+		return bucket.Put([]byte(twinID), raw)
+	}); e != nil {
+		t.Fatal(e)
 	}
-	move(two, one)
-	if _, e := f.store.readServerAccount(one, id); e == nil || verify() == nil {
-		t.Fatal("a record under another server's name was read")
+	if _, e := f.store.readServerAccount("", twinID); e == nil || verify() == nil {
+		t.Fatal("a record under another ID was read")
 	}
-	move(one, strings.Repeat("e", 32))
-	if verify() == nil {
-		t.Fatal("an account for no server verified")
+	remove(twinID)
+	if e := f.store.update(func(tx *bolt.Tx) error {
+		plain, e := json.Marshal(base)
+		if e != nil {
+			return e
+		}
+		sealed, e := f.store.seal(tx, "server-account", id, id, 1, plain)
+		if e != nil {
+			return e
+		}
+		return tx.Bucket(serverAccountBucket).Put([]byte(id), sealed)
+	}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.store.readServerAccount("", id); e == nil || verify() == nil {
+		t.Fatal("a record sealed as another kind was read")
 	}
 }
 
@@ -869,7 +949,7 @@ func TestServerAccountKeyReachesTheWorkerAndIsMarkedUsed(t *testing.T) {
 		if len(list) != 1 {
 			t.Fatal("account missing from the view")
 		}
-		return list[0].Used
+		return usedOn(list[0], target.ID)
 	}
 	if used() {
 		t.Fatal("a new key was marked used")

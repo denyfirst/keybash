@@ -47,7 +47,7 @@ func (f *ownedSSHFixture) OpenSSH(ctx context.Context, target *targetguard.Named
 	if e != nil {
 		return nil, ErrInvalidConfig
 	}
-	fixture := newFixture(f.t, fixtureOptions{host: f.host, password: f.password, shellFixture: func(c ssh.Channel) { _, _ = io.Copy(c, c) }})
+	fixture := newFixture(f.t, fixtureOptions{host: f.host, password: f.password, unwatched: true, shellFixture: func(c ssh.Channel) { _, _ = io.Copy(c, c) }})
 	// The ONLY loopback substitution is in this test. Production Worker uses
 	// Connect -> NamedTarget -> policy/literal dial with no override flag.
 	terminal, e := connect(ctx, target.Hostname(), func(context.Context) (net.Conn, error) { return fixture.client, nil }, Config{User: user, HostKey: pin, Password: value, Columns: 100, Rows: 30})

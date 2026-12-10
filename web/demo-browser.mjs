@@ -49,7 +49,7 @@ try {
   await account.locator('#enrollment button').click();
   await account.locator('#recovery').waitFor({state: 'visible'}); await settle();
   const recovery = (await account.locator('#recovery-codes').inputValue()).split('\n');
-  await account.locator('#saved-recovery').click(); await account.locator('#vault').waitFor({state: 'visible'}); await settle();
+  await account.locator('#saved-recovery').click(); await account.locator('#choose .choose-option', { hasText: 'A team' }).click(); await account.locator('#choose-done').click(); await account.locator('#vault').waitFor({state: 'visible'}); await settle();
   // The demo's one server gets an account with the demo person on it, as
   // the Servers page does (ADR 0010); signing in has just proved both factors.
   stage = 'sample account';

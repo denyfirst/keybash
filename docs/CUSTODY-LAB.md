@@ -131,6 +131,7 @@ Every account has one role, kept inside its encrypted record:
 | user (stored empty) | its own keys, passwords and connections, and its own account |
 | `admin` | the same, plus the Users page and the Installation page |
 | `auditor` | its own account only: no key, password, connection, server route or terminal |
+| `approver` | the same as a user, plus the Requests page: it answers requests for access to the accounts that name it as an approver, or name none (ADR 0019) |
 
 The bootstrap account is an administrator. A store from before roles that has
 exactly one account names it administrator when the gateway starts; a store
@@ -186,6 +187,31 @@ active administrator remains. Nobody, administrators included, can read
 another account's secrets: the API has no owner selector, and the list holds
 only id, name, role and state.
 
+Requests for access (ADR 0019) have an API of their own:
+
+- `GET /api/requests`, for approvers, administrators and auditors: the
+  newest 60 requests the viewer may see, each with at most three server
+  names and the count of the rest; `more` counts those not shown, and
+  `waiting` those the viewer may answer. An approved one says `running`
+  while the time it opened still runs, and `end` when the viewer may end it
+  now.
+- `POST /api/requests` with `account` (the link ID a card of
+  `/api/access` names), `seconds` and `reason`. A ready session is enough:
+  asking gives nothing. 404 when the person does not need approval for it or
+  is within an approved time, 409 when one waits already, 422 when nobody
+  else could approve it, 429 past a limit.
+- `POST /api/requests/{id}/withdraw`, by its asker.
+- `POST /api/requests/{id}/approve`, `/deny` (with an optional `reason`) and
+  `/end`: the Approver or Administrator role, a factor proved within the
+  fresh window, and the servers limit. 404 for a request the actor cannot
+  act on; 409, and the request closes, when it no longer applies.
+- An administrator sets how each person on an account connects with fresh
+  proof: `POST /api/accounts/{id}/grant` takes an optional `needs_approval`,
+  `yes` or `no`, and `approval-require` and `approval-lift` take `person`
+  (404 when they are not on it, 409 when they connect that way already).
+  `approver-grant` and `approver-revoke` take `person`, and `longest` takes
+  `seconds`.
+
 ## Vault and browser boundary
 
 Up to 256 accounts, 256 credentials/owner, 4096 overall, 64 MiB live credential
@@ -234,10 +260,11 @@ page; the button opens the pages and Sign out, and Escape or a tap elsewhere
 folds them again. Before the first connection a short guide lists the three
 steps. Until the second factor is done (phone setup, the code, the first
 recovery codes) the page is its card alone in the middle, with no menu, and
-Sign out under it. Deleting a key, a password or a connection first asks in a
-sheet.
+Sign out under it. On a copy set up since ADR 0021, the first administrator
+then answers who will use it, Just me or A team, on a card of the same kind.
+Deleting a key, a password or a connection first asks in a sheet.
 
-Each account chooses its look: light or dark (the system's until chosen),
+Each account chooses its look: System, Light or Dark (System until chosen),
 and the menu open or collapsed to its icons. The choice is kept with the
 account, not in the browser: a ready session of any role sends
 `POST /api/preferences {"theme","menu"}` with exactly the words `system`,
@@ -246,7 +273,17 @@ under the account's own name in the optional `preferences-v1` namespace,
 deleted with the account and carried by a backup. Every page arrives with it
 on its root tag (`data-theme`, `data-menu`), written only from those words, so
 it is right from the first paint. A look reaches no server and changes no
-security. Limit: an older binary's backup refuses a store that holds a look.
+security. A desktop's picture (`POST /api/preferences/picture`, `smooth` or
+`sharp`) and zoom (`POST /api/preferences/zoom`, one of `100`, `110`, `125`,
+`150`, `175` or `200`), and a terminal's text size
+(`POST /api/preferences/text`, those or `80` and `90`), are kept in the same
+record, `100` as none, and arrive on the session page's body tag. How the
+Servers page lays out its servers (`POST /api/preferences/servers`, `cards`
+or `list`) is kept there too, `cards` as none, and arrives on every
+workspace page's root tag as `data-servers="list"`. Limit: an older binary
+does not read a record holding a choice it does not know (a look, a picture,
+a zoom, a text size or a Servers view): its pages show none, it will not
+write over the record, and its backup refuses the store.
 
 All assets are local; no CDN, external authentication, telemetry, QR image URL,
 browser persistent storage or automatic clipboard read/write. The enrollment

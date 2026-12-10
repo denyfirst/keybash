@@ -96,7 +96,7 @@ type durableAccount struct {
 	// which an older binary (strict about unknown fields) can still read.
 	Enrollment    []byte `json:",omitempty"`
 	EnrollmentEnd int64  `json:",omitempty"`
-	// Role is roleUser (empty), roleAdmin or roleAuditor. Disabled refuses
+	// Role is roleUser (empty), roleAdmin, roleAuditor or roleApprover. Disabled refuses
 	// sign-in. Invited marks an account whose holder has not chosen a password
 	// yet: its password is random and unknown, and its setup code is the invite.
 	// All omitted when empty, like Enrollment, so earlier records keep their schema.
@@ -635,6 +635,15 @@ func (s *Store) bootstrap(code, name string, hash PasswordHash, now time.Time, n
 		if e = s.putMeta(tx, m); e != nil {
 			return e
 		}
+		// Who this Keybash is for is asked once the phone is set up (ADR
+		// 0021); until then nothing is chosen for them.
+		_, revision, e := s.mode(tx)
+		if e != nil {
+			return errRefused
+		}
+		if e = s.putMode(tx, modeAsk, revision); e != nil {
+			return e
+		}
 		for i := range notes {
 			notes[i].Actor = admin.ID
 		}
@@ -662,6 +671,9 @@ func (s *Store) CreateAccount(name, password string) (string, error) {
 			return e
 		}
 		setup = code
+		if e = s.teamForNewPerson(tx, time.Now(), ""); e != nil {
+			return e
+		}
 		return s.appendActivity(tx, time.Now(), activityEntry{Kind: "console-account-added", Person: made.ID})
 	})
 	if e != nil {

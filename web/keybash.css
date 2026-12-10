@@ -7,12 +7,13 @@
   amber and green already say whether a server's identity is verified, changed
   or not yet checked, and no control is drawn in a colour that means a verdict.
 
-  The scheme follows the system until a person chooses light or dark. The
-  choice is kept with their account on this server and arrives as data-theme
-  on the page's root, so the page is right from its first paint: the
-  workspace, the session pages and the closed page. The sign-in page comes
-  before the account, so this server leaves the browser a cookie holding only
-  the word, and draws the sign-in page from it. Every dark rule is written twice, for the system's dark unless
+  A person chooses System, Light or Dark. System, where every account starts,
+  follows the device; the other two are kept with the account on this server
+  and arrive as data-theme on the page's root, so the page is right from its
+  first paint: the workspace, the session pages and the closed page. The
+  sign-in page comes before the account, so this server leaves the browser a
+  cookie holding only the word, and draws the sign-in page from it; System
+  leaves none. Every dark rule is written twice, for the system's dark unless
   light was chosen and for a chosen dark, the same (web/assets_test.go).
 
   Every colour text is set in is checked for contrast against every surface in
@@ -69,6 +70,8 @@
   --term-live:   #6fbf92;
   --term-tool:   #22d3ee;
   --term-brand:  #ff5c6a;
+  /* Amber on the panel, as on a card: access that ends within the hour. */
+  --term-weak:   #d9a23c;
 
   --sans: "Schibsted Grotesk", "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui,
           -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -411,6 +414,7 @@ body.workspace {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   padding: 1.6rem 1rem;
   background: var(--paper-sunk);
   border-right: 1px solid var(--rule);
@@ -424,7 +428,7 @@ body.workspace {
   margin: 0 0 2.2rem;
 }
 /* The pages and the person, below the mark; on a phone, behind one button. */
-.rail-menu { display: flex; flex: 1; flex-direction: column; }
+.rail-menu { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .menu-toggle { display: none; }
 /* The pages' caption, with the button that folds the menu at its end. */
 .rail-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0 0.25rem 0.5rem 0.75rem; }
@@ -436,7 +440,13 @@ body.workspace {
   text-transform: uppercase;
   color: var(--ink-faint);
 }
-.rail-nav { display: grid; gap: 0.25rem; margin-bottom: 1.8rem; }
+/* When the window is too short for every page, the pages scroll by
+   themselves and Sign out below stays in view. The padding keeps the current
+   page's bar and a focus ring inside the part that scrolls. */
+.rail-nav {
+  display: grid; align-content: start; gap: 0.25rem; min-height: 0; margin: 0 -0.25rem 1.8rem -0.5rem; padding: 2px 0.25rem 2px 0.5rem;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rule) transparent;
+}
 .rail-item {
   display: flex;
   align-items: center;
@@ -480,6 +490,17 @@ svg .g-dot { fill: currentColor; stroke: none; }
 }
 .rail-foot p { margin: 0; font-size: 0.82rem; color: var(--ink-soft); overflow-wrap: anywhere; }
 .rail-foot button { width: 100%; margin-top: 0.8rem; }
+/* A short window: the menu tightens first, so an administrator's pages and
+   Sign out fit a laptop screen; only past that do the pages scroll. A touch
+   screen keeps its 44 px targets. */
+@media (min-width: 761px) and (max-height: 860px) and (pointer: fine) {
+  .rail { padding-top: 1.1rem; padding-bottom: 1.1rem; }
+  .rail-identity { margin-bottom: 1.3rem; }
+  .rail-nav { gap: 0.1rem; margin-bottom: 1rem; }
+  .rail-item { min-height: 36px; padding-top: 0.4rem; padding-bottom: 0.4rem; }
+  .rail-foot { padding-top: 0.8rem; }
+  .rail-foot button { margin-top: 0.6rem; }
+}
 
 .workspace-main { display: flex; flex-direction: column; min-width: 0; }
 .topbar {
@@ -579,7 +600,7 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
   .rail-menu { grid-column: 1 / -1; padding: 0.7rem 0 0.4rem; }
   .rail:not([data-open]) .rail-menu { display: none; }
   .rail-head { display: none; }
-  .rail-nav { margin: 0 0 0.8rem; }
+  .rail-nav { margin: 0 0 0.8rem; padding: 0; overflow: visible; }
   .rail-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.8rem 0.25rem 0; }
   .rail-foot button { width: auto; margin: 0; }
   .topbar { display: none; }
@@ -681,40 +702,81 @@ body.signin-page {
 /* Waiting on a request: the pointer says so; the buttons keep their faces. */
 body[data-busy] button:disabled { cursor: progress; }
 
-/* ── The look: light or dark, and the menu open or collapsed ──────────── */
+/* ── The look: the colour scheme, and the menu open or collapsed ───────── */
 /* Both are kept with the account and arrive on the page's root (data-theme,
-   data-menu). Their buttons are quiet squares: the menu's inside the menu,
-   at the end of its caption; the scheme's at the far end of the bar, and on
-   a phone by Sign out in the menu. */
+   data-menu). The scheme is one of three, in a track like the sheets' choices:
+   System, the start, follows the device; Light and Dark stay as chosen. The
+   chosen one sits on a small card that slides to it. It is at the far end of
+   the bar, its icons named when pointed at, and on a phone on a row of its own
+   in the menu, with its words. The menu's button is a quiet square inside the
+   menu, at the end of its caption. */
 .topbar { justify-content: flex-start; gap: 0.7rem; }
-.topbar .theme-toggle { margin-left: auto; }
-button.rail-collapse, button.theme-toggle { flex: none; width: 2.25rem; height: 2.25rem; min-height: 0; margin: 0; padding: 0; color: var(--ink-soft); }
-button.rail-collapse { width: 2rem; height: 2rem; color: var(--ink-faint); }
+.topbar .scheme { margin-left: auto; }
+button.rail-collapse { flex: none; width: 2rem; height: 2rem; min-height: 0; margin: 0; padding: 0; color: var(--ink-faint); }
 button.rail-collapse:hover:not(:disabled) { color: var(--ink); }
 button.rail-collapse .button-glyph { width: 1.15rem; height: 1.15rem; stroke-width: 1.7; transition: transform 0.25s ease; }
-.theme-glyph { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.3s ease; }
-/* The scheme's button shows where it goes: a moon on light, a sun on dark. */
-.theme-toggle .theme-sun { display: none; }
-@media screen and (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .theme-toggle .theme-sun { display: inline; }
-  :root:not([data-theme="light"]) .theme-toggle .theme-moon { display: none; }
+.scheme {
+  --cell: 1.75rem;
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  background: var(--paper-sunk);
+  border: 1px solid var(--rule);
+  border-radius: calc(var(--radius) + 2px);
 }
-@media screen {
-  :root[data-theme="dark"] .theme-toggle .theme-sun { display: inline; }
-  :root[data-theme="dark"] .theme-toggle .theme-moon { display: none; }
+/* The card: a third of the track, moved by the choice the page shows. Until
+   the page has set one it is not drawn, so it never slides in on arrival. */
+.scheme::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 3);
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: calc(var(--radius) - 1px);
+  box-shadow: var(--shadow);
+  transition: transform 0.25s ease;
 }
-.theme-toggle:hover .theme-glyph { transform: rotate(18deg); }
-.theme-toggle[data-turning] .theme-glyph { animation: turn 0.5s ease; }
-@keyframes turn { from { transform: rotate(-120deg) scale(0.5); } }
-.rail-foot .theme-toggle { display: none; }
+.scheme:not(:has(input:checked))::before { display: none; }
+.scheme:has(input[value="light"]:checked)::before { transform: translateX(100%); }
+.scheme:has(input[value="dark"]:checked)::before { transform: translateX(200%); }
+.scheme-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  width: var(--cell);
+  height: var(--cell);
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  border-radius: calc(var(--radius) - 1px);
+  color: var(--ink-faint);
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+.scheme-option:hover, .scheme-option:has(input:checked) { color: var(--ink); }
+.scheme-option:has(input:focus-visible) { outline: 2px solid var(--link); outline-offset: 2px; }
+.scheme-glyph { flex: none; width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.scheme-option[data-turning] .scheme-glyph { animation: turn 0.45s ease; }
+@keyframes turn { from { transform: rotate(-90deg) scale(0.55); } }
+/* In the bar the icons carry the choice; their words stay for screen readers. */
+.topbar .scheme-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rail-foot .scheme { display: none; }
 #logout .button-glyph { width: 1.05rem; height: 1.05rem; }
 @media (max-width: 760px) {
-  .rail-foot { gap: 0.5rem; }
-  .rail-foot .theme-toggle { display: inline-flex; margin-left: auto; }
+  .rail-foot { flex-wrap: wrap; gap: 0.7rem 0.5rem; }
+  .rail-foot .scheme { display: flex; order: -1; width: 100%; }
+  .rail-foot .scheme-option { flex: 1; width: auto; }
 }
 /* A finger needs 44 px, as everywhere else. */
 @media (max-width: 760px), (pointer: coarse) {
-  button.rail-collapse, button.theme-toggle { width: 2.75rem; height: 2.75rem; }
+  button.rail-collapse { width: 2.75rem; height: 2.75rem; }
+  .scheme { --cell: 2.75rem; }
 }
 
 /* Collapsed, the menu keeps its icons: each page's name, still read aloud,
@@ -736,9 +798,12 @@ button.rail-collapse .button-glyph { width: 1.15rem; height: 1.15rem; stroke-wid
     clip-path: inset(50%);
     white-space: nowrap;
   }
+  /* Placed against the window, beside the folded menu, so pages that scroll
+     do not cut the name off; --peek is the middle of the item pointed at. */
   :root[data-menu="collapsed"] :is(.rail-item, #logout):is(:hover, :focus-visible) .rail-label {
-    top: 50%;
-    left: calc(100% + 0.7rem);
+    position: fixed;
+    top: var(--peek, 50%);
+    left: 5.3rem;
     z-index: 20;
     width: auto;
     height: auto;

@@ -80,7 +80,7 @@ jobs:
           "${pnpm}" --dir web audit
           node web/vendor.mjs
           test -z "$(git status --porcelain)"
-          node --test web/paste.test.mjs web/clock.test.mjs web/desktop-workspace.test.mjs web/remote-desktop-input.test.mjs web/remote-desktop-gfx.test.mjs
+          node --test web/paste.test.mjs web/clock.test.mjs web/desktop-workspace.test.mjs web/remote-desktop-input.test.mjs web/remote-desktop-gfx.test.mjs web/session-ends.test.mjs
           "${pnpm}" --dir web exec playwright install --with-deps chromium
 
       - name: Verify the pinned toolchain and module files
@@ -122,7 +122,10 @@ jobs:
         run: |
           set -eu
           go vet ./...
-          go test -race -shuffle=on -count=1 -timeout=5m ./...
+          # internal/identity alone takes two to five minutes under -race: every
+          # fixture account is hashed with Argon2 at its production cost, which
+          # tests do not lower. Ten minutes still stops a hang.
+          go test -race -shuffle=on -count=1 -timeout=10m ./...
           # Count budgets avoid Go #75804's duration-cancellation race.
           # Every fuzz target must complete two million executions; no failure
           # is suppressed or retried. The hard timeout still detects hangs.
@@ -219,6 +222,15 @@ jobs:
             fetch -q --depth 1 origin "${GITHUB_SHA}"
           unset auth
           git checkout -q FETCH_HEAD
+
+      # Business code is built in its own repository (ADR 0020): no
+      # `*_business.go` file, `business/` directory or `business` build
+      # constraint may land here.
+      - name: Keep Business code out of this repository
+        run: |
+          set -eu
+          python3 scripts/edition-guard-test.py
+          python3 scripts/edition-guard.py
 
       - name: Install pinned analysis tools outside the repository
         run: |

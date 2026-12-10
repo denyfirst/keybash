@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { pasteBytes } from './paste.mjs';
 
 const config = JSON.parse(readFileSync(0, 'utf8'));
 const url = new URL(config.Origin);
@@ -36,6 +37,10 @@ async function paste(text) {
     element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
   }, text);
 }
+// Nearly 32 KiB of script, 800 lines that each count one and a last that
+// prints the count. With bracketed paste's marks it is still under the limit.
+const many = ['n=0', ...Array.from({ length: 800 }, (_, i) => `n=$((n+1)) # ${String(i + 1).padStart(4, '0')} ${'x'.repeat(21)}`), "printf 'KB_%s\\n' \"LINES_$n\""].join('\n');
+assert(pasteBytes(many, true) > 32000 && pasteBytes(many, true) <= 32768, 'the long paste is not near the limit');
 async function command(text) {
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.insertText(text); await page.keyboard.press('Enter');
@@ -61,6 +66,41 @@ try {
   const cookies = await context.cookies();
   assert(cookies.some(cookie => cookie.name === '__Host-keybash-lab' && cookie.httpOnly && cookie.secure && cookie.sameSite === 'Strict'));
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+
+  // The text size: − and + step it, and so do Ctrl+=, Ctrl+− and Ctrl+0 in
+  // the terminal; each size gives the terminal the columns it leaves.
+  const columns = async () => Number((await page.locator('#size').innerText()).split(' × ')[0]);
+  const sized = async (percent, pixels) => {
+    await page.locator('#text-percent').filter({ hasText: new RegExp(`^${percent}%$`) }).waitFor();
+    await page.waitForFunction(pixels => parseFloat(getComputedStyle(document.querySelector('.xterm-rows')).fontSize) === pixels, pixels);
+    assert.equal(await page.getByRole('button', { name: `Text size ${percent}%`, exact: true }).count(), 1);
+  };
+  await sized(100, 13);
+  const wide = await columns();
+  await page.getByRole('button', { name: 'Larger text', exact: true }).click();
+  await sized(110, 14);
+  await page.waitForFunction(wide => Number(document.getElementById('size').textContent.split(' × ')[0]) < wide, wide);
+  // A click gives the keys back to the terminal.
+  const typing = () => page.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') ?? false);
+  assert.equal(await typing(), true, 'a click on + keeps the keys from the terminal');
+  await page.keyboard.press('Control+Minus'); await sized(100, 13);
+  await page.keyboard.press('Control+Minus'); await sized(90, 12);
+  await page.getByRole('button', { name: 'Smaller text', exact: true }).click(); await sized(80, 10);
+  assert.equal(await page.getByRole('button', { name: 'Smaller text', exact: true }).isDisabled(), true, 'the smallest size can still be made smaller');
+  assert.equal(await typing(), true, 'a click on − keeps the keys from the terminal');
+  for (const percent of [90, 100, 110, 125, 150, 175, 200]) { await page.keyboard.press('Control+Equal'); await sized(percent, Math.round(13 * percent / 100)); }
+  assert.equal(await page.getByRole('button', { name: 'Larger text', exact: true }).isDisabled(), true, 'the largest size can still be made larger');
+  await page.keyboard.press('Control+Equal'); await sized(200, 26);
+  await page.keyboard.press('Control+0'); await sized(100, 13);
+  // From the keyboard the button keeps them.
+  await page.getByRole('button', { name: 'Larger text', exact: true }).focus(); await page.keyboard.press('Enter'); await sized(110, 14);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'text-larger', 'Enter on + moved the keys away');
+  await page.getByRole('button', { name: 'Text size 110%', exact: true }).click(); await sized(100, 13);
+  assert.equal(await typing(), true, 'a click on the percentage keeps the keys from the terminal');
+  // xterm's first measure of a cell may differ from a later one by a hair,
+  // which can make one column of the window's width.
+  await page.waitForFunction(wide => Math.abs(Number(document.getElementById('size').textContent.split(' × ')[0]) - wide) <= 1, wide);
+  assert.deepEqual(errors, []);
 
   if (config.Mode === 'linux') {
     // History: the first of 3,000 lines is still there to scroll back to.
@@ -126,11 +166,33 @@ try {
     assert(!(await page.locator('.xterm-rows').innerText()).includes('KB_MULTILINE'));
     await page.locator('.xterm-helper-textarea').focus(); await page.keyboard.press('Enter');
     await visible('KB_MULTILINE'); await visible('KB_END');
+    // Nearly 32 KiB reaches Bash whole: each of its 800 lines runs.
+    await paste(many);
+    await page.getByRole('button', { name: 'Send to terminal' }).click();
+    await page.locator('.xterm-helper-textarea').focus(); await page.keyboard.press('Enter');
+    await page.locator('.xterm-rows').filter({ hasText: 'KB_LINES_800' }).waitFor({ timeout: 30000 });
+    // Bash asked for bracketed paste, so one byte under 32 KiB of text, with
+    // the marks, is over: it is refused whole and nothing is sent.
+    await command('clear');
+    await page.evaluate(() => { document.getElementById('notice').textContent = ''; });
+    await paste('KB_OVER' + 'a'.repeat(32757 - 7));
+    await page.locator('#notice').filter({ hasText: '32 KiB' }).waitFor();
+    assert(!(await page.locator('.xterm-rows').innerText()).includes('KB_OVER'), 'a paste over the limit was sent');
     await page.setViewportSize({ width: 1450, height: 900 });
     await page.waitForTimeout(200);
     await command('stty size');
     const size = (await page.locator('#size').innerText()).split(' × ').map(Number);
     await visible(`${size[1]} ${size[0]}`);
+    // A larger text size gives the server fewer columns and rows.
+    await page.getByRole('button', { name: 'Larger text', exact: true }).click();
+    await page.getByRole('button', { name: 'Larger text', exact: true }).click();
+    await page.locator('#text-percent').filter({ hasText: /^125%$/ }).waitFor(); await page.waitForTimeout(300);
+    await command('clear'); await command('stty size');
+    const larger = (await page.locator('#size').innerText()).split(' × ').map(Number);
+    assert(larger[0] < size[0] && larger[1] < size[1], 'a larger text size left as many cells');
+    await visible(`${larger[1]} ${larger[0]}`);
+    await page.locator('.xterm-helper-textarea').focus(); await page.keyboard.press('Control+0');
+    await page.locator('#text-percent').filter({ hasText: /^100%$/ }).waitFor(); await page.waitForTimeout(300);
     await command("stty -echo; bash --noprofile --norc -c 'printf \"KB_%s\\n\" INTERRUPT; exec sleep 30'");
     await visible('KB_INTERRUPT');
     await page.locator('.xterm-helper-textarea').focus(); await page.keyboard.press('Control+c');
@@ -139,6 +201,10 @@ try {
     await paste('APPROVED_ONE\nAPPROVED_TWO');
     await page.getByRole('button', { name: 'Send to terminal' }).click();
     await visible('APPROVED_ONE'); await visible('APPROVED_TWO');
+    // Nearly 32 KiB arrives whole: the fixture echoes it back to its last line.
+    await paste(many);
+    await page.getByRole('button', { name: 'Send to terminal' }).click();
+    await visible('"LINES_$n"');
     await page.evaluate(() => { labClipboard.denied = true; });
     await page.getByRole('button', { name: 'Paste', exact: true }).click();
     await page.locator('#clipboard-panel').waitFor({ state: 'visible' });

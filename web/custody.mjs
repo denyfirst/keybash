@@ -1,7 +1,12 @@
 import { systems } from '/systems.mjs';
 import { clockGap, clockWords, sixDigits } from '/clock.mjs';
 const $ = id => document.getElementById(id);
-let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '';
+let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '', myName = '';
+// Who this Keybash is for (ADR 0021), told to administrators only: 'ask'
+// until the first answer, then 'personal' or 'team'. It changes which pages
+// show, never what the server allows.
+let useMode = '';
+const personal = () => role === 'admin' && useMode === 'personal';
 // The page's answer goes where the person is looking: into the open sheet
 // that asked, or under the page.
 const notice = text => {
@@ -9,7 +14,7 @@ const notice = text => {
   if (sheet) { sheet.textContent = text; $('notice').textContent = ''; } else $('notice').textContent = text;
 };
 const dialogNotice = text => document.querySelectorAll('.dialog-notice').forEach(el => { el.textContent = text; });
-const sections = ['enroll', 'challenge', 'recovery', 'vault'];
+const sections = ['enroll', 'challenge', 'recovery', 'choose', 'vault'];
 const idOK = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 // A typed password or code leaves the page as soon as it is sent, and when the
 // page goes out of view.
@@ -59,7 +64,7 @@ function showSeed(secret, rows) {
 }
 function clearAll() {
   clearInputs(); hideSeed(); csrf = ''; pendingPerson = null; pendingServer = null; scanned = null; pendingDelete = null;
-  for (const id of ['account', 'account-name', 'focus-account', 'access', 'people', 'person-code', 'servers', 'server-networks', 'server-card', 'accounts', 'person-card', 'person-access', 'key-command', 'server-name-now', 'server-system-now']) if ($(id)) $(id).textContent = '';
+  for (const id of ['account', 'account-name', 'focus-account', 'access', 'people', 'person-code', 'servers', 'server-networks', 'server-card', 'accounts', 'person-card', 'person-access', 'key-command', 'server-name-now', 'server-system-now', 'requests-waiting', 'requests-done', 'account-request']) if ($(id)) $(id).textContent = '';
   document.querySelectorAll('.avatar').forEach(avatar => { avatar.textContent = ''; });
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   if ($('recovery-codes')) $('recovery-codes').value = '';
@@ -184,8 +189,18 @@ function errorMessage(error) {
   if (error.status === 'folder-taken') return 'A folder already has that name. Choose another.';
   if (error.status === 'folder-name') return 'A folder’s name is 1 to 60 characters, with no space at either end.';
   if (error.status === 'folder-full') return 'There are 64 folders already, the most Keybash keeps. Delete one first.';
+  if (error.status === 'folder-gone') return 'That folder was deleted meanwhile. Choose another, or No folder.';
   if (error.status === 'account-taken') return 'This server already has an account with that name. Choose it from the list instead.';
   if (error.status === 'account-full') return 'That was not allowed: a server holds at most 16 accounts, and an auditor signs in to none.';
+  if (error.status === 'account-taken-on') return 'One of those servers already has an account with that name, so nothing changed. Reload the page and choose again.';
+  if (error.status === 'pick-none') return 'Choose at least one server.';
+  if (error.status === 'proof-wrong') return 'That is not this account’s password, so nothing changed. Keybash records each wrong try.';
+  if (error.status === 'proof-limit') return 'Too many wrong passwords for this account in the last hour. Try again later.';
+  if (error.status === 'ask-waiting') return 'A request of yours for this account waits already. Withdraw it on its card to ask again.';
+  if (error.status === 'ask-alone') return 'Nobody but you could approve a request for this account, so it was not sent. Ask an administrator to name an approver.';
+  if (error.status === 'ask-limit') return 'You have sent the most requests for now: eight may wait at once, and twenty go out in an hour. Withdraw one, or try later.';
+  if (error.status === 'ask-gone') return 'You no longer need approval for this account, or an approved time runs already. Reload the page.';
+  if (error.status === 'answer-stale') return 'This request no longer applies: it was answered, withdrawn or expired, or the person or the account changed. The list shows it as it is now.';
   if (error.status === 403) return 'That is not allowed. Reload the page and try again.';
   if (error.status === 404) return 'That is not here any more. Reload the page.';
   if (error.status === 428) return 'This needs your authentication code. Try again.';
@@ -264,6 +279,11 @@ const icons = {
   clock: ['M12 3.75a8.25 8.25 0 1 1 0 16.5a8.25 8.25 0 1 1 0-16.5z', 'M12 7.5V12l3 2'],
   // A backup's copy: a box that keeps.
   archive: ['M4.7 4.5h14.6a1.2 1.2 0 0 1 1.2 1.2v2.1a1.2 1.2 0 0 1-1.2 1.2H4.7a1.2 1.2 0 0 1-1.2-1.2V5.7a1.2 1.2 0 0 1 1.2-1.2z', 'M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9', 'M10 13h4'],
+  // Access on request (ADR 0019): a question, and the answer that lets in.
+  ask: ['M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9.5A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z', 'M10 9a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.3', 'dot:M12 13.35a.95.95 0 1 1 0 1.9a.95.95 0 1 1 0-1.9z'],
+  approve: ['M12 3.2l6.8 2.6v5.4c0 4.3-2.8 7.9-6.8 9.4-4-1.5-6.8-5.1-6.8-9.4V5.8z', 'M9.3 12.1l1.9 1.9 3.6-3.8'],
+  // Something that does not hold as it reads: a rule someone reaches around.
+  alert: ['M10.6 4.6a1.6 1.6 0 0 1 2.8 0l7.2 12.8a1.6 1.6 0 0 1-1.4 2.4H4.8a1.6 1.6 0 0 1-1.4-2.4z', 'M12 9.6v3.8', 'dot:M12 15.6a1 1 0 1 1 0 2a1 1 0 1 1 0-2z'],
 };
 function glyph(name, className) {
   const svg = document.createElementNS(svgNS, 'svg');
@@ -319,7 +339,7 @@ function emptyState(title, text, picture = 'terminal', action) {
     const cursor = document.createElement('span'); cursor.className = 'empty-cursor'; cursor.textContent = '▍';
     art.className = 'empty-art'; art.append('$ ', cursor);
   } else if (picture === 'folder') { art.className = 'empty-drive'; art.append(driveArt(null)); }
-  else { art.className = 'empty-key'; art.append(glyph('key', 'server-glyph')); }
+  else { art.className = 'empty-key'; art.append(glyph(picture === 'ask' ? 'ask' : 'key', 'server-glyph')); }
   box.append(art);
   const heading = document.createElement('p'); heading.className = 'empty-title'; heading.textContent = title;
   const body = document.createElement('p'); body.className = 'hint'; body.textContent = text;
@@ -367,6 +387,17 @@ function chipTerm(term) {
   tag.title = term.blocked ? 'Blocked on this account' : `Access ends ${momentWords(term.until)}`;
   return tag;
 }
+// Someone who needs approval (ADR 0019): within an approved time, until when
+// it runs; otherwise that they ask.
+const approvedNow = term => Number.isSafeInteger(term.open) && term.open > Date.now() / 1000;
+function chipApproval(term) {
+  const tag = make('span', 'chip-term'), open = approvedNow(term);
+  tag.dataset.term = open ? 'approved' : 'approval';
+  if (open) tag.append(glyph('clock', 'chip-glyph'), make('span', '', `approved until ${new Date(term.open * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`));
+  else tag.append(glyph('ask', 'chip-glyph'), make('span', '', 'needs approval'));
+  tag.title = open ? `A request approved lets them connect until ${momentWords(term.open)}` : 'Connects only within a time a request approved';
+  return tag;
+}
 const make = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
 const buttonIn = (parent, text, style, act) => { const b = make('button', style, text); b.type = 'button'; b.addEventListener('click', act); parent.append(b); return b; };
 // A link inside the workspace: it changes the page without leaving it.
@@ -382,7 +413,7 @@ const hostPort = (host, port) => `${host.includes(':') ? `[${host}]` : host}:${p
 // ── Your servers: one card per account the person is on ─────────────────
 // A row as the page gets it: the account, its server and whether it opens.
 // Nothing else, and never a secret, so a row with any other field is refused.
-const accessKeys = ['account', 'server', 'name', 'protocol', 'username', 'trust', 'unchecked', 'system', 'files', 'blocked', 'until', 'folder'];
+const accessKeys = ['account', 'server', 'name', 'protocol', 'username', 'trust', 'unchecked', 'system', 'files', 'blocked', 'until', 'folder', 'ask', 'request', 'longest', 'reaches', 'denied', 'alone'];
 // A person's term on the account (ADR 0016): blocked, and the moment their
 // access ends, each absent when not set.
 const termOK = (blocked, until) => (blocked === undefined || blocked === true) && (until === undefined || Number.isSafeInteger(until) && until > 0);
@@ -392,7 +423,21 @@ const filesWords = { download: 'Download only', both: 'Upload and download' };
 const accessRowOK = x => typeof x === 'object' && x !== null && Object.keys(x).every(key => accessKeys.includes(key)) && idOK(x.account) && idOK(x.server) &&
   typeof x.name === 'string' && x.name.length >= 1 && x.name.length <= 160 && ['ssh', 'rdp'].includes(x.protocol) && typeof x.username === 'string' && x.username.length >= 1 && x.username.length <= 128 &&
   ['verified', 'stopped', 'unavailable'].includes(x.trust) && (x.unchecked === undefined || x.unchecked === true && x.protocol === 'rdp') && (x.system === undefined || Object.hasOwn(systems, x.system)) && filesOK(x.files, x.protocol) &&
-  termOK(x.blocked, x.until) && (x.folder === undefined || folderNameOK(x.folder));
+  termOK(x.blocked, x.until) && (x.folder === undefined || folderNameOK(x.folder)) && askOK(x);
+// Access on request (ADR 0019): the times a request may ask for, in seconds.
+const requestTimes = [900, 3600, 14400, 28800, 86400, 604800];
+const timeWords = { 900: '15 minutes', 3600: '1 hour', 14400: '4 hours', 28800: '8 hours', 86400: '1 day', 604800: '7 days' };
+// A reason as the gateway takes it: one line of 3 to 200 characters, no
+// space at either end, and no control or invisible formatting character.
+const reasonOK = text => typeof text === 'string' && text.trim() === text && [...text].length >= 3 && [...text].length <= 200 && !/[\p{Cc}\p{Cf}\uFFFD]/u.test(text);
+// One line, as typed: runs of spaces become one.
+const oneLine = text => text.trim().replace(/\s+/g, ' ');
+// A card of an account the person needs approval for, outside an approved
+// time: what their requests say of it, and nothing it would open.
+const askOK = x => x.ask === undefined ? ['request', 'longest', 'reaches', 'denied', 'alone'].every(key => x[key] === undefined) :
+  ['ask', 'waiting'].includes(x.ask) && (x.ask === 'waiting' ? idOK(x.request) : x.request === undefined) && requestTimes.includes(x.longest) &&
+  Number.isInteger(x.reaches) && x.reaches >= 1 && x.reaches <= 256 && (x.denied === undefined || x.ask === 'ask' && (x.denied === '-' || reasonOK(x.denied))) &&
+  (x.alone === undefined || x.alone === true && x.ask === 'ask') && x.blocked === undefined && x.until === undefined && x.files === undefined;
 const trustWords = { verified: 'Ready', stopped: 'Server changed', unavailable: 'Unavailable' };
 const blockedHelp = 'An administrator blocked your access to this server. Ask them if you need it again.';
 const trustHelp = {
@@ -400,6 +445,7 @@ const trustHelp = {
   unavailable: 'This server does not open right now: it is outside the networks Keybash may reach, or its certificate has ended. Your administrator can see this.',
 };
 function accessCard(row) {
+  if (row.ask) return askCard(row);
   const card = make('article', 'server-card'); card.dataset.account = row.account; card.dataset.trust = row.trust;
   card.dataset.find = [row.name, row.username, row.folder ?? ''].join(' ').toLowerCase();
   if (row.blocked) card.dataset.access = 'blocked';
@@ -425,6 +471,76 @@ function accessCard(row) {
     card.append(actions);
   }
   return card;
+}
+// An account one needs approval for (ADR 0019), outside an approved time: its
+// server as on any card, with Ask for access, or Waiting and Withdraw while a
+// request waits. An account on more than one server has a card on each, and
+// asking from any asks for all.
+function askCard(row) {
+  const card = make('article', 'server-card ask-card'); card.dataset.account = row.account; card.dataset.access = row.ask;
+  card.dataset.find = [row.name, row.username, row.folder ?? ''].join(' ').toLowerCase();
+  const head = make('div', 'server-card-head'), titles = make('div', 'server-titles');
+  titles.append(make('h3', 'server-name', row.name), make('p', 'server-kind', [kindWords(row.protocol), systems[row.system]?.title].filter(Boolean).join(' · ')));
+  const state = make('span', 'trust-state pill', row.ask === 'waiting' ? 'Waiting' : 'On request'); state.dataset.trust = row.ask;
+  head.append(serverTile(row), titles, state); card.append(head, serverScreen(row.username, row.name, row.protocol));
+  const all = row.reaches > 1 ? ` It signs in on ${row.reaches} servers, and approval opens all of them.` : '';
+  if (row.ask === 'waiting') card.append(make('p', 'server-help', `Your request waits for an approver. Connect shows here once it is approved.${all}`));
+  else if (row.alone) card.append(make('p', 'server-help', 'You need approval for this account, but nobody else could approve a request for it. Ask an administrator to name an approver.'));
+  else {
+    card.append(make('p', 'server-help', `Ask, and an approver can let you in for up to ${timeWords[row.longest]}.${all}`));
+    if (row.denied) {
+      const note = make('p', 'ask-denied'); note.append(make('strong', '', 'Your last request was not approved'));
+      if (row.denied === '-') note.append('. You can ask again.'); else note.append(': ', make('q', '', row.denied));
+      card.append(note);
+    }
+  }
+  const actions = make('div', 'server-actions');
+  if (row.ask === 'waiting') buttonIn(actions, 'Withdraw', 'secondary', () => { void run(() => withdrawAsk(row)); });
+  else if (!row.alone) buttonIn(actions, 'Ask for access', 'ask-button', () => openAsk(row)).prepend(glyph('ask', 'button-glyph'));
+  if (actions.childElementCount) card.append(actions);
+  return card;
+}
+// The sheet asks for how long, up to the account's longest time, and why.
+// Sending gives nothing, so it needs no code.
+let askAt = null;
+function openAsk(row) {
+  if (busy) return;
+  askAt = { account: row.account, name: row.username };
+  dialogNotice(''); $('ask-form').reset();
+  $('ask-title').textContent = `Ask for ${row.username}`;
+  const where = row.reaches > 1 ? `${row.name} and ${row.reaches - 1} more ${row.reaches === 2 ? 'server' : 'servers'}` : row.name;
+  $('ask-lead').textContent = `On ${where}. An approver or an administrator answers it; a request nobody answers expires after 24 hours.`;
+  // The times are how long the access lasts once approved, not how long the
+  // approvers have to answer: the sheet says so under them.
+  const allowed = requestTimes.filter(t => t <= row.longest), first = allowed.includes(3600) ? 3600 : allowed[0];
+  $('ask-times').replaceChildren(make('legend', '', 'How long you need it'), ...allowed.map(t => timeOption('ask-time', t, t === first)));
+  $('ask-times-hint').textContent = `Your time starts when it is approved, not now. ${row.username} allows up to ${timeWords[row.longest] ?? 'its longest time'}.`;
+  $('ask-dialog').showModal(); $('ask-reason').focus();
+}
+function timeOption(name, seconds, checked) {
+  const label = make('label', 'time-option'), input = make('input'); input.type = 'radio'; input.name = name; input.value = String(seconds); input.checked = checked;
+  label.append(input, make('span', '', timeWords[seconds]));
+  return label;
+}
+$('ask-cancel')?.addEventListener('click', () => $('ask-dialog').close());
+$('ask-dialog')?.addEventListener('close', () => { askAt = null; });
+bind('ask-form', async () => {
+  const at = askAt, seconds = Number($('ask-times').querySelector('input:checked')?.value), reason = oneLine($('ask-reason').value);
+  if (!at) return;
+  if (!requestTimes.includes(seconds)) { notice('Choose for how long.'); return; }
+  if (!reasonOK(reason)) { notice('Say why in 3 to 200 characters, on one line.'); return; }
+  try { await request('/api/requests', 'POST', { account: at.account, seconds: String(seconds), reason }); }
+  catch (error) {
+    const status = { 409: 'ask-waiting', 422: 'ask-alone', 429: 'ask-limit', 404: 'ask-gone', 403: 'ask-gone' }[error.status];
+    throw status ? Object.assign(new Error('refused'), { status }) : error;
+  }
+  $('ask-dialog').close(); await loadAccess();
+  notice(`Request sent: ${at.name} for ${timeWords[seconds]}. Connect shows on its card once it is approved.`);
+});
+async function withdrawAsk(row) {
+  try { await request(`/api/requests/${row.request}/withdraw`, 'POST', {}); notice(`Withdrawn: your request for ${row.username}.`); }
+  catch (error) { if (![404, 409].includes(error?.status)) throw error; notice('That request was answered or ended meanwhile.'); }
+  await loadAccess();
 }
 // The accounts a person is on, checked whole; Your servers and Files read it.
 async function accessRows() {
@@ -551,26 +667,52 @@ const fingerprintOK = value => typeof value === 'string' && (sshPrintOK(value) |
 // A key's line for the account's authorized_keys, as Keybash writes it.
 const lineOK = value => typeof value === 'string' && value.length < 240 && /^restrict,pty ssh-ed25519 [A-Za-z0-9+/]+={0,2} keybash$/.test(value);
 // The terms of people on an account (ADR 0016): each for someone listed, one
-// each, in order, and with something set.
-const termsOK = (terms, people) => Array.isArray(terms) && terms.length <= people.length && terms.every((t, i) => typeof t === 'object' && t !== null &&
-  Object.keys(t).every(key => ['person', 'blocked', 'until'].includes(key)) && people.includes(t.person) && termOK(t.blocked, t.until) &&
-  (t.blocked || t.until) && (i === 0 || terms[i - 1].person < t.person));
-const accountOK = (a, protocol) => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
-  Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && termsOK(a.terms, a.people) && idOK(a.set_by) && Number.isInteger(a.set) &&
-  (a.kind === 'ssh-key' ? protocol === 'ssh' && lineOK(a.line) && sshPrintOK(a.fingerprint) && (a.used === undefined || a.used === true) &&
-    (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint)
-    : a.kind === 'password' && [a.line, a.fingerprint, a.used, a.next, a.next_fingerprint].every(value => value === undefined));
+// each, in order, and with something set; an approved time (open) only for
+// someone who needs approval (ADR 0019).
+const termsOK = (terms, people, gated) => Array.isArray(terms) && terms.length <= people.length && terms.every((t, i) => typeof t === 'object' && t !== null &&
+  Object.keys(t).every(key => ['person', 'blocked', 'until', 'open'].includes(key)) && people.includes(t.person) && termOK(t.blocked, t.until) &&
+  (t.open === undefined || Number.isSafeInteger(t.open) && t.open > 0 && gated.includes(t.person)) &&
+  (t.blocked || t.until || t.open) && (i === 0 || terms[i - 1].person < t.person));
+// An account is on one or more servers (ADR 0018): each once, in ID order,
+// with whether its key has opened a session there.
+const placesOK = (places, kind) => Array.isArray(places) && places.length >= 1 && places.length <= 256 &&
+  places.every((p, i) => typeof p === 'object' && p !== null && Object.keys(p).every(key => key === 'server' || key === 'used') && idOK(p.server) &&
+    (p.used === undefined || p.used === true && kind === 'ssh-key') && (i === 0 || places[i - 1].server < p.server));
+// Who on it needs approval and who answers (ADR 0019): IDs, each once, in
+// order, within their limits; everyone who needs approval is on it.
+const idListOK = (list, most) => Array.isArray(list) && list.length <= most && list.every((id, i) => idOK(id) && (i === 0 || list[i - 1] < id));
+const accountOK = a => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
+  Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && idListOK(a.needs_approval, 256) && a.needs_approval.every(id => a.people.includes(id)) &&
+  idListOK(a.approvers, 16) && requestTimes.includes(a.longest) &&
+  termsOK(a.terms, a.people, a.needs_approval) && idOK(a.set_by) && Number.isInteger(a.set) && placesOK(a.servers, a.kind) &&
+  (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint) &&
+  // A password account may have a key waiting to replace it (ADR 0018).
+  (a.kind === 'ssh-key' ? lineOK(a.line) && sshPrintOK(a.fingerprint) : a.kind === 'password' && a.line === undefined && a.fingerprint === undefined);
+// Each server names exactly the accounts whose servers name it, and a key,
+// or one waiting, is on SSH servers alone.
+function placedOK(servers, accounts) {
+  const byId = new Map(servers.map(s => [s.id, s])), named = new Set(servers.flatMap(s => s.accounts.map(id => `${s.id}/${id}`)));
+  let links = 0;
+  for (const a of accounts) for (const p of a.servers) {
+    const s = byId.get(p.server);
+    if (!s || !named.has(`${s.id}/${a.id}`) || (a.kind === 'ssh-key' || a.next !== undefined) && s.protocol !== 'ssh') return false;
+    links++;
+  }
+  return links === named.size;
+}
 const serverOK = s => idOK(s?.id) && typeof s.name === 'string' && s.name.length <= 160 && ['ssh', 'rdp'].includes(s.protocol) && typeof s.hostname === 'string' && /^[a-z0-9.:-]{1,253}$/.test(s.hostname) &&
   Number.isInteger(s.port) && s.port >= 1 && s.port <= 65535 && Array.isArray(s.addresses) && s.addresses.length >= 1 && s.addresses.length <= 16 && s.addresses.every(ip => typeof ip === 'string' && /^[a-f0-9:.]{1,45}$/.test(ip)) &&
   fingerprintOK(s.fingerprint) && (s.protocol === 'rdp' || sshPrintOK(s.fingerprint)) && typeof s.available === 'boolean' &&
   (s.certificate === undefined || ['current', 'soon', 'expired', 'changed'].includes(s.certificate)) && (s.expires === undefined || Number.isInteger(s.expires)) &&
   (s.unchecked === undefined || s.unchecked === true && s.protocol === 'rdp') && (s.system === undefined || Object.hasOwn(systems, s.system)) && filesOK(s.files, s.protocol) &&
-  Array.isArray(s.accounts) && s.accounts.length <= 16 && s.accounts.every(a => accountOK(a, s.protocol)) && new Set(s.accounts.map(a => a.id)).size === s.accounts.length &&
+  Array.isArray(s.accounts) && s.accounts.length <= 16 && s.accounts.every(idOK) && new Set(s.accounts).size === s.accounts.length &&
   (s.added_by === undefined || idOK(s.added_by)) && Number.isInteger(s.added) && (s.folder === undefined || idOK(s.folder));
 const serversOK = data => Array.isArray(data?.networks) && data.networks.length <= 64 && data.networks.every(n => typeof n === 'string' && /^[a-f0-9:.]{2,45}\/[0-9]{1,3}$/.test(n)) && typeof data.adding === 'boolean' && typeof data.ssh === 'boolean' && typeof data.rdp === 'boolean' &&
   Array.isArray(data.servers) && data.servers.length <= 256 && data.servers.every(serverOK) && typeof data.names === 'object' && data.names !== null &&
   Object.entries(data.names).every(([id, name]) => idOK(id) && typeof name === 'string' && /^[a-z0-9._-]{1,64}$/.test(name)) &&
-  foldersOK(data.folders) && data.servers.every(s => s.folder === undefined || data.folders.some(f => f.id === s.folder));
+  foldersOK(data.folders) && data.servers.every(s => s.folder === undefined || data.folders.some(f => f.id === s.folder)) &&
+  Array.isArray(data.accounts) && data.accounts.length <= 2048 && data.accounts.every(accountOK) && new Set(data.accounts.map(a => a.id)).size === data.accounts.length &&
+  placedOK(data.servers, data.accounts);
 // Folders (ADR 0017): at most 64, each an ID and a name of its own, in the
 // order the gateway sorts them. A server names one of them, or none.
 const folderNameOK = name => typeof name === 'string' && name.length >= 1 && name.length <= 240 && name.trim() === name;
@@ -615,7 +757,7 @@ const windowsKeyCommand = (line, who) => [
 // The command an administrator runs on a Windows server: the fingerprint of the
 // certificate Remote Desktop uses now. Fixed text, the same for every server.
 const windowsCommand = `$t = (Get-CimInstance -Namespace root/cimv2/TerminalServices -ClassName Win32_TSGeneralSetting -Filter "TerminalName='RDP-Tcp'").SSLCertificateSHA1Hash; $c = Get-ChildItem Cert:\\LocalMachine -Recurse | Where-Object Thumbprint -eq $t | Select-Object -First 1; 'SHA256:' + -join ([Security.Cryptography.SHA256]::Create().ComputeHash($c.RawData) | ForEach-Object { $_.ToString('x2') })`;
-for (const id of ['server-command', 'identity-command']) if ($(id)) $(id).textContent = windowsCommand;
+for (const id of ['server-command', 'identity-command', 'edit-command']) if ($(id)) $(id).textContent = windowsCommand;
 // The line that command prints, as pasted: the spaces and breaks a terminal may
 // add are dropped. Keybash, not the person, compares it with what the server
 // shows, and the page is never told that value.
@@ -641,11 +783,11 @@ function paintAttention(servers) {
 async function checkAttention() {
   try { const data = await request('/api/servers'); if (serversOK(data)) paintAttention(data.servers); } catch { /* the Servers page itself reports this */ }
 }
-let people = new Map(), names = new Map(), serverKinds = { ssh: true, rdp: false }, serverProtocol = 'ssh', serverList = [], folderList = [], networks = [], adding = false;
+let people = new Map(), names = new Map(), serverKinds = { ssh: true, rdp: false }, serverProtocol = 'ssh', serverList = [], folderList = [], accountList = [], networks = [], adding = false;
 const nameOf = id => id === self ? `${names.get(id) ?? 'you'} (you)` : names.get(id) ?? 'someone since deleted';
 // Everyone on this installation, as the People page lists them. Only an
 // administrator reads it.
-const roleWords = { user: 'User', admin: 'Administrator', auditor: 'Auditor' };
+const roleWords = { user: 'User', approver: 'Approver', admin: 'Administrator', auditor: 'Auditor' };
 const stateWords = { active: 'Active', setup: 'Setting up phone', invited: 'Invited', expired: 'Code expired', blocked: 'Blocked' };
 async function loadPeople() {
   const data = await request('/api/users');
@@ -661,13 +803,23 @@ async function loadServerList() {
   const data = await request('/api/servers');
   if (!serversOK(data)) throw new Error('invalid servers');
   names = new Map(Object.entries(data.names));
-  serverKinds = { ssh: data.ssh, rdp: data.rdp }; networks = data.networks; adding = data.adding; serverList = data.servers; folderList = data.folders;
+  serverKinds = { ssh: data.ssh, rdp: data.rdp }; networks = data.networks; adding = data.adding; serverList = data.servers; folderList = data.folders; accountList = data.accounts;
+  // Each account comes once (ADR 0018). A server's page reads its accounts
+  // whole, each with whether its key has opened a session on that server.
+  const index = new Map(accountList.map(a => [a.id, a]));
+  for (const server of serverList) server.accounts = server.accounts.map(id => ({ ...index.get(id), used: index.get(id).servers.some(p => p.server === server.id && p.used) }));
   // Only an administrator chooses people, so only they need the full list.
   if (role === 'admin') await loadPeople();
   paintAttention(data.servers);
   return data.servers;
 }
 const serverById = id => serverList.find(server => server.id === id);
+const accountById = id => accountList.find(account => account.id === id);
+// The servers an account is on, as listed now.
+// The servers an account is on, in name order.
+const placesOf = account => account.servers.map(p => serverById(p.server)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+// Names in a sentence: “A”, “A and B”, “A, B and C”, “A, B and 3 more”.
+const nameList = (list, shown = 3) => list.length <= shown ? list.join(', ').replace(/, ([^,]*)$/, ' and $1') : `${list.slice(0, shown - 1).join(', ')} and ${list.length - shown + 1} more`;
 // The people who may be put on an account: everyone but auditors, you first.
 const eligible = () => [...people.values()].filter(person => person.role !== 'auditor').sort((a, b) => (b.id === self) - (a.id === self) || a.username.localeCompare(b.username));
 function accountsLine(server) {
@@ -690,11 +842,13 @@ function serverNote(server) {
   const unchecked = server.unchecked && !needsChecking(server) ? 'Not compared on the server’s own screen.' : '';
   return [said, unchecked].filter(Boolean).join(' ');
 }
+// What Find matches on a server: its name, address, accounts and folder
+// (ADR 0017), whichever way the page lays it out.
+const serverFind = server => [server.name, server.hostname, ...server.addresses, ...server.accounts.map(a => a.username), folderOf(server.folder)?.name ?? ''].join(' ').toLowerCase();
 // The Servers page: one row per server, with what matters at a glance.
 function serverRow(server) {
   const row = make('article', 'record server-row'); row.dataset.server = server.id;
-  // What Find matches: its name, address, accounts and folder (ADR 0017).
-  row.dataset.find = [server.name, server.hostname, ...server.addresses, ...server.accounts.map(a => a.username), folderOf(server.folder)?.name ?? ''].join(' ').toLowerCase();
+  row.dataset.find = serverFind(server);
   const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
   name.append(pageLink(`/servers/${server.id}`, server.name, 'record-link'));
   const where = server.addresses.length === 1 && server.addresses[0] === server.hostname ? '' : ` (${server.addresses.join(', ')})`;
@@ -706,11 +860,43 @@ function serverRow(server) {
   if (note) row.append(make('p', 'server-help server-note', note));
   // What needs doing comes first, and looks like it.
   if (role === 'admin' && needsChecking(server)) buttonIn(actions, 'Check identity', '', () => { void run(() => openIdentity(server)); });
-  actions.append(pageLink(`/servers/${server.id}`, role === 'admin' ? 'Open' : 'View', 'button-link secondary'));
+  actions.append(pageLink(`/servers/${server.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
   return row;
+}
+// The Servers page as a list: a line per server, for many of them. The same
+// servers, states and pages as the cards, in columns that line up from folder
+// to folder; what a card says at length is on the server's page.
+function serverLine(server) {
+  const line = make('tr', 'server-line'); line.dataset.server = server.id; line.dataset.find = serverFind(server);
+  const where = hostPort(server.hostname, server.port);
+  const head = make('th', 'col-server'), name = make('span', 'line-name'), titles = make('span', 'line-titles'); head.scope = 'row';
+  // On a phone the address and the state move under the name.
+  const sub = make('span', 'line-sub'), quiet = stateOf(server); quiet.className = 'server-state line-state';
+  sub.append(make('span', 'line-address', where), quiet);
+  titles.append(pageLink(`/servers/${server.id}`, server.name, 'record-link line-link'), sub);
+  name.append(serverTile(server), titles); head.append(name);
+  const address = make('td', 'col-address', where);
+  const names = server.accounts.map(a => a.username), accounts = make('td', 'col-accounts', names.length ? names.join(', ') : 'None yet');
+  accounts.dataset.empty = String(!names.length);
+  const state = make('td', 'col-state'), actions = make('td', 'col-actions');
+  state.append(stateOf(server));
+  actions.append(pageLink(`/servers/${server.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
+  line.append(head, address, make('td', 'col-kind', kindWords(server.protocol)), accounts, state, actions);
+  return line;
+}
+function serverTable(servers) {
+  const wrap = make('div', 'server-table-wrap'), table = make('table', 'server-table'), thead = make('thead'), tbody = make('tbody'), top = make('tr');
+  for (const [column, word] of [['col-server', 'Server'], ['col-address', 'Address'], ['col-kind', 'Kind'], ['col-accounts', 'Accounts'], ['col-state', 'State'], ['col-actions', '']]) {
+    const cell = make('th', column, word); cell.scope = 'col';
+    if (!word) cell.append(make('span', 'visually-hidden', 'Actions'));
+    top.append(cell);
+  }
+  thead.append(top); tbody.append(...servers.map(serverLine)); table.append(thead, tbody); wrap.append(table);
+  return wrap;
 }
 async function loadServers() {
   const servers = await loadServerList();
+  $('server-tools').hidden = !servers.length;
   $('add-server').hidden = !adding;
   const code = text => make('code', '', text);
   const option = code('upgrade.sh --target-networks=…');
@@ -757,7 +943,7 @@ function folderSection(key, title, items, { grid = false, other = false, actions
   head.append(toggle);
   if (actions) head.append(actions);
   body.append(...items);
-  if (!items.length && empty) body.append(make('p', 'hint folder-empty', empty));
+  if (!items.length && empty) { const note = make('p', 'hint folder-empty'); note.append(...[empty].flat()); body.append(note); }
   body.hidden = closed;
   toggle.addEventListener('click', () => {
     const open = toggle.getAttribute('aria-expanded') !== 'true';
@@ -768,21 +954,30 @@ function folderSection(key, title, items, { grid = false, other = false, actions
 }
 const folderOf = id => folderList.find(folder => folder.id === id);
 // The Servers page: every folder in name order, the empty ones too, then the
-// servers in none. With no folders at all it is the list it always was.
+// servers in none. With no folders at all it is the list it always was. Each
+// group is cards, or one table in the list.
 function paintServerList(servers) {
-  if (!folderList.length) { $('servers').replaceChildren(...servers.map(serverRow)); return; }
+  const list = document.documentElement.dataset.servers === 'list';
+  const shown = group => list ? group.length ? [serverTable(group)] : [] : group.map(serverRow);
+  $('servers').dataset.view = list ? 'list' : 'cards';
+  if (!folderList.length) { $('servers').replaceChildren(...shown(servers)); return; }
   const sections = folderList.map(folder => {
-    let actions;
+    let actions, empty = 'No servers here yet.';
     if (role === 'admin') {
       actions = make('div', 'folder-actions');
+      // A server added here goes straight in: the sheet opens with this folder chosen.
+      if (adding) buttonIn(actions, 'Add server', 'ghost folder-add', () => openAddServer(folder.id)).setAttribute('aria-label', `Add server to ${folder.name}`);
       buttonIn(actions, 'Rename', 'ghost', () => openFolder(folder));
       buttonIn(actions, 'Delete', 'ghost destructive', () => askConfirm('folder', { id: folder.id, name: folder.name }));
+      const here = make('button', 'link-button', 'Add one here'); here.type = 'button'; here.setAttribute('aria-label', `Add one here, in ${folder.name}`);
+      here.addEventListener('click', () => openAddServer(folder.id));
+      empty = adding ? ['No servers here yet. ', here, ', or move one in from its page, under This server.'] : 'No servers here yet. Move one in from its page, under This server.';
     }
-    return folderSection(`s:${folder.id}`, folder.name, servers.filter(server => server.folder === folder.id).map(serverRow),
-      { actions, empty: role === 'admin' ? 'No servers here yet. Move one in from its page, under This server.' : 'No servers here yet.' });
+    const inside = servers.filter(server => server.folder === folder.id);
+    return folderSection(`s:${folder.id}`, folder.name, shown(inside), { actions, empty, count: inside.length });
   });
   const others = servers.filter(server => !server.folder);
-  if (others.length) sections.push(folderSection('s:', 'Other servers', others.map(serverRow), { other: true }));
+  if (others.length) sections.push(folderSection('s:', 'Other servers', shown(others), { other: true, count: others.length }));
   $('servers').replaceChildren(...sections);
 }
 // Your servers: the folders that hold the servers you reach, by name; the
@@ -809,7 +1004,7 @@ function showFind(prefix, count) {
   applyFind(prefix);
 }
 function applyFind(prefix) {
-  const list = $(prefix === 'server' ? 'servers' : 'access'), input = $(`${prefix}-find`), none = $(`${prefix}-find-none`);
+  const list = $({ server: 'servers', access: 'access', accounts: 'account-list' }[prefix]), input = $(`${prefix}-find`), none = $(`${prefix}-find-none`);
   if (!list || !input || !none) return;
   const query = input.value.trim().toLowerCase();
   let shown = 0;
@@ -828,10 +1023,13 @@ function applyFind(prefix) {
     section.querySelector('.folder-toggle').setAttribute('aria-expanded', String(open));
     section.querySelector('.folder-body').hidden = !open;
   }
+  // A list's table shows only while a line in it does.
+  for (const table of list.querySelectorAll('.server-table-wrap')) table.hidden = ![...table.querySelectorAll('[data-find]')].some(item => !item.hidden);
   none.hidden = !query || shown > 0;
 }
 $('server-find')?.addEventListener('input', () => applyFind('server'));
 $('access-find')?.addEventListener('input', () => applyFind('access'));
+$('accounts-find')?.addEventListener('input', () => applyFind('accounts'));
 // New folder and Rename share one sheet; the name is the folders' own,
 // ignoring case.
 let folderEdit = null;
@@ -911,13 +1109,16 @@ function serverHead(server) {
   if (needsChecking(server)) buttonIn(actions, 'Check identity', '', check);
   else if (server.available && server.unchecked) buttonIn(actions, 'Check now', '', check);
   else if (server.available) buttonIn(actions, 'Check identity', 'secondary', check);
+  // Its name and where it is, in one sheet.
+  buttonIn(actions, 'Edit', 'secondary', () => openEdit(server));
   return card;
 }
-// This server: its name, its picture and removing it, as on the Account page.
+// This server: its name and address, its picture and removing it, as on the
+// Account page.
 function paintSettings(server) {
   $('server-settings').hidden = !server || role !== 'admin';
   if ($('server-settings').hidden) return;
-  $('server-name-now').textContent = server.name;
+  $('server-name-now').textContent = `${server.name} · ${hostPort(server.hostname, server.port)}`;
   $('server-system-now').textContent = systems[server.system]?.title ?? 'Not chosen';
   $('server-system').textContent = systems[server.system] ? 'Change' : 'Choose';
   // File transfer is an SSH server's (ADR 0011).
@@ -927,7 +1128,7 @@ function paintSettings(server) {
   $('server-folder-now').textContent = folderOf(server.folder)?.name ?? 'None';
   $('server-folder').textContent = server.folder ? 'Change' : 'Choose';
 }
-$('server-rename')?.addEventListener('click', () => { if (shownServer) openRename(shownServer); });
+$('server-edit')?.addEventListener('click', () => { if (shownServer) openEdit(shownServer); });
 $('server-system')?.addEventListener('click', () => { if (shownServer) openSystemPicker(shownServer); });
 $('server-files')?.addEventListener('click', () => {
   if (busy || !shownServer || shownServer.protocol !== 'ssh') return;
@@ -943,47 +1144,92 @@ bind('files-form', async () => {
   notice(chosen === 'off' ? `File transfer is off on ${server.name}.` : `${server.name} now allows ${chosen === 'both' ? 'uploads and downloads' : 'downloads only'} on its Files page.`);
 });
 $('server-remove')?.addEventListener('click', () => { if (shownServer) askConfirm('server', { id: shownServer.id, name: shownServer.name }); });
-// One account: its name on the server, how Keybash signs in as it, and the
-// people who may.
-function accountCard(server, account) {
-  const card = make('article', 'server-account'); card.dataset.account = account.id; card.dataset.kind = account.kind;
-  const head = make('div', 'server-account-head');
-  const tile = make('span', 'record-icon'); tile.append(glyph(account.kind === 'password' ? 'password' : account.used ? 'ssh-key' : 'made', 'server-glyph'));
-  const titles = make('div', 'record-titles');
-  titles.append(make('h3', 'record-name server-account-name', account.username));
-  titles.append(make('p', 'record-meta server-account-how', account.kind === 'password' ? 'Password kept by Keybash' : 'Key kept by Keybash'));
-  head.append(tile, titles);
-  if (account.kind === 'ssh-key') {
-    const state = account.next ? 'next' : account.used ? 'set' : 'waiting';
-    const pill = make('span', 'pill account-state', { next: 'New key waiting', set: 'Set up', waiting: 'Not set up yet' }[state]); pill.dataset.state = state; head.append(pill);
-  }
-  card.append(head);
+// ── Accounts across servers (ADR 0018) ──────────────────────────────────
+// One editor, two doors: a server's page lists the accounts on it and opens
+// each one's own page, where it is changed wherever it is.
+const kindName = account => account.kind === 'password' ? 'Password' : 'Key';
+// A key's state across its servers: set up on all, on some or on none, or a
+// new key waiting for the switch. A password has none to show, unless a key
+// waits to replace it.
+function keyState(account) {
+  if (account.kind !== 'ssh-key') return account.next ? ['next', 'Key waiting'] : null;
+  const used = account.servers.filter(p => p.used).length, all = account.servers.length;
+  if (account.next) return ['next', 'New key waiting'];
+  if (used === all) return ['set', 'Set up'];
+  return used ? ['some', `Set up on ${used} of ${all}`] : ['waiting', 'Not set up yet'];
+}
+function keyPill(account) {
+  const state = keyState(account);
+  if (!state) return make('span', 'account-state-none');
+  const pill = make('span', 'pill account-state', state[1]); pill.dataset.state = state[0];
+  return pill;
+}
+function kindTile(account, setUp = keyState(account)?.[0] === 'set') {
+  const tile = make('span', 'record-icon'); tile.append(glyph(account.kind === 'password' ? 'password' : setUp ? 'ssh-key' : 'made', 'server-glyph'));
+  return tile;
+}
+// Where an account is, in a few words: its server, the folder its servers
+// make up, or how many.
+function whereWords(account) {
+  const servers = placesOf(account);
+  if (servers.length === 1) return servers[0].name;
+  const folder = servers[0]?.folder;
+  if (folder && servers.every(s => s.folder === folder)) return `${servers.length} servers in ${folderOf(folder)?.name ?? 'one folder'}`;
+  return `${servers.length} servers`;
+}
+const peopleWords = account => account.people.length
+  ? `${account.people.length === 1 ? '1 person signs in' : `${account.people.length} people sign in`}: ${account.people.map(id => names.get(id) ?? '?').sort((a, b) => a.localeCompare(b)).join(', ')}`
+  : 'Nobody signs in with it yet';
+// The people on an account as chips. On its own page an administrator opens
+// a name to block them there or set when their access ends (ADR 0016).
+function peopleChips(account, open) {
   const who = make('div', 'people-chips'), label = make('span', 'chips-label', 'Signs in with it');
-  // Administrators open a name to block it here or set when it ends.
-  if (role === 'admin' && account.people.length) label.append(make('span', 'chips-hint', ' · choose a name to block them or set an end'));
+  if (open && account.people.length) label.append(make('span', 'chips-hint', ' · choose a name to block them or set an end'));
   who.append(label);
   if (!account.people.length) who.append(make('span', 'chips-none', 'Nobody yet'));
   for (const id of [...account.people].sort((a, b) => nameOf(a).localeCompare(nameOf(b)))) {
-    // An administrator opens a person's chip to block them on this account,
-    // or to set when their access ends (ADR 0016).
-    const term = termOf(account, id), admin = role === 'admin';
-    const chip = make(admin ? 'button' : 'span', 'person-chip'); chip.dataset.person = id;
+    const term = termOf(account, id), gated = account.needs_approval.includes(id);
+    const chip = make(open ? 'button' : 'span', 'person-chip'); chip.dataset.person = id;
     if (term.blocked) chip.dataset.term = 'blocked';
     else if (term.until) chip.dataset.term = term.until - Math.floor(Date.now() / 1000) < soon ? 'soon' : 'until';
+    if (gated) chip.dataset.approval = approvedNow(term) ? 'approved' : 'needed';
     chip.append(make('span', 'chip-avatar', (names.get(id) ?? '?')[0]), make('span', 'chip-name', nameOf(id)));
-    if (term.blocked || term.until) chip.append(chipTerm(term));
-    if (admin) { chip.type = 'button'; chip.title = 'Block, or set when their access ends'; chip.addEventListener('click', () => openTerm(server, account, id)); }
+    // Blocked says the most; then how someone who needs approval connects;
+    // then the end of their access.
+    if (term.blocked) chip.append(chipTerm(term));
+    else if (gated) chip.append(chipApproval(term));
+    else if (term.until) chip.append(chipTerm(term));
+    if (open) { chip.type = 'button'; chip.title = 'Block, or set when their access ends'; chip.addEventListener('click', () => openTerm(account, id)); }
     who.append(chip);
   }
-  card.append(who, make('p', 'server-account-set', `Set by ${nameOf(account.set_by)} on ${dayOf(account.set)}`));
+  return who;
+}
+
+// One account on a server's page: its name, how Keybash signs in as it, who
+// may, and its state on this server. Edit opens its own page.
+function accountCard(server, account) {
+  const card = make('article', 'server-account'); card.dataset.account = account.id; card.dataset.kind = account.kind;
+  const head = make('div', 'server-account-head');
+  const titles = make('div', 'record-titles');
+  titles.append(make('h3', 'record-name server-account-name', account.username));
+  const others = account.servers.length - 1;
+  titles.append(make('p', 'record-meta server-account-how', `${kindName(account)} kept by Keybash${others ? ` · also on ${others === 1 ? '1 other server' : `${others} other servers`}` : ''}`));
+  head.append(kindTile(account, account.used), titles);
+  if (account.kind === 'ssh-key' || account.next) {
+    const state = account.next ? 'next' : account.used ? 'set' : 'waiting';
+    const pill = make('span', 'pill account-state', { next: account.kind === 'ssh-key' ? 'New key waiting' : 'Key waiting', set: 'Set up', waiting: 'Not set up yet' }[state]); pill.dataset.state = state; head.append(pill);
+  }
+  card.append(head, peopleChips(account, false), make('p', 'server-account-set', `Set by ${nameOf(account.set_by)} on ${dayOf(account.set)}`));
   const actions = make('div', 'server-account-actions');
-  if (role === 'admin') buttonIn(actions, account.people.length ? 'Change who' : 'Choose who', 'secondary', () => openPeople(server, account));
-  if (role === 'admin' && account.kind === 'ssh-key') {
-    const [words, style] = account.next ? ['Switch to the new key', ''] : account.used ? ['Replace key', 'ghost'] : ['Put the key on the server', ''];
-    buttonIn(actions, words, style, () => showKey(server, account));
-  } else if (role === 'admin') buttonIn(actions, 'Change password', 'ghost', () => openSecret(server, account));
-  if (role === 'admin') buttonIn(actions, 'Remove', 'ghost destructive', () => askConfirm('account', { id: account.id, name: `${account.username} on ${server.name}`, server: server.id }));
-  if (actions.childElementCount) card.append(actions);
+  // Its line still to put here is this page's own step, right after adding.
+  if (role === 'admin' && account.kind === 'ssh-key' && !account.used && !account.next) buttonIn(actions, 'Put the key on the server', '', () => showKey(account, { places: [server] }));
+  actions.append(pageLink(`/accounts/${account.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
+  if (role === 'admin') {
+    const record = { id: account.id, name: `${account.username} on ${server.name}`, server: server.id };
+    if (others) buttonIn(actions, 'Take off', 'ghost destructive', () => askConfirm('takeoff', record));
+    else buttonIn(actions, 'Remove', 'ghost destructive', () => askConfirm('account', record));
+  }
+  card.append(actions);
   return card;
 }
 function paintServer(server) {
@@ -1008,106 +1254,610 @@ async function loadServerPage(id) {
   await loadServerList();
   paintServer(serverById(id));
 }
-// After a change the page shows the server as it is now, and an open sheet
+// After a change the page shows everything as it is now, and an open sheet
 // follows it.
-async function refreshServer(id) {
+async function refreshPage() {
+  if (route.name === 'servers') { await loadServers(); return; }
+  if (route.name === 'requests') { await loadRequests(); return; }
   await loadServerList();
-  const server = serverById(id);
-  if (route.name === 'server' && route.id === id) paintServer(server);
-  else if (route.name === 'servers') await loadServers();
+  if (route.name === 'server') paintServer(serverById(route.id));
+  else if (route.name === 'accounts') paintAccounts();
+  else if (route.name === 'serveraccount') paintAccountPage(accountById(route.id));
   else if (route.name === 'person') paintPerson(people.get(route.id));
-  return server;
+}
+async function refreshServer(id) {
+  await refreshPage();
+  return serverById(id);
 }
 
-// ── Adding an account ────────────────────────────────────────────────────
-let accountServer = null, accountKind = 'ssh-key';
+// ── The Accounts page: every account, once ──────────────────────────────
+function accountRow(account) {
+  const row = make('article', 'record server-row account-row'); row.dataset.account = account.id;
+  // What Find matches: its name, its servers and their folders, its people.
+  row.dataset.find = [account.username, ...placesOf(account).flatMap(s => [s.name, folderOf(s.folder)?.name ?? '']), ...account.people.map(id => names.get(id) ?? '')].join(' ').toLowerCase();
+  const titles = make('div', 'record-titles'), name = make('h3', 'record-name account-row-name');
+  name.append(pageLink(`/accounts/${account.id}`, account.username, 'record-link'));
+  titles.append(name, make('p', 'record-meta', `${kindName(account)} kept by Keybash · ${whereWords(account)}`));
+  const who = make('p', 'server-access server-accounts', peopleWords(account)); who.dataset.empty = String(!account.people.length); titles.append(who);
+  if (account.needs_approval.length) name.append(requestTag(account));
+  const actions = make('div', 'record-actions');
+  actions.append(pageLink(`/accounts/${account.id}`, role === 'admin' ? 'Edit' : 'View', 'button-link secondary'));
+  row.append(kindTile(account), titles, keyPill(account), actions);
+  return row;
+}
+// On request: someone on it needs approval (ADR 0019).
+function requestTag(account) {
+  const tag = make('span', 'chip-term request-tag'); tag.append(glyph('ask', 'chip-glyph'), make('span', '', 'On request'));
+  tag.title = `${account.needs_approval.length === 1 ? '1 person needs' : `${account.needs_approval.length} people need`} approval for it`;
+  return tag;
+}
+function paintAccounts() {
+  $('account-list').replaceChildren(...accountList.map(accountRow));
+  if (!accountList.length) {
+    let start;
+    if (role === 'admin' && serverList.length) { start = make('button', '', 'New account'); start.type = 'button'; start.addEventListener('click', () => openAccountForm()); }
+    $('account-list').append(emptyState('No accounts yet', role !== 'admin' ? 'An administrator makes them, here or on a server’s page.' : serverList.length ?
+      'An account is the name people sign in to servers as, with a key or password Keybash keeps. Make one here, or on a server’s page.' : 'Add a server first, on Servers. Then make the account people sign in to it as.', 'key', start));
+  }
+  showFind('accounts', accountList.length);
+}
+async function loadAccounts() {
+  await loadServerList();
+  $('new-account').hidden = role !== 'admin' || !serverList.length;
+  paintAccounts();
+}
+$('new-account')?.addEventListener('click', () => openAccountForm());
+
+// ── An account's own page ───────────────────────────────────────────────
+let shownAccount = null;
+// How Keybash signs in as it: the key, or the password, and what to do next.
+function signInCard(account) {
+  const card = make('article', 'record server-row server-detail signin-card'); card.dataset.kind = account.kind;
+  const titles = make('div', 'record-titles');
+  if (account.kind === 'ssh-key') {
+    titles.append(make('h2', 'record-name', 'Key'), make('p', 'record-meta', 'Made and kept by Keybash. Nobody ever sees it, so nobody can take it along.'));
+    const print = make('p', 'record-print'), code = make('code', 'fingerprint', account.fingerprint); code.title = 'The key’s fingerprint'; print.append(code); titles.append(print);
+  } else titles.append(make('h2', 'record-name', 'Password'), make('p', 'record-meta', 'Typed once by an administrator, and never shown again.'));
+  titles.append(make('p', 'server-access', `${account.kind === 'password' ? 'Set' : 'Made'} by ${nameOf(account.set_by)} on ${dayOf(account.set)}`));
+  const actions = make('div', 'record-actions');
+  card.append(kindTile(account), titles, keyPill(account), actions);
+  if (role !== 'admin') return card;
+  if (account.kind === 'ssh-key') {
+    const waiting = placesOf(account).filter(s => !account.servers.some(p => p.server === s.id && p.used));
+    if (account.next) buttonIn(actions, 'Switch to the new key', '', () => showKey(account));
+    else {
+      if (waiting.length) buttonIn(actions, waiting.length < account.servers.length ? `Put the key on ${waiting.length} more` : account.servers.length > 1 ? 'Put the key on its servers' : 'Put the key on the server', '', () => showKey(account, { places: waiting }));
+      buttonIn(actions, 'Replace key', waiting.length ? 'ghost' : 'secondary', () => showKey(account, { view: 'replace' }));
+    }
+    buttonIn(actions, 'Use a password instead', 'ghost', () => openSecret(account, { instead: true }));
+  } else if (account.next) {
+    // A key waits to replace the password: switching to it is the step left.
+    buttonIn(actions, 'Switch to the key', '', () => showKey(account));
+    buttonIn(actions, 'Change password', 'ghost', () => openSecret(account));
+  } else {
+    buttonIn(actions, 'Change password', 'secondary', () => openSecret(account));
+    // A key works on terminals alone, so only an account on nothing else may
+    // change to one.
+    if (account.servers.every(p => serverById(p.server)?.protocol === 'ssh')) buttonIn(actions, 'Use a key instead', 'ghost', () => showKey(account, { view: 'instead' }));
+  }
+  return card;
+}
+// Its state on one server: the server's own trouble first, then the key's.
+function placeState(account, server) {
+  if (account.kind === 'ssh-key' && server.available && !needsChecking(server) && !account.servers.some(p => p.server === server.id && p.used)) {
+    const pill = make('span', 'pill server-state', 'Key not set up'); pill.dataset.state = 'waiting';
+    return pill;
+  }
+  return stateOf(server);
+}
+function placeRow(account, server) {
+  const row = make('article', 'record server-row place-row'); row.dataset.server = server.id;
+  const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
+  name.append(pageLink(`/servers/${server.id}`, server.name, 'record-link'));
+  const folder = folderOf(server.folder)?.name;
+  titles.append(name, make('p', 'record-meta', `${kindWords(server.protocol)} · ${hostPort(server.hostname, server.port)}${folder ? ` · ${folder}` : ''}`));
+  const actions = make('div', 'record-actions');
+  row.append(serverTile(server), titles, placeState(account, server), actions);
+  // Its last server goes with the account itself, below.
+  if (role === 'admin' && account.servers.length > 1) buttonIn(actions, 'Take off', 'ghost destructive', () => askConfirm('takeoff', { id: account.id, name: `${account.username} on ${server.name}`, server: server.id }));
+  return row;
+}
+function paintAccountPage(account) {
+  shownAccount = account ?? null;
+  for (const id of ['account-view-card', 'account-places', 'account-who', 'account-request']) $(id).replaceChildren();
+  const admin = role === 'admin';
+  $('account-add-servers').hidden = $('account-change-who').hidden = $('account-settings').hidden = $('account-make-rule').hidden = !account || !admin;
+  // Just me (ADR 0021) has nobody to approve: the rule shows only when one
+  // is still set, so it can be lifted.
+  $('account-request-part').hidden = !account || personal() && account.needs_approval.length === 0;
+  if (!account) { $('heading').textContent = 'Account not found'; $('lead').textContent = 'It was removed, or the address is wrong.'; return; }
+  const servers = placesOf(account), many = servers.length > 1;
+  $('heading').textContent = account.username; document.title = `Keybash · ${account.username}`; $('topbar-page').textContent = account.username;
+  $('lead').textContent = `${kindName(account)} kept by Keybash · on ${many ? `${servers.length} servers` : servers[0]?.name ?? 'no server'}`;
+  $('account-view-card').append(signInCard(account));
+  $('account-places').append(...servers.map(server => placeRow(account, server)));
+  const who = make('article', 'server-account who-card'); who.append(peopleChips(account, admin));
+  if (many) who.append(make('p', 'server-account-set', `Each person here reaches all ${servers.length} servers.`));
+  $('account-who').append(who);
+  $('account-change-who').textContent = account.people.length ? 'Change who' : 'Choose who';
+  $('account-request').replaceChildren(account.needs_approval.length ? ruleRow(account, true) : make('p', 'hint rule-none', admin ?
+    'Everyone on it connects directly. Make a rule when someone should connect only for a time, approved each time.' : 'Everyone on it connects directly.'));
+  $('account-make-rule').hidden = !admin || account.needs_approval.length > 0 || personal();
+  $('account-remove-hint').textContent = `Ends its sessions${many ? ` on all ${servers.length} servers` : ''} and ${account.kind === 'password' ? 'forgets its password' : 'destroys its key'}.`;
+}
+// On request (ADR 0019): one rule per account, written as the sentence it
+// means. Its words are the account's own settings: who on it needs approval,
+// the longest time and who approves. An administrator changes each by its
+// word; auditors read them.
+const sortedNames = ids => [...ids].map(nameOf).sort((a, b) => a.localeCompare(b));
+// Approvers in a sentence: any one of them answers.
+const orList = (list, shown = 3) => list.length <= shown ? list.join(', ').replace(/, ([^,]*)$/, ' or $1') : `${list.slice(0, shown - 1).join(', ')} or ${list.length - shown + 1} more`;
+const ruleOf = account => ({ account: account.id, username: account.username, people: sortedNames(account.needs_approval), servers: placesOf(account).map(s => s.name),
+  longest: account.longest, approvers: sortedNames(account.approvers) });
+// One word of a rule: a button that changes it, or the word alone. A blank
+// one marks what is still to choose.
+function ruleWord(text, act, label, blank = false) {
+  const word = make(act ? 'button' : 'strong', blank ? 'rule-word rule-blank' : 'rule-word', text);
+  if (act) { word.type = 'button'; word.setAttribute('aria-label', label); word.addEventListener('click', act); }
+  return word;
+}
+function ruleSentence(rule, acts = {}) {
+  const line = make('p', 'rule-sentence'), named = rule.username ?? 'the account';
+  line.append(ruleWord(rule.people.length ? nameList(rule.people, 4) : 'Who?', acts.people, `Change who needs approval for ${named}`, !rule.people.length),
+    rule.people.length > 1 ? ' need approval for ' : ' needs approval for ');
+  line.append(rule.username && acts.link ? pageLink(`/accounts/${rule.account}`, rule.username, 'rule-word rule-link') : ruleWord(rule.username ?? 'which account?', null, '', !rule.username));
+  if (rule.servers.length) line.append(` on ${nameList(rule.servers)}`);
+  line.append(', for up to ', ruleWord(timeWords[rule.longest], acts.longest, `Change the longest request for ${named}`), ' each time, approved by ',
+    ruleWord(rule.approvers.length ? orList(rule.approvers) : 'any approver', acts.approvers, `Change who approves requests for ${named}`), '.');
+  return line;
+}
+// A rule as a row. On Requests its account's name opens the account's page;
+// on that page it does not. Delete rule lets everyone on it connect
+// directly, so its sheet names them first.
+function ruleRow(account, onItsPage = false) {
+  const row = make('article', 'record rule-row'); row.dataset.account = account.id;
+  const mark = make('span', 'record-icon rule-icon'); mark.setAttribute('aria-hidden', 'true'); mark.append(glyph('ask', 'server-glyph'));
+  const admin = role === 'admin', titles = make('div', 'record-titles'), actions = make('div', 'record-actions');
+  titles.append(ruleSentence(ruleOf(account), admin ? { link: !onItsPage, people: () => openRule(account), longest: () => openLongest(account), approvers: () => openLists(account) } : { link: !onItsPage }));
+  row.append(mark, titles);
+  if (admin) {
+    buttonIn(actions, 'Delete rule', 'ghost destructive', () => askConfirm('norule', { id: account.id, name: account.username, people: [...account.needs_approval],
+      names: sortedNames(account.needs_approval) }));
+    row.append(actions);
+  }
+  return row;
+}
+// A new rule, or the whole of one, on one sheet. The sentence at its top
+// says what it will mean as the choices change; choosing an account starts
+// from that account's rule as it is.
+let ruleAt = null;
+const tickedIn = id => [...document.querySelectorAll(`#${id} input:checked`)].map(input => input.value).filter(idOK);
+// Who needs approval is chosen among the people on the account, the ones who
+// connect directly too (ADR 0019). Ticking someone who connects directly asks
+// first, since it stops their access when saved; Cancel leaves them as they
+// are. Unticking someone lets them connect directly, which the sheet warns of.
+// Someone not on the account is put on it first, on Who signs in.
+const approverPeople = () => [...people.values()].filter(person => person.role === 'approver').sort((a, b) => a.username.localeCompare(b.username));
+const membersOf = account => (account?.people ?? []).map(id => people.get(id) ?? { id, username: nameOf(id), role: '' }).sort((a, b) => a.username.localeCompare(b.username));
+function openRule(account = null) {
+  if (busy || role !== 'admin' || !accountList.length) return;
+  ruleAt = { fixed: account?.id ?? '', confirmed: new Set() }; dialogNotice(''); $('rule-form').reset();
+  $('rule-title').textContent = !account ? 'New rule' : account.needs_approval.length ? `The rule for ${account.username}` : `Make a rule for ${account.username}`;
+  const option = (value, text) => { const item = make('option', '', text); item.value = value; return item; };
+  const sorted = [...accountList].sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id));
+  $('rule-account').replaceChildren(option('', 'Choose an account'), ...sorted.map(a => option(a.id, `${a.username} · ${nameList(placesOf(a).map(s => s.name))}${a.needs_approval.length ? ' · has a rule' : ''}`)));
+  $('rule-account').value = account?.id ?? '';
+  $('rule-account-field').hidden = Boolean(account);
+  paintRuleChoices();
+  $('rule-dialog').showModal();
+  if (!account) $('rule-account').focus();
+}
+function paintRuleChoices() {
+  const account = accountById($('rule-account').value), approvers = approverPeople(), members = membersOf(account);
+  if (ruleAt) ruleAt.confirmed = new Set();
+  peopleChoices($('rule-people'), 'Needs approval', new Set(account?.needs_approval ?? []), members);
+  for (const label of $('rule-people').querySelectorAll('.role-option')) {
+    const id = label.querySelector('input').value;
+    label.querySelector('.role-text span').textContent = account?.needs_approval.includes(id) ? 'Needs approval now' : 'Connects directly now';
+  }
+  $('rule-people').hidden = !members.length;
+  $('rule-people-hint').textContent = !account ? '' : members.length ? 'Only people on this account are listed. To add someone, put them on it first, with Change who on its page.' :
+    'Nobody is on this account yet. Put people on it first, with Change who on its page, where you can choose Needs approval.';
+  $('rule-times').replaceChildren(make('legend', '', 'For up to'), ...requestTimes.map(t => timeOption('rule-time', t, t === (account?.longest ?? 14400))));
+  peopleChoices($('rule-approvers'), 'Approved by', new Set(account?.approvers ?? []), approvers);
+  $('rule-approvers').hidden = !approvers.length;
+  $('rule-approvers-hint').textContent = approvers.length ? 'Tick none and any approver answers. Administrators always can.' :
+    'Nobody has the Approver role yet, so administrators answer. Give it on a person’s page, with Change role.';
+  paintRulePreview();
+}
+function paintRulePreview() {
+  const account = accountById($('rule-account').value), asking = tickedIn('rule-people'), longest = Number($('rule-times').querySelector('input:checked')?.value);
+  $('rule-preview').replaceChildren(ruleSentence({ account: account?.id, username: account?.username, people: sortedNames(asking), servers: account ? placesOf(account).map(s => s.name) : [],
+    longest: requestTimes.includes(longest) ? longest : 14400, approvers: sortedNames(tickedIn('rule-approvers')) }));
+  const cards = account?.servers.length ?? 0, lifted = (account?.needs_approval ?? []).filter(id => !asking.includes(id));
+  warnLifted($('rule-lift'), lifted, account);
+  $('rule-effect').textContent = !account ? 'Choose an account, then who on it needs approval.' : !asking.length ? 'Tick who on it needs approval.' :
+    `${asking.length === 1 ? `${nameOf(asking[0])} sees` : 'They see'} Ask for access on ${cards === 1 ? 'its card' : `its ${cards} cards`} in Your servers, and ${asking.length === 1 ? 'connects' : 'connect'} only for a time a request approved.`;
+}
+// The warning before someone who needs approval comes to connect directly:
+// who, by name, and the way to keep them out instead.
+function warnLifted(note, lifted, account) {
+  note.hidden = !account || !lifted.length;
+  if (note.hidden) return;
+  const says = make('span', 'waits-text');
+  says.append(make('strong', '', nameList(sortedNames(lifted), 4)), ` will connect to ${account.username} without asking. To keep ${lifted.length === 1 ? 'them' : 'them all'} out, take ${lifted.length === 1 ? 'them' : 'them'} off it instead.`);
+  note.replaceChildren(glyph('alert', 'waits-glyph'), says);
+}
+// Making someone who connects directly need approval asks first (ADR 0019).
+// On the rule's sheet Yes keeps the tick, and Save does it; Cancel, or
+// closing the question, takes the tick back. On a person's sheet Yes does it.
+let approvalAt = null;
+function askApproval(input, account, person = input?.value, onYes = null) {
+  const name = nameOf(person);
+  approvalAt = { input, onYes };
+  $('approval-title').textContent = `Make ${name} need approval?`;
+  $('approval-hint').textContent = `${name} connects to ${account.username} directly now. ${input ? 'Saving stops' : 'This stops'} that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.`;
+  $('approval-confirm').textContent = input ? 'Yes, needs approval' : 'Require approval';
+  $('approval-dialog').showModal();
+}
+// endApproval settles the question once: at the button pressed, at once, for
+// the close event comes a task later; Escape settles it as Cancel.
+function endApproval(kept) {
+  const at = approvalAt; approvalAt = null;
+  if (!at) return;
+  if (at.input) { if (kept) ruleAt?.confirmed.add(at.input.value); else at.input.checked = false; }
+  if (kept && at.onYes) at.onYes();
+  if (ruleAt) paintRulePreview();
+}
+$('approval-confirm')?.addEventListener('click', () => { $('approval-dialog').close(); endApproval(true); });
+$('approval-cancel')?.addEventListener('click', () => { $('approval-dialog').close(); endApproval(false); });
+$('approval-dialog')?.addEventListener('close', () => endApproval(false));
+$('rule-account')?.addEventListener('change', () => { dialogNotice(''); paintRuleChoices(); });
+$('rule-form')?.addEventListener('change', event => {
+  if (!ruleAt || event.target.id === 'rule-account') return;
+  dialogNotice('');
+  const account = accountById($('rule-account').value), input = event.target;
+  if (account && input.closest?.('#rule-people') && input.checked && !account.needs_approval.includes(input.value) && !ruleAt.confirmed.has(input.value)) askApproval(input, account);
+  paintRulePreview();
+});
+$('rule-cancel')?.addEventListener('click', () => $('rule-dialog').close());
+$('rule-dialog')?.addEventListener('close', () => { ruleAt = null; });
+bind('rule-form', async () => {
+  const at = ruleAt, account = accountById($('rule-account').value);
+  if (!at) return;
+  if (!account || at.fixed && account.id !== at.fixed) { notice('Choose an account.'); return; }
+  const asking = new Set(tickedIn('rule-people')), approving = new Set(tickedIn('rule-approvers')), longest = Number($('rule-times').querySelector('input:checked')?.value);
+  if (!asking.size && !account.needs_approval.length) { notice(account.people.length ? 'Tick at least one person who needs approval.' : 'Put people on this account first, on its page.'); return; }
+  if (approving.size > 16) { notice('An account names at most 16 approvers.'); return; }
+  if (!requestTimes.includes(longest)) { notice('Choose the longest time.'); return; }
+  // The longest time and who answers go first, so nobody asks under half a
+  // rule; then who comes to need approval; then who comes to connect
+  // directly.
+  const base = `/api/accounts/${account.id}`, sends = [];
+  if (longest !== account.longest) sends.push([`${base}/longest`, { seconds: String(longest) }]);
+  for (const id of approving) if (!account.approvers.includes(id)) sends.push([`${base}/approver-grant`, { person: id }]);
+  for (const id of account.approvers) if (!approving.has(id)) sends.push([`${base}/approver-revoke`, { person: id }]);
+  for (const id of asking) if (!account.needs_approval.includes(id)) sends.push([`${base}/approval-require`, { person: id }]);
+  for (const id of account.needs_approval) if (!asking.has(id)) sends.push([`${base}/approval-lift`, { person: id }]);
+  for (const [path, body] of sends) await request(path, 'POST', body);
+  $('rule-dialog').close(); await refreshPage();
+  notice(`Saved the rule for ${account.username}.`);
+});
+$('new-rule')?.addEventListener('click', () => openRule());
+$('account-make-rule')?.addEventListener('click', () => { if (shownAccount) openRule(shownAccount); });
+// Ticking who answers. Each change sent alone, as for the people on it: one
+// factor, then each is recorded.
+let listsAt = null;
+function openLists(account) {
+  if (busy || role !== 'admin') return;
+  listsAt = { account: account.id, had: [...account.approvers], name: account.username }; dialogNotice('');
+  $('lists-title').textContent = `Who answers requests for ${account.username}?`;
+  $('lists-lead').textContent = 'Only the approvers ticked, and administrators, answer its requests. With none ticked, every approver can. At most 16.';
+  const choices = approverPeople();
+  peopleChoices($('lists-choices'), 'Approvers', new Set(account.approvers), choices);
+  $('lists-choices').hidden = !choices.length; $('lists-none').hidden = choices.length > 0;
+  $('lists-none').textContent = 'Nobody has the Approver role yet. Give it on a person’s page, with Change role.';
+  $('lists-dialog').showModal();
+}
+$('lists-cancel')?.addEventListener('click', () => $('lists-dialog').close());
+$('lists-dialog')?.addEventListener('close', () => { listsAt = null; });
+bind('lists-form', async () => {
+  const at = listsAt;
+  if (!at) return;
+  const chosen = new Set([...document.querySelectorAll('#lists-choices input:checked')].map(input => input.value).filter(idOK));
+  if (chosen.size > 16) { notice('An account names at most 16 approvers.'); return; }
+  const base = `/api/accounts/${at.account}/approver`;
+  const sends = [...[...chosen].filter(id => !at.had.includes(id)).map(id => [`${base}-grant`, id]), ...at.had.filter(id => !chosen.has(id)).map(id => [`${base}-revoke`, id])];
+  for (const [path, person] of sends) await request(path, 'POST', { person });
+  $('lists-dialog').close(); await refreshPage();
+  notice(`Saved who answers requests for ${at.name}.`);
+});
+let longestAt = null;
+function openLongest(account) {
+  if (busy || role !== 'admin') return;
+  longestAt = { account: account.id, name: account.username, was: account.longest }; dialogNotice('');
+  $('longest-title').textContent = `Longest request for ${account.username}`;
+  $('longest-choices').replaceChildren(make('legend', 'visually-hidden', 'Longest time'), ...requestTimes.map(t => timeOption('longest-time', t, t === account.longest)));
+  $('longest-dialog').showModal();
+}
+$('longest-cancel')?.addEventListener('click', () => $('longest-dialog').close());
+$('longest-dialog')?.addEventListener('close', () => { longestAt = null; });
+bind('longest-form', async () => {
+  const at = longestAt, seconds = Number($('longest-choices').querySelector('input:checked')?.value);
+  if (!at || !requestTimes.includes(seconds)) return;
+  if (seconds !== at.was) await request(`/api/accounts/${at.account}/longest`, 'POST', { seconds: String(seconds) });
+  $('longest-dialog').close(); await refreshPage();
+  notice(`A request for ${at.name} asks for at most ${timeWords[seconds]} now.`);
+});
+async function loadAccountPage(id) {
+  await loadServerList();
+  paintAccountPage(accountById(id));
+}
+$('account-change-who')?.addEventListener('click', () => { if (shownAccount) openPeople(shownAccount); });
+$('account-add-servers')?.addEventListener('click', () => { if (shownAccount) openPlace(shownAccount); });
+$('account-remove')?.addEventListener('click', () => { if (shownAccount) askConfirm('wholeaccount', { id: shownAccount.id, name: shownAccount.username }); });
+
+// ── Choosing servers for an account ─────────────────────────────────────
+// Every server, by folder, each saying why it cannot take this account if it
+// cannot. A folder's tick takes all of its servers that can.
+function pickWhy(server, kind, username, account) {
+  if (account?.servers.some(p => p.server === server.id)) return 'On it already';
+  if (kind === 'ssh-key' && server.protocol !== 'ssh') return 'A desktop takes a password, not a key';
+  if (account?.next && server.protocol !== 'ssh') return 'A desktop cannot take its waiting key';
+  const named = username && server.accounts.find(a => a.username.toLowerCase() === username.toLowerCase());
+  if (named) return `Has an account named ${named.username}`;
+  if (server.accounts.length >= 16) return 'Holds 16 accounts, the most';
+  return '';
+}
+function paintPicker(box, { kind, username = '', account = null }) {
+  const was = new Set([...box.querySelectorAll('input[data-server]:checked')].map(input => input.value));
+  const option = server => {
+    const why = pickWhy(server, kind, username, account);
+    const label = make('label', 'pick-server'), input = make('input'); input.type = 'checkbox'; input.value = server.id; input.dataset.server = '';
+    input.disabled = Boolean(why); input.checked = why === 'On it already' || !why && was.has(server.id);
+    const text = make('span', 'pick-text'); text.append(make('strong', '', server.name), make('span', '', why || `${kindWords(server.protocol)} · ${hostPort(server.hostname, server.port)}`));
+    if (why) label.dataset.why = '';
+    label.append(input, serverTile(server), text);
+    return label;
+  };
+  const list = make('div', 'pick-list'), others = serverList.filter(server => !server.folder);
+  const groups = folderList.map(folder => [folder.name, serverList.filter(server => server.folder === folder.id)]).filter(([, servers]) => servers.length);
+  if (!groups.length) list.append(...others.map(option));
+  else for (const [title, servers] of [...groups, ...others.length ? [['Other servers', others]] : []]) {
+    const group = make('div', 'pick-group'), head = make('label', 'pick-folder'), all = make('input'); all.type = 'checkbox'; all.dataset.folder = '';
+    head.append(all, glyph('folder', 'pick-folder-glyph'), make('span', 'pick-folder-name', title), make('span', 'pick-count', serverCount(servers.length)));
+    group.append(head, ...servers.map(option)); list.append(group);
+  }
+  box.replaceChildren(make('legend', '', 'Servers'), list);
+  syncPicker(box);
+}
+function syncPicker(box) {
+  for (const group of box.querySelectorAll('.pick-group')) {
+    const all = group.querySelector('input[data-folder]'), open = [...group.querySelectorAll('input[data-server]:not(:disabled)')], on = open.filter(input => input.checked).length;
+    all.disabled = !open.length; all.checked = open.length > 0 && on === open.length; all.indeterminate = on > 0 && on < open.length;
+  }
+}
+for (const id of ['account-servers', 'place-servers']) $(id)?.addEventListener('change', event => {
+  const all = event.target.closest?.('input[data-folder]');
+  if (all) for (const input of all.closest('.pick-group').querySelectorAll('input[data-server]:not(:disabled)')) input.checked = all.checked;
+  syncPicker($(id));
+});
+const picked = box => [...box.querySelectorAll('input[data-server]:checked:not(:disabled)')].map(input => input.value).filter(idOK);
+// Putting an account on more servers. A password account's password is typed
+// again, and Keybash only compares it (ADR 0018).
+async function putOn(account, servers, proof) {
+  try { await request(`/api/accounts/${account.id}/servers`, 'POST', { servers: servers.join(','), secret: proof }); }
+  catch (error) {
+    const status = { 422: 'proof-wrong', 429: 'proof-limit', 409: 'account-taken-on', 403: 'account-full' }[error.status];
+    throw status ? Object.assign(new Error('refused'), { status }) : error;
+  }
+}
+let placeAccount = null;
+function openPlace(account) {
+  if (busy || role !== 'admin') return;
+  placeAccount = account.id; dialogNotice(''); $('place-form').reset();
+  $('place-title').textContent = `Put ${account.username} on more servers`;
+  $('place-lead').textContent = account.people.length ? `Everyone on it reaches the servers you add: ${account.people.map(id => names.get(id) ?? '?').sort((a, b) => a.localeCompare(b)).join(', ')}.` :
+    'Nobody is on it yet. Whoever you put on it later reaches every server it is on.';
+  $('place-proof-field').hidden = account.kind !== 'password'; $('place-proof').required = account.kind === 'password';
+  paintPicker($('place-servers'), { kind: account.kind, username: account.username, account });
+  $('place-dialog').showModal();
+}
+$('place-cancel')?.addEventListener('click', () => $('place-dialog').close());
+$('place-dialog')?.addEventListener('close', () => { placeAccount = null; $('place-proof').value = ''; });
+bind('place-form', async () => {
+  const account = accountById(placeAccount), servers = picked($('place-servers')), proof = account?.kind === 'password' ? $('place-proof').value : '';
+  $('place-proof').value = '';
+  if (!account) return;
+  if (!servers.length) { notice(errorMessage({ status: 'pick-none' })); return; }
+  await putOn(account, servers, proof);
+  $('place-dialog').close(); await refreshPage();
+  const now = accountById(account.id), added = servers.map(serverById).filter(Boolean);
+  if (now?.kind === 'ssh-key') { showKey(now, { fresh: true, places: added }); return; }
+  notice(`${account.username} is on ${added.length === 1 ? added[0].name : `${added.length} more servers`} now. Everyone on it can connect there.`);
+});
+
+// ── Adding an account: a new one, or one you have ───────────────────────
+// From a server's page it starts there (and one you have can go on it);
+// from the Accounts page, on the servers chosen.
+let accountServer = null, accountKind = 'ssh-key', accountDoor = 'new';
 function chooseAccountKind(kind) {
   accountKind = kind;
   document.querySelectorAll('#account-kind .segment').forEach(segment => segment.setAttribute('aria-pressed', String(segment.dataset.kind === kind)));
   $('account-secret-field').hidden = kind !== 'password'; $('account-secret').required = kind === 'password'; $('account-secret').value = '';
   $('account-own-key').hidden = kind !== 'ssh-key'; $('account-own-key').open = false;
-  $('account-kind-hint').textContent = kind === 'ssh-key' ? 'Keybash makes a key for this account and keeps it; you put its line on the server once. Nobody ever sees the key, so nobody can take it along.' :
-    `${accountServer?.protocol === 'rdp' ? 'A desktop signs in with a password. ' : ''}Typed once here and never shown again. Anyone who already knows it can still sign in without Keybash: when one of them leaves, change it on the server, then here.`;
-  $('account-submit').textContent = kind === 'ssh-key' ? 'Make the key' : 'Save the password';
+  const where = accountServer ? 'the server' : 'the servers';
+  $('account-kind-hint').textContent = kind === 'ssh-key' ? `Keybash makes a key for this account and keeps it; you put its line on ${where} once. Nobody ever sees the key, so nobody can take it along.` :
+    `${accountServer?.protocol === 'rdp' ? 'A desktop signs in with a password. ' : ''}Typed once here and never shown again. Anyone who already knows it can still sign in without Keybash: when one of them leaves, change it on ${where}, then here.`;
+  if (!accountServer) paintPicker($('account-servers'), { kind, username: $('account-user').value.trim() });
+  paintAccountSubmit();
 }
 document.querySelectorAll('#account-kind .segment').forEach(segment => segment.addEventListener('click', () => { if (!busy) chooseAccountKind(segment.dataset.kind); }));
-// People as ticks: everyone who may be put on an account, you first.
-function peopleChoices(container, legend, chosen) {
-  const choices = eligible().map(person => {
+$('account-user')?.addEventListener('input', () => { if (!accountServer && $('account-dialog').open) paintPicker($('account-servers'), { kind: accountKind, username: $('account-user').value.trim() }); });
+function paintAccountSubmit() {
+  const chosen = accountById($('account-choices').querySelector('input:checked')?.value);
+  $('account-submit').textContent = accountDoor === 'have' ? 'Put it on' : accountKind === 'ssh-key' ? 'Make the key' : 'Save the password';
+  $('account-proof-field').hidden = accountDoor !== 'have' || chosen?.kind !== 'password';
+  $('account-proof').required = !$('account-proof-field').hidden;
+}
+// One you have: the accounts on other servers, each saying why it cannot go
+// on this one if it cannot.
+function paintChoices(server) {
+  const candidates = accountList.filter(account => !account.servers.some(p => p.server === server.id));
+  const choices = candidates.map(account => {
+    const why = pickWhy(server, account.kind, account.username, null);
+    const label = make('label', 'role-option'), input = make('input'); input.type = 'radio'; input.name = 'account-choice'; input.value = account.id; input.disabled = Boolean(why);
+    const text = make('span', 'role-text'); text.append(make('strong', '', account.username), make('span', '', why ? `${why === 'A desktop takes a password, not a key' ? why : `${server.name}: ${why.toLowerCase()}`}` : `${kindName(account)} · on ${whereWords(account)}`));
+    label.append(input, text); return label;
+  });
+  const first = choices.find(label => !label.querySelector('input').disabled);
+  if (first) first.querySelector('input').checked = true;
+  $('account-choices').replaceChildren(make('legend', '', 'Accounts on other servers'), ...choices);
+  return candidates.length;
+}
+$('account-choices')?.addEventListener('change', () => { $('account-proof').value = ''; paintAccountSubmit(); });
+function chooseDoor(door) {
+  accountDoor = door;
+  document.querySelectorAll('#account-door .segment').forEach(segment => segment.setAttribute('aria-pressed', String(segment.dataset.door === door)));
+  $('account-new').hidden = door !== 'new'; $('account-have').hidden = door !== 'have';
+  $('account-user').required = door === 'new'; $('account-secret').required = door === 'new' && accountKind === 'password';
+  paintAccountSubmit();
+}
+document.querySelectorAll('#account-door .segment').forEach(segment => segment.addEventListener('click', () => { if (!busy) chooseDoor(segment.dataset.door); }));
+// People as ticks: everyone who may be put on an account, you first, or the
+// list given.
+// held names who may not be ticked here, with why; someone ticked already
+// may still be unticked.
+function peopleChoices(container, legend, chosen, list = eligible(), held = new Map()) {
+  const choices = list.map(person => {
     const label = make('label', 'role-option'), input = make('input'); input.type = 'checkbox'; input.value = person.id; input.checked = chosen.has(person.id);
-    const text = make('span', 'role-text'); text.append(make('strong', '', person.id === self ? `${person.username} (you)` : person.username), make('span', '', roleWords[person.role]));
+    const why = chosen.has(person.id) ? '' : held.get(person.id) ?? '';
+    input.disabled = Boolean(why);
+    const text = make('span', 'role-text'); text.append(make('strong', '', person.id === self ? `${person.username} (you)` : person.username), make('span', '', why || roleWords[person.role]));
     label.append(input, text); return label;
   });
   container.replaceChildren(make('legend', '', legend), ...choices);
 }
-function openAccountForm(server, afterAdding = false) {
+function openAccountForm(server = null, added = '') {
   if (busy || role !== 'admin') return;
   accountServer = server; dialogNotice(''); $('account-form').reset();
-  $('account-title').textContent = `Add an account on ${server.name}`;
-  $('account-lead').textContent = afterAdding ? `${server.name} was added. Now the account people sign in as: until it has one, nobody can connect.` :
-    'Each account is one way in. People ticked here sign in as it, and never see its key or password.';
-  $('account-user-hint').textContent = `The name you type to sign in on ${server.name}, for example ${server.protocol === 'rdp' ? 'Administrator' : 'root or deploy'}. It must already exist there.`;
-  $('account-kind').hidden = server.protocol !== 'ssh';
+  if (server) {
+    $('account-title').textContent = `Add an account on ${server.name}`;
+    // Straight after adding, the first line says once what happened, then
+    // what comes next.
+    $('account-lead').textContent = added ? `${added} Now the account people sign in as: until it has one, nobody can connect.` :
+      'Each account is one way in. People ticked here sign in as it, and never see its key or password.';
+    $('account-user-hint').textContent = `The name you type to sign in on ${server.name}, for example ${server.protocol === 'rdp' ? 'Administrator' : 'root or deploy'}. It must already exist there.`;
+    $('account-door').hidden = !paintChoices(server);
+  } else {
+    $('account-title').textContent = 'New account';
+    $('account-lead').textContent = 'One name and one key or password, on the servers you choose. Everyone ticked below reaches all of them.';
+    $('account-user-hint').textContent = 'The name you type to sign in on those servers, for example root, deploy or Administrator. It must already exist on each.';
+    $('account-door').hidden = true;
+  }
+  $('account-servers').hidden = Boolean(server); $('account-servers').replaceChildren();
+  // A key goes on SSH servers alone; with none, only a password is left.
+  const keys = server ? server.protocol === 'ssh' : serverList.some(s => s.protocol === 'ssh');
+  $('account-kind').hidden = !keys;
   // Someone alone here is ticked already: there is nobody else to choose.
-  const others = eligible();
+  // Just me (ADR 0021) says so in a line in place of the list.
+  const others = eligible(), alone = personal() && others.length === 1 && others[0].id === self;
   peopleChoices($('account-people'), 'Who signs in with it', new Set(others.length === 1 ? [others[0].id] : []));
-  chooseAccountKind(server.protocol === 'ssh' ? 'ssh-key' : 'password');
+  $('account-people').hidden = alone; $('account-just-me').hidden = !alone;
+  chooseAccountKind(keys ? 'ssh-key' : 'password'); chooseDoor('new');
   $('account-dialog').showModal(); $('account-user').focus();
 }
 $('add-account')?.addEventListener('click', () => { if (shownServer) openAccountForm(shownServer); });
 $('account-cancel')?.addEventListener('click', () => $('account-dialog').close());
-$('account-dialog')?.addEventListener('close', () => { accountServer = null; $('account-secret').value = ''; });
+$('account-dialog')?.addEventListener('close', () => { accountServer = null; $('account-secret').value = ''; $('account-proof').value = ''; });
 bind('account-form', async () => {
-  const server = accountServer, kind = accountKind;
-  if (!server) return;
-  const username = $('account-user').value.trim(), secret = kind === 'password' ? $('account-secret').value : '';
+  const server = accountServer;
+  if (accountDoor === 'have' && server) {
+    const account = accountById($('account-choices').querySelector('input:checked:not(:disabled)')?.value), proof = account?.kind === 'password' ? $('account-proof').value : '';
+    $('account-proof').value = '';
+    if (!account) return;
+    await putOn(account, [server.id], proof);
+    $('account-dialog').close(); await refreshPage();
+    const now = accountById(account.id);
+    if (now?.kind === 'ssh-key') { showKey(now, { fresh: true, places: [serverById(server.id)].filter(Boolean) }); return; }
+    notice(`${account.username} is on ${server.name} now. Everyone on it can connect there.`);
+    return;
+  }
+  const kind = accountKind, username = $('account-user').value.trim(), secret = kind === 'password' ? $('account-secret').value : '';
   const chosen = [...document.querySelectorAll('#account-people input:checked')].map(input => input.value).filter(idOK);
+  const servers = server ? [server.id] : picked($('account-servers'));
+  if (!servers.length) { notice(errorMessage({ status: 'pick-none' })); return; }
   $('account-secret').value = '';
+  const listed = chosen.join(',');
   let made;
-  try { made = await request(`/api/servers/${server.id}/accounts`, 'POST', { kind, username, secret, people: chosen.join(',') }); }
-  catch (error) { throw error.status === 409 ? Object.assign(new Error('taken'), { status: 'account-taken' }) : error.status === 403 ? Object.assign(new Error('full'), { status: 'account-full' }) : error; }
+  try {
+    made = await request(server ? `/api/servers/${server.id}/accounts` : '/api/accounts', 'POST',
+      server ? { kind, username, secret, people: listed } : { kind, username, secret, people: listed, servers: servers.join(',') });
+  } catch (error) {
+    const status = { 409: server ? 'account-taken' : 'account-taken-on', 403: 'account-full' }[error.status];
+    throw status ? Object.assign(new Error('refused'), { status }) : error;
+  }
   if (!idOK(made?.id)) throw new Error('invalid account');
   $('account-dialog').close();
-  const now = await refreshServer(server.id), account = now?.accounts.find(a => a.id === made.id);
-  if (account?.kind === 'ssh-key') { showKey(now, account, true); return; }
-  notice(chosen.length ? `${username} on ${server.name} is ready: the people you ticked can connect now.` : `${username} on ${server.name} is saved. Choose who signs in with it.`);
+  // From the Accounts page, the new account's own page comes next.
+  if (server) await refreshPage(); else await go(`/accounts/${made.id}`);
+  const account = accountById(made.id), where = server ? server.name : servers.length === 1 ? serverById(servers[0])?.name ?? 'its server' : `${servers.length} servers`;
+  if (account?.kind === 'ssh-key') { showKey(account, { fresh: true }); return; }
+  notice(chosen.length ? `${username} on ${where} is ready: the people you ticked can connect now.` : `${username} on ${where} is saved. Choose who signs in with it.`);
 });
 
 // ── A key's line, and replacing the key ──────────────────────────────────
+// One key for every server the account is on (ADR 0018): the sheet shows its
+// line for the servers named, or for all of them. A password account on
+// terminals alone changes to a key through it too: the key waits beside the
+// password until the switch.
 let keyAccount = null, keyShown = null;
-function showKey(server, account, fresh = false) {
-  if (role !== 'admin' || account.kind !== 'ssh-key') return;
-  // The steps follow what the server runs, as its card says; a choice made in
-  // the sheet holds while it stays open on the same account (closing it
+function showKey(account, { fresh = false, places = null, view = null } = {}) {
+  const fromPassword = account.kind === 'password';
+  if (role !== 'admin' || fromPassword && !account.next && view !== 'instead') return;
+  const servers = places ?? placesOf(account), one = servers.length === 1 ? servers[0] : null;
+  // The steps follow what the servers run, as their cards say; a choice made
+  // in the sheet holds while it stays open on the same account (closing it
   // forgets the account).
   const again = keyAccount?.account === account.id;
-  keyAccount = { server: server.id, account: account.id, windows: again ? keyAccount.windows : server.system === 'windows' };
-  keyShown = { server, account }; dialogNotice('');
-  const view = account.next ? 'next' : account.used ? 'replace' : 'put', who = account.username;
+  keyAccount = { account: account.id, windows: again ? keyAccount.windows : servers.length > 0 && servers.every(s => s.system === 'windows') };
+  keyShown = { account, servers }; dialogNotice('');
+  const usedAll = servers.every(s => account.servers.some(p => p.server === s.id && p.used));
+  view = account.next ? 'next' : view ?? (usedAll ? 'replace' : 'put');
+  const who = account.username, where = one ? one.name : `its ${servers.length} servers`;
   $('key-dialog').dataset.view = view;
-  $('key-title').textContent = { put: `${fresh ? 'Now put' : 'Put'} the key on ${server.name}`, replace: `Replace the key for ${who}?`, next: `Switch ${who} to the new key` }[view];
+  $('key-title').textContent = { put: `${fresh ? 'Now put' : 'Put'} the key on ${where}`, replace: `Replace the key for ${who}?`, instead: `Use a key for ${who} instead?`,
+    next: `Switch ${who} to the ${fromPassword ? 'key' : 'new key'}` }[view];
+  const all = account.servers.length;
   $('key-lead').textContent = {
-    put: `Until its line is there, nobody can sign in as ${who}.`,
-    replace: 'Keybash makes a new key. The current one keeps working until you switch, so nobody is cut off. Do this for a fresh key, or if its line came off the server.',
-    next: 'The current key keeps working until you switch.',
+    put: one ? `Until its line is there, nobody can sign in as ${who}.` : `Until its line is on ${nameList(servers.map(s => s.name))}, nobody can sign in as ${who} there.`,
+    replace: `Keybash makes a new key${all > 1 ? ` for all ${all} servers` : ''}. The current one keeps working until you switch, so nobody is cut off. Do this for a fresh key, or if its line came off a server.`,
+    instead: `Keybash makes a key${all > 1 ? ` for all ${all} servers` : ''}. The password keeps working until you switch, so nobody is cut off. Then Keybash forgets the password.`,
+    next: `The ${fromPassword ? 'password' : 'current key'} keeps working until you switch${all > 1 ? `, and the switch moves all ${all} servers at once` : ''}.`,
   }[view];
-  $('key-steps').hidden = $('key-system').hidden = view === 'replace';
-  $('key-step-run').textContent = view === 'next' ? 'Add the new key’s line, once:' : 'Run this once:';
+  $('key-steps').hidden = $('key-system').hidden = view === 'replace' || view === 'instead';
+  $('key-step-run').textContent = view === 'next' ? `Add the ${fromPassword ? 'key' : 'new key'}’s line, once:` : 'Run this once:';
   paintKeySystem();
-  $('key-step-end').textContent = view === 'next' ? 'Then use the new key. Keybash destroys the old one, and its line can come off the server.' : 'Connect once from Your servers. This account then shows Set up.';
-  $('key-keep').hidden = $('key-switch').hidden = view !== 'next'; $('key-make').hidden = view !== 'replace';
-  $('key-close').textContent = { put: 'Done', replace: 'Cancel', next: 'Later' }[view]; $('key-close').className = view === 'put' ? '' : 'secondary';
+  $('key-step-end').textContent = view === 'next' && fromPassword ? 'Then use the key. Keybash forgets the password.' :
+    view === 'next' ? `Then use the new key. Keybash destroys the old one, and its line can come off ${all > 1 ? 'the servers' : 'the server'}.` :
+    `Connect once from Your servers. ${all === 1 ? 'This account then shows Set up.' : one ? `The account then shows Set up on ${one.name}.` : 'The account then shows Set up on each.'}`;
+  $('key-keep').hidden = $('key-switch').hidden = view !== 'next'; $('key-make').hidden = view !== 'replace' && view !== 'instead';
+  $('key-keep').textContent = fromPassword ? 'Keep the password' : 'Discard the new key';
+  $('key-make').textContent = view === 'instead' ? 'Make the key' : 'Make the new key';
+  $('key-switch').textContent = fromPassword ? 'Use the key' : 'Use the new key';
+  $('key-close').textContent = { put: 'Done', replace: 'Cancel', instead: 'Cancel', next: 'Later' }[view]; $('key-close').className = view === 'put' ? '' : 'secondary';
   if (!$('key-dialog').open) $('key-dialog').showModal();
   $('key-close').focus();
 }
 // Where the line goes and how: a terminal's shell, or Windows PowerShell.
 function paintKeySystem() {
-  const { server, account } = keyShown, who = account.username, windows = keyAccount.windows, view = $('key-dialog').dataset.view;
+  const { account, servers } = keyShown, who = account.username, windows = keyAccount.windows, view = $('key-dialog').dataset.view;
+  const where = view !== 'next' && servers.length === 1 ? servers[0].name : account.servers.length === 1 ? placesOf(account)[0]?.name ?? 'the server' : 'each server';
   const system = windows ? 'windows' : 'posix'; $('key-dialog').dataset.system = system;
   for (const choice of $('key-system').querySelectorAll('.segment')) choice.setAttribute('aria-pressed', String(choice.dataset.system === system));
-  $('key-step-open').textContent = windows ? `On ${server.name}, open PowerShell signed in as ${who}. If ${who} is an administrator there, open it with Run as administrator.` : `On ${server.name}, open a terminal signed in as ${who}.`;
-  $('key-command-head').textContent = `${windows ? 'PowerShell' : 'Shell'} on ${server.name}, as ${who}`;
-  $('key-command').textContent = view === 'replace' ? '' : (windows ? windowsKeyCommand : keyCommand)(view === 'next' ? account.next : account.line, who);
+  $('key-step-open').textContent = windows ? `On ${where}, open PowerShell signed in as ${who}. If ${who} is an administrator there, open it with Run as administrator.` : `On ${where}, open a terminal signed in as ${who}.`;
+  $('key-command-head').textContent = `${windows ? 'PowerShell' : 'Shell'} on ${where}, as ${who}`;
+  $('key-command').textContent = view === 'replace' || view === 'instead' ? '' : (windows ? windowsKeyCommand : keyCommand)(view === 'next' ? account.next : account.line, who);
 }
 $('key-system')?.addEventListener('click', event => {
   const choice = event.target.closest('.segment');
@@ -1118,29 +1868,47 @@ $('key-system')?.addEventListener('click', event => {
 async function keyChange(path, method, body, said, stay = false) {
   const at = keyAccount;
   if (!at) return;
-  await request(`/api/servers/${at.server}/accounts/${at.account}/${path}`, method, body);
-  const server = await refreshServer(at.server), account = server?.accounts.find(a => a.id === at.account);
-  if (stay && account && $('key-dialog').open) showKey(server, account); else $('key-dialog').close();
+  await request(`/api/accounts/${at.account}/${path}`, method, body);
+  await refreshPage();
+  const account = accountById(at.account);
+  if (stay && account && $('key-dialog').open) showKey(account); else $('key-dialog').close();
   if (said) notice(said);
 }
 click('key-make', () => keyChange('next', 'POST', {}, '', true));
 // The switch names the key this sheet showed, so a key made again elsewhere
 // meanwhile is never switched to unseen.
 click('key-switch', async () => {
-  const at = keyAccount, account = serverById(at?.server)?.accounts.find(a => a.id === at.account);
+  const account = accountById(keyAccount?.account);
   if (!sshPrintOK(account?.next_fingerprint)) return;
-  await keyChange('switch', 'POST', { fingerprint: account.next_fingerprint }, `${account.username} uses the new key now. The old key is destroyed: its line can come off the server.`);
+  const all = account.servers.length, on = all > 1 ? ` on all ${all} servers` : '';
+  await keyChange('switch', 'POST', { fingerprint: account.next_fingerprint }, account.kind === 'password' ? `${account.username} uses the key now${on}. Keybash has forgotten the password.` :
+    `${account.username} uses the new key now${on}. The old key is destroyed: its line can come off ${all > 1 ? 'them' : 'the server'}.`);
 });
-click('key-keep', () => keyChange('next', 'DELETE', {}, 'The new key was destroyed. The current one stays.'));
+click('key-keep', () => keyChange('next', 'DELETE', {}, accountById(keyAccount?.account)?.kind === 'password' ? 'The key was destroyed. The password stays.' : 'The new key was destroyed. The current one stays.'));
 $('key-close')?.addEventListener('click', () => $('key-dialog').close());
 $('key-dialog')?.addEventListener('close', () => { keyAccount = null; });
 
-// ── A password changed on the server, then here ──────────────────────────
+// ── A password changed on the servers, then here ────────────────────────
 let secretAccount = null;
-function openSecret(server, account) {
+// Where a change to an account holds, for the notice that says it was made.
+function whereOn(account) {
+  const servers = placesOf(account);
+  return servers.length > 1 ? ` on its ${servers.length} servers` : servers.length ? ` on ${servers[0].name}` : '';
+}
+// With instead, a key account changes to a password (ADR 0018): it applies
+// at once and the key is destroyed, so the sheet says so before it is sent.
+function openSecret(account, { instead = false } = {}) {
   if (busy) return;
-  secretAccount = { server: server.id, account: account.id, name: `${account.username} on ${server.name}` }; dialogNotice('');
-  $('secret-title').textContent = `New password for ${account.username}`; $('secret-new').value = '';
+  const servers = placesOf(account), name = account.username;
+  secretAccount = { account: account.id, name, where: whereOn(account), instead, count: servers.length }; dialogNotice('');
+  $('secret-dialog').dataset.view = instead ? 'instead' : 'change';
+  $('secret-title').textContent = instead ? `Use a password for ${name}?` : `New password for ${name}`; $('secret-new').value = '';
+  $('secret-label').textContent = instead ? `The password ${name} has` : 'The account’s new password';
+  $('secret-submit').textContent = instead ? 'Use the password' : 'Save the password';
+  if (instead) $('secret-lead').textContent = `Type the password ${name} has on ${servers.length > 1 ? `its ${servers.length} servers, the same on each` : servers[0]?.name ?? 'the server'}. ` +
+    `Keybash uses it from the next session on and destroys the key${account.next ? ' and the new one waiting' : ''} at once; open sessions stay.`;
+  else $('secret-lead').textContent = servers.length > 1 ? `Change it on all ${servers.length} servers first, then type the new one here. Keybash uses it on each from the next session on; open sessions stay.` :
+    `Change it on ${servers[0]?.name ?? 'the server'} first, then type the new one here. Keybash uses it from the next session on; open sessions stay.`;
   $('secret-dialog').showModal(); $('secret-new').focus();
 }
 $('secret-cancel')?.addEventListener('click', () => $('secret-dialog').close());
@@ -1149,36 +1917,65 @@ bind('secret-form', async () => {
   const at = secretAccount, secret = $('secret-new').value;
   $('secret-new').value = '';
   if (!at) return;
-  await request(`/api/servers/${at.server}/accounts/${at.account}/password`, 'POST', { secret });
-  $('secret-dialog').close(); await refreshServer(at.server); notice(`Keybash uses the new password for ${at.name} from the next session on.`);
+  await request(`/api/accounts/${at.account}/${at.instead ? 'use-password' : 'password'}`, 'POST', { secret });
+  $('secret-dialog').close(); await refreshPage();
+  notice(at.instead ? `Keybash signs in as ${at.name}${at.where} with the password from now on. The key is destroyed: its line can come off ${at.count > 1 ? 'the servers' : 'the server'}.` :
+    `Keybash uses the new password for ${at.name}${at.where} from the next session on.`);
 });
 
 // ── Who signs in with an account ─────────────────────────────────────────
+// Someone ticked who is not on it yet comes with how they connect (ADR 0019):
+// on an account where anyone needs approval, Needs approval unless changed.
 let peopleAccount = null;
-function openPeople(server, account) {
-  if (busy) return;
-  peopleAccount = { server: server.id, account: account.id, had: [...account.people], name: `${account.username} on ${server.name}` }; dialogNotice('');
-  $('people-title').textContent = `Who signs in as ${account.username}?`;
-  peopleChoices($('people-choices'), 'People', new Set(account.people));
-  $('people-dialog').showModal();
+function modeBox(gated) {
+  const box = make('span', 'select-box mode-box'), select = make('select', 'person-mode');
+  select.setAttribute('aria-label', 'How they connect');
+  for (const [value, words] of [['yes', 'Needs approval'], ['no', 'Connects directly']]) { const option = make('option', '', words); option.value = value; select.append(option); }
+  select.value = gated ? 'yes' : 'no';
+  box.append(select); return box;
 }
+function openPeople(account) {
+  if (busy) return;
+  const count = account.servers.length, rule = account.needs_approval.length > 0;
+  peopleAccount = { account: account.id, had: [...account.people], name: account.username, where: whereOn(account) }; dialogNotice('');
+  $('people-title').textContent = `Who signs in as ${account.username}?`;
+  $('people-lead').textContent = `The people ticked sign in as this account${count > 1 ? `, and reach all ${count} servers it is on` : ''}${rule ? ', those who need approval only for a time approved' : ''}. Taking someone off ends their open sessions through it at once.`;
+  peopleChoices($('people-choices'), 'People', new Set(account.people), eligible());
+  for (const label of $('people-choices').querySelectorAll('.role-option')) {
+    const id = label.querySelector('input').value, words = label.querySelector('.role-text span');
+    if (account.people.includes(id)) { if (rule) words.textContent = `${words.textContent} · ${account.needs_approval.includes(id) ? 'needs approval' : 'connects directly'}`; }
+    else label.querySelector('.role-text').append(modeBox(rule));
+  }
+  paintPeopleModes(); $('people-dialog').showModal();
+}
+// How someone ticked connects shows while they are ticked.
+function paintPeopleModes() {
+  if (!peopleAccount) return;
+  for (const box of document.querySelectorAll('#people-choices .mode-box')) box.hidden = !box.closest('.role-option').querySelector('input').checked;
+}
+$('people-form')?.addEventListener('change', paintPeopleModes);
 $('people-cancel')?.addEventListener('click', () => $('people-dialog').close());
 $('people-dialog')?.addEventListener('close', () => { peopleAccount = null; });
 bind('people-form', async () => {
   const at = peopleAccount;
   if (!at) return;
   const chosen = new Set([...document.querySelectorAll('#people-choices input:checked')].map(input => input.value).filter(idOK));
-  const base = `/api/servers/${at.server}/accounts/${at.account}`;
-  for (const id of chosen) if (!at.had.includes(id)) await request(`${base}/grant`, 'POST', { person: id });
-  for (const id of at.had) if (!chosen.has(id)) await request(`${base}/revoke`, 'POST', { person: id });
-  $('people-dialog').close(); await refreshServer(at.server); notice(`Saved who signs in as ${at.name}.`);
+  const base = `/api/accounts/${at.account}`;
+  const modeOf = id => [...document.querySelectorAll('#people-choices input:checked')].find(input => input.value === id)?.closest('.role-option').querySelector('.person-mode')?.value === 'yes' ? 'yes' : 'no';
+  const sends = [...[...chosen].filter(id => !at.had.includes(id)).map(id => [`${base}/grant`, { person: id, needs_approval: modeOf(id) }]),
+    ...at.had.filter(id => !chosen.has(id)).map(id => [`${base}/revoke`, { person: id }])];
+  for (const [path, body] of sends) await request(path, 'POST', body);
+  $('people-dialog').close(); await refreshPage(); notice(`Saved who signs in as ${at.name}${at.where}.`);
 });
 
 // ── One person on one account: blocked, and when it ends (ADR 0016) ─────
 // The sheet reads the account as the list has it now, and follows it after
 // each change; it closes when the person is no longer on it.
 let termAt = null;
-const termGlyphs = () => { $('term-block-icon')?.replaceChildren(glyph('lock', 'term-icon-glyph')); $('term-until-icon')?.replaceChildren(glyph('clock', 'term-icon-glyph')); };
+const termGlyphs = () => {
+  $('term-block-icon')?.replaceChildren(glyph('lock', 'term-icon-glyph')); $('term-approval-icon')?.replaceChildren(glyph('ask', 'term-icon-glyph'));
+  $('term-until-icon')?.replaceChildren(glyph('clock', 'term-icon-glyph'));
+};
 termGlyphs();
 // A moment as a datetime-local field takes it: the viewer's own time, to the minute.
 function localField(seconds) {
@@ -1189,15 +1986,15 @@ function localField(seconds) {
 // page asks for two minutes, so a moment chosen slowly still arrives in time.
 const untilBounds = () => { const now = Math.floor(Date.now() / 1000); return [now + 120, now + 366 * 86400 - 60]; };
 function termAccount() {
-  const server = termAt && serverById(termAt.server), account = server?.accounts.find(a => a.id === termAt.account);
-  return account?.people.includes(termAt.person) ? { server, account } : null;
+  const account = termAt && accountById(termAt.account);
+  return account?.people.includes(termAt.person) ? account : null;
 }
 function paintTerm() {
-  const found = termAccount();
-  if (!found) { if ($('term-dialog').open) $('term-dialog').close(); return; }
-  const { server, account } = found, term = termOf(account, termAt.person);
+  const account = termAccount();
+  if (!account) { if ($('term-dialog').open) $('term-dialog').close(); return; }
+  const term = termOf(account, termAt.person), servers = placesOf(account);
   $('term-title').textContent = `${nameOf(termAt.person)} on ${account.username}`;
-  $('term-where').textContent = `${server.name} · ${kindWords(server.protocol)}`;
+  $('term-where').textContent = servers.length === 1 ? `${servers[0].name} · ${kindWords(servers[0].protocol)}` : `What you set here holds on all ${servers.length} of its servers.`;
   $('term-block-part').dataset.term = term.blocked ? 'blocked' : 'open';
   $('term-block-state').textContent = term.blocked ? 'Blocked' : 'Can connect';
   $('term-block').textContent = term.blocked ? 'Unblock' : 'Block';
@@ -1205,14 +2002,23 @@ function paintTerm() {
   $('term-until-part').dataset.term = term.until ? 'until' : 'none';
   $('term-until-state').textContent = term.until ? `Until ${momentWords(term.until)}` : 'No end set';
   $('term-clear').hidden = !term.until;
+  // How they connect (ADR 0019): needing approval takes access away at once,
+  // after a question; connecting directly gives it.
+  const gated = account.needs_approval.includes(termAt.person), who = nameOf(termAt.person);
+  $('term-approval-part').dataset.term = gated ? 'approval' : 'direct';
+  $('term-approval-state').textContent = !gated ? 'Connects directly' : approvedNow(term) ? `Approved until ${momentWords(term.open)}` : 'Needs approval';
+  $('term-approval').textContent = !gated ? 'Require approval' : 'Let connect directly';
+  $('term-approval').className = gated ? 'secondary' : 'secondary destructive';
+  $('term-approval-hint').textContent = (gated ? `${who} connects only for a time a request approved. Letting them connect directly lets them in without asking: to keep them out, take them off instead.` :
+    `${who} connects without asking. Requiring approval ends their sessions through it at once; from then on they ask, and connect for the time approved.`);
   const [soonest, latest] = untilBounds();
   $('term-until').min = localField(soonest); $('term-until').max = localField(latest);
   $('term-until').value = term.until ? localField(term.until) : '';
   $('term-set').textContent = term.until ? 'Change end' : 'Set end';
 }
-function openTerm(server, account, person) {
+function openTerm(account, person) {
   if (busy) return;
-  termAt = { server: server.id, account: account.id, person }; dialogNotice('');
+  termAt = { account: account.id, person }; dialogNotice('');
   paintTerm(); $('term-dialog').showModal();
 }
 $('term-cancel')?.addEventListener('click', () => $('term-dialog').close());
@@ -1220,16 +2026,26 @@ $('term-dialog')?.addEventListener('close', () => { termAt = null; });
 async function changeTerm(action, body, words) {
   const at = termAt;
   if (!at || !termAccount()) return;
-  try { await request(`/api/servers/${at.server}/accounts/${at.account}/${action}`, 'POST', { person: at.person, ...body }); }
-  catch (error) { if (error?.status === 400 && action === 'until') error.status = 'until-bounds'; throw error; }
-  await refreshServer(at.server);
+  try { await request(`/api/accounts/${at.account}/${action}`, 'POST', { person: at.person, ...body }); }
+  catch (error) {
+    if (error?.status === 400 && action === 'until') error.status = 'until-bounds';
+    throw error;
+  }
+  await refreshPage();
   if (termAt === at) paintTerm();
   notice(words);
 }
+click('term-approval', async () => {
+  const account = termAccount();
+  if (!account) return;
+  const at = termAt, who = nameOf(at.person), as = account.username;
+  if (account.needs_approval.includes(at.person)) { await changeTerm('approval-lift', {}, `${who} connects to ${as} directly now.`); return; }
+  askApproval(null, account, at.person, () => { void run(() => changeTerm('approval-require', {}, `${who} needs approval for ${as} now. Their sessions through it ended.`)); });
+});
 click('term-block', async () => {
-  const found = termAccount();
-  if (!found) return;
-  const blocked = termOf(found.account, termAt.person).blocked, who = nameOf(termAt.person), as = found.account.username;
+  const account = termAccount();
+  if (!account) return;
+  const blocked = termOf(account, termAt.person).blocked, who = nameOf(termAt.person), as = account.username;
   await changeTerm(blocked ? 'unblock' : 'block', {}, blocked ? `${who} can connect as ${as} again.` : `${who} is blocked on ${as}. Their sessions through it ended.`);
 });
 click('term-clear', async () => {
@@ -1237,14 +2053,15 @@ click('term-clear', async () => {
   await changeTerm('until', { until: '' }, `${nameOf(termAt.person)}’s access no longer ends by itself.`);
 });
 // A quick choice fills the field; Set end sends it.
+// The moment a quick choice stands for, in milliseconds.
+function presetAt(button) {
+  if (button.dataset.today === undefined) return Date.now() + Number(button.dataset.hours ?? 0) * 3600000;
+  const end = new Date(); end.setHours(23, 59, 0, 0);
+  if (end.getTime() - Date.now() < 180000) end.setDate(end.getDate() + 1);
+  return end.getTime();
+}
 document.querySelectorAll('#term-presets button').forEach(button => button.addEventListener('click', () => {
-  let at = Date.now() + Number(button.dataset.hours ?? 0) * 3600000;
-  if (button.dataset.today !== undefined) {
-    const end = new Date(); end.setHours(23, 59, 0, 0);
-    if (end.getTime() - Date.now() < 180000) end.setDate(end.getDate() + 1);
-    at = end.getTime();
-  }
-  $('term-until').value = localField(Math.floor(at / 1000));
+  $('term-until').value = localField(Math.floor(presetAt(button) / 1000));
   dialogNotice('');
 }));
 bind('term-form', async () => {
@@ -1266,7 +2083,7 @@ function openSystemPicker(server) {
 }
 $('system-cancel')?.addEventListener('click', () => $('system-dialog').close());
 
-// ── Adding, renaming and checking a server ───────────────────────────────
+// ── Adding, editing and checking a server ────────────────────────────────
 // Why a server request was refused, in the words of the step that asked.
 function serverError(error, adding = false, protocol = 'ssh') {
   const rdp = protocol === 'rdp';
@@ -1325,9 +2142,42 @@ function chooseServerKind(protocol) {
   serverStep(false);
 }
 document.querySelectorAll('#server-kind .segment').forEach(segment => segment.addEventListener('click', () => { if (!busy) chooseServerKind(segment.dataset.protocol); }));
-function openRename(server) {
+// Edit a server: its name, and where it is (ADR 0005). A server that moved
+// keeps its accounts, the people on them and its record. At the new address
+// Keybash reads it first: the identity pinned now moves with it as it is, and
+// a different one is pinned only as the administrator compares it on the
+// server's own console, as when it was added. Only a server at an IP address
+// moves; one at a DNS name came from the server file.
+const atAddress = server => server.addresses.length === 1 && server.addresses[0] === server.hostname;
+function editMoves() {
+  const server = pendingServer;
+  return Boolean(server) && atAddress(server) && ($('edit-address').value.trim().toLowerCase() !== server.hostname || $('edit-port').value.trim() !== String(server.port));
+}
+// The step the sheet is at: where the server is, or the comparison a
+// different identity at the new address needs.
+function editStep(check = '') {
+  $('edit-check').hidden = check !== 'ssh'; $('edit-paste').hidden = check !== 'rdp';
+  if (!check) { scanned = null; $('edit-print').textContent = ''; $('edit-same').checked = false; $('edit-answer').value = ''; $('edit-verify').checked = true; }
+  editWords();
+}
+function editWords() {
+  const check = scanned?.check, verify = $('edit-verify').checked;
+  $('edit-steps').hidden = check === 'rdp' && !verify; $('edit-unchecked').hidden = check !== 'rdp' || verify;
+  $('edit-moves').hidden = !editMoves() || Boolean(check);
+  $('edit-submit').textContent = check === 'ssh' ? 'Save with the new key' : check === 'rdp' ? (verify ? 'Compare and save' : 'Save without checking') : 'Save';
+}
+function openEdit(server) {
   if (busy) return;
-  pendingServer = server; $('rename-name').value = server.name; dialogNotice(''); $('rename-dialog').showModal(); $('rename-name').focus();
+  pendingServer = server; dialogNotice('');
+  const moves = atAddress(server);
+  $('edit-name').value = server.name; $('edit-address').value = moves ? server.hostname : ''; $('edit-port').value = String(server.port);
+  $('edit-port-label').textContent = server.protocol === 'rdp' ? 'RDP port' : 'SSH port';
+  $('edit-place').hidden = !moves; $('edit-address').required = $('edit-port').required = moves;
+  $('edit-fixed').hidden = moves;
+  $('edit-fixed').textContent = moves ? '' : `It is at the DNS name ${server.hostname} (${server.addresses.join(', ')}), from the server file. Only a server at an IP address moves here: to move this one, add it again at its new address.`;
+  // Only an administrator's own server may be taken unchecked.
+  $('edit-verify-choice').hidden = !server.added_by;
+  editStep(); $('edit-dialog').showModal(); $('edit-name').focus();
 }
 // Checking a server's identity reads it again; a different key is accepted
 // only after the administrator compares it on the server's console. For a
@@ -1337,7 +2187,8 @@ async function openIdentity(server) {
   const rdp = server.protocol === 'rdp';
   pendingServer = server; scanned = null;
   $('identity-title').textContent = `Identity of ${server.name}`; $('identity-pinned').textContent = server.fingerprint; $('identity-now').textContent = 'Reading the server…';
-  $('identity-change').hidden = true; $('identity-paste').hidden = true; $('identity-submit').hidden = true; $('identity-same').checked = false; $('identity-answer').value = ''; dialogNotice(''); $('identity-dialog').showModal();
+  $('identity-change').hidden = true; $('identity-paste').hidden = true; $('identity-submit').hidden = true; $('identity-same').checked = false; $('identity-answer').value = ''; dialogNotice('');
+  $('identity-dialog').showModal();
   let data;
   try { data = await request(`/api/servers/${server.id}/scan`, 'POST', {}); }
   catch (error) { $('identity-now').textContent = 'It could not be read.'; throw serverError(error, false, server.protocol); }
@@ -1361,16 +2212,33 @@ async function openIdentity(server) {
   }
   if (data.fingerprint === server.fingerprint) { $('identity-now').textContent = `${data.fingerprint}\nThe same: nothing to do.`; return; }
   scanned = { id: server.id, fingerprint: data.fingerprint };
-  $('identity-now').textContent = data.fingerprint; $('identity-change').hidden = false; $('identity-submit').textContent = 'Accept new identity'; $('identity-submit').hidden = false;
+  $('identity-now').textContent = data.fingerprint; $('identity-change').hidden = false; $('identity-submit').hidden = false;
+  $('identity-submit').textContent = 'Accept new identity';
 }
-$('add-server')?.addEventListener('click', () => {
-  if (busy) return;
+// A new server's folder: the folders in name order, or none, shown only when
+// there are folders. Its tile is the folder heads' own, and goes quiet for
+// none, as Other servers' does.
+function fillServerFolder(chosen) {
+  const pick = $('server-folder-pick');
+  pick.replaceChildren(new Option('No folder', ''), ...folderList.map(folder => new Option(folder.name, folder.id)));
+  pick.value = folderOf(chosen) ? chosen : '';
+  $('server-folder-field').hidden = !folderList.length;
+  markServerFolder();
+}
+function markServerFolder() { $('server-folder-box').toggleAttribute('data-none', !$('server-folder-pick').value); }
+$('server-folder-pick')?.addEventListener('change', markServerFolder);
+// Add a server: from the page's button into no folder, or from a folder's own
+// head or its empty note, into that folder.
+function openAddServer(folder = '') {
+  if (busy || !adding) return;
   $('server-form').reset(); dialogNotice('');
   serverMark = null; serverMarkChosen = false; showServerMarks(false);
   $('server-kind').hidden = !(serverKinds.ssh && serverKinds.rdp); $('server-no-rdp').hidden = serverKinds.rdp;
   chooseServerKind(serverKinds.ssh ? 'ssh' : 'rdp');
+  fillServerFolder(folder);
   $('server-dialog').showModal(); $('server-name').focus();
-});
+}
+$('add-server')?.addEventListener('click', () => openAddServer());
 // Changing where the server is after it was read starts the comparison over.
 for (const id of ['server-address', 'server-port']) $(id)?.addEventListener('input', () => { if (scanned) serverStep(false); });
 $('server-cancel')?.addEventListener('click', () => $('server-dialog').close());
@@ -1390,10 +2258,24 @@ bind('server-form', async () => {
   const unchecked = rdp && !$('server-verify').checked;
   if (rdp) fingerprint = unchecked ? 'unchecked' : pastedPrint('server-answer');
   else if (!$('server-same').checked) { notice('Compare the fingerprint on the server’s console first, then tick “It is the same”.'); return; }
+  const folder = $('server-folder-field').hidden ? '' : $('server-folder-pick').value;
+  if (folder && !idOK(folder)) return;
   let made;
-  try { made = await request('/api/servers', 'POST', { protocol, name, address, port, fingerprint }); }
-  catch (error) { if (error.status === 409 && !rdp) serverStep(false); throw serverError(error, !unchecked, protocol); }
+  try { made = await request('/api/servers', 'POST', { protocol, name, address, port, fingerprint, folder }); }
+  catch (error) {
+    if (error.status === 409 && !rdp) serverStep(false);
+    // The folder was deleted since the sheet showed it: say so, and offer the
+    // folders there are now. Everything else typed stays.
+    if (error.status === 404 && folder) {
+      try { await loadServers(); } catch { folderList = folderList.filter(item => item.id !== folder); }
+      fillServerFolder('');
+      throw Object.assign(new Error('folder gone'), { status: 'folder-gone' });
+    }
+    throw serverError(error, !unchecked, protocol);
+  }
   if (!idOK(made?.id)) throw new Error('invalid server');
+  // On the Servers page its folder shows open, with the new server in it.
+  if (folder) setClosed(`s:${folder}`, false);
   // Its picture next. It changes nothing about how Keybash connects, so a
   // refusal leaves the server added without one, to choose on its page.
   let marked = true;
@@ -1401,17 +2283,67 @@ bind('server-form', async () => {
   $('server-dialog').close();
   // Straight on to the server's own page and its first account.
   await go(`/servers/${made.id}`);
-  const added = serverById(made.id);
-  if (added) { busy = false; openAccountForm(added, true); busy = true; }
-  notice(`${name} was added${unchecked ? ', not checked' : ''}.${marked ? '' : ' Its picture was not saved; choose it under This server.'}`);
+  // The folder it went into, by its name now, as the gateway keeps it.
+  const added = serverById(made.id), into = folderOf(added ? added.folder : folder)?.name ?? '';
+  const said = `${name} was added${into ? ` to ${into}` : ''}${unchecked ? ', not checked' : ''}.`;
+  const lost = marked ? '' : 'Its picture was not saved; choose it under This server.';
+  // The sheet that opens says it in its first line; its notice holds only
+  // what that line leaves out.
+  if (added) { busy = false; openAccountForm(added, said); busy = true; notice(lost); }
+  else notice([said, lost].filter(Boolean).join(' '));
 });
-$('rename-cancel')?.addEventListener('click', () => $('rename-dialog').close());
-$('rename-dialog')?.addEventListener('close', () => { pendingServer = null; });
-bind('rename-form', async () => {
-  const server = pendingServer, name = $('rename-name').value.trim();
+$('edit-cancel')?.addEventListener('click', () => $('edit-dialog').close());
+$('edit-dialog')?.addEventListener('close', () => { pendingServer = null; editStep(); });
+// Changing where it goes after it was read starts the comparison over.
+for (const id of ['edit-address', 'edit-port']) $(id)?.addEventListener('input', () => { if (scanned) { notice(''); editStep(); } else editWords(); });
+$('edit-verify')?.addEventListener('change', () => { notice(''); editWords(); if ($('edit-verify').checked) $('edit-answer').focus(); });
+bind('edit-form', async () => {
+  const server = pendingServer, name = $('edit-name').value.trim();
   if (!server) return;
-  if (name !== server.name) await request(`/api/servers/${server.id}/name`, 'POST', { name });
-  $('rename-dialog').close(); await refreshServer(server.id); notice('Renamed.');
+  const rdp = server.protocol === 'rdp', address = $('edit-address').value.trim().toLowerCase(), port = $('edit-port').value.trim();
+  let moved = '', changed = false;
+  if (editMoves()) {
+    // First read it where it is to go. The identity pinned now moves on at
+    // once; a different one waits for the comparison.
+    if (!scanned || scanned.address !== address || scanned.port !== port) {
+      let data;
+      try { data = await request(`/api/servers/${server.id}/address-scan`, 'POST', { address, port }); }
+      catch (error) { throw serverError(error, false, server.protocol); }
+      if (typeof data?.same !== 'boolean' || (rdp ? !Number.isInteger(data.expires) : !sshPrintOK(data.fingerprint) || data.algorithm !== 'ssh-ed25519')) throw new Error('invalid identity');
+      if (pendingServer !== server || !$('edit-dialog').open) return;
+      scanned = { address, port, same: data.same, check: data.same ? '' : rdp ? 'rdp' : 'ssh', fingerprint: data.fingerprint };
+      if (!data.same) {
+        editStep(scanned.check);
+        if (rdp) $('edit-answer').focus();
+        else { $('edit-pinned').textContent = server.fingerprint; $('edit-print').textContent = data.fingerprint; $('edit-same').focus(); }
+        return;
+      }
+    }
+    let fingerprint = server.fingerprint;
+    const unchecked = scanned.check === 'rdp' && !$('edit-verify').checked;
+    if (scanned.check === 'rdp') fingerprint = unchecked ? 'unchecked' : pastedPrint('edit-answer');
+    else if (scanned.check === 'ssh') {
+      if (!$('edit-same').checked) { notice('Compare the fingerprint on the server’s console first, then tick the box.'); return; }
+      fingerprint = scanned.fingerprint;
+    }
+    try { await request(`/api/servers/${server.id}/address`, 'POST', { address, port, fingerprint }); }
+    catch (error) {
+      // A pasted line that differs says so; otherwise what answers there
+      // changed since it was read, so the next Save reads it again.
+      if (error.status !== 409) throw serverError(error, false, server.protocol);
+      const status = scanned.check === 'rdp' && !unchecked ? 'print-differs' : 'changed';
+      if (status === 'changed') editStep();
+      throw Object.assign(new Error('server refused'), { status });
+    }
+    moved = `${hostPort(address, port)}${!scanned.check ? '' : unchecked ? ', with a new identity not checked yet' : ', with its new identity'}`;
+    // From here the sheet holds the server where it is now, so a name refused
+    // next is saved again on its own, with no second move.
+    pendingServer = await refreshServer(server.id) ?? server; editStep();
+  }
+  if (name !== server.name) { await request(`/api/servers/${server.id}/name`, 'POST', { name }); changed = true; }
+  $('edit-dialog').close(); await refreshServer(server.id);
+  if (moved) notice(`${name} moved to ${moved}. Open sessions to it were closed.`);
+  else if (changed) notice('Saved.');
 });
 $('identity-cancel')?.addEventListener('click', () => $('identity-dialog').close());
 $('identity-dialog')?.addEventListener('close', () => { pendingServer = null; scanned = null; });
@@ -1491,7 +2423,7 @@ function openRole(person) {
   $('role-dialog').showModal();
 }
 // Where a person signs in: every account that lists them, on every server.
-const signInsOf = id => serverList.flatMap(server => server.accounts.filter(account => account.people.includes(id)).map(account => ({ server, account })));
+const signInsOf = id => accountList.filter(account => account.people.includes(id));
 // A person as a row: who, which role, in what state, and where they sign in.
 // Nothing about their password or phone is ever part of it.
 function personRow(person) {
@@ -1502,7 +2434,7 @@ function personRow(person) {
   titles.append(name, make('p', 'record-meta', roleWords[person.role]));
   if (person.id === self) titles.append(make('span', 'record-badge', 'You'));
   const where = signInsOf(person.id);
-  if (remoteEnabled) titles.append(make('p', 'server-access', person.role === 'auditor' ? 'Signs in to no server' : where.length ? `Signs in to ${where.map(({ server, account }) => `${server.name} as ${account.username}`).join(', ')}` : 'No servers yet'));
+  if (remoteEnabled) titles.append(make('p', 'server-access', person.role === 'auditor' ? 'Signs in to no server' : where.length ? `Signs in to ${where.map(account => `${whereWords(account)} as ${account.username}`).join(', ')}` : 'No servers yet'));
   const state = make('span', 'pill person-state', stateWords[person.state]); state.dataset.state = person.state;
   const actions = make('div', 'record-actions'); actions.append(pageLink(`/users/${person.id}`, 'Open', 'button-link secondary'));
   row.append(tile, titles, state, actions);
@@ -1522,7 +2454,7 @@ function paintPerson(person) {
   const card = make('article', 'record person person-detail'); card.dataset.person = person.id;
   const tile = make('span', 'record-icon', person.username[0]); tile.setAttribute('aria-hidden', 'true');
   const titles = make('div', 'record-titles');
-  titles.append(make('h2', 'record-name', 'Access to Keybash'), make('p', 'record-meta', person.id === self ? 'This is you: your own password and phone are on Account.' : 'Their own password and phone authenticator.'));
+  titles.append(make('h2', 'record-name', 'Access to Keybash'), make('p', 'record-meta', person.id === self ? 'This is you: your own password and phone are on Your account.' : 'Their own password and phone authenticator.'));
   const state = make('span', 'pill person-state', stateWords[person.state]); state.dataset.state = person.state;
   const actions = make('div', 'record-actions');
   card.append(tile, titles, state, actions);
@@ -1539,19 +2471,22 @@ function paintPerson(person) {
   if (!remoteEnabled) return;
   if (person.role === 'auditor') { $('person-access').append(make('p', 'hint', 'Auditors see servers and who may use them, and sign in to none.')); return; }
   $('give-access').hidden = false;
+  // One row per account (ADR 0018): where it is, and the name they sign in as.
   const where = signInsOf(person.id);
-  for (const { server, account } of where) {
+  for (const account of where) {
+    const servers = placesOf(account), one = servers.length === 1 ? servers[0] : null;
     const item = make('article', 'record access-item'); item.dataset.account = account.id;
     const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
-    name.append(pageLink(`/servers/${server.id}`, server.name, 'record-link'));
-    titles.append(name, make('p', 'record-meta', `as ${account.username} · ${account.kind === 'password' ? 'password kept by Keybash' : 'key kept by Keybash'}`));
+    name.append(pageLink(one ? `/servers/${one.id}` : `/accounts/${account.id}`, whereWords(account), 'record-link'));
+    const meta = make('p', 'record-meta', 'as '); meta.append(pageLink(`/accounts/${account.id}`, account.username, 'account-link'), ` · ${account.kind === 'password' ? 'password' : 'key'} kept by Keybash`);
+    titles.append(name, meta);
     // Blocked here, or until when (ADR 0016), beside the account it is on.
     const term = termOf(account, person.id);
     if (term.blocked || term.until) { const tag = chipTerm(term); tag.dataset.term = term.blocked ? 'blocked' : term.until - Math.floor(Date.now() / 1000) < soon ? 'soon' : 'until'; name.append(tag); }
     const actions = make('div', 'record-actions');
-    buttonIn(actions, 'Access…', 'secondary', () => openTerm(server, account, person.id));
-    buttonIn(actions, 'Take off', 'ghost destructive', () => askConfirm('revoke', { id: account.id, name: `${person.username} as ${account.username} on ${server.name}`, server: server.id, person: person.id }));
-    item.append(serverTile(server), titles, actions);
+    buttonIn(actions, 'Access…', 'secondary', () => openTerm(account, person.id));
+    buttonIn(actions, 'Take off', 'ghost destructive', () => askConfirm('revoke', { id: account.id, name: `${person.username} as ${account.username} on ${whereWords(account)}`, person: person.id }));
+    item.append(one ? serverTile(one) : kindTile(account), titles, actions);
     $('person-access').append(item);
   }
   if (!where.length) {
@@ -1570,8 +2505,11 @@ function paintGive() {
   const legend = make('legend', '', 'Account on the server');
   const choices = (server?.accounts ?? []).map((account, i) => {
     const label = make('label', 'role-option'), input = make('input'); input.type = 'radio'; input.name = 'give-account'; input.value = account.id;
-    const on = account.people.includes(person.id); input.disabled = on; input.checked = !on && !$('give-accounts').querySelector('input:checked:not(:disabled)') && i === server.accounts.findIndex(a => !a.people.includes(person.id));
-    const text = make('span', 'role-text'); text.append(make('strong', '', account.username), make('span', '', on ? `${person.username} is on it already` : account.kind === 'password' ? 'Password kept by Keybash' : 'Key kept by Keybash'));
+    const on = account.people.includes(person.id), open = a => !a.people.includes(person.id);
+    input.disabled = on; input.checked = open(account) && !$('give-accounts').querySelector('input:checked:not(:disabled)') && i === server.accounts.findIndex(open);
+    const others = account.servers.length - 1;
+    const text = make('span', 'role-text'); text.append(make('strong', '', account.username), make('span', '', on ? `${person.username} is on it already` :
+      `${kindName(account)} kept by Keybash${others ? ` · also on ${others === 1 ? '1 other server' : `${others} other servers`}` : ''}${account.needs_approval.length ? ' · has a rule' : ''}`));
     label.append(input, text); return label;
   });
   $('give-accounts').replaceChildren(legend, ...choices);
@@ -1579,7 +2517,17 @@ function paintGive() {
   $('give-none').hidden = !none; $('give-accounts').hidden = none;
   if (none && server) $('give-none').replaceChildren(`${server.name} has no account yet. Add one on `, pageLink(`/servers/${server.id}`, 'its page', ''), '.');
   $('give-submit').disabled = !choices.some(label => label.querySelector('input:not(:disabled)'));
+  paintGiveMode(true);
 }
+// How they connect (ADR 0019): on an account with a rule, Needs approval
+// unless the administrator changes it.
+function paintGiveMode(fresh = false) {
+  const account = accountById($('give-accounts').querySelector('input:checked:not(:disabled)')?.value);
+  $('give-mode').hidden = !account;
+  if (!account) return;
+  if (fresh || !$('give-mode').querySelector('input:checked')) $('give-mode').querySelector(`input[value="${account.needs_approval.length ? 'yes' : 'no'}"]`).checked = true;
+}
+$('give-accounts')?.addEventListener('change', () => paintGiveMode(true));
 function openGive(person) {
   if (busy) return;
   givePerson = person; dialogNotice('');
@@ -1592,11 +2540,13 @@ $('give-access')?.addEventListener('click', () => { const person = people.get(ro
 $('give-cancel')?.addEventListener('click', () => $('give-dialog').close());
 $('give-dialog')?.addEventListener('close', () => { givePerson = null; });
 bind('give-form', async () => {
-  const person = givePerson, server = serverById($('give-server').value), account = $('give-accounts').querySelector('input:checked:not(:disabled)')?.value;
-  if (!person || !server || !idOK(account)) return;
-  await request(`/api/servers/${server.id}/accounts/${account}/grant`, 'POST', { person: person.id });
+  const person = givePerson, server = serverById($('give-server').value), account = accountById($('give-accounts').querySelector('input:checked:not(:disabled)')?.value);
+  if (!person || !server || !account) return;
+  const gated = $('give-mode').querySelector('input:checked')?.value === 'yes';
+  await request(`/api/accounts/${account.id}/grant`, 'POST', { person: person.id, needs_approval: gated ? 'yes' : 'no' });
   $('give-dialog').close(); await loadPersonPage(person.id);
-  notice(`${person.username} can connect to ${server.name} now.`);
+  const count = account.servers.length, where = count > 1 ? ` as ${account.username} to its ${count} servers` : ` to ${server.name}`;
+  notice(gated ? `${person.username} is on ${account.username} and asks for access${where} each time.` : `${person.username} can connect${where} now.`);
 });
 
 // ── One sheet asks before anything is deleted or taken away ─────────────
@@ -1604,23 +2554,37 @@ const confirmKinds = {
   person: { title: 'Delete this person?', hint: 'Their account goes, they are taken off every server account, and they are signed out at once. This cannot be undone.', path: x => `/api/users/${x.id}` },
   block: { title: 'Block this person?', hint: 'They are signed out at once and cannot sign in until you unblock them. Their servers stay.', path: x => `/api/users/${x.id}/block`, method: 'POST', word: 'Block' },
   newcode: { title: 'Make a new invite code?', hint: 'The earlier code stops working at once. You get a new one to give them.', path: x => `/api/users/${x.id}/reset`, method: 'POST', word: 'Make new code' },
-  server: { title: 'Remove this server?', hint: 'Open sessions to it end at once, and its accounts go with it: their keys are destroyed and their passwords forgotten. This cannot be undone.', path: x => `/api/servers/${x.id}`, word: 'Remove' },
+  server: { title: 'Remove this server?', hint: 'Open sessions to it end at once, and its accounts come off it. An account on no other server goes with it: its key is destroyed or its password forgotten. This cannot be undone.', path: x => `/api/servers/${x.id}`, word: 'Remove' },
   account: { title: 'Remove this account?', hint: 'Nobody can sign in as it any more, and open sessions through it end at once. A key is destroyed: take its line off the server too. This cannot be undone.', path: x => `/api/servers/${x.server}/accounts/${x.id}`, word: 'Remove' },
+  takeoff: { title: 'Take this account off the server?', hint: 'Its sessions on this server end at once, and it stays on its other servers. For a key, take its line off this server too: a line left there would still accept the key.', path: x => `/api/servers/${x.server}/accounts/${x.id}`, word: 'Take off' },
+  wholeaccount: { title: 'Remove this account?', hint: 'Nobody can sign in as it on any of its servers, and open sessions through it end at once. A key is destroyed: take its line off those servers too. This cannot be undone.', path: x => `/api/accounts/${x.id}`, word: 'Remove' },
   endsession: { title: 'End this session?', hint: 'It closes at once, and their page says an administrator ended it. They can open it again: to keep them out, use End and block.', path: x => `/api/sessions/${x.id}/end`, method: 'POST', word: 'End session' },
   endblock: { title: 'End this session and block them?', hint: 'It closes at once, and they cannot connect through this account until you unblock them. They stay on it, marked blocked.', path: x => `/api/sessions/${x.id}/block`, method: 'POST', word: 'End and block' },
   folder: { title: 'Delete this folder?', hint: 'Its servers move out of it, to Other servers. They keep their accounts, and everyone keeps their access.', path: x => `/api/servers/folders/${x.id}`, word: 'Delete folder' },
-  revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once. You can put them on again later.', path: x => `/api/servers/${x.server}/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
+  endrequest: { title: 'End this approved time now?', hint: 'Their sessions through the account end at once. They stay on it, and can ask again.', path: x => `/api/requests/${x.id}/end`, method: 'POST', word: 'End now' },
+  norule: { title: 'Delete this rule?', hint: '', path: x => `/api/accounts/${x.id}/approval-lift`, method: 'POST', word: 'Delete rule' },
+  revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once, on every server it is on. You can put them on again later.', path: x => `/api/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
 };
 function askConfirm(kind, record) {
   pendingDelete = { kind, ...record };
   $('delete-title').textContent = confirmKinds[kind].title; $('delete-hint').textContent = confirmKinds[kind].hint; $('delete-name').textContent = record.name;
+  // Deleting a rule lets everyone on it connect directly (ADR 0019): the
+  // sheet names them, as a warning, and says how to keep them out instead.
+  const lift = $('delete-lift');
+  lift.hidden = kind !== 'norule' || !record.names?.length;
+  if (!lift.hidden) {
+    const says = make('span', 'waits-text');
+    says.append(make('strong', '', nameList(record.names, 4)), ` will connect to ${record.name} directly, without asking. To keep ${record.names.length === 1 ? 'them' : 'any of them'} out, take them off it instead.`);
+    lift.replaceChildren(glyph('alert', 'waits-glyph'), says);
+    $('delete-hint').textContent = 'They stay on the account. Requests waiting for it can no longer be approved, and an approved time running now ends.';
+  }
   $('confirm-delete').textContent = confirmKinds[kind].word ?? 'Delete';
   $('delete-dialog').showModal();
 }
 click('confirm-delete', async () => {
   const pending = pendingDelete ?? {}; pendingDelete = null; $('delete-dialog').close();
   const kind = confirmKinds[pending.kind];
-  if (!kind || !idOK(pending.id) || ['account', 'revoke'].includes(pending.kind) && !idOK(pending.server) || pending.kind === 'revoke' && !idOK(pending.person)) return;
+  if (!kind || !idOK(pending.id) || ['account', 'takeoff'].includes(pending.kind) && !idOK(pending.server) || pending.kind === 'revoke' && !idOK(pending.person)) return;
   if (pending.kind === 'endsession' || pending.kind === 'endblock') {
     // A session that ended while the sheet was open is not an error.
     try { await request(kind.path(pending), 'POST', {}); notice(pending.kind === 'endblock' ? `Ended and blocked: ${pending.name}.` : `Ended: ${pending.name}.`); }
@@ -1628,10 +2592,27 @@ click('confirm-delete', async () => {
     await loadSessions();
     return;
   }
+  if (pending.kind === 'norule') {
+    // Each person comes to connect directly, each change on its own; one
+    // taken off or changed meanwhile is not an error.
+    for (const person of (pending.people ?? []).filter(idOK)) {
+      try { await request(kind.path(pending), 'POST', { person }); } catch (error) { if (![404, 409].includes(error?.status)) throw error; }
+    }
+    await refreshPage(); notice(`Deleted the rule for ${pending.name}: everyone on it connects directly.`);
+    return;
+  }
+  if (pending.kind === 'endrequest') {
+    // Access that ended or changed meanwhile is not an error.
+    try { await request(kind.path(pending), 'POST', {}); notice(`Ended: ${pending.name}. They stay on the account and can ask again.`); }
+    catch (error) { if (![404, 409].includes(error?.status)) throw error; notice('That approved time had ended or changed meanwhile.'); }
+    await loadRequests();
+    return;
+  }
   const reply = await request(kind.path(pending), kind.method ?? 'DELETE', kind.body ? kind.body(pending) : {});
   if (pending.kind === 'server') { await go('/servers'); notice(`${pending.name} was removed.`); }
-  else if (pending.kind === 'account') { await refreshServer(pending.server); notice(`${pending.name} was removed.`); }
-  else if (pending.kind === 'revoke') { await refreshServer(pending.server); notice(`Taken off: ${pending.name}.`); }
+  else if (pending.kind === 'account') { await refreshPage(); notice(`${pending.name} was removed.`); }
+  else if (pending.kind === 'takeoff' || pending.kind === 'revoke') { await refreshPage(); notice(`Taken off: ${pending.name}.`); }
+  else if (pending.kind === 'wholeaccount') { await go('/accounts'); notice(`${pending.name} was removed.`); }
   else if (pending.kind === 'folder') { await loadServers(); notice(`Deleted ${pending.name}. Its servers are under Other servers now.`); }
   else if (pending.kind === 'person') { await go('/users'); notice(`${pending.name} was deleted.`); }
   else {
@@ -1653,23 +2634,28 @@ async function reloadPersonOrList(id) { if (route.name === 'person') await loadP
 // by its kind's word alone.
 const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'confirmed', 'confirm-refused', 'signed-out', 'invite-taken', 'reset-taken',
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
-  'password-reset', 'person-restarted', 'person-deleted', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-removed',
-  'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched',
-  'account-key-used', 'account-removed', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
+  'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed',
+  'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
+  'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
-  'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed']);
+  'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
+  'approval-required', 'approval-lifted', 'approved-time-ended',
+  'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
+  'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
   ['actor_name', 'person_name', 'server_name', 'account_name'].every(key => textOK(e[key], 160)) && textOK(e.source, 64) &&
-  (e.detail === undefined || typeof e.detail === 'object' && e.detail !== null && Object.entries(e.detail).length <= 4 &&
+  // At most as many details as any kind may carry: ten, for a change an
+  // earlier version asked another administrator to approve (ADR 0019).
+  (e.detail === undefined || typeof e.detail === 'object' && e.detail !== null && Object.entries(e.detail).length <= 10 &&
     Object.entries(e.detail).every(([key, value]) => typeof key === 'string' && key.length <= 16 && textOK(value, 4096)));
 const nameListOK = list => Array.isArray(list) && list.length <= 4096 && list.every(item => idOK(item?.id) && typeof item.name === 'string' && item.name.length >= 1 && item.name.length <= 160);
 const activityPageOK = data => typeof data === 'object' && data !== null && Array.isArray(data.entries) && data.entries.length <= 50 && data.entries.every(activityOK) &&
   typeof data.more === 'string' && /^(|[0-9]{1,19})$/.test(data.more) && typeof data.broken === 'boolean' && (data.at === undefined || /^[0-9]{1,19}$/.test(data.at)) &&
   nameListOK(data.people) && nameListOK(data.servers);
 const sessionWords = { terminal: 'a terminal', desktop: 'a desktop', files: 'Files' };
-const roleNames = { user: 'a user', admin: 'an administrator', auditor: 'an auditor' };
+const roleNames = { user: 'a user', approver: 'an approver', admin: 'an administrator', auditor: 'an auditor' };
 const filesWordsLong = { off: 'off', download: 'download only', both: 'upload and download' };
 const endWords = {
   closed: '', idle: ', when Keybash signed them out after 15 minutes without use', expired: ', at the end of their 8-hour sign-in',
@@ -1700,9 +2686,18 @@ function bytesWord(size) {
 // a line about the server itself says "this server", and a line about one of
 // its accounts names the account alone. The page says which server it shows.
 function sentence(e, oneServer = false) {
+  // A change another administrator approved, while an earlier version had Two
+  // administrators, is recorded as itself, by them, naming who asked for it.
+  if (typeof e.detail?.asked === 'string' && e.detail.asked) {
+    const { asked, ...rest } = e.detail;
+    return [...sentence({ ...e, detail: rest }, oneServer), ', approving ', { b: asked }, '’s change'];
+  }
   const d = e.detail ?? {}, who = { b: e.actor_name || 'someone' }, person = { b: e.person_name || 'someone' };
   const server = oneServer ? 'this server' : { b: e.server_name || 'a server' };
-  const at = e.account_name ? (oneServer ? [{ b: e.account_name }] : [{ b: e.account_name }, ' on ', server]) : [server];
+  // An account on more than one server (ADR 0018) is named with how many
+  // its change reached, and one on a single server with that server.
+  const account = { b: e.account_name || 'an account' }, reach = Number(d.servers) > 1 ? ` (on ${Number(d.servers)} servers)` : '';
+  const at = e.account_name ? (reach ? [account, reach] : oneServer || !e.server ? [account] : [account, ' on ', server]) : [server];
   // Where a file was moved or changed: nothing more to say with one server.
   const on = word => oneServer ? [] : [word, server];
   const recovery = d.factor === 'recovery' ? ' with a recovery code' : '';
@@ -1734,21 +2729,32 @@ function sentence(e, oneServer = false) {
     case 'password-reset': return [who, ' gave ', person, ' a password reset code'];
     case 'person-restarted': return [who, ' started ', person, ' over with a new invitation'];
     case 'person-deleted': return [who, ' deleted ', person];
-    case 'server-added': return [who, ' added ', server, ` (${d.protocol === 'rdp' ? 'desktop' : 'terminal'} at ${d.address ?? '?'})${d.unchecked ? ', without checking it on its own screen' : ''}`];
+    // Who this Keybash is for (ADR 0021); a move with no actor came from a
+    // person added at the server's console.
+    case 'mode-chosen': return [who, ' chose who uses Keybash: ', { b: d.to === 'personal' ? 'just me' : 'a team' }];
+    case 'mode-changed': return e.actor ? [who, ' changed who uses Keybash to ', { b: d.to === 'personal' ? 'just me' : 'a team' }] :
+      ['A person added on the server’s console changed who uses Keybash to ', { b: 'a team' }];
+    case 'server-added': return [who, ' added ', server, ` (${d.protocol === 'rdp' ? 'desktop' : 'terminal'} at ${d.address ?? '?'})`, ...(d.folder ? [' into the folder ', { b: d.folder }] : []), d.unchecked ? ', without checking it on its own screen' : ''];
     case 'server-renamed': return [who, ' renamed ', server, ' to ', { b: d.to ?? '' }];
     case 'server-picture': return [who, ' set what runs on ', server, `: ${systems[d.system]?.title ?? 'none'}`];
     case 'server-files': return [who, ' set file transfer on ', server, ` to ${filesWordsLong[d.files] ?? d.files}`];
     case 'server-identity': return [who, ' accepted a new identity for ', server];
+    case 'server-address': return [who, ' moved ', server, ' from ', { b: d.from ?? '?' }, ' to ', { b: d.to ?? '?' }, d.fingerprint ? `, with a new identity${d.unchecked ? ' not checked on its own screen' : ''}` : ''];
     case 'server-removed': return [who, ' removed ', server];
     case 'account-added': return [who, ' added the account ', ...at, d.kind === 'password' ? ' with a password' : ' with a key made by Keybash'];
     case 'account-person-added': return [who, ' put ', person, ' on ', ...at];
     case 'account-person-removed': return [who, ' took ', person, ' off ', ...at];
     case 'account-password': return [who, ' replaced the password of ', ...at];
-    case 'account-key-made': return [who, ' made a new key for ', ...at];
-    case 'account-key-dropped': return [who, ' dropped the waiting new key of ', ...at];
-    case 'account-key-switched': return [who, ' switched ', ...at, ' to its new key'];
+    // A key made to replace a password says so (ADR 0018).
+    case 'account-key-made': return d.from === 'password' ? [who, ' made a key to replace the password of ', ...at] : [who, ' made a new key for ', ...at];
+    case 'account-key-dropped': return d.from === 'password' ? [who, ' dropped the waiting key of ', ...at, ', which keeps its password'] : [who, ' dropped the waiting new key of ', ...at];
+    case 'account-key-switched': return d.from === 'password' ? [who, ' switched ', ...at, ' from its password to a key'] : [who, ' switched ', ...at, ' to its new key'];
+    case 'account-kind-password': return [who, ' switched ', ...at, ' from its key to a password'];
     case 'account-key-used': return ['The key of ', ...at, ' opened its first session'];
     case 'account-removed': return [who, ' removed the account ', ...at];
+    case 'account-put-on': return [who, ' put the account ', account, ' on ', server];
+    case 'account-taken-off': return [who, ' took the account ', account, ' off ', server];
+    case 'account-proof-wrong': return [who, ' typed a wrong password to put the account ', account, ' on more servers'];
     // A person's term on an account (ADR 0016). The end passing has no actor:
     // the gateway took them off at the moment set.
     case 'access-blocked': return [who, ' blocked ', person, ' on ', ...at];
@@ -1794,15 +2800,66 @@ function sentence(e, oneServer = false) {
       return [...(e.actor ? [who, ' made a backup, '] : ['The schedule made a backup, ']), { code: d.copy ?? '' }, replaces];
     }
     case 'backup-failed': return [...(e.actor ? [who, '’s backup failed: '] : ['A scheduled backup failed: ']), backupWhyShort[d.why] ?? 'it could not be made'];
+    // Access on request (ADR 0019). A request nobody answered expires with no
+    // actor; the reasons are as typed, in quotes.
+    // Putting someone on who needs approval keeps its earlier kind; taking
+    // someone off May ask is from before Needs approval (ADR 0019).
+    case 'may-ask-added': return [who, ' put ', person, ' on ', ...at, ', needing approval'];
+    case 'may-ask-removed': return [who, ' took ', person, ' off who may ask for ', ...at];
+    case 'approval-required': return [who, ' made ', person, ' need approval for ', ...at];
+    case 'approval-lifted': return [who, ' let ', person, ' connect directly to ', ...at];
+    case 'approved-time-ended': return [person, '’s approved time on ', ...at, ' ended'];
+    case 'approver-added': return [who, ' named ', person, ' an approver of ', ...at];
+    case 'approver-removed': return [who, ' took ', person, ' off the approvers of ', ...at];
+    case 'longest-changed': return [who, ' set the longest request for ', ...at, ` to ${timeWords[d.seconds] ?? '?'}`];
+    case 'access-requested': return [who, ' asked for ', ...at, ` for ${timeWords[d.seconds] ?? '?'}${d.reason ? `: “${d.reason}”` : ''}`];
+    case 'request-withdrawn': return [who, ' withdrew their request for ', ...at];
+    case 'request-approved': return [who, ' approved ', person, '’s request for ', ...at, Number(d.until) > 0 ? `, until ${momentWords(Number(d.until))}` : ''];
+    case 'request-denied': return [who, ' denied ', person, '’s request for ', ...at, d.reason ? `: “${d.reason}”` : ''];
+    case 'request-expired': return d.why === 'lapsed' ? [person, '’s request for ', ...at, ' closed: it no longer applied when it was answered'] : [person, '’s request for ', ...at, ' expired: nobody answered it in 24 hours'];
+    case 'request-ended': return [who, ' ended ', person, '’s approved time on ', ...at, ' early'];
+    // Two administrators, which an earlier version had (ADR 0019): the
+    // setting, and each change that waited. Still read from a record.
+    case 'two-admins-on': return [who, ' turned on Two administrators: changes that give access or trust wait for another administrator'];
+    case 'two-admins-off': return [who, ' turned off Two administrators'];
+    case 'console-two-admins-off': return ['On the server’s console, Two administrators was turned off'];
+    case 'change-asked': return [who, ' asked another administrator to ', ...changeLine(d.kind, d, person, at, server, true)];
+    case 'change-denied': return [who, ' denied the change to ', ...changeLine(d.kind, d, person, at, server)];
+    case 'change-withdrawn': return [who, ' withdrew their change to ', ...changeLine(d.kind, d, person, at, server)];
+    case 'change-expired': return ['The change to ', ...changeLine(d.kind, d, person, at, server), d.why === 'lapsed' ? ' closed: it no longer applied when it was approved' : ' expired: no other administrator answered it in 24 hours'];
     case 'backup-downloaded': return [who, ' downloaded the backup ', { code: d.copy ?? '' }];
     case 'backups-changed': return d.every === 'off' ? [who, ' turned off scheduled backups'] : [who, ` set backups to every ${d.every === 'week' ? 'week' : 'day'}, keeping the newest ${d.keep ?? ''}`];
   }
   return [e.kind];
 }
+// What a change that waited did, after "to" (an earlier version's Two
+// administrators): the whole of it when asked, and enough to know it again.
+function changeLine(kind, d, person, at, server, whole = false) {
+  switch (kind) {
+    case 'account-person-added': return ['put ', person, ' on ', ...at];
+    case 'access-unblocked': return ['unblock ', person, ' on ', ...at];
+    case 'access-until': return !whole ? ['change when ', person, '’s access to ', ...at, ' ends'] : Number(d.until) > 0 ? ['let ', person, ' use ', ...at, ` until ${momentWords(Number(d.until))}`] : ['remove the end of ', person, '’s access to ', ...at];
+    case 'may-ask-added': return ['put ', person, ' on ', ...at, ', needing approval'];
+    case 'approval-lifted': return ['let ', person, ' connect directly to ', ...at];
+    case 'approver-added': return ['name ', person, ' an approver of ', ...at];
+    case 'longest-changed': return whole ? ['set the longest request for ', ...at, ` to ${timeWords[d.seconds] ?? '?'}`] : ['change the longest request for ', ...at];
+    case 'account-put-on': return whole && Number(d.adding) > 0 ? ['put ', ...at, Number(d.adding) === 1 ? ' on one more server' : ` on ${Number(d.adding)} more servers`] : ['put ', ...at, ' on more servers'];
+    case 'person-invited': return whole ? ['invite ', { b: d.name ?? '' }, ` as ${roleNames[d.role] ?? 'a user'}`] : ['invite someone'];
+    case 'role-changed': return whole ? ['make ', person, ` ${roleNames[d.role] ?? 'a user'}`] : ['change ', person, '’s role'];
+    case 'person-blocked': return ['block ', person];
+    case 'person-unblocked': return ['unblock ', person];
+    case 'person-deleted': return ['delete ', person];
+    case 'person-restarted': return ['start ', person, ' over with a new invitation'];
+    case 'server-identity': return ['accept a new identity for ', server];
+    case 'server-address': return whole ? ['move ', server, ' to ', { b: d.to ?? '?' }, ', with a new identity'] : ['move ', server, ' with a new identity'];
+    case 'two-admins-off': return ['turn off Two administrators'];
+  }
+  return ['make a change'];
+}
 // Why a copy failed, as Activity says it in a line.
 const backupWhyShort = { folder: 'the backup folder could not be used', room: 'not enough free disk space', write: 'the copy could not be written',
   check: 'the copy did not read back as it was written, so it was removed', store: 'the database could not be read whole', record: 'it could not be recorded, so the copy was removed' };
-const activityGroupOf = kind => kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
+const activityGroupOf = kind => /^(request|access-requested|may-ask|approv|longest|change-|two-admins)/.test(kind) ? 'requests' : kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
   : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates'
   : kind.startsWith('backup') ? 'backups' : 'sign';
 const activityIcons = {
@@ -1812,6 +2869,7 @@ const activityIcons = {
   server: ['M4 4.5h16v6H4z', 'M4 13.5h16v6H4z', 'M8 7.5h.01', 'M8 16.5h.01'],
   // A person's term on an account (ADR 0016): blocked, or until a moment.
   access: ['M7 10.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z', 'M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5', 'M12 14.5v2.5'],
+  requests: ['M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9.5A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z', 'M10 9a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.3', 'M12 14.6v.01'],
   people: ['M9 8.5a3.2 3.2 0 1 0 0 .01', 'M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6', 'M16 11.5h5M18.5 9v5'],
   console: ['M4 5h16v14H4z', 'M7.5 9l3 3-3 3', 'M12.5 15h4'],
   commands: ['M5 7l4.5 4.5L5 16', 'M11.5 17H19'],
@@ -1983,12 +3041,189 @@ function pollSessions() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollSessions(); });
 
+// ── Requests: access on request (ADR 0019) ─────────────────────────────────
+// Approvers and administrators answer here; auditors read. The list is asked
+// for again every 30 seconds while it is shown, as Your servers is.
+const requestStates = { waiting: 'Waiting', approved: 'Approved', denied: 'Denied', withdrawn: 'Withdrawn', expired: 'Expired', ended: 'Ended early' };
+const requestOK = q => typeof q === 'object' && q !== null && idOK(q.id) && idOK(q.account) && typeof q.username === 'string' && q.username.length <= 128 &&
+  Array.isArray(q.servers) && q.servers.length <= 3 && q.servers.every(w => typeof w === 'object' && w !== null && typeof w.name === 'string' && w.name.length >= 1 && w.name.length <= 160 && ['ssh', 'rdp'].includes(w.protocol)) &&
+  Number.isInteger(q.reaches) && q.reaches >= q.servers.length && q.reaches <= 256 && idOK(q.person) && textOK(q.person_name, 64) && requestTimes.includes(q.seconds) && reasonOK(q.reason) &&
+  Number.isSafeInteger(q.asked) && q.asked > 0 && Object.hasOwn(requestStates, q.state) && [q.expires, q.answered, q.until, q.ended].every(n => n === undefined || Number.isSafeInteger(n) && n > 0) &&
+  textOK(q.by_name, 64) && textOK(q.ended_name, 64) && (q.note === undefined || reasonOK(q.note)) && ['answer', 'end', 'own', 'lapsed', 'running'].every(key => q[key] === undefined || q[key] === true) &&
+  (q.lapsed === undefined || q.state === 'expired') && (q.running === undefined || q.state === 'approved' && q.answered !== undefined && q.until > q.answered) && (q.end === undefined || q.running === true) &&
+  (q.to === undefined || Array.isArray(q.to) && q.to.length >= 1 && q.to.length <= 16 && q.to.every(name => typeof name === 'string' && name.length >= 1 && name.length <= 64) && q.state === 'waiting') &&
+  (q.any_approver === undefined || q.any_approver === true && q.to === undefined && q.state === 'waiting');
+const requestsOK = d => typeof d === 'object' && d !== null && Array.isArray(d.requests) && d.requests.length <= 60 && d.requests.every(requestOK) &&
+  new Set(d.requests.map(q => q.id)).size === d.requests.length && Number.isSafeInteger(d.more) && d.more >= 0 && Number.isSafeInteger(d.waiting) && d.waiting >= 0;
+let requestsTimer = 0;
+// The count beside Requests in the rail: the requests the viewer may answer now.
+function paintRequestCount(count) {
+  const badge = $('rail-requests');
+  if (!badge) return;
+  badge.hidden = !count; badge.textContent = String(count);
+  badge.setAttribute('aria-label', `${count} ${count === 1 ? 'request waits' : 'requests wait'} for your answer`);
+}
+async function checkRequests() {
+  try { const data = await request('/api/requests'); if (requestsOK(data)) paintRequestCount(data.waiting); } catch { /* the Requests page itself reports this */ }
+}
+const serverNames = q => q.reaches > q.servers.length ? `${q.servers.map(w => w.name).join(', ')} and ${q.reaches - q.servers.length} more` : nameList(q.servers.map(w => w.name));
+// Who may answer a waiting request: the approvers the server names (you,
+// when one is the viewer), or any approver, and always an administrator.
+function answerersWords(q) {
+  const named = (q.to ?? []).map(name => name === myName ? 'you' : name).sort((a, b) => (b === 'you') - (a === 'you') || a.localeCompare(b));
+  return named.length ? `${nameList(named)}, or an administrator` : q.any_approver ? 'any approver, or an administrator' : 'an administrator; no approver can answer it';
+}
+// What became of it, after the ask, in one line.
+function requestAfter(q) {
+  const by = q.by_name || 'someone since deleted', now = Math.floor(Date.now() / 1000);
+  switch (q.state) {
+    case 'waiting': return `${q.own ? 'Yours: it goes' : 'Goes'} to ${answerersWords(q)}. It expires ${momentWords(q.expires)} if nobody answers.`;
+    case 'approved': return q.until > now ? `Approved by ${by}, ${momentWords(q.answered)}. An administrator has changed that access since.` : `Approved by ${by}, ${momentWords(q.answered)}. Access ended ${momentWords(q.until)}.`;
+    case 'denied': return q.note ? [`Denied by ${by}, ${momentWords(q.answered)}: `, make('q', '', q.note)] : `Denied by ${by}, ${momentWords(q.answered)}, with no reason given.`;
+    case 'withdrawn': return `Withdrawn ${momentWords(q.answered)}.`;
+    case 'expired': return q.lapsed ? `It no longer applied when it was answered, so it closed ${momentWords(q.answered)}: the person or the account had changed.` : `Nobody answered it; it expired ${momentWords(q.answered ?? q.expires)}.`;
+    case 'ended': return `Approved by ${by}, then ended early by ${q.ended_name || 'someone since deleted'}, ${momentWords(q.ended)}.`;
+  }
+  return '';
+}
+function requestRow(q) {
+  const item = make('article', 'record request-row'); item.dataset.request = q.id; item.dataset.state = q.state;
+  const who = q.person_name || 'Someone since deleted';
+  const tile = make('span', 'record-icon', who[0]); tile.setAttribute('aria-hidden', 'true');
+  const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
+  // Approvers have no People or Accounts page to open.
+  name.append(role === 'admin' && q.person_name ? pageLink(`/users/${q.person}`, who, 'record-link') : who, q.own ? ' (you)' : '', ' asks for ');
+  name.append(!q.username ? 'an account since removed' : role === 'approver' ? make('strong', 'request-account', q.username) : pageLink(`/accounts/${q.account}`, q.username, 'record-link'));
+  titles.append(name);
+  const meta = [`For ${timeWords[q.seconds]}`, `asked ${momentWords(q.asked)}`];
+  if (q.servers.length) meta.unshift(`On ${serverNames(q)}`);
+  titles.append(make('p', 'record-meta', meta.join(' · ')));
+  const reason = make('p', 'request-reason'); reason.append(make('q', '', q.reason)); titles.append(reason);
+  const after = requestAfter(q), line = make('p', 'server-access request-after');
+  if (Array.isArray(after)) line.append(...after); else line.textContent = after;
+  if (after) titles.append(line);
+  const pill = make('span', 'pill request-state', requestStates[q.state]); pill.dataset.state = q.state;
+  const actions = make('div', 'record-actions');
+  if (q.answer) { buttonIn(actions, 'Approve', '', () => openAnswer(q, true)); buttonIn(actions, 'Deny', 'ghost destructive', () => openAnswer(q, false)); }
+  if (q.end) buttonIn(actions, 'End now', 'ghost destructive', () => askConfirm('endrequest', { id: q.id, name: `${who} on ${q.username || 'the account'}` }));
+  if (q.own && q.state === 'waiting') buttonIn(actions, 'Withdraw', 'secondary', () => { void run(() => withdrawOwn(q)); });
+  item.append(tile, titles, pill, actions);
+  return item;
+}
+async function loadRequests() {
+  clearTimeout(requestsTimer);
+  const data = await request('/api/requests');
+  if (!requestsOK(data)) throw new Error('invalid requests');
+  paintRequestCount(data.waiting);
+  // Administrators and auditors see the rules too, read from the accounts.
+  const reads = role === 'admin' || role === 'auditor';
+  if (reads && route.name === 'requests') await loadServerList();
+  if (route.name !== 'requests') return;
+  const waiting = data.requests.filter(q => q.state === 'waiting'), running = data.requests.filter(q => q.running), done = data.requests.filter(q => q.state !== 'waiting' && !q.running);
+  const rules = reads ? accountList.filter(a => a.needs_approval.length).sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id)) : [];
+  const nothing = !data.requests.length && !rules.length;
+  $('requests-waiting').replaceChildren(...waiting.map(requestRow)); $('requests-running').replaceChildren(...running.map(runningRow));
+  $('requests-rules').replaceChildren(...rules.map(account => ruleRow(account))); $('requests-done').replaceChildren(...done.map(requestRow));
+  if (role === 'admin' && !rules.length && !nothing) $('requests-rules').append(make('p', 'hint rule-none', 'Nobody needs approval for any account now.'));
+  $('requests-waiting-head').hidden = !waiting.length; $('requests-running-head').hidden = !running.length; $('requests-done-head').hidden = !done.length;
+  $('requests-rules-head').hidden = nothing || !rules.length && role !== 'admin';
+  $('new-rule').hidden = role !== 'admin' || !accountList.length;
+  $('requests-waiting-count').textContent = String(waiting.length);
+  $('requests-empty').replaceChildren();
+  if (nothing) {
+    let start;
+    if (role === 'admin' && accountList.length) { start = make('button', '', 'New rule'); start.type = 'button'; start.addEventListener('click', () => openRule()); }
+    $('requests-empty').append(emptyState(role === 'approver' ? 'No requests yet' : 'No rules yet', role === 'approver' ? 'When someone asks for an account you approve for, their request waits here for your answer.' :
+      role === 'auditor' ? 'When an administrator makes people on an account need approval, the rule shows here, and every request and its answer too.' : accountList.length ?
+      'Make a rule: who on an account needs approval, for how long each time, and who approves. They ask on Your servers, and their requests wait here.' :
+      'Make an account first, on Accounts, and put people on it. Then a rule says who on it needs approval.', 'ask', start));
+  }
+  $('requests-more').hidden = !data.more;
+  $('requests-more').textContent = `${data.more} more ${data.more === 1 ? 'request is' : 'requests are'} not shown here. Activity keeps every one.`;
+  requestsTimer = setTimeout(pollRequests, 30000);
+}
+// Access a request gave, while it runs: who, where, and how much of its time
+// is left, on a bar that empties. Its approver may end it.
+function leftLong(until) {
+  const left = until - Math.floor(Date.now() / 1000);
+  if (left < 60) return 'Under a minute left';
+  const minutes = Math.ceil(left / 60), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+  if (hours < 1) return `${minutes} min left`;
+  if (days < 1) return `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''} left`;
+  return `${days} ${days === 1 ? 'day' : 'days'}${hours % 24 ? ` ${hours % 24} h` : ''} left`;
+}
+function runningRow(q) {
+  const item = make('article', 'record running-row'); item.dataset.request = q.id;
+  const who = q.person_name || 'Someone since deleted', now = Math.floor(Date.now() / 1000);
+  const tile = make('span', 'record-icon', who[0]); tile.setAttribute('aria-hidden', 'true');
+  const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
+  name.append(role === 'admin' && q.person_name ? pageLink(`/users/${q.person}`, who, 'record-link') : who, q.own ? ' (you)' : '', ' on ');
+  name.append(!q.username ? 'an account since removed' : role === 'approver' ? make('strong', 'request-account', q.username) : pageLink(`/accounts/${q.account}`, q.username, 'record-link'));
+  const meta = [`Approved by ${q.by_name || 'someone since deleted'}`, `for ${timeWords[q.seconds]}`];
+  if (q.servers.length) meta.unshift(`On ${serverNames(q)}`);
+  const time = make('div', 'running-time'), bar = make('progress', 'running-bar'), left = make('p', 'running-left');
+  bar.max = q.until - q.answered; bar.value = Math.max(0, q.until - now); bar.setAttribute('aria-label', 'Time left');
+  left.append(make('strong', '', leftLong(q.until)), ` · ends ${momentWords(q.until)}`);
+  time.append(bar, left); titles.append(name, make('p', 'record-meta', meta.join(' · ')), time);
+  if (q.until - now < soon) item.dataset.soon = '';
+  item.append(tile, titles);
+  if (q.end) { const actions = make('div', 'record-actions'); buttonIn(actions, 'End now', 'ghost destructive', () => askConfirm('endrequest', { id: q.id, name: `${who} on ${q.username || 'the account'}` })); item.append(actions); }
+  return item;
+}
+// A poll changes only the list and says nothing when it fails; it stops once
+// the sign-in has ended.
+function pollRequests() {
+  clearTimeout(requestsTimer);
+  if (route.name !== 'requests' || document.visibilityState !== 'visible' || document.body.dataset.stage !== 'ready') return;
+  if (busy || document.querySelector('dialog[open]')) { requestsTimer = setTimeout(pollRequests, 30000); return; }
+  void loadRequests().catch(error => { if (![401, 403].includes(error?.status)) requestsTimer = setTimeout(pollRequests, 30000); });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollRequests(); });
+async function withdrawOwn(q) {
+  try { await request(`/api/requests/${q.id}/withdraw`, 'POST', {}); notice(`Withdrawn: your request for ${q.username}.`); }
+  catch (error) { if (![404, 409].includes(error?.status)) throw error; notice('That request was answered or ended meanwhile.'); }
+  await loadRequests();
+}
+// Approving or denying, on a sheet that says what it gives. Each needs a
+// factor proved in the last ten minutes, asked for when it is not.
+let answerAt = null;
+function openAnswer(q, approve) {
+  if (busy) return;
+  const who = q.person_name || 'someone since deleted', where = q.servers.length ? ` on ${serverNames(q)}` : '';
+  answerAt = { id: q.id, approve, who, username: q.username, seconds: q.seconds }; dialogNotice(''); $('answer-form').reset();
+  $('answer-title').textContent = approve ? `Approve ${who}’s request?` : `Deny ${who}’s request?`;
+  $('answer-lead').textContent = approve ? `${who} can connect as ${q.username}${where} for ${timeWords[q.seconds]}, from now. Then their sessions through it end. They stay on it, and can ask again.` :
+    `${who} does not get ${q.username}. Their card shows your reason, if you give one, and they can ask again.`;
+  $('answer-reason').replaceChildren(make('q', '', q.reason));
+  $('answer-note-field').hidden = approve;
+  $('answer-submit').textContent = approve ? 'Approve' : 'Deny'; $('answer-submit').className = approve ? '' : 'danger';
+  $('answer-dialog').showModal();
+  if (!approve) $('answer-note').focus();
+}
+$('answer-cancel')?.addEventListener('click', () => $('answer-dialog').close());
+$('answer-dialog')?.addEventListener('close', () => { answerAt = null; });
+bind('answer-form', async () => {
+  const at = answerAt, note = at?.approve ? '' : oneLine($('answer-note').value);
+  if (!at) return;
+  if (note && !reasonOK(note)) { notice('A reason is 3 to 200 characters on one line, or none.'); return; }
+  try { await request(`/api/requests/${at.id}/${at.approve ? 'approve' : 'deny'}`, 'POST', at.approve ? {} : { reason: note }); }
+  catch (error) {
+    if (![404, 409].includes(error?.status)) throw error;
+    $('answer-dialog').close(); await loadRequests();
+    throw Object.assign(new Error('stale'), { status: 'answer-stale' });
+  }
+  $('answer-dialog').close(); await loadRequests();
+  notice(at.approve ? `Approved: ${at.who} can connect as ${at.username} until ${momentWords(Math.floor(Date.now() / 1000) + at.seconds)}.` : `Denied: ${at.who}’s request for ${at.username}.`);
+});
+
 async function loadInstallation() {
   const data = await request('/api/installation');
   // A release's name, or a dry run's (ADR 0013); empty for a build from source.
   if (typeof data?.version !== 'string' || !/^(?:v\d{1,4}\.\d{1,4}\.\d{1,4}(?:-rc\d{1,4})?)?$/.test(data.version) || data.version && !data.revision ||
     typeof data?.revision !== 'string' || !/^(?:[0-9a-f]{40})?$/.test(data.revision) || typeof data.built !== 'string' || data.built !== '' && Number.isNaN(Date.parse(data.built)) ||
-    typeof data.modified !== 'boolean' || typeof data.ssh !== 'boolean' || typeof data.rdp !== 'boolean' || !Number.isInteger(data.servers) || data.servers < 0 || data.servers > 256) throw new Error('invalid installation');
+    typeof data.modified !== 'boolean' || typeof data.ssh !== 'boolean' || typeof data.rdp !== 'boolean' || !Number.isInteger(data.servers) || data.servers < 0 || data.servers > 256 ||
+    !['ask', 'personal', 'team'].includes(data.mode) || !Number.isInteger(data.others) || data.others < 0 || data.others > 256) throw new Error('invalid installation');
+  showMode(data.mode, data.others);
   if (data.revision) {
     const link = document.createElement('a'); link.href = `https://github.com/denyfirst/keybash/commit/${data.revision}`; link.target = '_blank'; link.rel = 'noopener noreferrer';
     link.append(make('code', '', data.revision.slice(0, 7)));
@@ -2008,6 +3243,34 @@ async function loadInstallation() {
   if (!updateWayChosen) showUpdateWay(runningVersion && !/-rc/.test(runningVersion) ? 'release' : 'source');
   await loadReleases();
 }
+
+// Who uses it (ADR 0021): the pill, the words, and the move either way. The
+// way back to just me waits until nobody else has an account here, and the
+// server checks that again when the move is made.
+function showMode(mode, others) {
+  useMode = mode;
+  const team = mode !== 'personal', waiting = team && others > 0;
+  $('mode-pill').dataset.state = 'mode'; $('mode-pill').textContent = team ? 'A team' : 'Just me';
+  $('mode-state').textContent = team ? 'Everyone signs in with their own account. People, Requests and Sessions are in the menu.' :
+    'Only you sign in. People, Requests and Sessions are out of the menu, and every rule still applies.';
+  $('mode-others').hidden = !waiting;
+  $('mode-others-count').textContent = waiting ? `${others} ${others === 1 ? 'other person still has' : 'other people still have'} an account here.` : '';
+  $('mode-move').textContent = team ? 'Back to just me' : 'Use with a team'; $('mode-move').setAttribute('aria-disabled', String(waiting));
+  $('mode-hint').textContent = waiting ? '' : team ? 'Takes People, Requests and Sessions out of the menu. Nothing is removed. It asks for your authentication code.' :
+    'Shows People, Requests and Sessions, and changes nothing else. When people join, decide on each account who connects directly and who needs approval. It asks for your authentication code.';
+}
+click('mode-move', async () => {
+  if ($('mode-move').getAttribute('aria-disabled') === 'true') return;
+  const to = useMode === 'personal' ? 'team' : 'personal';
+  try { await request('/api/mode/change', 'POST', { mode: to }); } catch (error) {
+    if (error.status !== 409) throw error;
+    // Someone was added meanwhile, or another tab moved it first.
+    await loadInstallation(); showPage(true);
+    notice(to === 'personal' ? 'Someone else has an account here now, so the team pages stay.' : 'The team pages are shown already.'); return;
+  }
+  useMode = to; showPage(true); await loadInstallation();
+  notice(to === 'personal' ? 'Just you again: People, Requests and Sessions are out of the menu.' : 'People, Requests and Sessions are in the menu now. Invite someone on People.');
+});
 
 // ── Signed releases (ADR 0013) ──────────────────────────────────────────
 // The gateway asks the update checker, checks the list's signature itself,
@@ -2232,27 +3495,34 @@ const pages = {
   files: { path: '/files', panel: 'files-panel', title: 'Files', lead: 'Move files to and from your servers, in the browser. Each server shows what it allows.', guide: 'files' },
   servers: { path: '/servers', panel: 'servers-panel', title: 'Servers', lead: 'Each server and its accounts.', guide: 'servers' },
   server: { under: 'servers', panel: 'server-panel', title: 'Server', lead: '', guide: 'a-servers-page' },
+  accounts: { path: '/accounts', panel: 'accounts-panel', title: 'Accounts', lead: 'The names people sign in to servers as, each with the key or password Keybash keeps for it.', guide: 'accounts' },
+  serveraccount: { under: 'accounts', panel: 'account-view-panel', title: 'Account', lead: '', guide: 'an-accounts-page' },
   users: { path: '/users', panel: 'users-panel', title: 'People', lead: 'Who signs in to Keybash, and where.', guide: 'people' },
   person: { under: 'users', panel: 'person-panel', title: 'Person', lead: '', guide: 'people' },
-  account: { path: '/account', panel: 'account-panel', title: 'Account', lead: 'Your password, phone authenticator and recovery codes.', guide: 'account' },
+  account: { path: '/account', panel: 'account-panel', title: 'Your account', lead: 'Your password, phone authenticator and recovery codes.', guide: 'your-account' },
   installation: { path: '/installation', panel: 'installation-panel', title: 'Installation', lead: 'What this copy runs, and how to update it.', guide: 'installation' },
   backups: { path: '/backups', panel: 'backups-panel', title: 'Backups', lead: 'Copies of everything Keybash keeps, made on this server and checked.', guide: 'backups' },
   sessions: { path: '/sessions', panel: 'sessions-panel', title: 'Sessions', lead: 'Who is connected now, and to what.', guide: 'sessions' },
+  requests: { path: '/requests', panel: 'requests-panel', title: 'Requests', lead: 'Requests for access: one person, one account, for a time.', guide: 'requests' },
   activity: { path: '/activity', panel: 'activity-panel', title: 'Activity', lead: 'Who did what, where and when. Nobody can change or remove it here.', guide: 'activity' },
 };
 // Which pages each role sees; the first is where a role lands. The server
 // refuses the rest whatever the page shows.
-const access = { user: ['access', 'files', 'account'], admin: ['access', 'files', 'servers', 'server', 'users', 'person', 'sessions', 'activity', 'backups', 'installation', 'account'], auditor: ['servers', 'server', 'sessions', 'activity', 'account'] };
+const access = { user: ['access', 'files', 'account'], approver: ['access', 'files', 'requests', 'account'],
+  admin: ['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'users', 'person', 'requests', 'sessions', 'activity', 'backups', 'installation', 'account'],
+  auditor: ['servers', 'server', 'accounts', 'serveraccount', 'requests', 'sessions', 'activity', 'account'] };
 const route = { name: '', id: '' };
 function pageOf(path) {
   for (const [name, page] of Object.entries(pages)) if (page.path === path) return { name, id: '' };
-  const detail = /^\/(servers|users)\/([a-f0-9]{32})$/.exec(path);
-  if (detail) return { name: detail[1] === 'servers' ? 'server' : 'person', id: detail[2] };
+  const detail = /^\/(servers|users|accounts)\/([a-f0-9]{32})$/.exec(path);
+  if (detail) return { name: { servers: 'server', users: 'person', accounts: 'serveraccount' }[detail[1]], id: detail[2] };
   return { name: 'access', id: '' };
 }
 function showPage(ready) {
   // Without servers there is nothing to connect to or manage.
-  const allowed = access[role].filter(key => !['access', 'files', 'servers', 'server', 'sessions'].includes(key) || remoteEnabled);
+  // Just me (ADR 0021) leaves the team pages out of the menu.
+  const allowed = access[role].filter(key => (!['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'requests', 'sessions'].includes(key) || remoteEnabled) &&
+    !(personal() && ['users', 'person', 'requests', 'sessions'].includes(key)));
   let { name, id } = pageOf(location.pathname);
   if (!allowed.includes(name)) { name = allowed[0]; id = ''; }
   route.name = name; route.id = id;
@@ -2268,7 +3538,9 @@ function showPage(ready) {
     if (item.dataset.page === rail) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
     item.hidden = !allowed.includes(item.dataset.page);
   });
-  $('invite-person').hidden = !ready || name !== 'users'; $('add-server').hidden = true; $('new-folder').hidden = true; /* shown once the page knows it can add */
+  // In a menu that scrolls, the current page stays in view.
+  document.querySelector('.rail-item[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  $('invite-person').hidden = !ready || name !== 'users'; $('add-server').hidden = true; $('new-folder').hidden = true; $('new-account').hidden = true; /* shown once the page knows it can add */
   const back = $('back-link');
   back.hidden = !ready || !page.under;
   if (page.under) { back.replaceChildren(glyph('back', 'button-glyph'), pages[page.under].title); back.href = pages[page.under].path; back.dataset.page = ''; }
@@ -2286,13 +3558,17 @@ async function loadPage() {
   else if (page === 'files') await loadDrives();
   else if (page === 'servers') await loadServers();
   else if (page === 'server') await loadServerPage(route.id);
+  else if (page === 'accounts') await loadAccounts();
+  else if (page === 'serveraccount') await loadAccountPage(route.id);
   else if (page === 'users') await loadUsers();
   else if (page === 'person') await loadPersonPage(route.id);
   else if (page === 'installation') await loadInstallation();
   else if (page === 'backups') await loadBackups();
   else if (page === 'sessions') await loadSessions();
+  else if (page === 'requests') await loadRequests();
   else if (page === 'activity') await loadActivity();
   if (!['servers', 'server'].includes(page) && role === 'admin' && remoteEnabled) void checkAttention();
+  if (page !== 'requests' && ['admin', 'approver'].includes(role) && remoteEnabled && !personal()) void checkRequests();
 }
 // Moving between pages keeps the document: the address changes, the page
 // shows, and its data loads.
@@ -2314,27 +3590,51 @@ window.addEventListener('popstate', () => { if (document.body.dataset.stage === 
 async function loadAccount() {
   const data = await request('/api/session');
   if (typeof data?.username !== 'string' || !/^[a-z0-9._-]{1,64}$/.test(data.username) || typeof data.csrf !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(data.csrf) || !['enroll', 'challenge', 'ready'].includes(data.stage) || !Object.hasOwn(access, data.role)) throw new Error('invalid session');
-  csrf = data.csrf; role = data.role; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username; document.body.dataset.stage = data.stage;
+  // The mode, said to administrators only (ADR 0021).
+  if (data.mode !== undefined && (data.role !== 'admin' || !['ask', 'personal', 'team'].includes(data.mode))) throw new Error('invalid session');
+  csrf = data.csrf; role = data.role; myName = data.username; useMode = data.mode ?? ''; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username;
+  // A new copy's administrator answers one question before anything else:
+  // the page shows it alone, like the phone's setup, and cannot be skipped.
+  const asking = data.stage === 'ready' && useMode === 'ask', ready = data.stage === 'ready' && !asking;
+  document.body.dataset.stage = asking ? 'choose' : data.stage;
   document.querySelectorAll('.avatar').forEach(avatar => { avatar.textContent = data.username[0]; });
   remoteEnabled = data.remote === true;
   setupRequired = data.stage === 'enroll' && data.setup === true; $('setup-proof').hidden = !setupRequired;
   sections.forEach(id => { $(id).hidden = true; });
   $('heading').textContent = data.stage === 'enroll' ? 'Set up your authenticator' : 'Confirm it’s you';
-  showPage(data.stage === 'ready');
+  showPage(ready);
   // A newer release, told to administrators only; the server says it only to them.
   if (data.update !== undefined && !releaseName.test(data.update)) throw new Error('invalid session');
-  showUpdate(data.stage === 'ready' ? data.update ?? '' : '');
+  showUpdate(ready ? data.update ?? '' : '');
   // The last backup failed, told to administrators only (ADR 0015).
   if (data.backup_failed !== undefined && data.backup_failed !== true) throw new Error('invalid session');
-  showBackupFailed(data.stage === 'ready' && data.backup_failed === true);
-  $(data.stage === 'ready' ? 'vault' : data.stage).hidden = false; document.body.dataset.loaded = '';
+  showBackupFailed(ready && data.backup_failed === true);
+  $(ready ? 'vault' : asking ? 'choose' : data.stage).hidden = false; document.body.dataset.loaded = '';
   // The code is typed at once, with no click into the field first.
   if (data.stage === 'challenge') { codeMode($('challenge'), 'phone'); $('factor-code').focus(); }
+  if (asking) { showChoice(); return; }
   if (data.stage !== 'ready') return;
   // Who "you" is, to mark yourself among people.
   if (role === 'admin') { try { self = (await loadPeople()).self; } catch { self = ''; } }
   await loadPage();
 }
+
+// ── Just me or a team (ADR 0021) ─────────────────────────────────────────
+// Asked once, with nothing picked for them; Continue waits for an answer. It
+// is marked, not disabled: every button comes back on after an action.
+function showChoice() {
+  $('heading').textContent = 'Who will use this Keybash?'; document.title = 'Keybash · Who will use it?';
+  document.querySelectorAll('input[name="use-mode"]').forEach(input => { input.checked = false; });
+  $('choose-done').setAttribute('aria-disabled', 'true');
+}
+document.querySelectorAll('input[name="use-mode"]').forEach(input => input.addEventListener('change', () => { $('choose-done').setAttribute('aria-disabled', String(!document.querySelector('input[name="use-mode"]:checked'))); }));
+click('choose-done', async () => {
+  const mode = document.querySelector('input[name="use-mode"]:checked')?.value;
+  if (!['personal', 'team'].includes(mode)) return;
+  // Answered already, as in another tab: the page shows what was chosen.
+  try { await request('/api/mode/choose', 'POST', { mode }); } catch (error) { if (error.status !== 409) throw error; }
+  await loadAccount();
+});
 
 bind('signin', async () => {
   const username = $('username').value, password = $('password').value; clearInputs();
@@ -2384,15 +3684,17 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && $('menu-toggle')?.getAttribute('aria-expanded') === 'true') { setMenu(false); $('menu-toggle').focus(); }
 });
 document.addEventListener('click', event => { if (!event.target.closest?.('.rail')) setMenu(false); });
-// How this account's pages look: light or dark, and the menu open or
-// collapsed. The page arrives in the saved look; a change shows at once and is
-// kept with the account on the server, never in the browser. Saves go one
-// after another, each with the look as it is when it goes.
-const root = document.documentElement, systemDark = matchMedia('(prefers-color-scheme: dark)');
-const looksDark = () => root.dataset.theme ? root.dataset.theme === 'dark' : systemDark.matches;
+// How this account's pages look: the colour scheme, one of System (the start,
+// following the device), Light and Dark, and the menu open or collapsed. The
+// page arrives in the saved look; a change shows at once and is kept with the
+// account on the server, never in the browser. Saves go one after another,
+// each with the look as it is when it goes. The bar and the phone's menu each
+// hold the three choices, and both show the one in use.
+const root = document.documentElement, schemes = ['system', 'light', 'dark'];
 let saving = Promise.resolve();
 function showLook() {
-  for (const button of document.querySelectorAll('.theme-toggle')) button.setAttribute('aria-label', looksDark() ? 'Switch to the light colour scheme' : 'Switch to the dark colour scheme');
+  const scheme = root.dataset.theme ?? 'system';
+  for (const input of document.querySelectorAll('.scheme input')) input.checked = input.value === scheme;
   const collapse = $('rail-collapse'), collapsed = root.dataset.menu === 'collapsed';
   collapse?.setAttribute('aria-expanded', String(!collapsed));
   collapse?.setAttribute('aria-label', collapsed ? 'Expand the menu' : 'Collapse the menu');
@@ -2402,16 +3704,44 @@ function changeLook(change) {
   saving = saving.then(() => request('/api/preferences', 'POST', { theme: root.dataset.theme ?? 'system', menu: root.dataset.menu ?? 'open' }))
     .catch(() => notice('The look was not saved: it lasts until you leave this page.'));
 }
-for (const button of document.querySelectorAll('.theme-toggle')) {
-  button.addEventListener('click', () => {
-    const next = looksDark() ? 'light' : 'dark';
-    button.dataset.turning = ''; setTimeout(() => { delete button.dataset.turning; }, 500);
-    changeLook(() => { root.dataset.theme = next; });
+for (const input of document.querySelectorAll('.scheme input')) {
+  input.addEventListener('change', () => {
+    if (!input.checked || !schemes.includes(input.value)) return;
+    const option = input.closest('.scheme-option');
+    option.dataset.turning = ''; setTimeout(() => { delete option.dataset.turning; }, 450);
+    changeLook(() => { if (input.value === 'system') delete root.dataset.theme; else root.dataset.theme = input.value; });
   });
 }
 $('rail-collapse')?.addEventListener('click', () => changeLook(() => { if (root.dataset.menu === 'collapsed') delete root.dataset.menu; else root.dataset.menu = 'collapsed'; }));
-systemDark.addEventListener('change', showLook);
+// A folded menu names a page beside its icon, placed against the window: the
+// middle of the item pointed at or focused.
+function placePeek(event) {
+  const item = event.target.closest?.('.rail-item, #logout');
+  if (!item) return;
+  const box = item.getBoundingClientRect();
+  item.style.setProperty('--peek', `${Math.round(box.top + box.height / 2)}px`);
+}
+document.querySelector('.rail-menu')?.addEventListener('pointerover', placePeek);
+document.querySelector('.rail-menu')?.addEventListener('focusin', placePeek);
 showLook();
+// Cards or List: how the Servers page lays out its servers, kept with the
+// account like the look and arriving with the page. It changes at once; both
+// hold the same servers, and Find and the folders work the same in each.
+function showServerView() {
+  const list = root.dataset.servers === 'list';
+  for (const button of document.querySelectorAll('#server-view .segment')) button.setAttribute('aria-pressed', String((button.dataset.view === 'list') === list));
+}
+for (const button of document.querySelectorAll('#server-view .segment')) {
+  button.addEventListener('click', () => {
+    const view = button.dataset.view;
+    if (view !== 'list' && view !== 'cards' || view === (root.dataset.servers === 'list' ? 'list' : 'cards')) return;
+    if (view === 'list') root.dataset.servers = 'list'; else delete root.dataset.servers;
+    showServerView(); paintServerList(serverList); applyFind('server');
+    saving = saving.then(() => request('/api/preferences/servers', 'POST', { view }))
+      .catch(() => notice('The view was not saved: it lasts until you leave this page.'));
+  });
+}
+showServerView();
 $('show-claim')?.addEventListener('click', () => showForm('claim'));
 $('show-recover')?.addEventListener('click', () => showForm('recover'));
 $('show-signin')?.addEventListener('click', () => showForm('signin'));

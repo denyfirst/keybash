@@ -545,7 +545,7 @@ func TestOwnedRemoteNeedsAReadySessionAndOnlyItsPeople(t *testing.T) {
 // An account's record is sealed: neither its name on the server nor its
 // password is in the file, it survives reopening, and its ciphertext opens
 // only under its own server.
-func TestServerAccountEnvelopeIsSealedAndBoundToItsServer(t *testing.T) {
+func TestServerAccountEnvelopeIsSealedAndBoundToItsID(t *testing.T) {
 	store, key, dir := bootstrapped(t)
 	a, _ := store.lookup("alice")
 	now := time.Now()
@@ -554,7 +554,7 @@ func TestServerAccountEnvelopeIsSealedAndBoundToItsServer(t *testing.T) {
 		t.Fatal("fixture server refused")
 	}
 	name, secret := "synthetic-private-account-canary-73", "Synthetic-private-password-canary-91"
-	account, e := store.addServerAccount(a.ID, server, "password", name, secret, []string{a.ID}, now)
+	account, e := store.addServerAccount(a.ID, []string{server}, "password", name, secret, []string{a.ID}, now)
 	if e != nil {
 		t.Fatal("fixture account refused")
 	}
@@ -572,11 +572,14 @@ func TestServerAccountEnvelopeIsSealedAndBoundToItsServer(t *testing.T) {
 		t.Fatal("the account did not survive reopening")
 	}
 	if store.view(func(tx *bolt.Tx) error {
-		raw := tx.Bucket(serverAccountBucket).Get(accountKey(server, account))
-		if _, _, e := store.unseal("server-account", server, account, raw); e != nil {
+		raw := tx.Bucket(serverAccountBucket).Get([]byte(account))
+		if _, _, e := store.unseal("server-account-v2", account, account, raw); e != nil {
 			return e
 		}
-		if _, _, e := store.unseal("server-account", strings.Repeat("c", 32), account, raw); e == nil {
+		if _, _, e := store.unseal("server-account-v2", strings.Repeat("c", 32), strings.Repeat("c", 32), raw); e == nil {
+			return errRefused
+		}
+		if _, _, e := store.unseal("server-account", server, account, raw); e == nil {
 			return errRefused
 		}
 		if _, _, e := store.unseal("shared", server, server, raw); e == nil {
@@ -584,7 +587,7 @@ func TestServerAccountEnvelopeIsSealedAndBoundToItsServer(t *testing.T) {
 		}
 		return nil
 	}) != nil {
-		t.Fatal("an account's ciphertext opened under another server or kind")
+		t.Fatal("an account's ciphertext opened under another ID or kind")
 	}
 }
 

@@ -49,6 +49,10 @@ gosec, govulncheck, actionlint, and invariant citations are CI gates. Linux,
 macOS, and Windows compilation is checked; this does not promise a Windows or
 macOS deployment package. The first deployment target remains Linux.
 
+The edition guard (`scripts/edition-guard.py`, ADR 0020) is a CI gate too: no
+`*_business.go` file, `business/` directory or `business` build constraint
+may land in this repository.
+
 Local PowerShell entry point: `./scripts/check.ps1`. CI tool versions are
 listed in `.github/workflows/ci.yml`; local analysis uses those versions.
 Diagnostic and mutation outputs belong outside the tracked repository.

@@ -32,10 +32,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - Mandatory TOTP on a phone and one-time recovery codes. Showing or deleting a
   secret, or changing the account's protection, needs a code from the last ten
   minutes.
-- Roles: user, administrator and auditor. Administrators invite people with a
-  one-time code from the Users page, and change roles, block, reset access and
-  delete accounts there. Every change ends that person's sessions at once, and
-  the last administrator cannot be removed.
+- Roles: user, approver, administrator and auditor. Administrators invite
+  people with a one-time code from the Users page, and change roles, block,
+  reset access and delete accounts there. Every change ends that person's
+  sessions at once, and the last administrator cannot be removed.
 - Resets from the web, for what a person lost:
   - **Their phone:** a code they enter after signing in with their own
     password.
@@ -46,6 +46,11 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   No administrator can become someone else.
 - `keybash account-recover --admin` on the server, for when no administrator
   can sign in.
+- Just me or a team (ADR 0021), asked once after setup. Just me leaves
+  People, Requests and Sessions out of the menu, and a new account is its
+  administrator's; the server allows and records the same either way. The
+  way back to just me waits until nobody else has an account, and anyone
+  added at the console shows the team pages at once.
 
 **Servers and their accounts** (ADR 0010)
 - A person reaches a server only through an account on it that lists them, and
@@ -63,11 +68,43 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
     else changes.
   - End and block on the Sessions page does both in one step.
   - Your servers and Files follow by themselves.
+- One account can be on several servers (ADR 0018), with one key or one
+  password and one list of people for all of them.
+  - A change to it reaches each of them at once.
+  - A password account goes on another server only with its password typed
+    again, with five wrong tries an hour, each recorded.
+  - Accounts from an earlier version become accounts on their one server at
+    the first start.
+  - The Accounts page lists each account once, wherever it is, and each has
+    a page of its own: its key or password, its servers and its people.
+    **New account** puts one on many servers at once; a server's page adds
+    a new one or one you have.
+  - A key account becomes a password account at once, and its key is
+    destroyed; a password account on terminals alone becomes a key account
+    through a key that waits until the switch. Open sessions stay either way.
+- Access on request (ADR 0019). Each person on an account either connects
+  directly or needs approval; an administrator names who answers its
+  requests, and sets the longest time a request may ask for.
+  - Asking gives nothing: the person's card says Waiting, and they reach the
+    account only once an approver or administrator approves, for the time
+    asked, counted from the approval. Then the time ends by itself, and they
+    stay on the account to ask again.
+  - The Requests page holds all of it: requests waiting for an answer, access
+    running now with the time left, and each account's rule as one sentence
+    ("carol needs approval for kbtest, for up to 1 day each time, approved by
+    any approver"), changed word by word.
+  - Approvers connect like users and answer requests on the Requests page;
+    nobody answers their own. Each answer needs a fresh phone code and is
+    recorded with the reason given.
+  - A request nobody answers expires after 24 hours; one that no longer
+    applies when answered closes.
 - Folders arrange servers (ADR 0017).
   - Administrators make, rename and delete them, and move a server into one
     from its page.
   - The Servers page and Your servers group by them, and past six servers a
     field finds one as you type.
+  - The Servers page shows its servers as cards or, for many, as a list
+    with a line each; the choice is kept with the account.
   - Folders change only where servers show: never who reaches one.
 - Administrators add SSH and Windows RDP servers on the Servers page, inside the
   target networks only. Keybash reads the host key or certificate, they check it
@@ -77,6 +114,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   can use a new server until an administrator adds an account and puts people
   on it; taking someone off, removing the account or the server, or a new
   server identity ends open sessions at once.
+- A server at an IP address that moved is edited, not added again (ADR 0005):
+  it keeps its accounts and people. Keybash reads it at the new address first.
+  The identity pinned now moves at once; a different one is compared on the
+  console as when adding. Open sessions to it end.
 - When Windows renews its RDP certificate, nothing accepts it by itself. Keybash
   reads each desktop's certificate hourly and before each session: the person
   connecting is told no password was sent, an administrator sees a mark and a

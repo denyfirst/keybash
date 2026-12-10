@@ -8,5 +8,7 @@ import (
 )
 
 func browserFixtureOptions(t *testing.T, host, user ssh.Signer) fixtureOptions {
-	return linuxShellOptions(t, host, user)
+	options := linuxShellOptions(t, host, user)
+	options.unwatched = true
+	return options
 }

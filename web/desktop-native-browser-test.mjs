@@ -51,7 +51,7 @@ try {
   const seed = await account.locator('#seed').textContent(); await settle();
   await account.locator('#enrollment-code').fill(otp(seed, Math.floor(Date.now() / 30000))); await account.locator('#enrollment button').click();
   await account.locator('#recovery').waitFor({ state: 'visible' }); await settle();
-  await account.locator('#saved-recovery').click(); await account.locator('#vault').waitFor({ state: 'visible' }); await settle();
+  await account.locator('#saved-recovery').click(); await account.locator('#choose .choose-option', { hasText: 'A team' }).click(); await account.locator('#choose-done').click(); await account.locator('#vault').waitFor({ state: 'visible' }); await settle();
 
   stage = 'the server\'s account';
   // An account on the desktop with its password, with alice on it (ADR 0010).
@@ -74,6 +74,24 @@ try {
     assert.ok(Date.now() < until, `the desktop's middle is ${r},${g},${b}, not the peer's grey`);
     await page.waitForTimeout(200);
   }
+
+  stage = 'the zoom kept with the account';
+  // − and + zoom the desktop; the account keeps it, and the desktop page
+  // arrives with it. A click gives the keys back to the desktop.
+  const zoomSaved = () => page.waitForResponse(r => r.url() === config.Origin + '/api/preferences/zoom' && r.request().method() === 'POST');
+  const desktopBody = async () => /<body[^>]*>/.exec(await (await page.request.get(config.Origin + '/remote/rdp/' + connection.id)).text())?.[0] ?? '';
+  assert.equal(await page.getByRole('button', { name: 'Zoom out', exact: true }).isDisabled(), true, 'a desktop can be zoomed below 100%');
+  let zoomed = zoomSaved();
+  await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  await page.locator('#zoom-percent').filter({ hasText: /^110%$/ }).waitFor();
+  assert.equal((await zoomed).status(), 204);
+  assert.ok((await desktopBody()).includes(' data-zoom="110"'), 'the zoom was not kept');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'desktop', 'a click on + kept the keys from the desktop');
+  zoomed = zoomSaved();
+  await page.getByRole('button', { name: 'Zoom 110%', exact: true }).click();
+  await page.locator('#zoom-percent').filter({ hasText: /^100%$/ }).waitFor();
+  assert.equal((await zoomed).status(), 204);
+  assert.ok(!(await desktopBody()).includes('data-zoom'), '100% was not kept');
 
   stage = 'input';
   await page.locator('#screen-canvas').click();

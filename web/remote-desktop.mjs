@@ -7,7 +7,7 @@ import { createRenderer } from './remote-desktop-gfx.mjs';
 import { scanCode, sendsRepeat, modifierChanges, ctrlAltDel, ctrlV, mouseButton, desktopPoint, wheelPixels, wheelStep, pointerPNG, closeReason } from './remote-desktop-input.mjs';
 import { pictureScale, scaledSize, nearestScale, pointerCursor, pastePacer, windowsLines, pictureWait, pictureLimit, reopenWait, againMark, endWithoutPicture, pasteWait, pasteNotice } from './desktop-workspace.mjs';
 import { inspectPaste } from './paste.mjs';
-import { remoteProof, savePicture, remoteErrorMessage, identityChangedMessage, endingMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
+import { remoteProof, savePicture, saveZoom, remoteErrorMessage, identityChangedMessage, endingMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
 
 const $ = id => document.getElementById(id);
 const chrome = sessionChrome();
@@ -60,6 +60,13 @@ Object.defineProperty(globalThis, '__keybashGfx', {
 
 let session = null, live = false, stopped = false, retired = false, userEnded = false, pictureTimer = 0;
 let scale = 1, screen = 'fit', lastAsked = '', sizeTimer = 0;
+// The zoom, 100% to 200%, from the bar's − and +: Fit asks Windows for the
+// space divided by it, and each of Windows' pixels shows that much larger, as
+// on a smooth picture; a fixed size shows as large as the space allows. It is
+// kept with the account on the server and arrives on the page's body. The
+// keys stay with Windows, whose own programs zoom with Ctrl+= and Ctrl+−.
+const zoomSteps = [100, 110, 125, 150, 175, 200];
+let zoom = zoomSteps.includes(Number(document.body.dataset.zoom)) ? Number(document.body.dataset.zoom) : 100;
 let picture = ['smooth', 'sharp'].includes(document.body.dataset.picture) ? document.body.dataset.picture : '';
 
 function send(...events) {
@@ -195,11 +202,12 @@ function cursor(kind, data, x, y) {
   if (old) URL.revokeObjectURL(old.url);
 }
 
-// The picture fits the space the desktop has, at most one remote pixel to a
-// screen pixel on a scaled screen, and starts on a whole screen pixel.
+// The picture fits the space the desktop has, a remote pixel at most as many
+// screen pixels as the zoom says (one at 100%, fewer on a scaled screen), and
+// starts on a whole screen pixel.
 function fit() {
   if (!canvas.width || !canvas.height) return;
-  const factor = Math.min(1 / scale, desktop.clientWidth / canvas.width, desktop.clientHeight / canvas.height);
+  const factor = Math.min(zoom / 100 / scale, desktop.clientWidth / canvas.width, desktop.clientHeight / canvas.height);
   canvas.style.width = `${canvas.width * factor}px`;
   canvas.style.height = `${canvas.height * factor}px`;
   canvas.style.translate = '';
@@ -209,16 +217,43 @@ function fit() {
   $('size').textContent = `${canvas.width} × ${canvas.height}`;
   showPointer();
 }
-// Fit asks Windows for exactly the space the desktop has; a fixed size is in
-// the screen's own units, like Fit, so it looks the same size at any scale.
+// Fit asks Windows for exactly the space the desktop has, at its zoom; a fixed
+// size is in the screen's own units, like Fit, so it looks the same size at
+// any scale.
 function requestSize() {
   if (!live) return;
-  const [w, h] = scaledSize(...(screen === 'fit' ? [desktop.clientWidth, desktop.clientHeight] : screen.split('x').map(Number)), scale);
+  const [w, h] = scaledSize(...(screen === 'fit' ? fitSpace() : screen.split('x').map(Number)), scale);
   if (!Number.isInteger(w) || !Number.isInteger(h) || `${w}x${h}` === lastAsked) return;
   lastAsked = `${w}x${h}`;
   try { session.resize(w, h, Math.round(scale * 100)); } catch {}
 }
+const fitSpace = () => [desktop.clientWidth * 100 / zoom, desktop.clientHeight * 100 / zoom];
 function askSize() { clearTimeout(sizeTimer); if (live) sizeTimer = setTimeout(requestSize, 350); }
+function showZoom() {
+  $('zoom-percent').textContent = `${zoom}%`;
+  $('zoom-reset').setAttribute('aria-label', `Zoom ${zoom}%`);
+  $('zoom-reset').disabled = !live;
+  $('zoom-out').disabled = !live || zoom === zoomSteps[0];
+  $('zoom-in').disabled = !live || zoom === zoomSteps.at(-1);
+}
+// A new zoom shows at once, and Windows gets the size it leaves; the account
+// keeps it once the steps settle, the saves one after another.
+let zoomTimer = 0, zoomSaving = Promise.resolve();
+function setZoom(next) {
+  if (!live || !zoomSteps.includes(next) || next === zoom) return;
+  zoom = next; showZoom(); fit(); askSize();
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => {
+    zoomSaving = zoomSaving.then(() => saveZoom(zoom)).catch(() => { if (live) $('notice').textContent = 'The zoom was not saved: it lasts until you leave this page.'; });
+  }, 700);
+}
+const stepZoom = by => setZoom(zoomSteps[Math.min(zoomSteps.length - 1, Math.max(0, zoomSteps.indexOf(zoom) + by))]);
+// A click gives the keys back to the desktop; from the keyboard the button
+// keeps them, unless it has just reached its end and turned off.
+for (const [id, act] of [['zoom-out', () => stepZoom(-1)], ['zoom-in', () => stepZoom(1)], ['zoom-reset', () => setZoom(100)]]) {
+  $(id).addEventListener('click', event => { act(); if (event.detail > 0 || $(id).disabled) desktop.focus({ preventScroll: true }); });
+}
+showZoom();
 new ResizeObserver(() => { fit(); askSize(); }).observe(desktop);
 new MutationObserver(fit).observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
 
@@ -422,7 +457,8 @@ async function finish(fallback, how = null) {
   remoteText = ''; delete $('copy').dataset.new;
   for (const id of ['paste-text', 'remote-text']) $(id).value = '';
   for (const id of ['screen', 'copy', 'paste', 'special', 'fullscreen', 'disconnect']) $(id).disabled = true;
-  $('status').classList.remove('connected');
+  showZoom();
+  $('status').classList.remove('connected', 'waiting');
   if (step === 'reopen') {
     // Windows gave up a stalled start, and the next desktop gets its picture.
     // Nothing can be pressed meanwhile; leaving the page stops it.
@@ -434,10 +470,11 @@ async function finish(fallback, how = null) {
     return;
   }
   const message = userEnded ? '' : step === 'say' ? noPictureMessage : word === 'identity-changed' ? identityChangedMessage : (word && endingMessage(word)) || fallback;
-  if (message) $('notice').textContent = message;
+  // The ending always says itself: a word shown before it, such as when
+  // access ends or what the clipboard did, is not why the session ended.
+  $('notice').textContent = message || 'Session ended.';
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   $('status').textContent = 'Session ended';
-  if (!$('notice').textContent) $('notice').textContent = 'Session ended.';
   chrome.end();
 }
 
@@ -468,7 +505,7 @@ async function begin() {
     await init();
     setup('warn');
     scale = pictureScale(picture, ratio());
-    const [width, height] = scaledSize(desktop.clientWidth, desktop.clientHeight, scale);
+    const [width, height] = scaledSize(...fitSpace(), scale);
     lastAsked = `${width}x${height}`;
     const builder = new SessionBuilder();
     builder.proxyAddress(endpoint);
@@ -501,6 +538,7 @@ async function begin() {
   live = true;
   $('status').textContent = 'Connected'; $('status').classList.add('connected');
   for (const id of ['screen', 'paste', 'special', 'fullscreen', 'disconnect']) $(id).disabled = false;
+  showZoom();
   fit(); desktop.focus({ preventScroll: true });
   askSize();
   watchPicture(performance.now());
@@ -529,14 +567,14 @@ function watchPicture(since) {
   if (!live || stopped) return;
   if (pictured()) {
     drewLive = true;
-    if (waiting) { waiting = false; $('status').textContent = 'Connected'; }
+    if (waiting) { waiting = false; $('status').textContent = 'Connected'; $('status').classList.remove('waiting'); }
     return;
   }
   const waited = performance.now() - since;
   if (waited >= pictureLimit) { void finish(noPictureMessage); return; }
   if (!waiting && waited >= pictureWait) {
     waiting = true;
-    $('status').textContent = 'Waiting for Windows';
+    $('status').textContent = 'Waiting for Windows'; $('status').classList.add('waiting');
     $('notice').textContent = 'Windows is still opening this desktop. This can take up to a minute.';
   }
   pictureTimer = setTimeout(() => watchPicture(since), 500);

@@ -1,8 +1,19 @@
 export const MAX_INPUT = 32768;
 const encoder = new TextEncoder();
 
-export function inspectPaste(text) {
-  if (typeof text !== 'string' || text.length > MAX_INPUT || encoder.encode(text).length > MAX_INPUT) {
+// What a paste sends. A desktop gets the text's own bytes, its line ends as
+// Windows' CRLF. A terminal gets what xterm sends: each line end as one Enter
+// (\r) and, when the program asked for bracketed paste, its two six-byte
+// marks around the text. The limit counts those bytes, so a paste is sent
+// whole or refused, never cut.
+export const textBytes = text => encoder.encode(text).length;
+export function pasteBytes(text, bracketed = false) {
+  return textBytes(text.replace(/\r?\n/g, '\r')) + (bracketed ? 12 : 0);
+}
+
+// measure: the bytes the paste sends; a desktop's unless a terminal says.
+export function inspectPaste(text, measure = textBytes) {
+  if (typeof text !== 'string' || text.length > 2 * MAX_INPUT || measure(text) > MAX_INPUT) {
     return { allowed: false, review: false, preview: '' };
   }
   const review = /[\x00-\x1f\x7f\u0080-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u.test(text);

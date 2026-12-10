@@ -1,0 +1,233 @@
+# 0022 — Passkeys
+
+Date: 2026-12-09. Status: accepted, design only. It is item 6 of the
+roadmap approved on 27 November ("passkeys"), and it answers the open
+decision in `PRODUCT-PLAN.md`, "When passkeys come", with the relying-party,
+name and backup questions left there. The maintainer asked for the safest
+choice in each case (7 December); the choices below follow that rule. Nothing
+here is built yet.
+
+## Context
+
+Today a person signs in with a password and the 6-digit code from their
+phone, and one-time recovery codes stand in for a lost phone. Asking for that
+code again within ten minutes also confirms each change that needs it.
+
+A code can be phished. A fake page that looks like Keybash asks for the
+password and the code, and uses both at once on the real one. Nothing in the
+code says which page it was typed into.
+
+A passkey closes that. The browser gives it only to the name it was made for,
+so a fake page under another name gets nothing to replay. The passkey sits on
+the person's device or in their password manager, and unlocks only with
+their PIN, fingerprint or face.
+
+Keybash needs no outside library for this. The Go standard library has every
+algorithm a passkey uses, and current browsers hand a new passkey's public
+key over in the standard form (SPKI), so the server never reads the
+authenticator's binary CBOR encoding.
+
+## Decision
+
+### Only under a name
+
+- **The name is the relying party:** a passkey belongs to a name, never to an
+  address. Browsers refuse passkeys on `https://192.168.1.10:8443`. Keybash
+  offers them only when browsers reach it by a DNS name with at least one
+  dot (`--server-name=keybash.lan`), and uses that exact name as the relying
+  party ID.
+  - Not a parent domain: a passkey made for `keybash.example.lan` is useless
+    to any other host under `example.lan`.
+  - The browser has the last word: it may refuse a name it counts as a
+    public suffix, and then Keybash says so.
+- **Reached by an address:** Your account shows a card in place of the list.
+  "Passkeys need Keybash to have a name, such as keybash.lan. This copy is
+  reached by its address." `INSTALL.md` says how to give it one.
+- **A later change of name** makes every passkey useless. People sign in with
+  their password and phone and add new ones. `INSTALL.md` says so where it
+  gives the name.
+
+### What a passkey does here
+
+- **Unlocked by the person:** Keybash asks the browser to check the person's
+  PIN, fingerprint or face, and refuses a passkey that did not
+  (`userVerification` required). The device and that unlock are two factors
+  in one.
+- **Sign in with a passkey:**
+  - The sign-in page offers it under the name and password.
+  - The browser's own list of passkeys also opens from the name field.
+  - It gives a ready session, with a fresh proof, as the password and code
+    together do. A blocked person, a person not yet set up, and an unknown
+    passkey are refused, with the same answer as a wrong password.
+- **Confirm with a passkey:** wherever Keybash asks for the code again within
+  ten minutes, **Use a passkey** does the same. A passkey sign-in counts as a
+  fresh proof from that moment.
+- **Password and phone stay** for everyone. A person adds passkeys once their
+  phone is set up; setting up an account still starts with the phone.
+- **Synced or on one device:** both are accepted, and the list says which.
+  - **Synced** (from the passkey's backup flags): kept by a password manager
+    across the person's devices. It resists phishing just the same, but its
+    safety also rests on that password manager's account.
+  - **This device only:** a security key, or a passkey that never leaves its
+    device.
+
+### Adding and removing
+
+- **Adding:** Your account → **Passkeys** → **Add a passkey**.
+  - It needs a factor proved within ten minutes.
+  - The person names it ("Work laptop"), up to 40 characters. The list
+    shows each name, Synced or This device only, when it was added, and
+    when it was last used.
+  - Up to ten per person. The same authenticator cannot be added twice
+    (`excludeCredentials`).
+- **Only the person adds their own.** An administrator cannot add one for
+  anyone. People shows how many passkeys each person has, and nothing else
+  about them.
+- **Removing:** a person removes their own at once, with a fresh proof.
+- **Reset access:** **Their phone** and **Both** also remove every passkey
+  the person has, since a reset is for a lost factor. The sheet says so.
+  **Their password** keeps them.
+- **The console's** `account-recover --lost-mfa` removes them too, and turns
+  Passkeys only off (below).
+- **Deleting a person** deletes their passkeys. **Blocking** stops passkey
+  sign-in like every other.
+- **A restore removes every passkey**, and Passkeys only with them, as it
+  already resets every phone (ADR 0015). An older backup would otherwise
+  bring back a passkey that was removed because its device was lost.
+- **Only one's own:** a person's own passkeys and Passkeys only, like
+  replacing one's phone, change only one's own factors, behind a fresh
+  proof.
+- **Activity** records each addition and removal with the passkey's name,
+  and each sign-in and confirmation says it was a passkey and which one.
+
+### Passkeys only (part 3)
+
+Phishing resistance holds only while nothing phishable still signs the
+person in. So a person may give up the rest:
+
+- **Turning it on:** on Your account, with at least two passkeys, and
+  confirmed with one of them.
+- **What it stops:** their password with the phone code, and their password
+  with a recovery code. Only a passkey signs them in and confirms changes.
+  Both stay stored, unused, for when it is turned off.
+- **Lost every passkey:** an administrator's **Reset access → Their phone**
+  removes the passkeys and turns Passkeys only off; the person then sets up
+  a new phone with the code handed over. The last administrator recovers on
+  the server's console. The sheet says this before it is turned on.
+- **Removing passkeys:** while it is on, a person keeps at least two. The
+  page says to add another or turn Passkeys only off first.
+- **Turning it off** needs a passkey, like any other change it confirms.
+- **Recorded:** Activity records both moves.
+
+An installation-wide rule ("everyone signs in with passkeys only") is not
+part of this decision; it would be its own ADR.
+
+### How Keybash checks a passkey
+
+- **No new dependency:** SHA-256, P-256 ECDSA (`-7`), Ed25519 (`-8`), RSA of
+  2048 bits or more (`-257`) and JSON, all from the Go standard library. Any
+  other algorithm is refused.
+- **No attestation:** Keybash asks for `none`. It trusts no claim about the
+  device's maker or model. A new passkey proves only that it was added in
+  that person's session, with a fresh proof.
+- **The person's handle:** each person gets a random 32-byte handle when
+  they add their first passkey. The passkey carries that handle, never a
+  database ID.
+- **Adding, checked by the server:**
+  - The type is `webauthn.create`, and the challenge is Keybash's: 32
+    random bytes, for that session only, used once, for five minutes.
+  - The origin is exactly Keybash's, not cross-origin.
+  - The relying party hash matches the name, the person was present and
+    verified, and the credential ID inside the authenticator data equals
+    the one sent.
+  - The key parses, its algorithm is one of the three, and its credential ID
+    (at most 1023 bytes) belongs to nobody else.
+- **Signing in, checked by the server:**
+  - The type is `webauthn.get`, and the challenge was given to this browser
+    (a short sign-in cookie) less than two minutes ago and is used once.
+  - The origin is exact, the relying party hash matches, and the person was
+    present and verified.
+  - The signature over the authenticator data and the hash of the client
+    data verifies with the stored key, and the user handle matches.
+  - **The counter:** when the passkey or the record has a non-zero counter,
+    the new one must be larger. Otherwise sign-in is refused and Activity
+    records that the passkey's counter went back, which suggests a copy.
+    Synced passkeys keep 0, and are not judged by it.
+- **Limits:** passkey sign-ins count with password sign-ins, per address and
+  per person. Waiting challenges are bounded, and refused past the bound.
+- **Requests:** every passkey request is a POST with the same exact Origin,
+  `Sec-Fetch-Site` and request-header checks as sign-in today.
+
+### Storage
+
+- **Where:** each passkey lives in the person's sealed account record:
+  - its credential ID and public key, with the algorithm;
+  - its name, Synced or This device only, and its counter;
+  - when it was added and last used.
+- **Public keys only:** a public key opens nothing by itself. Keybash never
+  holds a passkey's private key.
+- **Older records:** the new fields are left out when empty, so a record
+  without passkeys keeps the earlier schema.
+
+## Order of work
+
+1. **Part 1, the check and the store:** Go only. A software authenticator in
+   the tests makes real passkeys, and sabotage breaks each check in turn.
+2. **Part 2, the pages:**
+   - Your account's Passkeys;
+   - Sign in with a passkey, and the browser's list;
+   - Use a passkey wherever a code is asked;
+   - the count on People, and Activity.
+
+   Browser tests use Chromium's virtual authenticator.
+3. **Part 3, Passkeys only.**
+
+**The live check** needs the test VM reached by a name: a hosts entry on the
+test PC, and a test certificate for that name.
+
+## Consequences
+
+- **Faster sign-in:** a person with a passkey signs in with one touch and
+  their PIN or fingerprint, and confirms changes the same way.
+- **Unchanged without a name:** a copy reached by its address works exactly
+  as today.
+- **More for Activity:** it shows which passkey signed in. A lost laptop then
+  shows up in the record, and Reset access ends it.
+
+## Limits
+
+- **Without Passkeys only,** a fake page can still ask for the password and
+  the phone code. The pages say a passkey resists phishing only with
+  Passkeys only, and claim nothing more.
+- **The device's lock:** a passkey is as safe as the device or password
+  manager that keeps it.
+- **No particular authenticators:** with no attestation, Keybash cannot
+  require a particular make of security key. That would be its own decision.
+
+## Tests, when built
+
+- **The check:**
+  - a real passkey added and used;
+  - each refusal (type, challenge reused, expired or from another session,
+    origin, relying party hash, not present, not verified, wrong signature,
+    unknown algorithm, short RSA key, credential ID taken or too long,
+    counter gone back, wrong user handle).
+- **Store:**
+  - ten per person;
+  - removal;
+  - Reset access, the console and restore clear them;
+  - a record without passkeys keeps its earlier form.
+- **API:**
+  - adding needs a fresh proof;
+  - sign-in rules match the password's (blocked, not set up, limits, same
+    answer when unknown);
+  - a passkey proof renews the ten minutes;
+  - with an address origin, nothing is offered and every passkey request is
+    refused.
+- **Browser:** add, sign in, confirm a change, remove; the card under an
+  address; Passkeys only on and off, and the way back after Reset access.
+- **Sabotage, in both directions:**
+  - **Weakening:** a check skipped, verification not required, a reused
+    challenge accepted, a restore that keeps passkeys.
+  - **Over-tightening:** a synced passkey's zero counter refused, a valid
+    Ed25519 passkey refused.

@@ -5,7 +5,8 @@
 body.workspace:not([data-stage="ready"]) .rail-caption,
 body.workspace:not([data-stage="ready"]) .rail-nav { display: none; }
 
-#vault { display: grid; gap: 1.2rem; }
+/* One column the width of the page: a panel never widens it past a phone. */
+#vault { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
 #vault > .panel + .panel { margin-top: 0; }
 #vault > .panel { scroll-margin-top: 1.2rem; }
 
@@ -579,6 +580,49 @@ button.mark-pick[aria-expanded=true] .mark-chevron { transform: rotate(180deg); 
   transition: border-color 0.15s;
 }
 .select-box:is(:hover, :focus-within)::after { border-color: var(--tool); }
+/* A new server's folder sits under its name and reads the same way: the
+   folder heads' own tile where the picture is, its chevron, the same
+   hairline, then the folder's name on the name's line above. The choice
+   itself spans the whole box, so a click anywhere opens it; the tile and the
+   chevron are drawn over it and take no click. With no folder the tile goes
+   quiet, as Other servers' does on the page. */
+.folder-pick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 3rem;
+  padding: 0.3rem;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--ink-faint) 30%, var(--rule));
+  border-radius: var(--radius);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.folder-pick:has(select:focus) { border-color: var(--tool); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tool) 22%, transparent); }
+.folder-pick > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  /* Box padding, the lead's 4rem, then the name field's own 0.75rem. */
+  padding: 0 0.75rem 0 5.05rem;
+  line-height: 1.2;
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+}
+.folder-pick > select:focus { box-shadow: none; }
+/* As wide as the picture's chip above, with the same insides: both tiles,
+   both chevrons and both lines of words stand one under the other. */
+.pick-lead { position: relative; display: flex; flex: none; align-items: center; gap: 0.4rem; width: 4rem; padding: 0.25rem 0.5rem 0.25rem 0.25rem; color: var(--ink-soft); pointer-events: none; transition: color 0.15s; }
+.pick-lead::after { content: ""; position: absolute; top: 20%; bottom: 20%; right: -0.3rem; width: 1px; background: var(--rule); }
+.folder-pick:is(:hover, :focus-within) .pick-lead { color: var(--tool); }
+.folder-pick .folder-glyph { width: 2rem; height: 2rem; padding: 0.42rem; transition: stroke 0.15s, background-color 0.15s; }
+.folder-pick[data-none] .folder-glyph { stroke: var(--ink-faint); background: var(--paper-sunk); }
+@media (max-width: 760px), (pointer: coarse) { .pick-lead { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .folder-pick, .pick-lead, .folder-pick .folder-glyph { transition: none; } }
 #server-marks { margin-top: 0.6rem; padding: 0.55rem; background: var(--paper-sunk); border-radius: var(--radius); }
 #server-marks .system-option { background: var(--card); }
 
@@ -662,6 +706,43 @@ button.mark-pick[aria-expanded=true] .mark-chevron { transform: rotate(180deg); 
 }
 [data-code="recovery"] .code-boxes > input:focus { border-color: var(--tool); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tool) 22%, transparent); }
 .recovery-card { max-width: 36rem; }
+/* Who this Keybash is for (ADR 0021): asked once, after the recovery codes,
+   as two cards side by side; Continue waits until one is picked. */
+.choose-card { max-width: 38rem; padding: 1.7rem 1.7rem 1.4rem; }
+.choose-lead { max-width: 30rem; margin: 0 auto 1.4rem; text-align: center; }
+.choose-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.choose-option {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 1.5rem 1.1rem 1.3rem;
+  font-weight: 400;
+  text-align: center;
+  color: var(--ink);
+  cursor: pointer;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: calc(var(--radius) + 4px);
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.choose-option input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.choose-option:hover { border-color: color-mix(in srgb, var(--tool) 50%, var(--rule)); }
+.choose-option:has(input:checked) { background: color-mix(in srgb, var(--tool) 7%, var(--card)); border-color: var(--tool); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tool) 16%, transparent); }
+.choose-option:has(input:focus-visible) { outline: 2px solid var(--tool); outline-offset: 3px; }
+.choose-art { width: 3.2rem; height: 3.2rem; margin-bottom: 0.3rem; border-radius: 14px; transition: background 0.15s, color 0.15s; }
+.choose-art svg { width: 1.65rem; height: 1.65rem; }
+.choose-option:has(input:checked) .choose-art { color: var(--paper); background: var(--tool); }
+.choose-option strong { font-size: 1.06rem; }
+.choose-words { font-size: 0.86rem; line-height: 1.45; color: var(--ink-soft); }
+#choose-done { width: 100%; margin: 1.3rem 0 0; }
+.choose-later { margin: 0.9rem auto 0; font-size: 0.84rem; text-align: center; }
+@media (max-width: 520px) {
+  .choose-card { padding: 1.3rem 1.1rem 1.2rem; }
+  .choose-options { grid-template-columns: minmax(0, 1fr); }
+}
 #recovery-codes { min-height: 20.5rem; font-size: 1rem; letter-spacing: 0.04em; text-align: center; background: var(--paper-sunk); }
 @media (max-width: 520px) {
   #enroll { padding: 1.3rem 1.1rem 1.5rem; }
@@ -686,7 +767,7 @@ body.workspace:not([data-stage="ready"]) .workspace-main { flex: 1 0 auto; backg
 body.workspace:not([data-stage="ready"]) main { max-width: 49rem; margin: 0 auto; padding: 3.2rem 1.2rem 2rem; }
 body.workspace:not([data-stage="ready"]) .focus-mark { display: flex; align-items: center; justify-content: center; gap: 0.6rem; margin: 0 0 1.8rem; }
 body.workspace:not([data-stage="ready"]) .work-heading { justify-content: center; text-align: center; }
-body.workspace:not([data-stage="ready"]) :is(#enroll, #challenge, #recovery) { margin-inline: auto; box-shadow: var(--shadow-lg); }
+body.workspace:not([data-stage="ready"]) :is(#enroll, #challenge, #recovery, #choose) { margin-inline: auto; box-shadow: var(--shadow-lg); }
 body.workspace:not([data-stage="ready"]) .focus-foot { display: block; margin: 1.4rem 0 0; font-size: 0.85rem; text-align: center; color: var(--ink-soft); }
 body.workspace:not([data-stage="ready"]) .colophon { text-align: center; }
 /* The server names the stage in the page it sends, so the layout is right from
@@ -779,7 +860,7 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
 .release-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.9rem 1.4rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
 .release-actions > button { flex: none; margin: 0; }
 /* Waiting for a check or the minute: drawn as every disabled button is. */
-#release-check[aria-disabled=true], #release-check[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
+:is(#release-check, #mode-move, #choose-done)[aria-disabled=true], :is(#release-check, #mode-move, #choose-done)[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
 /* ── Backups (ADR 0015): the last copy and the schedule side by side, the
    copies under them, each row a copy with its Download. ─────────────────── */
 #backups-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr)); align-items: start; gap: 1rem; }
@@ -822,6 +903,29 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
 #install-update .segment:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--card) 60%, transparent); border-color: transparent; box-shadow: none; }
 #install-update .segment[aria-pressed=true] { color: var(--ink); background: var(--card); border-color: var(--rule); box-shadow: var(--shadow); }
 #update-release-name { color: var(--ink); }
+/* Who uses it (ADR 0021): the mode in a pill, the move either way, and,
+   while others have an account here, why the way back waits. */
+.release-pill[data-state=mode] { color: var(--tool); background: color-mix(in srgb, var(--tool) 9%, var(--card)); }
+.mode-others {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0.9rem 0 0;
+  padding: 0.75rem 1rem;
+  background: color-mix(in srgb, var(--weak) 9%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--weak) 38%, var(--rule));
+  border-radius: var(--radius);
+}
+.mode-others-glyph { flex: none; width: 1.3rem; height: 1.3rem; fill: none; stroke: var(--weak); stroke-width: 1.7; stroke-linecap: round; }
+.mode-others-glyph .g-dot { fill: var(--weak); stroke: none; }
+.mode-others p { flex: 1; margin: 0; font-size: 0.9rem; }
+.mode-hint { margin: 0.7rem 0 0; font-size: 0.84rem; }
+.mode-hint:empty { display: none; }
+.just-me { margin: 1.1rem 0 0; padding: 0.75rem 0.9rem; color: var(--ink); background: var(--paper-sunk); border-radius: var(--radius); }
+@media (max-width: 520px) {
+  .mode-others { flex-wrap: wrap; }
+  .mode-others .attention-open { margin-left: 2rem; }
+}
 @media (max-width: 520px) {
   #install-releases .install-card-head { flex-wrap: wrap; }
   #install-releases .release-pill { margin-left: 3.8rem; }
@@ -952,6 +1056,17 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
   .server-row .server-note { grid-column: 1 / -1; }
   .server-row .record-actions button:not(.ghost) { flex: 1 0 100%; }
 }
+/* Where a server is: the address takes the room and the port a number's
+   width, side by side down to the narrowest phones. */
+.address-pair { grid-template-columns: minmax(0, 1fr) 7rem; }
+@media (max-width: 640px) { .address-pair { grid-template-columns: minmax(0, 1fr) 6rem; } }
+@media (max-width: 359px) { .address-pair { grid-template-columns: 1fr; } }
+/* Edit server: what moving means sits under the fields, and the comparison a
+   different identity needs is a step of its own below them. */
+#edit-where > .hint { margin: 0.7rem 0 0; }
+#edit-check, #edit-paste { margin-top: 1.3rem; padding-top: 1.1rem; border-top: 1px solid var(--rule); }
+:is(#edit-check, #edit-paste) > .hint:first-child { margin-top: 0; }
+#edit-check > .field-label:first-of-type { margin-top: 0.9rem; }
 /* Compared by eye, then ticked: the box reads as a choice, like a role. */
 .same-check { margin-top: 0.9rem; }
 .console-command { white-space: pre; overflow-x: auto; overflow-wrap: normal; font-size: 0.8rem; }
@@ -959,9 +1074,9 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
    box, in a smaller size, so the sheet stays one screen on a laptop. */
 .windows-command { max-height: 10rem; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.72rem; line-height: 1.45; }
 .fingerprint-answer { font-family: var(--mono); font-size: 0.82rem; }
-#server-paste .install-steps, #identity-paste .install-steps { margin-bottom: 0.4rem; }
-:is(#server-steps, #identity-steps) .install-steps label { display: inline; margin: 0; font-size: inherit; font-weight: inherit; color: inherit; }
-#server-paste > .hint, #identity-paste > .hint, :is(#server-steps, #identity-steps) > .hint { margin-top: 0.5rem; }
+:is(#server-paste, #identity-paste, #edit-paste) .install-steps { margin-bottom: 0.4rem; }
+:is(#server-steps, #identity-steps, #edit-steps) .install-steps label { display: inline; margin: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+:is(#server-paste, #identity-paste, #edit-paste) > .hint, :is(#server-steps, #identity-steps, #edit-steps) > .hint { margin-top: 0.5rem; }
 /* Adding or accepting a desktop without the check says what that risks, in
    the amber of a server that is not checked. */
 .unchecked-warning {
@@ -972,9 +1087,9 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
   border: 1px solid color-mix(in srgb, var(--weak) 45%, var(--rule));
   border-radius: var(--radius);
 }
-#server-paste > .unchecked-warning, #identity-paste > .unchecked-warning { margin-top: 0.9rem; }
+:is(#server-paste, #identity-paste, #edit-paste) > .unchecked-warning { margin-top: 0.9rem; }
 /* The choice stands apart from the fields above it and the steps below it. */
-#server-paste > .role-option, #identity-paste > .role-option { margin: 1.1rem 0 0.9rem; }
+:is(#server-paste, #identity-paste, #edit-paste) > .role-option { margin: 1.1rem 0 0.9rem; }
 .unchecked-warning[hidden] { display: none; }
 /* A card's system tile is a button too. */
 @media (max-width: 760px), (pointer: coarse) {
@@ -1124,12 +1239,76 @@ button.secondary.destructive:is(:hover, :focus-visible):not(:disabled) {
 #server-card .record-name { font-size: 0.95rem; color: var(--ink-soft); }
 /* A person's own page, and where they sign in: a person's row, one per account. */
 #person-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.access-item .account-link { font-family: var(--mono); color: inherit; text-underline-offset: 3px; }
+.access-item .account-link:hover { color: var(--tool); }
+
+/* ── Accounts across servers (ADR 0018) ─────────────────────────────────
+   The Accounts page lays an account out as the Servers page lays out a
+   server, so the state and the actions line up from row to row. An
+   account's own page shows how Keybash signs in as it the way a server's
+   page shows its identity, then its servers as rows, then its people. */
+#account-list, #account-places { grid-template-columns: auto minmax(min(15rem, 100%), 1fr) auto fit-content(22rem); container-type: inline-size; }
+.account-row-name { font-family: var(--mono); font-size: 1.02rem; }
+.account-state[data-state=some] { color: var(--weak); }
+/* A key's state sits where a server's does: its own column when there is
+   room, its own line under the name when the row is narrow. */
+.server-row .account-state { justify-self: start; }
+@container (max-width: 50rem) {
+  .server-row .account-state { grid-column: 1 / -1; }
+  .server-row .account-state-none { display: none; }
+}
+@media (max-width: 760px) {
+  .server-row .account-state { grid-column: 1 / -1; }
+  .server-row .account-state-none { display: none; }
+}
+.server-state[data-state=waiting] { color: var(--weak); }
+#account-view-card { display: grid; grid-template-columns: auto minmax(min(15rem, 100%), 1fr) auto fit-content(26rem); container-type: inline-size; }
+#account-view-card .record-name { font-size: 0.95rem; color: var(--ink-soft); }
+.signin-card .server-access { margin-top: 0.45rem; }
+.who-card .people-chips { padding-top: 0; border-top: 0; }
+#account-settings { margin-top: 2.2rem; }
+/* Choosing servers: one list in the sheet, by folder, scrolling inside it.
+   A server that cannot take the account says why, and stays unticked; a
+   folder's tick takes all of its servers that can. */
+.server-pick { min-width: 0; margin: 1.1rem 0 0; padding: 0; border: 0; }
+.server-pick[hidden] { display: none; }
+.server-pick legend { margin: 0 0 0.4rem; padding: 0; font-size: 0.86rem; font-weight: 600; color: var(--ink-soft); }
+.pick-list {
+  display: grid; gap: 0.1rem; max-height: min(19rem, 42vh); overflow-y: auto; padding: 0.3rem;
+  background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: var(--radius);
+}
+.pick-group { display: grid; gap: 0.1rem; }
+.pick-group + .pick-group { margin-top: 0.3rem; padding-top: 0.3rem; border-top: 1px solid var(--rule); }
+.pick-folder, .pick-server {
+  display: grid; align-items: center; gap: 0.65rem; margin: 0; padding: 0.4rem 0.55rem;
+  font-weight: 400; color: var(--ink); cursor: pointer; border-radius: calc(var(--radius) - 2px); transition: background 0.12s;
+}
+.pick-folder { grid-template-columns: auto auto minmax(0, 1fr) auto; font-size: 0.88rem; font-weight: 600; }
+.pick-server { grid-template-columns: auto auto minmax(0, 1fr); }
+.pick-group .pick-server { padding-left: 1.6rem; }
+.pick-folder:hover, .pick-server:hover { background: var(--card); }
+.pick-server:has(input:checked:not(:disabled)) { background: color-mix(in srgb, var(--tool) 8%, var(--card)); }
+dialog .server-pick input { width: auto; margin: 0; accent-color: var(--tool); }
+.pick-folder-glyph { width: 1.2rem; height: 1.2rem; fill: none; stroke: var(--ink-soft); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.pick-count { font-size: 0.8rem; font-weight: 400; color: var(--ink-faint); }
+.pick-server .server-icon { width: 2rem; height: 2rem; border-radius: 8px; }
+.pick-server .server-glyph { width: 1.1rem; height: 1.1rem; }
+.pick-server .system-mark { width: 1.15rem; height: 1.15rem; }
+.pick-text { display: grid; gap: 0.05rem; min-width: 0; }
+.pick-text strong { font-size: 0.92rem; font-weight: 600; overflow-wrap: anywhere; }
+.pick-text span { font-size: 0.8rem; color: var(--ink-soft); }
+.pick-server[data-why] { cursor: default; }
+.pick-server[data-why]:hover { background: transparent; }
+/* It says why in words; its name and picture go quiet, not see-through. */
+.pick-server[data-why] .pick-text strong { color: var(--ink-soft); font-weight: 500; }
+.pick-server[data-why] .server-icon { filter: grayscale(1); }
+#account-new[hidden], #account-have[hidden], #account-proof-field[hidden], #place-proof-field[hidden] { display: none; }
 
 /* ── The guide: what the pages leave unsaid, a click away ───────────────── */
 .topbar .guide-link { display: inline-flex; align-items: center; gap: 0.35rem; margin-left: auto; padding: 0.4rem 0.65rem; font-size: 0.86rem; font-weight: 600; color: var(--ink-soft); text-decoration: none; border-radius: var(--radius); }
 .topbar .guide-link:hover { color: var(--ink); background: var(--paper-sunk); }
 .topbar .guide-link .button-glyph { width: 1.1rem; height: 1.1rem; }
-.topbar .guide-link + .theme-toggle { margin-left: 0.15rem; }
+.topbar .guide-link:not([hidden]) + .scheme { margin-left: 0.15rem; }
 
 /* ── Activity: one sentence per entry, grouped by day (ADR 0012) ──────── */
 .activity-broken {
@@ -1356,6 +1535,13 @@ button.person-chip:focus-visible { outline: 2px solid var(--tool); outline-offse
 .person-chip[data-term=blocked] .chip-name { color: var(--ink-soft); }
 .person-chip[data-term=blocked] .chip-avatar { color: var(--insecure); background: color-mix(in srgb, var(--insecure) 14%, var(--card)); }
 .person-chip[data-term=soon] { border-color: color-mix(in srgb, var(--weak) 40%, var(--rule)); }
+/* Someone who needs approval (ADR 0019): the tool colour of On request, and
+   the strong green while an approved time runs. */
+.chip-term[data-term=approval] { color: var(--tool); }
+.chip-term[data-term=approval] .chip-glyph .g-dot { fill: currentColor; stroke: none; }
+.chip-term[data-term=approved] { color: var(--strong); }
+.person-chip[data-approval=needed]:not([data-term=blocked]) { border-style: dashed; border-color: color-mix(in srgb, var(--tool) 45%, var(--rule)); }
+.person-chip[data-approval=approved]:not([data-term=blocked]) { border-color: color-mix(in srgb, var(--strong) 45%, var(--rule)); }
 /* The sheet: two parts, each with its tile, what holds now and its button. */
 .term-part { margin-top: 1rem; padding: 0.85rem 0.95rem 0.95rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: var(--radius-lg); }
 .term-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; }
@@ -1363,6 +1549,7 @@ button.person-chip:focus-visible { outline: 2px solid var(--tool); outline-offse
 .term-icon-glyph { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #term-block-part[data-term=blocked] .term-icon { color: var(--insecure); background: color-mix(in srgb, var(--insecure) 12%, var(--card)); }
 #term-until-part[data-term=none] .term-icon { color: var(--ink-faint); background: var(--card); }
+#term-approval-part[data-term=direct] .term-icon { color: var(--ink-faint); background: var(--card); }
 .term-says .field-label { margin: 0; }
 .term-state { margin: 0.1rem 0 0; font-size: 0.92rem; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 #term-block-part[data-term=blocked] .term-state { color: var(--insecure); }
@@ -1415,6 +1602,9 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
 .folder-count { flex: none; padding: 0.12rem 0.55rem; font-size: 0.76rem; font-weight: 600; color: var(--ink-soft); background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: 999px; }
 .folder-actions { display: flex; flex: none; gap: 0.2rem; margin-left: auto; }
 .folder-actions button { margin: 0; padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+/* Adding is what a folder is for, so it leads, in the colour of making. */
+.folder-actions button.folder-add { color: var(--tool); }
+.folder-actions button.folder-add:hover:not(:disabled) { color: var(--tool); background: color-mix(in srgb, var(--tool) 10%, transparent); }
 /* It spans the whole row, so it never widens the list's first column. */
 .folder-empty { grid-column: 1 / -1; justify-self: start; margin: 0; padding: 0.85rem 1rem; font-size: 0.88rem; border: 1px dashed var(--rule); border-radius: var(--radius-lg); }
 .folder-body[hidden], .folder[hidden], [data-find][hidden] { display: none; }
@@ -1430,3 +1620,194 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
 .find-glyph { position: absolute; top: 50%; left: 0.9rem; width: 1.1rem; height: 1.1rem; fill: none; stroke: var(--ink-faint); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transform: translateY(-50%); pointer-events: none; }
 .find-box:focus-within .find-glyph { stroke: var(--tool); }
 .find-none { margin: 0.6rem 0 0; }
+/* ── Cards or List: the Servers page for many servers ──────────────────
+   The switch sits beside Find, in the segmented style of the sheets. The
+   list is one quiet table per folder, a line per server, with the same
+   columns in every folder so they line up down the page. As it narrows,
+   the kind goes first (the tile shows it) and the address moves under the
+   name; on a phone the state follows it there, and the switch keeps only
+   its pictures. As everywhere, a name wraps rather than being cut. */
+.list-tools { display: flex; align-items: stretch; gap: 0.75rem; margin: 0 0 1.1rem; }
+.list-tools[hidden], .list-tools .find-row[hidden] { display: none; }
+.list-tools .find-row { display: flex; flex: 1 1 auto; min-width: 0; margin: 0; }
+/* The field is as tall as the switch beside it, which keeps a finger's 44 px. */
+.list-tools .find-box { flex: 1 1 auto; }
+.list-tools .find-box input { height: 100%; }
+.view-switch { display: inline-flex; flex: none; gap: 0.2rem; margin-left: auto; padding: 0.2rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: calc(var(--radius) + 2px); }
+.view-switch .segment { display: inline-flex; align-items: center; gap: 0.45rem; margin: 0; padding: 0.5rem 0.85rem; font-size: 0.86rem; color: var(--ink-soft); background: transparent; border-color: transparent; box-shadow: none; }
+.view-switch .segment:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--card) 60%, transparent); border-color: transparent; box-shadow: none; }
+.view-switch .segment[aria-pressed=true] { color: var(--ink); background: var(--card); border-color: var(--rule); box-shadow: var(--shadow); }
+.view-switch .segment[aria-pressed=true] .button-glyph { color: var(--tool); }
+#servers[data-view=list] { grid-template-columns: minmax(0, 1fr); }
+#servers[data-view=list] > .folder + .folder { margin-top: 1.2rem; }
+.server-table-wrap { min-width: 0; overflow: hidden; background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius-lg); box-shadow: var(--shadow); container-type: inline-size; }
+.server-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.88rem; }
+.server-table :is(th, td) { padding: 0.5rem 0.9rem; font-weight: 400; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+.server-table thead th { padding-block: 0.5rem; font-size: 0.72rem; white-space: nowrap; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-faint); background: var(--paper-sunk); border-bottom: 1px solid var(--rule); }
+.server-table tbody tr + tr { border-top: 1px solid var(--rule); }
+.server-table tbody tr { transition: background-color 0.15s; }
+.server-table tbody tr:hover { background: color-mix(in srgb, var(--tool) 4%, var(--card)); }
+.server-table .col-address { width: 11.5rem; font-family: var(--mono); font-size: 0.8rem; color: var(--ink-soft); }
+.server-table .col-kind { width: 8.5rem; color: var(--ink-soft); }
+.server-table .col-accounts { width: 22%; color: var(--ink-soft); }
+.server-table .col-accounts[data-empty=true] { color: var(--ink-faint); }
+.server-table .col-state { width: 10.25rem; }
+.server-table .col-actions { width: 5.75rem; text-align: right; }
+.server-table thead .col-actions { padding: 0; }
+.server-table .col-actions a.button-link { padding: 0.3rem 0.8rem; font-size: 0.82rem; }
+.line-name { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.line-titles { display: grid; min-width: 0; }
+.line-link { font-weight: 650; }
+.line-sub { display: none; flex-wrap: wrap; align-items: center; gap: 0.15rem 0.7rem; margin-top: 0.1rem; font-size: 0.76rem; }
+.line-address { font-family: var(--mono); color: var(--ink-soft); }
+.line-state { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 650; }
+.line-state::before { content: ""; width: 0.4rem; height: 0.4rem; background: currentColor; border-radius: 50%; }
+.server-table .server-icon { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 8px; }
+.server-table .server-icon .system-mark { width: 1.1rem; height: 1.1rem; }
+.server-table .server-icon .server-glyph { width: 1.05rem; height: 1.05rem; }
+@container (max-width: 56rem) {
+  .server-table :is(.col-kind, .col-address) { display: none; }
+  .line-sub { display: flex; }
+  .line-state { display: none; }
+}
+@container (max-width: 34rem) {
+  .server-table :is(.col-accounts, .col-state) { display: none; }
+  .line-state { display: inline-flex; }
+  .server-table :is(th, td) { padding-inline: 0.75rem; }
+  .server-table .col-actions { width: 4.9rem; }
+}
+@media (max-width: 640px) {
+  .view-switch .segment { padding: 0.5rem 0.65rem; }
+  .view-switch .view-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) { .server-table tbody tr { transition: none; } }
+
+/* ── Access on request (ADR 0019) ──────────────────────────────────────── */
+/* An account one may ask for: the card of any server, its line flat and
+   quiet, and Ask for access where Connect would be. Waiting is amber, and its
+   mark breathes: something is under way. */
+.ask-card .server-screen { background: var(--paper-sunk); outline: 1px dashed color-mix(in srgb, var(--tool) 35%, transparent); outline-offset: -1px; }
+.ask-card .server-screen :is(.who, .where) { color: var(--ink-soft); }
+.server-card.ask-card .server-screen .cursor { animation: none; color: var(--ink-soft); }
+.server-card[data-access=waiting] { border-color: color-mix(in srgb, var(--weak) 30%, var(--rule)); }
+.server-card[data-access=waiting] .server-screen { outline-color: color-mix(in srgb, var(--weak) 45%, transparent); }
+.trust-state[data-trust=ask] { color: var(--tool); }
+.trust-state[data-trust=waiting] { color: var(--weak); }
+.trust-state[data-trust=waiting]::before { animation: breathe 2.6s ease-in-out infinite; }
+.server-actions button.ask-button { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 1rem; font-size: 0.9rem; font-weight: 650; }
+.ask-button .button-glyph { width: 1.1rem; height: 1.1rem; margin-left: -0.15rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.ask-button .button-glyph .g-dot { fill: currentColor; stroke: none; }
+/* A denial's reason, in the approver's words, set apart from Keybash's. */
+.ask-denied { margin: 0; padding: 0.55rem 0.75rem; font-size: 0.84rem; color: var(--ink-soft); overflow-wrap: anywhere; background: color-mix(in srgb, var(--insecure) 5%, var(--paper-sunk)); border-left: 3px solid color-mix(in srgb, var(--insecure) 55%, var(--rule)); border-radius: 0 8px 8px 0; }
+.ask-denied strong { color: var(--ink); font-weight: 650; }
+.ask-denied q, .request-reason q, .request-after q { quotes: "“" "”"; }
+/* Times as a row of choices: one is chosen, and reads as chosen. */
+.time-choices { display: flex; flex-wrap: wrap; gap: 0.45rem; min-width: 0; margin: 1rem 0 0.4rem; padding: 0; border: 0; }
+.time-choices legend { flex-basis: 100%; margin: 0 0 0.45rem; padding: 0; font-size: 0.86rem; font-weight: 600; color: var(--ink-soft); }
+.time-option { position: relative; display: inline-flex; margin: 0; cursor: pointer; }
+.time-option input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.time-option span { padding: 0.42rem 0.85rem; font-size: 0.86rem; font-weight: 550; color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 999px; transition: border-color 0.15s, background 0.15s, color 0.15s; }
+.time-option:hover span { border-color: color-mix(in srgb, var(--tool) 50%, var(--rule)); }
+.time-option input:checked + span { color: var(--tool); font-weight: 650; background: color-mix(in srgb, var(--tool) 9%, var(--card)); border-color: var(--tool); }
+.time-option input:focus-visible + span { outline: 2px solid var(--tool); outline-offset: 2px; }
+#ask-dialog label[for=ask-reason] { margin-top: 1rem; }
+/* Requests: one row per request, laid out like Sessions. The reason is the
+   asker's own words, quoted under the name. */
+.request-list { display: grid; gap: 0.6rem; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.request-row { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; }
+.request-row .record-icon { font-weight: 700; text-transform: uppercase; }
+.request-row .record-meta, .request-row .request-after { flex-basis: 100%; }
+.request-row .pill { justify-self: start; margin-top: 0.15rem; }
+.request-row .record-actions { align-self: center; }
+.request-account { font-weight: 650; }
+.request-reason { flex-basis: 100%; margin: 0.45rem 0 0.1rem; padding: 0.45rem 0.75rem; font-size: 0.9rem; color: var(--ink); overflow-wrap: anywhere; background: var(--paper-sunk); border-left: 3px solid color-mix(in srgb, var(--tool) 55%, var(--rule)); border-radius: 0 8px 8px 0; }
+#answer-reason { margin: 0 0 0.4rem; }
+.request-after { margin: 0.35rem 0 0; font-size: 0.84rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+.request-state[data-state=waiting] { color: var(--weak); }
+.request-state[data-state=waiting]::before { animation: breathe 2.6s ease-in-out infinite; }
+.request-state[data-state=approved] { color: var(--strong); }
+.request-state[data-state=denied] { color: var(--insecure); }
+.request-state:is([data-state=withdrawn], [data-state=expired], [data-state=ended]) { color: var(--ink-faint); }
+.request-row:is([data-state=withdrawn], [data-state=expired], [data-state=ended], [data-state=denied]) .request-reason { color: var(--ink-soft); border-left-color: var(--rule); }
+.section-count { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; margin-left: 0.35rem; padding: 0 0.4rem; font-size: 0.78rem; font-weight: 700; vertical-align: 0.12em; color: var(--weak); background: color-mix(in srgb, var(--weak) 12%, var(--card)); border-radius: 999px; }
+/* A heading's note goes under it: its measure would otherwise let it sit
+   beside the heading. */
+.section-note { flex-basis: 100%; max-width: none; margin: -0.3rem 0 0; }
+#requests-waiting-head { margin-top: 0; }
+#requests-waiting-head[hidden] + #requests-waiting + #requests-done-head { margin-top: 0; }
+.requests-more { margin: 1rem 0 0; }
+@media (max-width: 760px) {
+  .request-list { grid-template-columns: auto minmax(0, 1fr); }
+  .request-row .pill { grid-column: 1 / -1; }
+  .request-row .record-actions { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { :is(.trust-state[data-trust=waiting], .request-state[data-state=waiting])::before { animation: none; } }
+/* On an account's page: its rule, the same row as on Requests. */
+#account-request-part { margin-top: 2.2rem; }
+#account-request-part .section-head { margin-top: 0; }
+/* Rules (ADR 0019): who may ask for an account, as one sentence. A word that
+   changes the rule is a button drawn as a soft pill; the rest reads as plain
+   text, so the sentence stays a sentence on any width. */
+.rule-icon .g-dot { fill: currentColor; stroke: none; }
+.rule-sentence { margin: 0; font-size: 0.98rem; line-height: 2.15; color: var(--ink-soft); overflow-wrap: anywhere; }
+.rule-word {
+  display: inline; margin: 0; padding: 0.2rem 0.55rem; font: inherit; font-weight: 600; line-height: 1.45; color: var(--ink); text-align: start; white-space: normal; text-decoration: none;
+  background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: 999px; box-shadow: none; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+button.rule-word { color: var(--tool); background: color-mix(in srgb, var(--tool) 8%, var(--card)); border-color: color-mix(in srgb, var(--tool) 28%, var(--rule)); transition: background 0.15s, border-color 0.15s; }
+button.rule-word:hover:not(:disabled) { color: var(--tool); background: color-mix(in srgb, var(--tool) 15%, var(--card)); border-color: color-mix(in srgb, var(--tool) 55%, var(--rule)); }
+a.rule-word { color: var(--link); }
+a.rule-word:hover { text-decoration: underline; text-underline-offset: 0.18em; }
+:is(button, a).rule-word:focus-visible { outline: 2px solid var(--tool); outline-offset: 2px; }
+.rule-word.rule-blank { font-weight: 500; color: var(--ink-faint); background: transparent; border-style: dashed; border-color: var(--ink-faint); }
+.rule-none { margin: 0; }
+/* A choice a sheet does not offer: dimmed, with why in place of the role. */
+.role-option:has(input:disabled) { cursor: default; color: var(--ink-soft); background: var(--paper-sunk); }
+.role-option:has(input:disabled) .role-text span { color: var(--weak); }
+/* How someone new on an account connects (ADR 0019): a compact choice under
+   their name, shown while they are ticked. */
+.mode-box { width: max-content; max-width: 100%; margin-top: 0.45rem; }
+.mode-box[hidden] { display: none; }
+.mode-box > .person-mode { min-height: 2.2rem; padding-block: 0.3rem; font-size: 0.86rem; }
+/* On a phone the pill stays the size of its words, as in the sentence, and
+   its target still reaches 44 px; the lines part enough that targets do not
+   overlap. */
+@media (max-width: 760px), (pointer: coarse) {
+  .rule-sentence { line-height: 2.8; }
+  button.rule-word { position: relative; min-height: 0; }
+  button.rule-word::after { content: ""; position: absolute; inset: -0.4rem -0.15rem; }
+}
+/* The sheet: the sentence it makes, on the sunken surface, above the choices. */
+.rule-preview { margin: 0.3rem 0 0.5rem; padding: 0.7rem 0.95rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: var(--radius); }
+.rule-preview .rule-word { background: var(--card); }
+.rule-effect { margin: 0; }
+.rule-field { margin-top: 1rem; }
+.rule-field label { margin-top: 0; }
+/* Access running now: who has what, and a bar that empties as its time runs
+   out, amber in its last hour. */
+.running-row .record-icon { font-weight: 700; text-transform: uppercase; color: var(--strong); }
+.running-time { display: grid; grid-template-columns: minmax(6rem, 15rem) auto; align-items: center; gap: 0.35rem 0.85rem; flex-basis: 100%; margin-top: 0.55rem; }
+.running-bar { width: 100%; height: 0.5rem; -webkit-appearance: none; appearance: none; color: var(--strong); background: var(--paper-sunk); border: 0; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--rule); overflow: hidden; }
+.running-bar::-webkit-progress-bar { background: transparent; border-radius: 999px; }
+.running-bar::-webkit-progress-value { background: var(--strong); border-radius: 999px; }
+.running-bar::-moz-progress-bar { background: var(--strong); border-radius: 999px; }
+.running-left { margin: 0; font-size: 0.84rem; color: var(--ink-soft); }
+.running-left strong { font-weight: 650; color: var(--ink); }
+.running-row[data-soon] .running-bar { color: var(--weak); }
+.running-row[data-soon] .running-bar::-webkit-progress-value { background: var(--weak); }
+.running-row[data-soon] .running-bar::-moz-progress-bar { background: var(--weak); }
+.running-row[data-soon] .running-left strong { color: var(--weak); }
+@media (max-width: 520px) { .running-time { grid-template-columns: minmax(0, 1fr); } }
+/* On Accounts, a row someone may ask for says so beside its name. */
+.request-tag { color: var(--tool); }
+.request-tag .chip-glyph .g-dot { fill: currentColor; stroke: none; }
+/* Who will connect without asking (ADR 0019): said above a sheet's buttons
+   before Save, in a quiet amber, never the red of an alarm. */
+.lift-note { display: flex; align-items: flex-start; gap: 0.55rem; margin: 0.9rem 0 0; padding: 0.6rem 0.8rem; font-size: 0.86rem; color: var(--ink); background: color-mix(in srgb, var(--weak) 7%, var(--paper-sunk)); border: 1px solid color-mix(in srgb, var(--weak) 30%, var(--rule)); border-radius: var(--radius); }
+.lift-note[hidden] { display: none; }
+.lift-note .waits-glyph { stroke: var(--weak); }
+.waits-glyph { flex: none; width: 1.15rem; height: 1.15rem; margin-top: 0.05rem; fill: none; stroke: var(--weak); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* A switch that cannot change now still shows which way it is set: on, in a
+   quieter accent; off, with its knob drawn in both schemes. */
+.switch-row input:checked:disabled + .switch { background: color-mix(in srgb, var(--accent) 45%, var(--card)); border-color: color-mix(in srgb, var(--accent) 70%, var(--card)); }
+.switch-row input:disabled:not(:checked) + .switch::after { background: var(--rule); box-shadow: none; }

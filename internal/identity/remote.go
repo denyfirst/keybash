@@ -76,12 +76,19 @@ type remoteConfig struct {
 	// (see settleDesktopLocked).
 	desktopEnds   map[string]time.Time
 	desktopSettle time.Duration
-	// untilFirst is the earliest end set for anyone on any account, Unix
-	// seconds, 0 when none; the expirer does nothing before it. expiryNext:
-	// before it, the expirer takes nobody off whose end has passed, after a
-	// removal it could not write (ADR 0016).
+	// untilFirst is the earliest end set for anyone on any account, or of a
+	// time a request approved (ADR 0019), Unix seconds, 0 when none; the
+	// expirer does nothing before it. expiryNext: before it, the expirer
+	// changes nothing for an end that has passed, after a change it could
+	// not write (ADR 0016).
 	untilFirst int64
 	expiryNext time.Time
+	// asks is, for each account and person ("account/person"), their
+	// request that waits, or the last one denied within requestWait (ADR
+	// 0019): what their card says. requestsNext is when a request next
+	// expires or leaves, the zero time for never.
+	asks         map[string]askState
+	requestsNext time.Time
 }
 
 // desktopSettle is how long Windows needs after a desktop to one account
@@ -114,7 +121,8 @@ func desktopKey(target, username string) string {
 // granted to the account's generation and the server's approval.
 type remoteLease struct {
 	session                          [32]byte
-	owner, account, target, approval string // target: the account's server; approval: its identity when granted
+	owner, account, target, approval string // account: the link opened; target: its server; approval: the server's identity when granted
+	accountID                        string // the account the link is of (ADR 0018), as the activity record names it
 	generation                       uint64
 	expires                          time.Time
 	active                           bool
@@ -411,7 +419,7 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 	// An SSH stream exists only after the server took the key and opened a
 	// terminal, so a key made here is now known to be on a server.
 	if credential.Generated && !credential.Used {
-		_ = l.store.markAccountUsed(lease.target, lease.account, credential.Fingerprint, l.keyUsedNote(lease.owner, lease.target, lease.account))
+		_ = l.store.markAccountUsed(lease.accountID, lease.target, credential.Fingerprint, l.keyUsedNote(lease.owner, lease.target, lease.accountID))
 	}
 	if socket.Write(ctx, websocket.MessageText, []byte(`{"type":"ready"}`)) != nil {
 		_ = stream.Close()

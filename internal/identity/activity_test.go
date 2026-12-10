@@ -2,12 +2,14 @@ package identity
 
 import (
 	"encoding/binary"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/denyfirst/keybash/web"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -326,5 +328,34 @@ func TestActivityTravelsInBackups(t *testing.T) {
 	}
 	if c := check(t, restored); c.Broken {
 		t.Fatalf("the restored chain broke: %+v", c)
+	}
+}
+
+// The Activity page refuses a whole page that holds an entry it does not
+// expect, so it must take every entry the record can hold: as many details
+// as the kind with the most, and every key the record allows.
+func TestThePageTakesEveryEntryTheRecordHolds(t *testing.T) {
+	module, e := web.Assets.ReadFile("custody.mjs")
+	if e != nil {
+		t.Fatal("custody.mjs is not embedded")
+	}
+	limits := regexp.MustCompile(`Object\.entries\(e\.detail\)\.length <= (\d+) &&\s+Object\.entries\(e\.detail\)\.every\(\(\[key, value\]\) => typeof key === 'string' && key\.length <= (\d+) &&`).FindStringSubmatch(string(module))
+	if limits == nil {
+		t.Fatal("the page's detail limits are not where this test looks")
+	}
+	most, e1 := strconv.Atoi(limits[1])
+	keyLimit, e2 := strconv.Atoi(limits[2])
+	if e1 != nil || e2 != nil {
+		t.Fatal("the page's detail limits are not numbers")
+	}
+	for kind, keys := range activityKinds {
+		if len(keys) > most {
+			t.Errorf("%s carries %d details; the page takes %d", kind, len(keys), most)
+		}
+		for _, key := range keys {
+			if len(key) > keyLimit {
+				t.Errorf("%s's detail %q is longer than the page takes", kind, key)
+			}
+		}
 	}
 }

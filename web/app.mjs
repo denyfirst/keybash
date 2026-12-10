@@ -1,11 +1,19 @@
-import { inspectPaste, decodeOutput, MAX_INPUT } from './paste.mjs';
-import { ownedRemote, remoteProof, remoteErrorMessage, endedMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
+import { inspectPaste, pasteBytes, decodeOutput, MAX_INPUT } from './paste.mjs';
+import { ownedRemote, remoteProof, remoteErrorMessage, endedMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome, saveTextSize } from './remote.mjs';
 
 const $ = id => document.getElementById(id);
 const encoder = new TextEncoder();
+const pasteLimit = 'A paste can be at most 32 KiB.';
+// The text's size, from 80% to 200% of 13 px in these steps, as the bar's −
+// and + or Ctrl+−, Ctrl+= and Ctrl+0 choose it. An owned terminal opens in the
+// size its account keeps on the server (one of these numbers on the page's
+// body); the page stores nothing itself.
+const textSteps = [80, 90, 100, 110, 125, 150, 175, 200];
+const textPixels = percent => Math.round(13 * percent / 100);
+let textSize = textSteps.includes(Number(document.body.dataset.text)) ? Number(document.body.dataset.text) : 100;
 // The last 10,000 lines stay to scroll back to, as in Windows Terminal; they
 // live only in this page and go with it.
-const term = new globalThis.Terminal({ cols: 100, rows: 30, scrollback: 10000, fontSize: 13,
+const term = new globalThis.Terminal({ cols: 100, rows: 30, scrollback: 10000, fontSize: textPixels(textSize),
   fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', allowProposedApi: false,
   linkHandler: { activate() {} }, theme: { background: '#0e1013', foreground: '#cdd1de', cursor: '#e5e7eb', selectionBackground: '#444753' } });
 term.open($('terminal'));
@@ -37,8 +45,42 @@ function updateState(active) {
   $('status').textContent = active ? 'Connected' : 'Not connected';
   $('status').classList.toggle('connected', active);
   for (const id of ['copy', 'paste', 'fullscreen', 'disconnect']) $(id).disabled = !active;
+  showTextSize();
   if (!active && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
 }
+function showTextSize() {
+  $('text-percent').textContent = `${textSize}%`;
+  $('text-reset').setAttribute('aria-label', `Text size ${textSize}%`);
+  $('text-reset').disabled = !connected;
+  $('text-smaller').disabled = !connected || textSize === textSteps[0];
+  $('text-larger').disabled = !connected || textSize === textSteps.at(-1);
+}
+// A new size shows at once. xterm measures its new cells before the
+// terminal takes the columns and rows they leave, and tells the server. An
+// owned terminal keeps the size with its account once the steps settle; the
+// saves go one after another, each with the size as it is when it goes.
+let textTimer = 0, textSaving = Promise.resolve();
+function setTextSize(next) {
+  if (!connected || retired || !textSteps.includes(next) || next === textSize) return;
+  textSize = next; term.options.fontSize = textPixels(next); showTextSize();
+  requestAnimationFrame(() => resize());
+  if (!ownedRemote) return;
+  clearTimeout(textTimer);
+  textTimer = setTimeout(() => {
+    textSaving = textSaving.then(() => saveTextSize(textSize)).catch(() => notice('The text size was not saved: it lasts until you leave this page.'));
+  }, 700);
+}
+function stepText(by) {
+  const at = textSteps.indexOf(textSize);
+  setTextSize(textSteps[Math.min(textSteps.length - 1, Math.max(0, at + by))]);
+}
+// A click gives the keys back to the terminal, so typing goes on at once.
+// From the keyboard the button keeps them, unless it has just reached its
+// end and turned off.
+for (const [id, act] of [['text-smaller', () => stepText(-1)], ['text-larger', () => stepText(1)], ['text-reset', () => setTextSize(100)]]) {
+  $(id).addEventListener('click', event => { act(); if (event.detail > 0 || $(id).disabled) term.focus(); });
+}
+showTextSize();
 function sendInput(data) {
   if (!connected || socket?.readyState !== WebSocket.OPEN) return;
   const bytes = encoder.encode(data);
@@ -46,10 +88,13 @@ function sendInput(data) {
   socket.send(bytes);
 }
 term.onData(sendInput);
+// A paste is sent whole or not at all: the limit counts what xterm will send,
+// with the marks of a bracketed paste when the program asked for them.
+const terminalBytes = text => pasteBytes(text, term.modes.bracketedPasteMode);
 function requestPaste(text) {
   if (!connected) return;
-  const inspection = inspectPaste(text);
-  if (!inspection.allowed) { notice('A paste can be at most 32 KiB.'); return; }
+  const inspection = inspectPaste(text, terminalBytes);
+  if (!inspection.allowed) { notice(pasteLimit); return; }
   notice('');
   if (inspection.review) {
     pendingPaste = text;
@@ -66,7 +111,10 @@ $('terminal').addEventListener('paste', event => {
 $('confirm-paste').addEventListener('click', () => {
   const text = pendingPaste;
   $('paste-review').close(); clearPaste();
-  if (connected) { term.paste(text); term.focus(); }
+  if (!connected) return;
+  // The program may have asked for bracketed paste while the text was shown.
+  if (!inspectPaste(text, terminalBytes).allowed) { notice(pasteLimit); return; }
+  term.paste(text); term.focus();
 });
 $('paste-review').addEventListener('close', () => {
   // A queued close event may arrive after a new review has opened.
@@ -104,6 +152,17 @@ $('clipboard-panel').addEventListener('close', () => {
 term.attachCustomKeyEventHandler(event => {
   if (event.type === 'keydown' && ((event.ctrlKey && event.shiftKey) || event.metaKey) && event.key.toLowerCase() === 'c' && term.hasSelection()) {
     event.preventDefault(); void copySelection(); return false;
+  }
+  // Ctrl+= (or Ctrl++, the keypad's too), Ctrl+− and Ctrl+0 size the text, as
+  // in Windows Terminal, instead of zooming the whole page. Ctrl+_ is still
+  // the shell's undo.
+  if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+    const by = event.key === '=' || event.key === '+' ? 1 : event.key === '-' ? -1 : event.key === '0' ? 0 : null;
+    if (by !== null) {
+      event.preventDefault();
+      if (event.type === 'keydown') { if (by) stepText(by); else setTextSize(100); }
+      return false;
+    }
   }
   return true; // Plain Ctrl+C retains remote interrupt behavior.
 });

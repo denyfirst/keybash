@@ -9,7 +9,7 @@ import (
 )
 
 // The Installation page's facts need a ready session and say only the build
-// and what this copy serves: no path, address, key, account or setting.
+// and what this copy serves: no path, address, key or account.
 func TestInstallationFactsNeedAReadySession(t *testing.T) {
 	_, store, c, _, _ := remoteFixture(t, "https://127.0.0.1:8443")
 	w := c.expect("GET", "/api/installation", "", 200)
@@ -22,7 +22,7 @@ func TestInstallationFactsNeedAReadySession(t *testing.T) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if strings.Join(keys, " ") != "built modified rdp revision servers ssh version" {
+	if strings.Join(keys, " ") != "built mode modified others rdp revision servers ssh version" {
 		t.Fatalf("installation facts carry %v", keys)
 	}
 	c.l.mu.Lock()
@@ -30,6 +30,11 @@ func TestInstallationFactsNeedAReadySession(t *testing.T) {
 	c.l.mu.Unlock()
 	if view["ssh"] != ssh || view["rdp"] != rdp || !ssh && !rdp || view["servers"] != float64(1) {
 		t.Fatalf("installation facts misdescribe the fixture: %v", view)
+	}
+	// Who it is for (ADR 0021), and nobody besides the reader: a count, never
+	// a name.
+	if mode, _ := view["mode"].(string); !validMode(mode) || view["others"] != float64(0) {
+		t.Fatalf("installation facts misdescribe who uses it: %v", view)
 	}
 	for _, leak := range []string{"/etc/", "/var/", "127.0.0.1", "alice", "BEGIN", "keybash-gateway"} {
 		if strings.Contains(w.Body.String(), leak) {

@@ -144,7 +144,7 @@ func TestServersFromTheFileMoveInOnce(t *testing.T) {
 
 // addAccountTo tries to give a server an account, and says why not.
 func addAccountTo(store *Store, actor, server string) error {
-	_, e := store.addServerAccount(actor, server, "password", "deploy", "Synthetic password", nil, time.Now())
+	_, e := store.addServerAccount(actor, []string{server}, "password", "deploy", "Synthetic password", nil, time.Now())
 	return e
 }
 

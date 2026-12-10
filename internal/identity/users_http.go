@@ -199,6 +199,8 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 	switch {
 	case e == errTaken || e == errLastAdmin || e == errNoPhone:
 		refuse(w, 409)
+	case e == errLimited:
+		identityError(w, errLimited)
 	case e == errMissing:
 		refuse(w, 404)
 	case e != nil:

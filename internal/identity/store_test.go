@@ -253,7 +253,7 @@ func TestCustodyCiphertextOwnerBindingTamperAndPlaintextAbsence(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture server refused")
 	}
-	id, e := s.addServerAccount(alice.ID, server, "password", name, canary, []string{bob.ID}, now)
+	id, e := s.addServerAccount(alice.ID, []string{server}, "password", name, canary, []string{bob.ID}, now)
 	if e != nil {
 		t.Fatal("valid account refused")
 	}
@@ -264,7 +264,7 @@ func TestCustodyCiphertextOwnerBindingTamperAndPlaintextAbsence(t *testing.T) {
 	if _, e = s.readServerAccount(other, id); e != errMissing {
 		t.Fatal("an account read under another server")
 	}
-	if s.removeServerAccount(bob.ID, server, id) == nil {
+	if s.removeServerAccount(bob.ID, id) == nil {
 		t.Fatal("someone who is not an administrator removed an account")
 	}
 	meta, _ := json.Marshal(got.view())
@@ -283,13 +283,16 @@ func TestCustodyCiphertextOwnerBindingTamperAndPlaintextAbsence(t *testing.T) {
 	var original []byte
 	if e = s.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(serverAccountBucket)
-		original = append([]byte(nil), b.Get(accountKey(server, id))...)
-		return b.Put(accountKey(other, id), original)
+		original = append([]byte(nil), b.Get([]byte(id))...)
+		return b.Put([]byte(other), original)
 	}); e != nil {
 		t.Fatal("tamper fixture failed")
 	}
-	if _, e = s.readServerAccount(other, id); e == nil {
-		t.Fatal("ciphertext rebind to another server accepted")
+	if _, e = s.readServerAccount("", other); e == nil {
+		t.Fatal("ciphertext rebind to another ID accepted")
+	}
+	if e = s.update(func(tx *bolt.Tx) error { return tx.Bucket(serverAccountBucket).Delete([]byte(other)) }); e != nil {
+		t.Fatal("tamper fixture failed")
 	}
 	if e = s.update(func(tx *bolt.Tx) error {
 		var record sealedRecord
@@ -298,7 +301,7 @@ func TestCustodyCiphertextOwnerBindingTamperAndPlaintextAbsence(t *testing.T) {
 		}
 		record.Data[len(record.Data)-1] ^= 1
 		b, _ := json.Marshal(record)
-		return tx.Bucket(serverAccountBucket).Put(accountKey(server, id), b)
+		return tx.Bucket(serverAccountBucket).Put([]byte(id), b)
 	}); e != nil {
 		t.Fatal("tamper fixture failed")
 	}

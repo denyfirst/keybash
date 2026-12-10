@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,14 +22,15 @@ const (
 )
 
 // workspacePage reports whether path is one of the workspace's pages: Your
-// servers, Files, Account, Installation, People, Servers, Sessions, Activity
-// and Backups, and one person's or one server's own page by its ID.
+// servers, Files, Your account, Installation, People, Servers, Accounts,
+// Requests, Sessions, Activity and Backups, and one person's, one server's or
+// one server account's own page by its ID.
 func workspacePage(path string) bool {
 	switch path {
-	case "/", "/files", "/account", "/installation", "/users", "/servers", "/sessions", "/activity", "/backups":
+	case "/", "/files", "/account", "/installation", "/users", "/servers", "/accounts", "/sessions", "/activity", "/backups", "/requests":
 		return true
 	}
-	for _, prefix := range []string{"/users/", "/servers/"} {
+	for _, prefix := range []string{"/users/", "/servers/", "/accounts/"} {
 		if id, ok := strings.CutPrefix(path, prefix); ok {
 			return validID(id)
 		}
@@ -39,11 +41,12 @@ func workspacePage(path string) bool {
 // serveWorkspace sends the workspace already in the layout of the session's
 // stage, so moving between pages never shows the second-factor layout for a
 // moment, and in the account's chosen look, so it never flashes the other
-// scheme. The stage only picks a layout: every API call checks it again. The
-// look is written only from its few fixed words.
+// scheme. The stage only picks a layout: every API call checks it again.
+// "choose" is a ready administrator's while the question of ADR 0021 waits.
+// The look is written only from its few fixed words.
 func serveWorkspace(w http.ResponseWriter, stage string, look preferences) {
 	data, err := web.Assets.ReadFile("custody-workspace.html")
-	if err != nil || bytes.Count(data, []byte(workspaceBody)) != 1 || bytes.Count(data, []byte(workspaceRoot)) != 1 || stage != "enroll" && stage != "challenge" && stage != "ready" || !look.valid() {
+	if err != nil || bytes.Count(data, []byte(workspaceBody)) != 1 || bytes.Count(data, []byte(workspaceRoot)) != 1 || stage != "enroll" && stage != "challenge" && stage != "ready" && stage != "choose" || !look.valid() {
 		refuse(w, http.StatusInternalServerError)
 		return
 	}
@@ -54,6 +57,9 @@ func serveWorkspace(w http.ResponseWriter, stage string, look preferences) {
 	}
 	if look.Menu != "" {
 		root += ` data-menu="` + look.Menu + `"`
+	}
+	if look.Servers != "" {
+		root += ` data-servers="` + look.Servers + `"`
 	}
 	data = bytes.Replace(data, []byte(workspaceBody), []byte(tag), 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -143,6 +149,23 @@ func readFields(w http.ResponseWriter, r *http.Request, limit int, names ...stri
 		return nil, false
 	}
 	defer clear(data)
+	return parseFields(data, limit, names...)
+}
+
+// readFieldsOr is readFields that also takes the request with every field in
+// more as well: each set exactly as readFields sets them, nothing else.
+func readFieldsOr(w http.ResponseWriter, r *http.Request, limit int, names, more []string) (map[string]string, bool) {
+	if r.Header.Get("Content-Type") != "application/json" {
+		return nil, false
+	}
+	data, e := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(limit)))
+	if e != nil {
+		return nil, false
+	}
+	defer clear(data)
+	if fields, ok := parseFields(data, limit, slices.Concat(names, more)...); ok {
+		return fields, true
+	}
 	return parseFields(data, limit, names...)
 }
 func parseFields(data []byte, limit int, names ...string) (map[string]string, bool) {
@@ -362,8 +385,13 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if page {
-		stage, owner := s.stage, s.owner
+		stage, owner, admin := s.stage, s.owner, s.stage == "ready" && l.roleLocked(s) == roleAdmin
 		l.mu.Unlock()
+		// The question waits alone, so the menu never shows for a moment
+		// before it.
+		if admin && l.store.currentMode() == modeAsk {
+			stage = "choose"
+		}
 		look := l.store.preferencesOf(owner)
 		// The browser's copy of the scheme follows the account's choice.
 		if look.valid() && requestLook(r) != look.Theme {
@@ -384,12 +412,21 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			Update string `json:"update,omitempty"`
 			// The last backup failed (ADR 0015), told to administrators only.
 			BackupFailed bool `json:"backup_failed,omitempty"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false}
-		if s.stage == "ready" && l.roleLocked(s) == roleAdmin {
+			// Who this Keybash is for (ADR 0021), told to administrators
+			// only: "ask", "personal" or "team". It changes what the pages
+			// show, never what the server allows.
+			Mode string `json:"mode,omitempty"`
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, ""}
+		admin := s.stage == "ready" && l.roleLocked(s) == roleAdmin
+		if admin {
 			data.Update = l.newerLocked()
 			data.BackupFailed = l.backupFailedLocked()
 		}
+		store := l.store
 		l.mu.Unlock()
+		if admin && store != nil {
+			data.Mode = store.currentMode()
+		}
 		jsonReply(w, data)
 		return
 	}
@@ -515,7 +552,8 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			refuse(w, 400)
 			return
 		}
-		// The desktop picture is chosen on its own page and kept.
+		// The desktop picture and zoom and the terminal's text size are chosen
+		// on their own pages and kept.
 		if l.store.changePreferences(owner, func(old *preferences) { old.Theme, old.Menu = p.Theme, p.Menu }) != nil {
 			refuse(w, 503)
 			return
@@ -543,12 +581,69 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
+	if r.URL.Path == "/api/preferences/servers" && r.Method == "POST" {
+		// How the Servers page lays out its servers: a card each, or a line
+		// each for many. Like the look, it reaches no server and changes no
+		// security: both show the same servers, and every request is checked
+		// whatever the page shows.
+		owner := s.owner
+		l.mu.Unlock()
+		fields, ok := readFields(w, r, 64, "view")
+		view, valid := serversViewInput(fields["view"])
+		if !ok || !valid {
+			refuse(w, 400)
+			return
+		}
+		if l.store.changePreferences(owner, func(old *preferences) { old.Servers = view }) != nil {
+			refuse(w, 503)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	if (r.URL.Path == "/api/preferences/text" || r.URL.Path == "/api/preferences/zoom") && r.Method == "POST" {
+		// How large this account's terminals draw their text, and how far its
+		// desktops zoom. Like the look, neither reaches a server or changes
+		// security: the terminal page sends the columns and rows its size
+		// leaves, and the desktop page a desktop size, each within its bounds.
+		owner, name, steps := s.owner, "text", textSizes
+		if r.URL.Path == "/api/preferences/zoom" {
+			name, steps = "zoom", desktopZooms
+		}
+		l.mu.Unlock()
+		fields, ok := readFields(w, r, 64, name)
+		word, valid := stepInput(fields[name], steps)
+		if !ok || !valid {
+			refuse(w, 400)
+			return
+		}
+		if l.store.changePreferences(owner, func(old *preferences) {
+			if name == "zoom" {
+				old.Zoom = word
+			} else {
+				old.Text = word
+			}
+		}) != nil {
+			refuse(w, 503)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
 	if r.URL.Path == "/api/users" || strings.HasPrefix(r.URL.Path, "/api/users/") {
 		l.usersHTTP(w, r, id, s)
 		return
 	}
-	if r.URL.Path == "/api/servers" || strings.HasPrefix(r.URL.Path, "/api/servers/") {
+	// Servers, and accounts across servers (ADR 0018): the same administrators
+	// with a fresh factor, and the same limits.
+	if r.URL.Path == "/api/servers" || strings.HasPrefix(r.URL.Path, "/api/servers/") || r.URL.Path == "/api/accounts" || strings.HasPrefix(r.URL.Path, "/api/accounts/") {
 		l.serversHTTP(w, r, id, s)
+		return
+	}
+	// Requests for access (ADR 0019): people ask, and approvers and
+	// administrators answer.
+	if r.URL.Path == "/api/requests" || strings.HasPrefix(r.URL.Path, "/api/requests/") {
+		l.requestsHTTP(w, r, id, s)
 		return
 	}
 	// An auditor reaches no server; only an administrator sees how this copy
@@ -580,9 +675,17 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		l.backupsHTTP(w, r, id, s)
 		return
 	}
+	// Just me or a team (ADR 0021): administrators only.
+	if strings.HasPrefix(r.URL.Path, "/api/mode/") {
+		l.modeHTTP(w, r, id, s)
+		return
+	}
 	if r.URL.Path == "/api/installation" && r.Method == "GET" {
-		data := l.installationLocked()
+		data, owner, store := l.installationLocked(), s.owner, l.store
 		l.mu.Unlock()
+		if store != nil {
+			data.Mode, data.Others = store.currentMode(), store.peopleBesides(owner)
+		}
 		jsonReply(w, data)
 		return
 	}

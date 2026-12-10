@@ -7,11 +7,16 @@ servers may be in, and the commands for each server are in `INSTALL.md`.
 - [Your servers](#your-servers)
 - [Servers](#servers)
 - [A server's page](#a-servers-page)
+- [Accounts](#accounts)
+- [An account's page](#an-accounts-page)
 - [Files](#files)
+- [Requests](#requests)
+- [Sessions](#sessions)
 - [Activity](#activity)
+- [Backups](#backups)
 - [People](#people)
 - [Installation](#installation)
-- [Account](#account)
+- [Your account](#your-account)
 - [How Keybash looks](#how-keybash-looks)
 
 ## Your servers
@@ -37,14 +42,53 @@ A card's state:
   on its own screen.
 - **Blocked:** an administrator blocked you on this account. It opens nothing
   until they unblock you.
+- **On request:** you are on this account but need approval for it: you
+  reach it only for a time a request approved (below).
+- **Waiting:** your request for it waits for an answer.
 
 A card may also show when your access to it ends: **Until Thu 3 Dec, 18:00**,
 in your own time, and in the last hour how many minutes are left. At that
 moment its sessions end and the card goes.
 
+An open terminal, desktop or Files shows the same on its bar, counted in
+Keybash's own time, so a wrong clock on your device does not move it:
+**Until 18:00**, then in the last hour **Ends in 23 min** in amber, and the
+seconds in the last minute. Ten minutes before, it says when and asks you to
+save your work, and it says so again in the last minute; the tab's title then
+starts with the minutes left. When an administrator sets, moves or removes
+the end while it is open, it says that too. A narrow screen shows the short
+form, **10 min**, or the clock alone; its title has the whole moment.
+
+A terminal's **−** and **+** make its text smaller or larger, from 80% to
+200%, and the percentage between them sets 100% again. In the terminal,
+**Ctrl+=**, **Ctrl+−** and **Ctrl+0** do the same. On a desktop they zoom it,
+from 100% to 200%: with **Fit to window**, Windows gets a smaller screen,
+shown larger and a little softer. There the keys stay with Windows, whose
+programs have their own zoom. Both are kept with your account, so your next
+terminal or desktop opens with them. A paste of up to 32 KiB goes in whole; a
+longer one is refused, never cut short.
+
 The page follows changes by itself: every 30 seconds while it is shown, when
 you come back to its tab, and right after an end. Looking at it is not use: a
 page left open keeps nobody signed in.
+
+**Asking for access.** An administrator may let you ask for an account rather
+than keep you on it (ADR 0019). Its servers then show here with **Ask for
+access** where Connect would be, and the card says how many servers the
+account signs in on: approval opens all of them.
+- The sheet asks how long you need the access, up to the longest the account
+  allows, and why, in a few words on one line. The approvers read your words
+  and Activity keeps them: never type a password there.
+- Asking gives you nothing yet. The card says **Waiting**, with **Withdraw**.
+- Once an approver approves, the card shows **Connect** with its end. Your
+  time is counted from the approval, not from the ask. At that end your
+  sessions through it end and the card asks again.
+- When they deny it, the card shows their reason for a day. You can ask
+  again at once.
+- A request nobody answers expires after 24 hours. You can have one waiting
+  for each account and eight in all, and send twenty in an hour.
+- When nobody but you could approve a request for an account, the card says
+  so and offers no Ask: ask an administrator to name another approver.
 
 When your administrator keeps servers in folders, your cards are grouped by
 them. You see only the folders that hold servers you reach, and the others are
@@ -69,7 +113,10 @@ compares the new one on the server's own screen and accepts it.
 - **Making them:** **New folder** makes one (administrators). Each folder has
   **Rename** and **Delete**. A name is up to 60 characters, and no two folders
   share one, whatever the case.
-- **Moving a server:** from its page, under **This server**, **Folder**.
+- **Adding straight into one:** **Add server** on a folder's heading, or
+  **Add one here** in an empty folder, opens Add a server with that folder
+  chosen. The sheet's **Folder** field changes it, or chooses **No folder**.
+- **Putting a server in one:** from its page, under **This server**, **Folder**.
 - **Deleting a folder:** its servers move under **Other servers** and lose
   nothing.
 - **What they change:** only where servers show. Nobody's access changes, and
@@ -80,9 +127,17 @@ compares the new one on the server's own screen and accepts it.
 **Find:** past six servers, a field above the list filters it as you type, by
 server name, address, account or folder.
 
+**Cards or List:** the switch beside Find lays the servers out. **Cards**, where
+every account starts, gives each server a card with what it says at length.
+**List** gives each a line in a table, for many servers: its name, address,
+kind, accounts, state and **Edit**. On a narrow screen the kind goes first,
+then the address and the state move under the name. Folders and Find work the
+same in both, and the choice is kept with your account.
+
 **Adding a server.** Choose Terminal (SSH) or Desktop (RDP), a name and, with
 the picture at the start of the name field, the picture on its cards (a
-desktop starts as Windows), then its IP address and port. The address must be
+desktop starts as Windows), then its IP address and port. Once there are
+folders, **Folder** chooses where it shows, or no folder. The address must be
 inside the networks this Keybash may reach; if it is not, Keybash says so and
 names them. Keybash reads the server's identity, and you compare it on the
 server's own console before it is added; `INSTALL.md` has the commands. Next
@@ -107,43 +162,40 @@ A server's state:
 **Server identity** is what Keybash compares each time it connects: it
 connects only while the server shows this identity.
 
-**Accounts.** An account is one way in: its name on the server, and a key or
-password that Keybash keeps. People sign in only as the accounts they are on,
-and never see the key or password. A server may have up to 16 accounts.
+**Accounts on this server.** An account is one way in: its name on the
+server, and a key or password that Keybash keeps (see
+[Accounts](#accounts)). People sign in only as the accounts they are on, and
+never see the key or password. A server may have up to 16 accounts.
 
-- **Key kept by Keybash (safer):** Keybash makes the key, and nobody ever sees
-  it. Put its line on the server once, with the command the page gives you,
-  run as that account. Your own key, or the console, is only how you put the
-  line there: Keybash never takes a key of your own, because copies of it
-  live elsewhere and anyone holding one could sign in without Keybash.
-  - **Not set up yet:** the key has not opened a session.
-  - **Set up:** it has.
-  - **New key waiting:** a replacement waits beside the current key until you
-    put its line on the server and switch to it.
-- **Password kept by Keybash:** the account's own password, typed once. Anyone
-  who already knows it can still sign in without Keybash, so change it when
-  one of them leaves: on the server first, then here.
+Each card shows who signs in with it and, when it is on other servers too,
+how many. **Edit** opens the account's own page, where everything about it
+changes, on every server it is on at once (ADR 0018). A key whose line is
+not on this server yet offers **Put the key on the server** here too.
 
-**Change who** chooses the people who sign in as an account. Taking someone
-off, or removing the account, ends their open sessions through it at once.
-
-**Block, or set an end.** Choose a person's name on an account (ADR 0016):
-- **Block** keeps them out of this account until you **Unblock** them. Their
-  sessions through it end at once, and the page they were on says an
-  administrator blocked them. They stay on the account, marked blocked, so
-  everyone sees that they belong on it.
-- **Access ends** sets when their access to this account ends. Pick a quick
-  choice (in 1 hour, in 8 hours, the end of today, in 7 days) or a moment of
-  your own, up to a year ahead, in your own time. At that moment their
-  sessions through it end and Keybash takes them off it. **Remove end** keeps
-  them on with no end.
-
-Each change needs your phone if you have not confirmed with it in the last ten
-minutes, and each one is in [Activity](#activity). A person's page has the
-same, under **Access…** beside each account they are on.
+- **Add account** offers two doors. **A new account** makes one on this
+  server. **One you have** puts an account from other servers on this one as
+  well: the same key, or the same password, typed again. Its people then
+  reach this server too.
+- **Take off** takes an account off this server only. Its sessions here end at
+  once, and it stays on its other servers. For a key, take its line off this
+  server too: a line left there would still accept the key.
+- **Remove** shows instead on an account on this server alone, and removes it
+  with its key or password.
 
 **This server**
-- **Name:** everyone who signs in to it sees it.
+- **Name and address,** changed with **Edit** (also beside the identity's
+  check at the top): the name everyone who signs in to it sees, and where it
+  is. A server whose IP address or port changed moves here and keeps its
+  accounts, the people on them and its history:
+  - Keybash first reads what answers at the new address. The identity pinned
+    now moves at once.
+  - A different one, for example after a reinstall, is compared as when adding
+    a server: the SSH key on its console, or the line from a desktop's own
+    screen. A desktop you added can also be taken without the check, and then
+    shows **Not checked**.
+  - Open sessions to it end, and people connect again.
+  - A server at a DNS name, from the server file, does not move here: add it
+    again at its new address.
 - **Folder:** where it shows on the Servers page and on Your servers, or no
   folder. It changes nothing else.
 - **What runs on it:** only the picture on its cards. Keybash connects the
@@ -153,8 +205,114 @@ same, under **Access…** beside each account they are on.
   **Files** on their card and the server on their **Files** page. A change
   ends the server's open Files pages, not its terminals. Every file moved or
   changed is in [Activity](#activity).
-- **Remove server:** open sessions to it end at once, and its accounts go with
-  it: their keys are destroyed and their passwords forgotten.
+- **Remove server:** open sessions to it end at once, and its accounts come off
+  it. An account on no other server goes with it: its key is destroyed, or its
+  password forgotten.
+
+## Accounts
+
+Administrators make and change accounts here; auditors read the page.
+
+An account is a name people sign in to servers as, with the one key or
+password Keybash keeps for it (ADR 0018). The same account can be on many
+servers, for example `deploy` on every web server: everyone on it reaches all
+of them, and a change to it, such as a new key, a new password, or who signs
+in, holds on each at once. The page lists each account once, with where it is,
+who signs in with it and, for a key, whether its line is on its servers.
+
+- **Key kept by Keybash (safer):** Keybash makes the key, and nobody ever sees
+  it. Put its line on each server once, with the command the page gives you,
+  run as that account. Your own key, or the console, is only how you put the
+  line there: Keybash never takes a key of your own, because copies of it
+  live elsewhere and anyone holding one could sign in without Keybash.
+  - **Not set up yet:** the key has not opened a session on any server.
+  - **Set up on 1 of 3:** it has on some of them.
+  - **Set up:** it has on every one.
+  - **New key waiting:** a replacement waits beside the current key until you
+    put its line on the servers and switch to it.
+- **Password kept by Keybash:** the account's own password, typed once. Anyone
+  who already knows it can still sign in without Keybash, so change it when
+  one of them leaves: on the servers first, then here.
+  - **Key waiting:** a key waits to replace the password until you switch to
+    it.
+
+**New account** asks for its name, a key or a password, the servers it goes
+on and who signs in with it. The list of servers is grouped by folder, and a
+folder's tick takes all of its servers that can have it. A server that cannot
+says why, and stays unticked:
+- it already has an account of that name, whatever the case;
+- it is a desktop, which signs in with a password, not a key;
+- it is not reachable, or its identity needs checking;
+- it holds 16 accounts already.
+
+The name must already exist on each server.
+
+## An account's page
+
+**Key** or **Password** at the top is how Keybash signs in as the account.
+- **Replace key** makes a new key for all of its servers. The current one keeps
+  working until you switch, so nobody is cut off.
+- **Change password** takes the new one, typed once, after you changed it on
+  the servers. Keybash uses it from the next session on; open sessions stay.
+- **Use a password instead**, on a key account, takes the password the
+  account has on its servers, the same on each. Keybash uses it from the next
+  session on and destroys the key at once, with a new key waiting if there is
+  one; open sessions stay. The key's line can then come off the servers.
+- **Use a key instead**, on a password account on terminals alone, works like
+  Replace key:
+  - Keybash makes a key, which waits beside the password; the password keeps
+    working, so nobody is cut off.
+  - Put the key's line on the servers, then **Switch to the key**: Keybash
+    forgets the password. **Keep the password** destroys the key instead.
+  - While the key waits, the account goes on no desktop.
+
+**Servers it is on**, each with its state there. **Key not set up** means its
+line is not on that server yet, or has not opened a session there.
+- **Add servers** puts it on more servers. A password account goes on only with
+  its password typed again: Keybash compares it with the one it keeps and
+  stores nothing new. Each wrong try is in [Activity](#activity); after five
+  in an hour, Keybash compares no more for that account until the hour is
+  out.
+- **Take off** takes it off one server, as on that server's page.
+
+**Who signs in with it.** **Change who** chooses the people. They reach every
+server it is on. Taking someone off ends their open sessions through it at
+once. Each person ticked who is not on it yet comes with how they connect:
+**Connects directly**, or **Needs approval** (ADR 0019). On an account with a
+rule, the sheet starts at Needs approval.
+
+**Block, or set an end.** Choose a person's name (ADR 0016):
+- **Block** keeps them out of this account, on all of its servers, until you
+  **Unblock** them. Their sessions through it end at once, and the page they
+  were on says an administrator blocked them. They stay on the account, marked
+  blocked, so everyone sees that they belong on it.
+- **Access ends** sets when their access through this account ends. Pick a
+  quick choice (in 1 hour, in 8 hours, the end of today, in 7 days) or a moment
+  of your own, up to a year ahead, in your own time. At that moment their
+  sessions through it end and Keybash takes them off it. **Remove end** keeps
+  them on with no end.
+- **How they connect** says Connects directly or Needs approval, and while a
+  request's time runs, until when. **Require approval** asks first, then ends
+  their sessions through it at once; from then on they ask. **Let connect
+  directly** lets them in without asking: to keep someone out, take them off
+  instead.
+
+A person's name on the account says **needs approval**, or **approved until**
+a time while one runs.
+
+**On request.** The account's rule (ADR 0019), as one sentence, the same as on
+[Requests](#requests): *carol needs approval for kbtest on Desk and Side, for
+up to 1 day each time, approved by any approver.* Administrators change each
+part by clicking its word. With no rule, **Make a rule** makes one. On
+**Accounts**, a row with a rule says **On request**.
+
+**Remove account** removes it from every server it is on. Open sessions
+through it end at once, and a key is destroyed: take its line off those
+servers too.
+
+Each change needs your phone if you have not confirmed with it in the last ten
+minutes, and each one is in [Activity](#activity). A person's page has the
+same, under **Access…** beside each account they are on.
 
 ## Files
 
@@ -203,6 +361,87 @@ offers no action.
 **Download only** shows only opening folders and downloading. The account's
 own rights on the server still decide what can be read or changed.
 
+## Requests
+
+Everything about access on request is on this one page, from the top:
+- **Waiting:** requests for you to answer. The rail shows how many.
+- **Access running now:** who has which account through a request, with a bar
+  of the time left and when it ends.
+- **Who needs approval:** the rules, one per account, for administrators and
+  auditors.
+- **Answered:** the rest, newest first.
+
+Approvers and administrators answer requests; auditors see everything and
+answer none. Approvers see the requests they may answer, and their own.
+
+**Rules.** Someone is first put on an account, on its page. Each person on it
+then either connects directly or needs approval. A rule says, in one sentence,
+who on the account needs approval, for how long at most each time, and who
+approves:
+
+*carol needs approval for kbtest on Desk and Side, for up to 1 day each time,
+approved by any approver.*
+
+- **New rule** opens a sheet: choose the account, tick who on it needs
+  approval, choose the longest time, and tick the approvers. The sentence at
+  its top changes as you choose, and says what the people ticked will see.
+  Choosing an account that has a rule starts from it.
+- The sheet lists everyone on the account, those who connect directly too.
+  Someone not on it is not listed: put them on first, with **Change who** on
+  the account's page, where you can choose Needs approval.
+- Ticking someone who connects directly asks first: saving stops their direct
+  access at once and ends their sessions through it. **Cancel** leaves them as
+  they are. Unticking someone shows, by name, who will connect without asking.
+- A rule is the same for everyone on it, administrators and yourself
+  included: they ask like anyone, connect only for the time approved, and
+  never approve their own request. Lifting the mark lets them connect
+  directly again, and Activity records who did it.
+- Click a word of a rule to change that part: the people, the longest time
+  (15 minutes to 7 days; 4 hours unless changed), or the approvers. An
+  approved time running now keeps its end.
+- The people who need approval see the account's servers on Your servers with
+  **Ask for access**, and reach nothing until a request is approved, for the
+  time it asked. Auditors are on no account, so they never ask.
+- Approvers are chosen among the people with the Approver role, up to 16.
+  With none ticked, every approver answers. Administrators always may.
+- **Delete rule** lets everyone on it connect directly. They stay on the
+  account, so the sheet names them first: to keep someone out, take them off
+  instead. Requests waiting for it can no longer be approved.
+
+**Requests.** A request is one person asking for one account, for a time.
+Each row says who asks, the account, the servers it signs in on, for how
+long, when, and why, in their words. While it waits, it also says who may
+answer it besides the administrators: the approvers the account names, or
+any approver.
+- **Approve** opens a time from now for the time asked, or until their own end
+  on the account if that comes first. Their card shows Connect. At the end
+  their sessions through it end, and they stay on the account: their card
+  says Ask for access again.
+- **Deny** says no, with your reason if you give one. Their card shows it.
+- **End now**, under Access running now, closes the time at once and ends
+  their sessions through it. They stay on the account and can ask again.
+  Administrators also have Take off and Block, on the account's page; Block
+  closes a running time too.
+
+Each answer needs your phone if you have not confirmed with it in the last ten
+minutes, and each is in [Activity](#activity), under **Requests for access**.
+
+Nobody answers their own request: yours shows here with **Withdraw**, for the
+others to answer. An approver answers the accounts that name them as an
+approver, and those that name none. An administrator answers any.
+
+When something changed since the ask (the person was taken off the account,
+came to connect directly, was blocked or deleted, or the account was
+removed), answering is refused and the request closes: it no longer applies.
+
+A request nobody answers expires after 24 hours. Answered requests stay here
+for 30 days, and in Activity for good. The page shows the newest 60. The list
+follows by itself every 30 seconds while it is shown.
+
+An approver sees each request's account and servers, and no secret. Approving
+reaches no server for them: they connect only through the accounts they are on
+themselves.
+
 ## Sessions
 
 Administrators and auditors see here every session open now: who, on which
@@ -240,8 +479,9 @@ What is in it:
 - **Sessions:** a terminal, desktop or Files page opened, on which server and
   account, and how long it lasted and why it ended.
 - **Command lines:** each line typed in a terminal, as the screen showed it
-  when Enter was pressed. The terminal's bar says **Commands recorded**, with
-  a red light that breathes while the terminal is connected.
+  when Enter was pressed. The terminal's bar shows **REC** with a red light
+  that breathes while the terminal is connected; its title says what is
+  recorded.
 - **Files:** each download, upload, replace, new folder, rename and delete,
   with its path and size.
 - **The server's console:** an account added or recovered there, a new setup
@@ -332,6 +572,8 @@ keys or passwords.
 
 Roles:
 - **User:** connects to the servers an administrator puts them on.
+- **Approver:** connects like a user, and approves or denies requests for
+  access on [Requests](#requests).
 - **Auditor:** sees the servers and who may use them. Reaches no server.
 - **Administrator:** manages servers and people, and connects where they put
   themselves.
@@ -339,7 +581,7 @@ Roles:
 A change to a person (role, block, reset, delete, or the servers they sign in
 to) ends their open sessions at once. Blocking someone here keeps them out of
 Keybash altogether. To keep them out of one account only, block them there,
-under **Access…** (see [A server's page](#a-servers-page)). Inviting someone
+under **Access…** (see [An account's page](#an-accounts-page)). Inviting someone
 and resetting access are described in `INSTALL.md`, under "Adding people".
 
 ## Installation
@@ -349,6 +591,32 @@ What this copy runs, and how to update it.
 - **Server keys and passwords** are encrypted on this server under its own
   key. Nobody is ever shown them: they leave only to sign people in.
 - **Sent to us:** nothing. This copy reports to no one.
+
+### Who uses it
+
+Right after setting up the phone, the first administrator answers one
+question: **Who will use this Keybash?** Nothing is picked for you.
+
+- **Just me:** People, Requests and Sessions stay out of the menu. A new
+  account is yours at once ("You sign in with it"), and an account's page
+  offers no approval rule: there is nobody else to approve.
+- **A team:** every page, as for several people.
+
+Either way every rule is the same: the phone, recovery codes, Activity,
+backups and updates. Only the pages differ.
+
+- **Use with a team** shows the team pages at once and changes nothing
+  else. Invite people on People after that. When they join, decide on each
+  account who connects directly and who needs approval.
+- **Back to just me** works only while you are the only person here. Delete
+  everyone else on People first, invites that wait included: blocking is not
+  enough. Until then the card says how many remain.
+- **Someone added another way,** at the server's console, shows the team
+  pages at once, so nobody's access is hidden from you.
+
+A move asks for your authentication code if you have not entered one in the
+last ten minutes; the first answer never does. Activity records each, under
+People.
 
 ### Signed releases
 
@@ -394,7 +662,7 @@ start. The page names the version this copy runs: a release's name, or
 `INSTALL.md` has the steps, under "Upgrading", and `VERIFY.md` checks a
 release by hand.
 
-## Account
+## Your account
 
 - **Password:** the one you sign in to Keybash with. Changing it closes all
   your open sessions.
@@ -415,10 +683,16 @@ release by hand.
 
 ## How Keybash looks
 
-The sun or moon button switches between light and dark. The choice is kept
-with your account on the Keybash server and reaches every page: the
-workspace, the terminal and desktop pages, and the sign-in page, which takes
-it from a copy the server leaves in your browser.
+The three buttons at the top right choose the colours. **System**, where
+every account starts, follows your computer's light or dark setting;
+**Light** and **Dark** stay as you chose. On a phone they are in the menu,
+with their names. The choice is kept with your account on the Keybash server
+and reaches every page: the workspace, the terminal and desktop pages, and
+the sign-in page, which takes it from a copy the server leaves in your
+browser. A browser where you have not signed in yet, or where someone who
+uses System signed in last, shows the sign-in page in the computer's own
+colours.
 
 The button at the end of the menu's **Workspace** caption folds the menu to
-its icons, and opens it again. That choice is kept with your account too.
+its icons, and opens it again. That choice is kept with your account too, as
+is Cards or List on the Servers page.

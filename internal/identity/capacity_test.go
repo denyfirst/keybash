@@ -27,7 +27,7 @@ func capacityOwner(t *testing.T, l *Lab, store *Store, name, record string) (*cu
 	}
 	// They are put on the same account, as an administrator would.
 	alice, _ := store.lookup("alice")
-	if store.setAccountPerson(alice.ID, strings.Repeat("a", 32), record, account.ID, true, time.Now()) != nil {
+	if store.setAccountPerson(alice.ID, strings.Repeat("a", 32), record, account.ID, true, false, time.Now()) != nil {
 		t.Fatal("capacity account fixture failed")
 	}
 	l.mu.Lock()

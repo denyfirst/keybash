@@ -36,7 +36,7 @@ try {
   await page.waitForURL(config.Origin + '/'); await settled();
   await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); const seed = await page.locator('#seed').textContent(); await settled();
   await page.locator('#enrollment-code').fill(otp(seed, Math.floor(Date.now() / 30000))); await page.locator('#enrollment button').click(); await page.locator('#recovery').waitFor({ state: 'visible' }); await settled();
-  await page.locator('#saved-recovery').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#saved-recovery').click(); await page.locator('#choose .choose-option', { hasText: 'A team' }).click(); await page.locator('#choose-done').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
 
   stage = 'servers page';
   await page.locator('.rail-item[data-page=servers]').click(); await page.waitForURL(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
@@ -44,7 +44,7 @@ try {
   // The server from the file moved into the list with no account, so nobody
   // reaches it, and it is managed here like any other.
   assert.equal(await row('Catalog box').locator('.server-accounts').textContent(), 'No accounts yet: nobody can connect.', 'a server from the file came open to people');
-  assert.equal(await row('Catalog box').getByRole('link', { name: 'Open', exact: true }).count(), 1, 'a server from the file cannot be managed here');
+  assert.equal(await row('Catalog box').getByRole('link', { name: 'Edit', exact: true }).count(), 1, 'a server from the file cannot be managed here');
   // Where a server may be is said only when an address falls outside it; the
   // page and the sheet say nothing of it while servers can be added.
   assert(await page.locator('#server-networks').isHidden(), 'the page spoke of networks while servers can be added');
@@ -57,6 +57,7 @@ try {
 
   stage = 'refused addresses';
   await page.locator('#add-server').click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
+  assert(await page.locator('#server-folder-field').isHidden(), 'a folder choice with no folders');
   await page.locator('#server-name').fill('Elsewhere'); await page.locator('#server-address').fill('10.21.0.7'); await page.locator('#server-submit').click();
   await sheetNotice('server-dialog').filter({ hasText: /outside the networks this Keybash may reach: 10\.20\.0\.0\/24\. To allow it/ }).waitFor(); await settled();
   assert(await page.locator('#server-check').isHidden(), 'a refused address moved on to comparing');
@@ -88,6 +89,7 @@ try {
   assert.equal(await page.locator('h1').textContent(), 'Build box'); assert.equal(await page.locator('#back-link').textContent(), 'Servers');
   assert.equal(await page.locator('#account-title').textContent(), 'Add an account on Build box');
   assert.match(await page.locator('#account-lead').textContent(), /^Build box was added\. Now the account people sign in as: until it has one, nobody can connect\.$/);
+  assert.equal(await sheetNotice('account-dialog').textContent(), '', 'the sheet says twice that the server was added');
   assert.match(await page.locator('#account-user-hint').textContent(), /^The name you type to sign in on Build box, for example root or deploy\. It must already exist there\.$/);
   // alice is the only person who may be put on it, so she is ticked already.
   assert.deepEqual(await page.locator('#account-people .role-option strong').allTextContents(), ['alice (you)']); assert(await page.locator('#account-people input').isChecked());
@@ -148,8 +150,13 @@ try {
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
   assert.equal(await card('deploy').locator('.server-account-how').textContent(), 'Key kept by Keybash');
   assert.equal(await card('deploy').locator('.account-state').textContent(), 'Not set up yet');
-  assert.deepEqual(await card('deploy').locator('.server-account-actions button').allTextContents(), ['Change who', 'Put the key on the server', 'Remove']);
+  // The card changes nothing but its own step here: the account is edited on
+  // its own page, wherever it is.
+  assert.deepEqual(await card('deploy').locator('.server-account-actions button').allTextContents(), ['Put the key on the server', 'Remove']);
+  assert.equal(await card('deploy').locator('.server-account-actions a').textContent(), 'Edit');
+  assert.match(await card('deploy').locator('.server-account-actions a').getAttribute('href'), /^\/accounts\/[a-f0-9]{32}$/);
   assert.deepEqual(await card('deploy').locator('.chip-name').allTextContents(), ['alice (you)']);
+  assert.equal(await card('deploy').locator('button.person-chip').count(), 0, 'a chip on the server page opened a sheet');
   // Another account on the server needs another name, whatever its case.
   await page.locator('#add-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' });
   await page.locator('#account-user').fill('Deploy'); await page.locator('#account-submit').click();
@@ -190,7 +197,7 @@ try {
   const oddName = "o'brien; touch x";
   await page.route(config.Origin + '/api/servers', async route => {
     const response = await route.fetch(), body = await response.json();
-    for (const server of body.servers) for (const account of server.accounts ?? []) if (account.username === 'deploy') account.username = oddName;
+    for (const account of body.accounts) if (account.username === 'deploy') account.username = oddName;
     await route.fulfill({ response, body: JSON.stringify(body), contentType: 'application/json; charset=utf-8' });
   });
   await page.reload(); await card('o.brien; touch x').waitFor(); await settled();
@@ -202,23 +209,61 @@ try {
   await page.unroute(config.Origin + '/api/servers'); await page.reload(); await card('deploy').waitFor(); await settled();
 
   stage = 'this server';
-  // The identity card offers only its check; the name, the picture, its
-  // folder (ADR 0017) and removing the server sit under This server.
-  assert.deepEqual(await page.locator('#server-card button').allTextContents(), ['Check identity'], 'the identity card offered more than its check');
+  // The identity card offers its check and Edit; Edit, the picture, its
+  // folder (ADR 0017) and removing the server sit under This server too.
+  assert.deepEqual(await page.locator('#server-card button').allTextContents(), ['Check identity', 'Edit'], 'the identity card offered more than its check and Edit');
   assert.equal(await page.locator('#server-card .record-name').textContent(), 'Server identity');
-  assert.equal(await page.locator('#server-name-now').textContent(), 'Build box');
+  assert.equal(await page.locator('#server-name-now').textContent(), 'Build box · 10.20.0.7:22');
   assert.equal(await page.locator('#server-system-now').textContent(), 'Not chosen');
   assert.equal(await page.locator('#guide').getAttribute('href'), 'https://github.com/denyfirst/keybash/blob/main/docs/GUIDE.md#a-servers-page');
-  assert.deepEqual(await page.locator('#server-settings button').allTextContents(), ['Rename', 'Choose', 'Choose', 'Change', 'Remove server']);
+  assert.deepEqual(await page.locator('#server-settings button').allTextContents(), ['Edit', 'Choose', 'Choose', 'Change', 'Remove server']);
   assert.equal(await page.locator('#server-folder-now').textContent(), 'None');
   // File transfer starts off on every server (ADR 0011).
   assert.equal(await page.locator('#server-files-now').textContent(), 'Off');
-  await page.locator('#server-rename').click(); await page.locator('#rename-dialog').waitFor({ state: 'visible' });
-  assert.equal(await page.locator('#rename-name').inputValue(), 'Build box');
-  await page.locator('#rename-cancel').click(); await page.locator('#rename-dialog').waitFor({ state: 'hidden' });
   await page.locator('#server-system').click(); await page.locator('#system-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#system-title').textContent(), 'What runs on Build box?');
   await page.locator('#system-cancel').click(); await page.locator('#system-dialog').waitFor({ state: 'hidden' });
+
+  stage = 'edit the server';
+  // Edit holds its name and where it is (ADR 0005). It opens on both, and
+  // says nothing of moving until the address or port changes.
+  const editSays = () => Promise.all([page.locator('#edit-moves').isVisible(), page.locator('#edit-check').isVisible(), page.locator('#edit-paste').isVisible(), page.locator('#edit-submit').textContent()]);
+  await page.locator('#server-edit').click(); await page.locator('#edit-dialog').waitFor({ state: 'visible' });
+  assert.deepEqual(await Promise.all(['#edit-name', '#edit-address', '#edit-port'].map(id => page.locator(id).inputValue())), ['Build box', '10.20.0.7', '22']);
+  assert.equal(await page.locator('#edit-port-label').textContent(), 'SSH port');
+  assert(await page.locator('#edit-fixed').isHidden(), 'a server at an address was said to be fixed');
+  assert.deepEqual(await editSays(), [false, false, false, 'Save']);
+  // Nothing changed: Save only closes it, and nothing is sent.
+  const edits = []; const watchEdits = request => { if (request.method() === 'POST' && /\/api\/servers\//.test(request.url())) edits.push(new URL(request.url()).pathname); };
+  page.on('request', watchEdits);
+  await page.locator('#edit-submit').click(); await page.locator('#edit-dialog').waitFor({ state: 'hidden' }); await settled();
+  assert.deepEqual(edits, [], 'an unchanged sheet sent a change');
+  // A different key answers at the new address: it is read and shown beside
+  // the one pinned now, and Save waits for the console comparison.
+  await page.locator('#server-card').getByRole('button', { name: 'Edit', exact: true }).click(); await page.locator('#edit-dialog').waitFor({ state: 'visible' });
+  await page.locator('#edit-address').fill('10.20.0.27');
+  assert.deepEqual(await editSays(), [true, false, false, 'Save']);
+  await page.locator('#edit-submit').click(); await page.locator('#edit-check').waitFor({ state: 'visible' }); await settled();
+  assert.deepEqual(await editSays(), [false, true, false, 'Save with the new key']);
+  assert.deepEqual([await page.locator('#edit-pinned').textContent(), await page.locator('#edit-print').textContent()], [config.Fingerprint, config.Moved]);
+  assert(!await page.locator('#edit-same').isChecked(), 'the comparison came ticked');
+  await page.locator('#edit-submit').click(); await sheetNotice('edit-dialog').filter({ hasText: /^Compare the fingerprint on the server’s console first, then tick the box\.$/ }).waitFor();
+  assert.deepEqual(edits, ['/api/servers/' + buildID + '/address-scan'], 'the server moved before its new key was compared');
+  // Going elsewhere starts over: where its own key answers, it moves at once
+  // with that key, and the page says so.
+  await page.locator('#edit-address').fill('10.20.0.17');
+  assert.deepEqual(await editSays(), [true, false, false, 'Save']);
+  assert.equal(await sheetNotice('edit-dialog').textContent(), '', 'the old answer stayed for another address');
+  await page.locator('#edit-submit').click(); await page.locator('#edit-dialog').waitFor({ state: 'hidden' }); await settled();
+  page.off('request', watchEdits);
+  assert.deepEqual(edits.slice(1), ['/api/servers/' + buildID + '/address-scan', '/api/servers/' + buildID + '/address']);
+  assert.equal(await page.locator('#notice').textContent(), 'Build box moved to 10.20.0.17:22. Open sessions to it were closed.');
+  assert.equal(await page.locator('#server-name-now').textContent(), 'Build box · 10.20.0.17:22');
+  assert.match(await page.locator('#server-card .record-meta').textContent(), /^Terminal \(SSH\) · 10\.20\.0\.17:22/);
+  assert.equal(await page.locator('#server-card .fingerprint').textContent(), config.Fingerprint, 'the pinned key changed on a move to its own key');
+  // Its account and the person on it came along.
+  assert.equal(await card('deploy').count(), 1, 'the account did not move with the server');
+  assert.equal((await page.request.post(`${config.Origin}/__fixture/next-minute`, { headers: { 'X-Fixture-Control': config.Control } })).status(), 204);
 
   stage = 'narrow pages';
   // At any width the list keeps a server's fingerprint readable on its own
@@ -328,8 +373,10 @@ try {
   // The server list's terms are checked whole as well: one for someone not on
   // the account, or one with nothing set, is refused, and no account shows.
   const list = await (await page.request.get(config.Origin + '/api/servers', { headers: { 'X-Keybash-Request': '1' } })).json();
-  for (const bad of [{ person: 'f'.repeat(32), blocked: true }, { person: list.servers.find(s => s.id === buildID).accounts[0].people[0] }]) {
-    const changed = structuredClone(list); changed.servers.find(s => s.id === buildID).accounts[0].terms = [bad];
+  // Each account comes once, with the IDs of those on a server in its row.
+  const firstOn = view => view.accounts.find(a => a.id === view.servers.find(s => s.id === buildID).accounts[0]);
+  for (const bad of [{ person: 'f'.repeat(32), blocked: true }, { person: firstOn(list).people[0] }]) {
+    const changed = structuredClone(list); firstOn(changed).terms = [bad];
     await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(changed) }));
     await page.goto(`${config.Origin}/servers/${buildID}`); await settled();
     await page.locator('#notice').filter({ hasText: /./ }).waitFor();
@@ -385,6 +432,55 @@ try {
   await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
   assert.equal(await page.locator('#servers .folder-name').first().textContent(), 'Production');
   assert.equal(await page.locator(`#servers .folder[data-folder="s:${productionID}"] .server-row[data-server="${buildID}"]`).count(), 1, 'the server is not in its folder');
+  // A server added from a folder goes straight in. A folder's head and its
+  // empty note open Add a server with it chosen, the page's button with none;
+  // the folder goes with the add; a folder deleted meanwhile is said in words,
+  // with the choices fetched again and what was typed kept; and the folder
+  // added to shows open afterwards.
+  await page.unroute(config.Origin + '/api/servers');
+  const stagingID = 'e'.repeat(32), gateID = 'f'.repeat(32), adding = structuredClone(withFolders), sent = [], replies = [];
+  adding.folders.push({ id: stagingID, name: 'Staging' });
+  const print = 'SHA256:' + 'A'.repeat(43);
+  await page.route(config.Origin + '/api/servers', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(adding) });
+    sent.push(route.request().postDataJSON()); return route.fulfill(replies.shift());
+  });
+  await page.route(config.Origin + '/api/servers/scan', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ fingerprint: print, algorithm: 'ssh-ed25519' }) }));
+  await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
+  const chosenFolder = () => page.locator('#server-folder-pick option:checked').textContent();
+  const quiet = () => page.locator('#server-folder-box').getAttribute('data-none');
+  assert.deepEqual(await page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-actions button`).allTextContents(), ['Add server', 'Rename', 'Delete']);
+  await page.getByRole('button', { name: 'Add server to Production', exact: true }).click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
+  assert.equal(await chosenFolder(), 'Production'); assert.equal(await quiet(), null, 'a chosen folder looks like none');
+  assert.deepEqual(await page.locator('#server-folder-pick option').allTextContents(), ['No folder', 'Production', 'Staging']);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'server-name', 'the sheet did not start at the name');
+  await page.locator('#server-cancel').click();
+  await page.locator(`#servers .folder[data-folder="s:${stagingID}"] .folder-empty`).getByRole('button', { name: 'Add one here, in Staging', exact: true }).click();
+  await page.locator('#server-dialog').waitFor({ state: 'visible' }); assert.equal(await chosenFolder(), 'Staging'); await page.locator('#server-cancel').click();
+  const productionToggle = page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-toggle`);
+  await productionToggle.click(); assert.equal(await productionToggle.getAttribute('aria-expanded'), 'false');
+  await page.locator('#add-server').click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
+  assert.equal(await chosenFolder(), 'No folder'); assert.equal(await quiet(), '', 'no folder does not look like none');
+  await page.locator('#server-folder-pick').selectOption({ label: 'Staging' }); assert.equal(await quiet(), null);
+  await page.locator('#server-name').fill('Gate'); await page.locator('#server-address').fill('10.20.0.30'); await page.locator('#server-submit').click();
+  await page.locator('#server-check').waitFor({ state: 'visible' }); await settled(); await page.locator('#server-same').check();
+  adding.folders = adding.folders.filter(folder => folder.id !== stagingID); replies.push({ status: 404, body: '' });
+  await page.locator('#server-submit').click(); await sheetNotice('server-dialog').filter({ hasText: /./ }).waitFor(); await settled();
+  assert.deepEqual(sent.at(-1), { protocol: 'ssh', name: 'Gate', address: '10.20.0.30', port: '22', fingerprint: print, folder: stagingID });
+  assert.equal(await sheetNotice('server-dialog').textContent(), 'That folder was deleted meanwhile. Choose another, or No folder.', 'a folder deleted meanwhile is not said');
+  assert.deepEqual(await page.locator('#server-folder-pick option').allTextContents(), ['No folder', 'Production']);
+  assert.equal(await chosenFolder(), 'No folder'); assert.equal(await page.locator('#server-name').inputValue(), 'Gate', 'the refusal lost what was typed');
+  adding.servers.push({ ...structuredClone(adding.servers.find(s => s.id === buildID)), id: gateID, name: 'Gate', accounts: [] });
+  replies.push({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ id: gateID }) });
+  await page.locator('#server-folder-pick').selectOption({ label: 'Production' }); await page.locator('#server-submit').click();
+  await page.locator('#account-dialog').waitFor({ state: 'visible' }); await settled();
+  assert.match(await page.locator('#account-lead').textContent(), /^Gate was added to Production\. Now the account people sign in as: /);
+  assert.equal(await sheetNotice('account-dialog').textContent(), '', 'the sheet says twice that the server was added');
+  assert.equal(sent.length, 2); assert.equal(sent[1].folder, productionID);
+  if (await page.locator('#account-dialog').isVisible()) await page.locator('#account-cancel').click();
+  await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
+  assert.equal(await productionToggle.getAttribute('aria-expanded'), 'true', 'the folder a server went into stayed closed');
+  await page.unroute(config.Origin + '/api/servers/scan');
   await page.unroute(config.Origin + '/api/servers');
   for (const change of [l => { l.folders.push({ id: productionID, name: 'Again' }); }, l => { l.folders = []; }, l => { l.folders[0].extra = 'x'; }]) {
     const bad = structuredClone(withFolders); change(bad);
@@ -394,6 +490,111 @@ try {
     assert.equal(await page.locator('#servers .server-row').count(), 0, `the page showed folders it should refuse: ${JSON.stringify(bad.folders)}`);
     await page.unroute(config.Origin + '/api/servers');
   }
+  await page.goto(config.Origin + '/'); await accessCard.waitFor(); await settled();
+
+  stage = 'cards or list';
+  // Cards or List: the Servers page lays the same servers out a line each,
+  // with the same states and pages. The choice is kept with the account and
+  // arrives with the page; Find and the folders work the same in the list;
+  // nothing scrolls sideways at any width; a choice not saved is said.
+  await page.goto(config.Origin + '/servers'); await settled(); await row('Build box').waitFor();
+  const views = () => page.locator('#server-view .segment').evaluateAll(list => list.map(b => `${b.textContent}:${b.getAttribute('aria-pressed')}`));
+  const rootView = () => page.evaluate(() => document.documentElement.dataset.servers ?? '');
+  assert.deepEqual(await views(), ['Cards:true', 'List:false']); assert.equal(await rootView(), '');
+  const cards = await page.locator('#servers .server-row').evaluateAll(list => list.map(r => ({
+    id: r.dataset.server, name: r.querySelector('.record-name').textContent, state: r.querySelector('.server-state').textContent,
+    accounts: r.querySelector('.server-accounts').textContent.match(/^(?:Account|\d+ accounts): (.*) · /)?.[1] ?? 'None yet' })));
+  const viewSaved = view => page.waitForRequest(r => r.url() === config.Origin + '/api/preferences/servers' && r.method() === 'POST' && r.postData() === JSON.stringify({ view }));
+  let said = viewSaved('list');
+  await page.locator('#server-view').getByRole('button', { name: 'List', exact: true }).click();
+  assert.equal((await (await said).response()).status(), 204);
+  assert.deepEqual(await views(), ['Cards:false', 'List:true']); assert.equal(await rootView(), 'list');
+  assert.equal(await page.locator('#servers .server-row').count(), 0, 'the cards stayed beside the list');
+  assert.deepEqual(await page.locator('#servers .server-table thead th').allTextContents(), ['Server', 'Address', 'Kind', 'Accounts', 'State', 'Actions']);
+  const lines = () => page.locator('#servers tr.server-line').evaluateAll(list => list.map(r => ({
+    id: r.dataset.server, name: r.querySelector('.line-link').textContent, state: r.querySelector('.col-state .server-state').textContent, accounts: r.querySelector('.col-accounts').textContent })));
+  assert.deepEqual(await lines(), cards, 'the list and the cards hold different servers');
+  const buildLine = page.locator(`#servers tr.server-line[data-server="${buildID}"]`);
+  assert.equal(await buildLine.locator('.col-kind').textContent(), 'Terminal (SSH)');
+  assert.match(await buildLine.locator('.col-address').textContent(), /:22$/);
+  assert.equal(await buildLine.locator('.col-address').textContent(), await buildLine.locator('.line-address').textContent());
+  assert.equal(await buildLine.getByRole('link', { name: 'Edit', exact: true }).getAttribute('href'), `/servers/${buildID}`);
+  assert.equal(await buildLine.getByRole('rowheader').locator('.line-link').getAttribute('href'), `/servers/${buildID}`);
+  // Every column at a desk; on a phone the address and the state move under
+  // the name, and the switch keeps its words for a screen reader.
+  const shownCells = () => buildLine.locator('th, td').evaluateAll(list => list.filter(c => c.checkVisibility()).map(c => c.className));
+  for (const [width, columns, sub] of [[1280, ['col-server', 'col-address', 'col-kind', 'col-accounts', 'col-state', 'col-actions'], false], [1024, ['col-server', 'col-accounts', 'col-state', 'col-actions'], true], [390, ['col-server', 'col-actions'], true]]) {
+    await page.setViewportSize({ width, height: 1000 });
+    assert.deepEqual(await shownCells(), columns, `the list showed other columns at ${width}px`);
+    assert.equal(await buildLine.locator('.line-sub').isVisible(), sub, `the address under the name at ${width}px`);
+    if (width === 390) assert(await buildLine.locator('.line-sub .line-state').isVisible(), 'the state did not move under the name on a phone');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `the list scrolled sideways at ${width}px`);
+  }
+  assert.deepEqual(await page.locator('#server-view .segment').evaluateAll(list => list.map(b => b.getAttribute('aria-pressed') + b.textContent)), ['falseCards', 'trueList']);
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  // The choice arrives with the page itself.
+  await page.reload(); await settled(); await buildLine.waitFor();
+  assert.equal(await rootView(), 'list'); assert.deepEqual(await views(), ['Cards:false', 'List:true']);
+  assert.equal(await page.locator('#servers .server-row').count(), 0);
+  // Many servers in folders: each folder its own table, the columns the
+  // same; Find hides lines, folders and tables with no match; a folder opens
+  // and closes as with the cards.
+  const many = structuredClone(list); const shelfID = 'b'.repeat(31) + 'c';
+  many.folders = [{ id: shelfID, name: 'Shelf' }];
+  for (let i = 0; i < 8; i++) many.servers.push({ ...structuredClone(many.servers.find(s => s.id === buildID)), id: 'e'.repeat(31) + i, name: `Rack ${i}`, hostname: `10.20.0.${60 + i}`, addresses: [`10.20.0.${60 + i}`], accounts: [], ...(i < 3 ? { folder: shelfID } : {}) });
+  // With no folders the list is one table, which hides while nothing matches.
+  const flat = structuredClone(many); flat.folders = []; for (const server of flat.servers) delete server.folder;
+  await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(flat) }));
+  await page.reload(); await settled(); await page.locator('#servers .server-table').waitFor();
+  assert.equal(await page.locator('#servers .folder').count(), 0); assert.equal(await page.locator('#servers .server-table').count(), 1);
+  await page.locator('#server-find').fill('nothing like it'); await page.waitForTimeout(100);
+  assert(await page.locator('#server-find-none').isVisible(), 'nothing matching is not said');
+  assert(await page.locator('#servers .server-table-wrap').isHidden(), 'an empty table stayed');
+  await page.locator('#server-find').fill('rack 2'); await page.waitForTimeout(100);
+  assert(await page.locator('#servers .server-table-wrap').isVisible()); assert.deepEqual(await page.locator('#servers tr.server-line:visible .line-link').allTextContents(), ['Rack 2']);
+  await page.unroute(config.Origin + '/api/servers');
+  await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(many) }));
+  await page.reload(); await settled(); await page.locator('#servers .folder').first().waitFor();
+  assert.deepEqual(await page.locator('#servers .folder-name').allTextContents(), ['Shelf', 'Other servers']);
+  assert.deepEqual(await page.locator('#servers .folder-count').allTextContents(), ['3 servers', `${many.servers.length - 3} servers`]);
+  assert.equal(await page.locator('#servers .folder[data-folder="s:' + shelfID + '"] tr.server-line').count(), 3);
+  assert.equal(await page.locator('#servers .server-table').count(), 2);
+  const widths = await page.locator('#servers .server-table thead tr').evaluateAll(list => list.map(r => [...r.cells].map(c => Math.round(c.getBoundingClientRect().width)).join(' ')));
+  assert.equal(new Set(widths).size, 1, `the folders' columns do not line up: ${widths.join(' / ')}`);
+  assert(await page.locator('#server-find-row').isVisible(), 'Find is missing beside the list');
+  const shownLines = () => page.locator('#servers tr.server-line:visible .line-link').allTextContents();
+  await page.locator('#server-find').fill('rack 1'); await page.waitForTimeout(100);
+  assert.deepEqual(await shownLines(), ['Rack 1']);
+  assert(await page.locator('#servers .folder[data-other]').isHidden(), 'a folder with no match still shows');
+  await page.locator('#server-find').fill('10.20.0.65'); await page.waitForTimeout(100);
+  assert.deepEqual(await shownLines(), ['Rack 5']);
+  assert(await page.locator('#servers .folder[data-folder="s:' + shelfID + '"]').isHidden());
+  await page.locator('#server-find').fill('nothing like it'); await page.waitForTimeout(100);
+  assert(await page.locator('#server-find-none').isVisible(), 'nothing matching is not said');
+  assert.equal(await page.locator('#servers .server-table-wrap:visible').count(), 0, 'an empty table stayed');
+  await page.locator('#server-find').fill(''); await page.waitForTimeout(100);
+  assert.equal(await page.locator('#servers tr.server-line:visible').count(), many.servers.length);
+  const shelfToggle = page.locator('#servers .folder[data-folder="s:' + shelfID + '"] .folder-toggle');
+  await shelfToggle.click(); assert.equal(await shelfToggle.getAttribute('aria-expanded'), 'false');
+  assert(await page.locator('#servers .folder[data-folder="s:' + shelfID + '"] .folder-body').isHidden(), 'a closed folder still shows its table');
+  await shelfToggle.click(); assert(await page.locator('#servers .folder[data-folder="s:' + shelfID + '"] .folder-body').isVisible());
+  await page.unroute(config.Origin + '/api/servers');
+  // A choice not saved is said, and lasts on this page.
+  await page.route(config.Origin + '/api/preferences/servers', route => route.fulfill({ status: 503, body: '' }));
+  await page.reload(); await settled(); await buildLine.waitFor();
+  await page.locator('#server-view').getByRole('button', { name: 'Cards', exact: true }).click();
+  await page.locator('#notice').filter({ hasText: /^The view was not saved: it lasts until you leave this page.$/ }).waitFor();
+  assert.equal(await page.locator('#servers .server-row').count(), cards.length); assert.deepEqual(await views(), ['Cards:true', 'List:false']);
+  await page.unroute(config.Origin + '/api/preferences/servers');
+  await page.reload(); await settled(); await buildLine.waitFor();
+  assert.equal(await rootView(), 'list', 'a choice the server refused was kept');
+  // And back to cards, kept.
+  said = viewSaved('cards');
+  await page.locator('#server-view').getByRole('button', { name: 'Cards', exact: true }).click();
+  assert.equal((await (await said).response()).status(), 204);
+  await page.reload(); await settled(); await row('Build box').waitFor();
+  assert.equal(await rootView(), ''); assert.equal(await page.locator('#servers table').count(), 0);
+  assert.deepEqual(await views(), ['Cards:true', 'List:false']);
   await page.goto(config.Origin + '/'); await accessCard.waitFor(); await settled();
 
   stage = 'a refused key';
@@ -419,45 +620,122 @@ try {
   // The key worked once, so its account says it is on the server.
   await page.goto(`${config.Origin}/servers/${buildID}`); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
   assert.equal(await card('deploy').locator('.account-state').textContent(), 'Set up');
-  assert.deepEqual(await card('deploy').locator('.server-account-actions button').allTextContents(), ['Change who', 'Replace key', 'Remove']);
+  assert.deepEqual(await card('deploy').locator('.server-account-actions button').allTextContents(), ['Remove']);
 
   stage = 'replace the key';
+  // The key is changed on the account's own page, which the card's Edit opens.
+  await card('deploy').getByRole('link', { name: 'Edit', exact: true }).click();
+  await page.waitForURL(`${config.Origin}/accounts/${deployID}`); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('h1').textContent(), 'deploy'); assert.equal(await page.locator('#back-link').textContent(), 'Accounts');
+  const signIn = page.locator('#account-view-card .signin-card');
+  assert.equal(await signIn.locator('.account-state').textContent(), 'Set up');
+  assert.deepEqual(await signIn.locator('.record-actions button').allTextContents(), ['Replace key', 'Use a password instead']);
   // Replacing asks first and shows no line until a new key exists.
-  await card('deploy').getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' }); await settled();
+  await signIn.getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' }); await settled();
   assert.equal(await page.locator('#key-title').textContent(), 'Replace the key for deploy?');
   assert(await page.locator('#key-steps').isHidden(), 'replacing showed a line before a new key existed');
   assert(await page.locator('#key-system').isHidden(), 'replacing offered a system before there was a line');
   assert.deepEqual(await page.locator('#key-dialog .dialog-actions button:visible').allTextContents(), ['Cancel', 'Make the new key']);
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
-  assert.equal(await card('deploy').locator('.account-state').textContent(), 'Set up', 'Cancel made a key');
+  assert.equal(await signIn.locator('.account-state').textContent(), 'Set up', 'Cancel made a key');
   // The new key waits beside the current one, which goes on working.
-  await card('deploy').getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await signIn.getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
   await page.locator('#key-make').click(); await page.locator('#key-title').filter({ hasText: /^Switch deploy to the new key$/ }).waitFor(); await settled();
   assert.equal(await sheetNotice('key-dialog').textContent(), '', 'the sheet repeated its own lead as a notice');
   assert.equal(await page.locator('#key-step-run').textContent(), 'Add the new key’s line, once:');
   const nextKey = await page.locator('#key-command').textContent(); assert.match(nextKey, keyLine); assert.notEqual(nextKey, firstKey);
   assert.deepEqual(await page.locator('#key-dialog .dialog-actions button:visible').allTextContents(), ['Discard the new key', 'Later', 'Use the new key']);
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
-  assert.equal(await card('deploy').locator('.account-state').textContent(), 'New key waiting');
+  assert.equal(await signIn.locator('.account-state').textContent(), 'New key waiting');
   // A waiting key can be dropped; the current one stays.
-  await card('deploy').getByRole('button', { name: 'Switch to the new key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await signIn.getByRole('button', { name: 'Switch to the new key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#key-command').textContent(), nextKey, 'the sheet showed another key than the one waiting');
   await page.locator('#key-keep').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
   await page.locator('#notice').filter({ hasText: /^The new key was destroyed\. The current one stays\.$/ }).waitFor(); await settled();
-  assert.equal(await card('deploy').locator('.account-state').textContent(), 'Set up');
-  // Switching makes the new key the one used: the card asks for its first
+  assert.equal(await signIn.locator('.account-state').textContent(), 'Set up');
+  // Switching makes the new key the one used: the account asks for its first
   // session again, and the open terminal goes on.
-  await card('deploy').getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await signIn.getByRole('button', { name: 'Replace key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
   await page.locator('#key-make').click(); await page.locator('#key-title').filter({ hasText: /^Switch deploy to the new key$/ }).waitFor(); await settled();
   const usedKey = await page.locator('#key-command').textContent(); assert.notEqual(usedKey, nextKey);
   await page.locator('#key-switch').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
   await page.locator('#notice').filter({ hasText: /^deploy uses the new key now\. The old key is destroyed: its line can come off the server\.$/ }).waitFor(); await settled();
+  assert.equal(await signIn.locator('.account-state').textContent(), 'Not set up yet');
+  await page.goto(`${config.Origin}/servers/${buildID}`); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
   assert.equal(await card('deploy').locator('.account-state').textContent(), 'Not set up yet');
   await card('deploy').getByRole('button', { name: 'Put the key on the server', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#key-command').textContent(), usedKey, 'the switch did not make the new key the one used');
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
   await terminal.locator('.xterm-helper-textarea').focus(); await terminal.keyboard.type('after-switch');
   await terminal.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('after-switch'));
+
+  stage = 'change the kind';
+  // ADR 0018. A password account on terminals alone becomes a key account
+  // through a key that waits beside the password; a key account becomes a
+  // password account at once, and its key is destroyed.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#new-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' });
+  if (await page.locator('#account-kind').isVisible()) await page.locator('#account-kind [data-kind=password]').click();
+  await page.locator('#account-user').fill('ops'); await page.locator('#account-secret').fill(config.SharedPassword); await page.locator('#account-servers .pick-server').filter({ has: page.locator('strong', { hasText: /^Build box$/ }) }).locator('input').check();
+  await page.locator('#account-submit').click(); await page.waitForURL(/\/accounts\/[a-f0-9]{32}$/); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  const opsSignIn = page.locator('#account-view-card .signin-card');
+  assert.equal(await opsSignIn.locator('.record-name').textContent(), 'Password');
+  assert.deepEqual(await opsSignIn.locator('.record-actions button').allTextContents(), ['Change password', 'Use a key instead']);
+  // Asked first, with no line until the key exists.
+  await opsSignIn.getByRole('button', { name: 'Use a key instead', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#key-title').textContent(), 'Use a key for ops instead?');
+  assert.equal(await page.locator('#key-lead').textContent(), 'Keybash makes a key. The password keeps working until you switch, so nobody is cut off. Then Keybash forgets the password.');
+  assert(await page.locator('#key-steps').isHidden() && await page.locator('#key-system').isHidden(), 'the sheet showed a line before the key existed');
+  assert.deepEqual(await page.locator('#key-dialog .dialog-actions button:visible').allTextContents(), ['Cancel', 'Make the key']);
+  await page.locator('#key-make').click(); await page.locator('#key-title').filter({ hasText: /^Switch ops to the key$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#key-lead').textContent(), 'The password keeps working until you switch.');
+  assert.equal(await page.locator('#key-step-run').textContent(), 'Add the key’s line, once:');
+  assert.equal(await page.locator('#key-step-end').textContent(), 'Then use the key. Keybash forgets the password.');
+  const opsKey = await page.locator('#key-command').textContent(); assert.match(opsKey, new RegExp(keyLine.source.replaceAll('deploy', 'ops')));
+  assert.deepEqual(await page.locator('#key-dialog .dialog-actions button:visible').allTextContents(), ['Keep the password', 'Later', 'Use the key']);
+  await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
+  assert.equal(await opsSignIn.locator('.account-state').textContent(), 'Key waiting');
+  assert.deepEqual(await opsSignIn.locator('.record-actions button').allTextContents(), ['Switch to the key', 'Change password']);
+  // Keeping the password destroys the key; making one again and switching
+  // forgets the password.
+  await opsSignIn.getByRole('button', { name: 'Switch to the key', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await page.locator('#key-keep').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^The key was destroyed\. The password stays\.$/ }).waitFor(); await settled();
+  assert.equal(await opsSignIn.locator('.account-state-none').count(), 1, 'a dropped key still shows');
+  await opsSignIn.getByRole('button', { name: 'Use a key instead', exact: true }).click(); await page.locator('#key-dialog').waitFor({ state: 'visible' });
+  await page.locator('#key-make').click(); await page.locator('#key-title').filter({ hasText: /^Switch ops to the key$/ }).waitFor(); await settled();
+  const opsUsed = await page.locator('#key-command').textContent(); assert.notEqual(opsUsed, opsKey);
+  await page.locator('#key-switch').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^ops uses the key now\. Keybash has forgotten the password\.$/ }).waitFor(); await settled();
+  assert.equal(await opsSignIn.locator('.record-name').textContent(), 'Key');
+  assert.equal(await opsSignIn.locator('.account-state').textContent(), 'Not set up yet');
+  assert.deepEqual(await opsSignIn.locator('.record-actions button').allTextContents(), ['Put the key on the server', 'Replace key', 'Use a password instead']);
+  // Back to a password, at once, said before it is sent.
+  await opsSignIn.getByRole('button', { name: 'Use a password instead', exact: true }).click(); await page.locator('#secret-dialog').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#secret-title').textContent(), 'Use a password for ops?');
+  assert.equal(await page.locator('#secret-lead').textContent(), 'Type the password ops has on Build box. Keybash uses it from the next session on and destroys the key at once; open sessions stay.');
+  assert.equal(await page.locator('#secret-label').textContent(), 'The password ops has'); assert.equal(await page.locator('#secret-submit').textContent(), 'Use the password');
+  await page.locator('#secret-new').fill(config.SharedPassword); await page.locator('#secret-submit').click(); await page.locator('#secret-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^Keybash signs in as ops on Build box with the password from now on\. The key is destroyed: its line can come off the server\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#secret-new').inputValue(), '', 'the typed password stayed on the page');
+  assert.equal(await opsSignIn.locator('.record-name').textContent(), 'Password');
+  assert.deepEqual(await opsSignIn.locator('.record-actions button').allTextContents(), ['Change password', 'Use a key instead']);
+  // Change password is the same sheet in its own words.
+  await opsSignIn.getByRole('button', { name: 'Change password', exact: true }).click(); await page.locator('#secret-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#secret-title').textContent(), 'New password for ops'); assert.equal(await page.locator('#secret-submit').textContent(), 'Save the password');
+  await page.locator('#secret-cancel').click(); await page.locator('#secret-dialog').waitFor({ state: 'hidden' });
+  // The record says which way each change went.
+  await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await page.locator('.activity-entry').first().waitFor(); await settled();
+  assert.deepEqual((await page.locator('.activity-sentence').allTextContents()).slice(0, 5), ['alice switched ops on Build box from its key to a password', 'alice switched ops on Build box from its password to a key',
+    'alice made a key to replace the password of ops on Build box', 'alice dropped the waiting key of ops on Build box, which keeps its password', 'alice made a key to replace the password of ops on Build box']);
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#account-list .account-row', { hasText: 'ops' }).getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-remove').click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  await page.locator('#confirm-delete').click(); await page.waitForURL(config.Origin + '/accounts'); await page.locator('#notice').filter({ hasText: /^ops was removed\.$/ }).waitFor(); await settled();
+  await page.goto(`${config.Origin}/servers/${buildID}`); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  assert.deepEqual(await page.locator('.server-account-name').allTextContents(), ['deploy']);
+  await terminal.locator('.xterm-helper-textarea').focus(); await terminal.keyboard.type('after-kinds');
+  await terminal.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('after-kinds'));
 
   stage = 'a Windows server';
   // Marked Windows, the server's key steps start in PowerShell; the shell
@@ -578,6 +856,34 @@ try {
   assert.equal(await row('Desk').locator('.server-state').textContent(), 'Ready');
   assert(await page.locator('#attention').isHidden() && await page.locator('#rail-attention').isHidden(), 'the alarm outlived the check');
 
+  stage = 'desktop: move it';
+  // A desktop moves the same way. A different certificate at the new address
+  // asks for the line from its own screen, and the page never shows the
+  // print it asks for; a line that differs keeps the sheet where it was.
+  await page.goto(config.Origin + deskPath); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#server-edit').click(); await page.locator('#edit-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#edit-port-label').textContent(), 'RDP port');
+  await page.locator('#edit-address').fill('10.20.0.28'); await page.locator('#edit-submit').click();
+  await page.locator('#edit-paste').waitFor({ state: 'visible' }); await settled();
+  assert.deepEqual(await editSays(), [false, false, true, 'Compare and save']);
+  assert(await page.locator('#edit-verify').isChecked() && await page.locator('#edit-verify-choice').isVisible(), 'the check was not chosen from the start');
+  assert.doesNotMatch(await page.locator('#edit-dialog').textContent(), new RegExp(config.Elsewhere.slice(7)), 'the page showed the fingerprint it asks for');
+  await page.locator('#edit-answer').fill(config.Renewed); await page.locator('#edit-submit').click();
+  await sheetNotice('edit-dialog').filter({ hasText: /not what the server shows/ }).waitFor(); await settled();
+  assert(await page.locator('#edit-paste').isVisible() && await page.locator('#edit-answer').inputValue() === config.Renewed, 'a line that differs started the comparison over');
+  // Unticked, it says what that risks, and the answer to the last line goes.
+  await page.locator('#edit-verify').uncheck();
+  assert(await page.locator('#edit-steps').isHidden() && await page.locator('#edit-unchecked').isVisible(), 'unticking the check did not say what it risks');
+  assert.equal(await page.locator('#edit-submit').textContent(), 'Save without checking');
+  assert.equal(await sheetNotice('edit-dialog').textContent(), '', 'the answer to the last line stayed');
+  await page.locator('#edit-verify').check(); await page.locator('#edit-answer').fill(config.Elsewhere); await page.locator('#edit-submit').click();
+  await page.locator('#edit-dialog').waitFor({ state: 'hidden' }); await settled();
+  assert.equal(await page.locator('#notice').textContent(), 'Desk moved to 10.20.0.28:3389, with its new identity. Open sessions to it were closed.');
+  assert.equal(await page.locator('#server-name-now').textContent(), 'Desk · 10.20.0.28:3389');
+  assert.equal(await page.locator('#server-card .server-state').textContent(), 'Ready');
+  assert.equal((await page.request.post(`${config.Origin}/__fixture/next-minute`, { headers: { 'X-Fixture-Control': config.Control } })).status(), 204);
+  await page.goto(config.Origin + '/servers'); await row('Desk').waitFor(); await settled();
+
   stage = 'desktop: add without checking';
   await page.locator('#add-server').click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
   await page.locator('#server-kind [data-protocol=rdp]').click();
@@ -617,7 +923,10 @@ try {
   await page.locator('#account-cancel').click(); await page.locator('#account-dialog').waitFor({ state: 'hidden' });
   assert.equal(await card('kbtest').locator('.server-account-how').textContent(), 'Password kept by Keybash');
   assert.match(await card('kbtest').locator('.server-account-set').textContent(), /^Set by alice \(you\) on /);
-  await card('kbtest').getByRole('button', { name: 'Change password', exact: true }).click(); await page.locator('#secret-dialog').waitFor({ state: 'visible' });
+  // Its password is changed on the account's own page.
+  await card('kbtest').getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-view-card .signin-card').getByRole('button', { name: 'Change password', exact: true }).click(); await page.locator('#secret-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#secret-lead').textContent(), 'Change it on Desk first, then type the new one here. Keybash uses it from the next session on; open sessions stay.');
   await page.locator('#secret-new').fill(`${sharedPassword}-2`); await page.locator('#secret-form button[type=submit]').click();
   await page.locator('#notice').filter({ hasText: /^Keybash uses the new password for kbtest on Desk from the next session on\.$/ }).waitFor(); await settled();
   assert.equal(await page.locator('#secret-new').inputValue(), '', 'the new password stayed on the page');
@@ -674,12 +983,27 @@ try {
   const sentences = await page.locator('.activity-sentence').allTextContents();
   assert.equal(sentences[0], 'alice took bob off kbtest on Desk', 'the newest entry is not the last change');
   assert(sentences.includes('alice added Build box (terminal at 10.20.0.7:22)'), 'the added server is not in the record');
+  assert(sentences.includes('alice moved Build box from 10.20.0.7:22 to 10.20.0.17:22'), 'the move is not in the record');
+  // Added straight into a folder, the line says which; a desktop added
+  // unchecked into one carries five details, the most of any kind, and reads.
+  await page.route(config.Origin + '/api/activity', async route => {
+    const response = await route.fetch(), data = await response.json();
+    const added = data.entries.find(e => e.kind === 'server-added' && e.server_name === 'Build box'), seq = Math.max(...data.entries.map(e => e.seq));
+    data.entries.unshift({ ...added, seq: seq + 2, detail: { ...added.detail, folder: 'Production' } },
+      { ...added, seq: seq + 1, server_name: 'Desk', detail: { protocol: 'rdp', fingerprint: added.detail.fingerprint, address: '10.20.0.8:3389', unchecked: 'yes', folder: 'Finance' } });
+    data.entries = data.entries.slice(0, 50);
+    await route.fulfill({ response, body: JSON.stringify(data) });
+  });
+  await page.reload(); await page.locator('.activity-entry, #notice:not(:empty)').first().waitFor(); await settled();
+  assert.equal(await page.locator('#notice').textContent(), '', 'the page refused an entry with five details');
+  assert.deepEqual((await page.locator('.activity-sentence').allTextContents()).slice(0, 2), ['alice added Build box (terminal at 10.20.0.7:22) into the folder Production', 'alice added Desk (desktop at 10.20.0.8:3389) into the folder Finance, without checking it on its own screen']);
+  await page.unroute(config.Origin + '/api/activity'); await page.reload(); await page.locator('.activity-entry').first().waitFor(); await settled();
   assert(sentences.some(text => /^alice signed in/.test(text)), 'the sign-in is not in the record');
   assert(await page.locator('#activity-broken').isHidden(), 'the record says it broke');
   assert.equal(await page.locator('.activity-day').first().textContent(), 'Today');
   // Filters narrow it; Show everything takes them away.
   await page.locator('#activity-what').selectOption('people'); await settled();
-  for (const text of await page.locator('.activity-sentence').allTextContents()) assert.match(text, /invited|made|blocked|unblocked|reset|started|deleted|gave/, `the people filter showed: ${text}`);
+  for (const text of await page.locator('.activity-sentence').allTextContents()) assert.match(text, /invited|made|blocked|unblocked|reset|started|deleted|gave|who uses Keybash/, `the people filter showed: ${text}`);
   // No terminal was opened here, so there are no command lines, and the page says so.
   await page.locator('#activity-what').selectOption('commands'); await settled();
   assert.equal(await page.locator('.activity-entry').count(), 0, 'the command lines filter showed entries no terminal wrote');
@@ -700,6 +1024,460 @@ try {
   await page.locator('#activity-clear').click(); await settled();
   assert(await page.locator('#activity-scope').isHidden(), 'the one-server note stayed for every server');
   assert.equal((await page.locator('.activity-sentence').allTextContents())[0], 'alice took bob off kbtest on Desk', 'the name did not come back');
+
+  stage = 'accounts across servers';
+  // ADR 0018. The Accounts page lists each account once, wherever it is. Its
+  // own page puts it on more servers, a password only when typed again, and
+  // a server's page shows it with where else it is.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await page.locator('#accounts-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('h1').textContent(), 'Accounts');
+  const kbRow = page.locator('#account-list .account-row', { hasText: 'kbtest' });
+  assert.equal(await page.locator('#account-list .account-row').count(), 1);
+  assert.equal(await kbRow.locator('.record-meta').textContent(), 'Password kept by Keybash · Desk');
+  await kbRow.getByRole('link', { name: 'Edit', exact: true }).click(); await page.waitForURL(/\/accounts\/[a-f0-9]{32}$/); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('h1').textContent(), 'kbtest'); assert.equal(await page.locator('#back-link').textContent(), 'Accounts');
+  assert.equal(await page.locator('#lead').textContent(), 'Password kept by Keybash · on Desk');
+  const places = page.locator('#account-places .place-row');
+  assert.deepEqual(await places.locator('.record-name').allTextContents(), ['Desk']);
+  assert.equal(await places.getByRole('button', { name: 'Take off', exact: true }).count(), 0, 'its only server offered Take off');
+  await page.locator('#account-add-servers').click(); await page.locator('#place-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#place-title').textContent(), 'Put kbtest on more servers');
+  const pick = name => page.locator('#place-servers .pick-server').filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+  assert(await pick('Desk').locator('input').isDisabled(), 'a server it is on could be ticked again');
+  assert.equal(await pick('Desk').locator('.pick-text span').textContent(), 'On it already');
+  assert(await page.locator('#place-proof-field').isVisible(), 'a password went on with nothing typed again');
+  await pick('Side').locator('input').check();
+  // A wrong password changes nothing, and leaves nothing in its field.
+  await page.locator('#place-proof').fill('not the password'); await page.locator('#place-submit').click();
+  await sheetNotice('place-dialog').filter({ hasText: /^That is not this account’s password, so nothing changed\. Keybash records each wrong try\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#place-proof').inputValue(), '', 'a wrong password stayed in its field');
+  assert.deepEqual(await places.locator('.record-name').allTextContents(), ['Desk'], 'a wrong password put it on');
+  await page.locator('#place-proof').fill(`${sharedPassword}-2`); await page.locator('#place-submit').click(); await page.locator('#place-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^kbtest is on Side now\. Everyone on it can connect there\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#place-proof').inputValue(), '', 'the typed password stayed on the page');
+  assert.equal(await page.locator('#lead').textContent(), 'Password kept by Keybash · on 2 servers');
+  assert.deepEqual(await places.locator('.record-name').allTextContents(), ['Desk', 'Side']);
+  assert.equal(await places.getByRole('button', { name: 'Take off', exact: true }).count(), 2);
+  // Each server's page shows it once, says where else it is, and takes it
+  // off that server only, asking first.
+  await places.filter({ hasText: 'Side' }).getByRole('link', { name: 'Side', exact: true }).click(); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await card('kbtest').locator('.server-account-how').textContent(), 'Password kept by Keybash · also on 1 other server');
+  assert.deepEqual(await card('kbtest').locator('.server-account-actions button').allTextContents(), ['Take off']);
+  await card('kbtest').getByRole('button', { name: 'Take off', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#delete-title').textContent(), 'Take this account off the server?'); assert.equal(await page.locator('#delete-name').textContent(), 'kbtest on Side');
+  await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Taken off: kbtest on Side\.$/ }).waitFor(); await settled();
+  assert.equal(await card('kbtest').count(), 0); await page.locator('#accounts .empty-state').waitFor();
+  // The other door: on a server's page, an account you have goes on it.
+  await page.locator('#add-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' });
+  assert(await page.locator('#account-door').isVisible(), 'a server offered no account you have');
+  await page.locator('#account-door .segment[data-door=have]').click();
+  assert(await page.locator('#account-new').isHidden() && await page.locator('#account-have').isVisible());
+  assert.equal(await page.locator('#account-submit').textContent(), 'Put it on');
+  assert.deepEqual(await page.locator('#account-choices .role-option strong').allTextContents(), ['kbtest']); assert(await page.locator('#account-choices input').isChecked());
+  assert(await page.locator('#account-proof-field').isVisible(), 'a password went on with nothing typed again');
+  await page.locator('#account-proof').fill(`${sharedPassword}-2`); await page.locator('#account-submit').click(); await page.locator('#account-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^kbtest is on Side now\. Everyone on it can connect there\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#account-proof').inputValue(), '', 'the typed password stayed on the page');
+  assert.equal(await card('kbtest').locator('.server-account-how').textContent(), 'Password kept by Keybash · also on 1 other server');
+  // A new account from the Accounts page goes on the servers ticked, and
+  // its own page opens.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#new-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#account-title').textContent(), 'New account'); assert(await page.locator('#account-door').isHidden());
+  if (await page.locator('#account-kind').isVisible()) await page.locator('#account-kind [data-kind=password]').click();
+  await page.locator('#account-user').fill('kbtest');
+  const pickNew = name => page.locator('#account-servers .pick-server').filter({ has: page.locator('strong', { hasText: new RegExp(`^${name}$`) }) });
+  assert.equal(await pickNew('Desk').locator('.pick-text span').textContent(), 'Has an account named kbtest');
+  await page.locator('#account-user').fill('ops'); await page.locator('#account-secret').fill(sharedPassword);
+  await page.locator('#account-submit').click(); await sheetNotice('account-dialog').filter({ hasText: /^Choose at least one server\.$/ }).waitFor();
+  await page.locator('#account-secret').fill(sharedPassword);
+  await pickNew('Desk').locator('input').check(); await pickNew('Side').locator('input').check();
+  await page.locator('#account-submit').click(); await page.waitForURL(/\/accounts\/[a-f0-9]{32}$/); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#notice').filter({ hasText: /^ops on 2 servers is saved\. Choose who signs in with it\.$/ }).waitFor();
+  assert.equal(await page.locator('h1').textContent(), 'ops'); assert.deepEqual(await places.locator('.record-name').allTextContents(), ['Desk', 'Side']);
+  assert.equal(await page.locator('#account-secret').inputValue(), '', 'the typed password stayed on the page');
+  // Removing the whole account asks first, and it leaves every server.
+  await page.locator('#account-remove').click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#delete-title').textContent(), 'Remove this account?'); assert.equal(await page.locator('#delete-name').textContent(), 'ops');
+  await page.locator('#confirm-delete').click(); await page.waitForURL(config.Origin + '/accounts'); await page.locator('#notice').filter({ hasText: /^ops was removed\.$/ }).waitFor(); await settled();
+  assert.deepEqual(await page.locator('#account-list .account-row-name').allTextContents(), ['kbtest']);
+  // The list is checked whole: each account named by exactly the servers it
+  // is on, and a key, or one waiting, on terminals alone. A list that does not fit is
+  // refused, and no account shows.
+  const shape = await (await page.request.get(config.Origin + '/api/servers', { headers: { 'X-Keybash-Request': '1' } })).json();
+  const kb = shape.accounts.find(a => a.username === 'kbtest'), side = shape.servers.find(s => s.name === 'Side');
+  assert.deepEqual(kb.servers.map(p => p.server).sort(), shape.servers.filter(s => s.accounts.includes(kb.id)).map(s => s.id).sort());
+  const unnamed = structuredClone(shape); unnamed.servers.find(s => s.id === side.id).accounts = [];
+  const strayed = structuredClone(shape); strayed.servers.find(s => s.id !== side.id && !s.accounts.includes(kb.id))?.accounts.push(kb.id);
+  const keyed = structuredClone(shape); Object.assign(keyed.accounts.find(a => a.id === kb.id), { kind: 'ssh-key', line: `restrict,pty ssh-ed25519 ${'A'.repeat(68)} keybash`, fingerprint: `SHA256:${'A'.repeat(43)}` });
+  const twice = structuredClone(shape); twice.accounts.push(structuredClone(twice.accounts[0]));
+  // A key waiting to replace a password is for terminals alone too.
+  const waitingKey = structuredClone(shape); Object.assign(waitingKey.accounts.find(a => a.id === kb.id), { next: `restrict,pty ssh-ed25519 ${'A'.repeat(68)} keybash`, next_fingerprint: `SHA256:${'B'.repeat(43)}` });
+  for (const [what, bad] of [['an account its server does not name', unnamed], ['a server naming an account not on it', strayed], ['a key on a desktop', keyed], ['a key waiting on a desktop', waitingKey], ['an account listed twice', twice]]) {
+    if (bad === strayed && !shape.servers.some(s => s.id !== side.id && !s.accounts.includes(kb.id))) continue;
+    await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(bad) }));
+    await page.goto(config.Origin + '/accounts'); await settled();
+    await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await page.locator('#account-list .account-row').count(), 0, `the page showed a list with ${what}`);
+    await page.unroute(config.Origin + '/api/servers');
+  }
+  await page.goto(config.Origin + '/accounts'); await settled(); await page.locator('#account-list .account-row').first().waitFor();
+
+  stage = 'access on request';
+  // ADR 0019. An approver, invited as one, is put on kbtest needing approval;
+  // asking gives nothing until an administrator approves it on Requests, and
+  // the time ends when asked, or at End now, leaving her on it. A denial says why.
+  assert.equal((await page.request.post(`${config.Origin}/__fixture/next-minute`, { headers: { 'X-Fixture-Control': config.Control } })).status(), 204);
+  assert.equal(await page.locator('#role-dialog input[value=approver]').count(), 1, 'a role cannot be changed to Approver');
+  await page.locator('.rail-item[data-page=users]').click(); await page.waitForURL(config.Origin + '/users'); await settled();
+  await page.locator('#invite-person').click(); await page.locator('#invite-dialog').waitFor({ state: 'visible' });
+  assert.deepEqual(await page.locator('#invite-dialog .role-option strong').allTextContents(), ['User', 'Approver', 'Auditor', 'Administrator']);
+  await page.locator('#invite-name').fill('carol'); await page.locator('#invite-dialog input[value=approver]').check(); await page.locator('#invite-form button[type=submit]').click();
+  await page.locator('#code-dialog').waitFor({ state: 'visible' }); await settled();
+  const carolCode = await page.locator('#person-code').textContent(); await page.locator('#close-code').click();
+  assert.equal(await page.locator('.person', { hasText: 'carol' }).locator('.record-meta').textContent(), 'Approver');
+  // Carol takes up her invitation in a browser of her own.
+  const carolContext = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 1000 } });
+  const carol = await carolContext.newPage();
+  carol.on('pageerror', error => errors.push(error.name));
+  carol.on('request', request => { if (!request.url().startsWith(config.Origin + '/')) external.push('external request'); });
+  const carolSettled = () => carol.waitForFunction(() => !document.getElementById('logout')?.disabled);
+  const carolPassword = 'Synthetic approver password 2026!';
+  await carol.goto(config.Origin + '/login'); await carol.locator('#show-claim').click(); await carol.locator('#claim').waitFor({ state: 'visible' });
+  await carol.locator('#claim-user').fill('carol'); await carol.locator('#claim-code').fill(carolCode); await carol.locator('#claim-password').fill(carolPassword); await carol.locator('#claim-confirm').fill(carolPassword); await carol.locator('#claim button').click();
+  await carol.waitForURL(config.Origin + '/'); await carol.locator('#enroll').waitFor({ state: 'visible' }); await carolSettled();
+  await carol.locator('#begin-enroll').click(); await carol.locator('#seed-panel').waitFor({ state: 'visible' }); const carolSeed = await carol.locator('#seed').textContent(); await carolSettled();
+  await carol.locator('#enrollment-code').fill(otp(carolSeed, Math.floor(Date.now() / 30000))); await carol.locator('#enrollment button').click(); await carol.locator('#recovery').waitFor({ state: 'visible' }); await carolSettled();
+  await carol.locator('#saved-recovery').click(); await carol.locator('#vault').waitFor({ state: 'visible' }); await carolSettled();
+  assert.equal(await carol.locator('h1').textContent(), 'Your servers');
+  assert.deepEqual(await carol.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page)), ['access', 'files', 'requests', 'account']);
+  await carol.locator('#access .empty-state').waitFor();
+
+  // On Requests, alice starts a rule for kbtest (ADR 0019). Only people on
+  // it are listed, so carol, not on it yet, is not; ticking someone who
+  // connects directly asks first, and Cancel leaves them so.
+  await page.locator('.rail-item[data-page=requests]').click(); await page.waitForURL(config.Origin + '/requests'); await page.locator('#requests-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#requests-empty .empty-title').textContent(), 'No rules yet');
+  assert(await page.locator('#requests-rules-head').isHidden(), 'an empty page shows the rules heading');
+  await page.locator('#requests-empty').getByRole('button', { name: 'New rule', exact: true }).click(); await page.locator('#rule-dialog').waitFor({ state: 'visible' });
+  const preview = () => page.locator('#rule-preview .rule-sentence').textContent();
+  assert.equal(await page.locator('#rule-title').textContent(), 'New rule');
+  assert.equal(await preview(), 'Who? needs approval for which account?, for up to 4 hours each time, approved by any approver.');
+  assert.equal(await page.locator('#rule-effect').textContent(), 'Choose an account, then who on it needs approval.');
+  let ruleChanges = 0; const countRule = request => { if (/\/api\/accounts\/[0-9a-f]{32}\/(approval-(require|lift)|approver-(grant|revoke)|longest)$/.test(request.url())) ruleChanges++; };
+  page.on('request', countRule);
+  await page.locator('#rule-submit').click(); await page.locator('#rule-dialog .dialog-notice').filter({ hasText: /^Choose an account\.$/ }).waitFor();
+  await page.locator('#rule-account').selectOption({ label: 'kbtest · Desk and Side' });
+  assert.deepEqual(await page.locator('#rule-times .time-option span').allTextContents(), ['15 minutes', '1 hour', '4 hours', '8 hours', '1 day', '7 days']);
+  assert(await page.locator('#rule-times input[value="14400"]').isChecked(), 'the longest time does not start at 4 hours');
+  assert.deepEqual(await page.locator('#rule-approvers .role-option strong').allTextContents(), ['carol'], 'someone without the role could be named an approver');
+  assert.equal(await page.locator('#rule-approvers-hint').textContent(), 'Tick none and any approver answers. Administrators always can.');
+  assert.deepEqual(await page.locator('#rule-people .role-option strong').allTextContents(), ['alice (you)'], 'someone not on the account was offered');
+  assert.equal(await page.locator('#rule-people .role-text span').textContent(), 'Connects directly now');
+  assert.equal(await page.locator('#rule-people-hint').textContent(), 'Only people on this account are listed. To add someone, put them on it first, with Change who on its page.');
+  await page.locator('#rule-submit').click(); await page.locator('#rule-dialog .dialog-notice').filter({ hasText: /^Tick at least one person who needs approval\.$/ }).waitFor();
+  const aliceRule = page.locator('#rule-people .role-option input');
+  await aliceRule.check(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#approval-title').textContent(), 'Make alice (you) need approval?');
+  assert.equal(await page.locator('#approval-hint').textContent(),
+    'alice (you) connects to kbtest directly now. Saving stops that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.');
+  await page.locator('#approval-cancel').click(); await page.locator('#approval-dialog').waitFor({ state: 'hidden' });
+  assert(!await aliceRule.isChecked(), 'Cancel left alice ticked');
+  assert.equal(await preview(), 'Who? needs approval for kbtest on Desk and Side, for up to 4 hours each time, approved by any approver.');
+  // An administrator needs approval as anyone does: no note says otherwise.
+  await aliceRule.check(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
+  await page.locator('#approval-confirm').click(); await page.locator('#approval-dialog').waitFor({ state: 'hidden' });
+  assert(await aliceRule.isChecked(), 'Yes took alice off the rule');
+  assert.equal(await page.locator('#rule-dialog .lift-note:visible').count(), 0, 'a note showed for an administrator who needs approval');
+  await aliceRule.uncheck();
+  assert.equal(await preview(), 'Who? needs approval for kbtest on Desk and Side, for up to 4 hours each time, approved by any approver.');
+  await page.locator('#rule-cancel').click(); await page.locator('#rule-dialog').waitFor({ state: 'hidden' });
+  assert.equal(ruleChanges, 0, 'half a rule was sent');
+  // Carol is put on kbtest first, from its page. With no rule yet she
+  // connects directly unless chosen otherwise, and does.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  await page.locator('#account-list .account-row', { hasText: 'kbtest' }).getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  const kbAccount = new URL(page.url()).pathname.split('/').pop();
+  assert.equal(await page.locator('#account-request .rule-none').textContent(), 'Everyone on it connects directly. Make a rule when someone should connect only for a time, approved each time.');
+  await page.locator('#account-change-who').click(); await page.locator('#people-dialog').waitFor({ state: 'visible' });
+  const carolChoice = page.locator('#people-choices .role-option', { has: page.locator('strong', { hasText: /^carol$/ }) });
+  assert(await carolChoice.locator('.mode-box').isHidden(), 'how carol connects was asked before she was ticked');
+  await carolChoice.locator('input').check();
+  assert.equal(await carolChoice.locator('.person-mode').inputValue(), 'no', 'an account with no rule chose Needs approval first');
+  await page.locator('#people-submit').click(); await page.locator('#people-dialog').waitFor({ state: 'hidden' }); await settled();
+  await carol.reload(); await carol.locator('#access .server-card').first().waitFor(); await carolSettled();
+  assert.equal(await carol.locator('#access .server-card').getByRole('link', { name: 'Connect', exact: true }).count(), 2, 'carol, on kbtest, cannot connect');
+  // The rule, from kbtest's own page: ticking carol asks first, Yes keeps
+  // the tick, and saving stops her direct access at once.
+  await page.locator('#account-make-rule').click(); await page.locator('#rule-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#rule-title').textContent(), 'Make a rule for kbtest'); assert(await page.locator('#rule-account-field').isHidden(), 'the account’s own sheet asks which account');
+  assert.deepEqual(await page.locator('#rule-people .role-option strong').allTextContents(), ['alice (you)', 'carol']);
+  const carolRule = page.locator('#rule-people .role-option', { hasText: 'carol' }).locator('input');
+  await carolRule.check(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#approval-title').textContent(), 'Make carol need approval?'); assert.equal(await page.locator('#approval-confirm').textContent(), 'Yes, needs approval');
+  await page.locator('#approval-confirm').click(); await page.locator('#approval-dialog').waitFor({ state: 'hidden' });
+  assert(await carolRule.isChecked(), 'Yes took the tick back');
+  await page.locator('#rule-times .time-option', { hasText: '1 day' }).click();
+  assert.equal(await preview(), 'carol needs approval for kbtest on Desk and Side, for up to 1 day each time, approved by any approver.');
+  assert.equal(await page.locator('#rule-effect').textContent(), 'carol sees Ask for access on its 2 cards in Your servers, and connects only for a time a request approved.');
+  await page.locator('#rule-submit').click(); await page.locator('#rule-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^Saved the rule for kbtest\.$/ }).waitFor(); await settled();
+  page.off('request', countRule); assert.equal(ruleChanges, 2, 'the rule was not sent as its two changes');
+  assert.equal(await page.locator('#account-request .rule-sentence').textContent(), 'carol needs approval for kbtest on Desk and Side, for up to 1 day each time, approved by any approver.');
+  assert.equal(await page.locator('#account-request a.rule-word').count(), 0, 'the account’s page links to itself');
+  assert(await page.locator('#account-make-rule').isHidden(), 'an account with a rule offers to make one');
+  const carolChip = page.locator('#account-view-panel .person-chip', { hasText: 'carol' });
+  assert.equal(await carolChip.locator('.chip-term').textContent(), 'needs approval');
+  await carol.reload(); await carol.locator('#access .ask-card').first().waitFor(); await carolSettled();
+  assert.equal(await carol.locator('#access .server-card').getByRole('link', { name: 'Connect', exact: true }).count(), 0, 'needing approval left carol connecting');
+  // Requests shows the rule. Each word changes its part: the longest time,
+  // who approves, and who needs approval, on the rule's own sheet.
+  await page.locator('.rail-item[data-page=requests]').click(); await page.waitForURL(config.Origin + '/requests'); await page.locator('#requests-panel').waitFor({ state: 'visible' }); await settled();
+  const rules = page.locator('#requests-rules .rule-row');
+  assert.equal(await rules.count(), 1); assert(await page.locator('#requests-empty .empty-state').count() === 0, 'a page with a rule still says there is none');
+  assert.equal(await rules.locator('.rule-sentence').textContent(), 'carol needs approval for kbtest on Desk and Side, for up to 1 day each time, approved by any approver.');
+  assert.equal(await rules.locator('a.rule-word').getAttribute('href'), `/accounts/${kbAccount}`);
+  await rules.getByRole('button', { name: 'Change the longest request for kbtest', exact: true }).click(); await page.locator('#longest-dialog').waitFor({ state: 'visible' });
+  assert(await page.locator('#longest-choices input[value="86400"]').isChecked(), 'the longest time was not saved'); await page.locator('#longest-cancel').click();
+  await rules.getByRole('button', { name: 'Change who approves requests for kbtest', exact: true }).click(); await page.locator('#lists-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#lists-title').textContent(), 'Who answers requests for kbtest?');
+  assert.deepEqual(await page.locator('#lists-choices .role-option strong').allTextContents(), ['carol']); await page.locator('#lists-cancel').click();
+  await rules.getByRole('button', { name: 'Change who needs approval for kbtest', exact: true }).click(); await page.locator('#rule-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#rule-title').textContent(), 'The rule for kbtest');
+  assert.equal(await page.locator('#rule-people .role-option', { hasText: 'carol' }).locator('.role-text span').textContent(), 'Needs approval now');
+  // Unticking her warns, by name, before anything is saved.
+  assert(await page.locator('#rule-lift').isHidden(), 'the sheet warned before anyone was unticked');
+  await carolRule.uncheck();
+  assert.equal(await page.locator('#rule-lift').textContent(), 'carol will connect to kbtest without asking. To keep them out, take them off it instead.');
+  await page.locator('#rule-cancel').click(); await page.locator('#rule-dialog').waitFor({ state: 'hidden' });
+  // Accounts marks it.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  assert.equal(await page.locator('#account-list .account-row', { hasText: 'kbtest' }).locator('.request-tag').textContent(), 'On request');
+
+  // Carol sees kbtest on each of its servers, and asks.
+  const askCards = carol.locator('#access .ask-card');
+  await carol.reload(); await askCards.first().waitFor(); await carolSettled();
+  assert.equal(await askCards.count(), 2, 'an account on two servers did not show on both');
+  assert.deepEqual(await askCards.locator('.trust-state').allTextContents(), ['On request', 'On request']);
+  assert.equal(await askCards.first().locator('.server-help').textContent(), 'Ask, and an approver can let you in for up to 1 day. It signs in on 2 servers, and approval opens all of them.');
+  assert.equal(await askCards.getByRole('link').count(), 0, 'a card one may only ask for opens something');
+  await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).click(); await carol.locator('#ask-dialog').waitFor({ state: 'visible' });
+  assert.equal(await carol.locator('#ask-title').textContent(), 'Ask for kbtest');
+  assert.match(await carol.locator('#ask-lead').textContent(), /^On (Desk|Side) and 1 more server\. An approver or an administrator answers it; a request nobody answers expires after 24 hours\.$/);
+  assert.equal(await carol.locator('#ask-times legend').textContent(), 'How long you need it');
+  assert.equal(await carol.locator('#ask-times-hint').textContent(), 'Your time starts when it is approved, not now. kbtest allows up to 1 day.');
+  assert.deepEqual(await carol.locator('#ask-times .time-option span').allTextContents(), ['15 minutes', '1 hour', '4 hours', '8 hours', '1 day']);
+  assert(await carol.locator('#ask-times input[value="3600"]').isChecked(), 'the sheet does not start at an hour');
+  let asks = 0; carol.on('request', request => { if (request.url() === config.Origin + '/api/requests' && request.method() === 'POST') asks++; });
+  await carol.locator('#ask-reason').fill('Check\u200b the backups'); await carol.locator('#ask-submit').click();
+  await carol.locator('#ask-dialog .dialog-notice').filter({ hasText: /^Say why in 3 to 200 characters, on one line\.$/ }).waitFor();
+  assert.equal(asks, 0, 'a reason the gateway refuses was sent');
+  await carol.locator('#ask-times .time-option', { hasText: '8 hours' }).click();
+  await carol.locator('#ask-reason').fill('  Check   the backup job '); await carol.locator('#ask-submit').click(); await carol.locator('#ask-dialog').waitFor({ state: 'hidden' });
+  await carol.locator('#notice').filter({ hasText: /^Request sent: kbtest for 8 hours\. Connect shows on its card once it is approved\.$/ }).waitFor(); await carolSettled();
+  assert.deepEqual(await askCards.locator('.trust-state').allTextContents(), ['Waiting', 'Waiting']);
+  await askCards.first().getByRole('button', { name: 'Withdraw', exact: true }).click();
+  await carol.locator('#notice').filter({ hasText: /^Withdrawn: your request for kbtest\.$/ }).waitFor(); await carolSettled();
+  assert.deepEqual(await askCards.locator('.trust-state').allTextContents(), ['On request', 'On request']);
+  await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).click(); await carol.locator('#ask-dialog').waitFor({ state: 'visible' });
+  await carol.locator('#ask-times .time-option', { hasText: '8 hours' }).click(); await carol.locator('#ask-reason').fill('Check the backup job'); await carol.locator('#ask-submit').click();
+  await carol.locator('#ask-dialog').waitFor({ state: 'hidden' }); await carolSettled();
+  // Her own request is on her Requests page, for the others to answer.
+  await carol.locator('.rail-item[data-page=requests]').click(); await carol.waitForURL(config.Origin + '/requests'); await carol.locator('#requests-panel').waitFor({ state: 'visible' }); await carolSettled();
+  const own = carol.locator('#requests-waiting .request-row');
+  assert.equal(await own.count(), 1); assert.equal(await own.locator('.record-name').textContent(), 'carol (you) asks for kbtest');
+  assert.deepEqual(await own.locator('.record-actions button').allTextContents(), ['Withdraw'], 'her own request could be answered by her');
+  assert.match(await own.locator('.request-after').textContent(), /^Yours: it goes to an administrator; no approver can answer it\. It expires [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2} if nobody answers\.$/, 'carol, the only approver, was told another could answer');
+  assert(await carol.locator('#rail-requests').isHidden(), 'her own request is counted for her to answer');
+
+  // Alice sees it waiting, and approves it.
+  await page.locator('.rail-item[data-page=users]').click(); await page.waitForURL(config.Origin + '/users'); await settled();
+  await page.locator('#rail-requests').filter({ hasText: /^1$/ }).waitFor();
+  await page.locator('.rail-item[data-page=requests]').click(); await page.waitForURL(config.Origin + '/requests'); await page.locator('#requests-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#guide').getAttribute('href'), 'https://github.com/denyfirst/keybash/blob/main/docs/GUIDE.md#requests');
+  const waiting = page.locator('#requests-waiting .request-row'), done = page.locator('#requests-done .request-row');
+  assert.equal(await waiting.count(), 1); assert.equal(await page.locator('#requests-waiting-count').textContent(), '1');
+  assert.equal(await waiting.locator('.record-name').textContent(), 'carol asks for kbtest');
+  assert.match(await waiting.locator('.record-meta').textContent(), /^On Desk and Side · For 8 hours · asked [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
+  assert.equal(await waiting.locator('.request-reason').textContent(), 'Check the backup job');
+  assert.match(await waiting.locator('.request-after').textContent(), /^Goes to an administrator; no approver can answer it\. It expires /, 'the row does not say who answers');
+  assert.equal(await waiting.locator('.request-state').textContent(), 'Waiting');
+  assert.equal(await done.first().locator('.request-state').textContent(), 'Withdrawn');
+  await waiting.getByRole('button', { name: 'Approve', exact: true }).click(); await page.locator('#answer-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#answer-title').textContent(), 'Approve carol’s request?');
+  assert.equal(await page.locator('#answer-lead').textContent(), 'carol can connect as kbtest on Desk and Side for 8 hours, from now. Then their sessions through it end. They stay on it, and can ask again.');
+  assert.equal(await page.locator('#answer-reason').textContent(), 'Check the backup job'); assert(await page.locator('#answer-note-field').isHidden(), 'approving asked for a reason');
+  await page.locator('#answer-submit').click(); await page.locator('#answer-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^Approved: carol can connect as kbtest until / }).waitFor(); await settled();
+  assert.equal(await waiting.count(), 0); assert(await page.locator('#requests-waiting-head').isHidden()); assert(await page.locator('#rail-requests').isHidden());
+  // It runs now: who, where, and a bar of the time left.
+  const running = page.locator('#requests-running .running-row');
+  assert.equal(await running.count(), 1); assert(await page.locator('#requests-running-head').isVisible());
+  assert.equal(await running.locator('.record-name').textContent(), 'carol on kbtest');
+  assert.equal(await running.locator('.record-meta').textContent(), 'On Desk and Side · Approved by alice · for 8 hours');
+  assert.match(await running.locator('.running-left').textContent(), /^(8 h|7 h 5\d min) left · ends [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
+  const bar = await running.locator('progress').evaluate(p => ({ max: p.max, value: p.value, label: p.getAttribute('aria-label') }));
+  assert(bar.max === 28800 && bar.value > 28700 && bar.label === 'Time left', `the bar: ${JSON.stringify(bar)}`);
+  // Answered rows are newest first, to the second; same-second ones are
+  // read here by their state.
+  const states = async () => (await done.locator('.request-state').allTextContents()).sort();
+  const doneAs = state => done.filter({ has: page.locator('.request-state', { hasText: new RegExp('^' + state + '$') }) });
+  assert.deepEqual(await states(), ['Withdrawn'], 'running access is also listed as answered');
+  // Carol connects through it now, until the end shown.
+  await carol.goto(config.Origin + '/'); await carol.locator('#access .server-card').first().waitFor(); await carolSettled();
+  assert.equal(await askCards.count(), 0, 'the approved account still asks');
+  assert.equal(await carol.locator('#access .server-card').getByRole('link', { name: 'Connect', exact: true }).count(), 2);
+  assert.match(await carol.locator('#access .server-card .term-chip').first().textContent(), /^Until /);
+  // On kbtest's page her chip says until when the approved time runs, and
+  // her sheet how she connects (ADR 0019).
+  stage = 'requests: an approved time';
+  await page.goto(`${config.Origin}/accounts/${kbAccount}`); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.match(await carolChip.locator('.chip-term').textContent(), /^approved until \d{2}:\d{2}$/);
+  await carolChip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#term-approval-state').textContent(), /^Approved until /);
+  assert.equal(await page.locator('#term-approval').textContent(), 'Let connect directly');
+  assert(await page.locator('#term-clear').isHidden(), 'Remove end was offered with no end set');
+  await page.locator('#term-cancel').click(); await page.locator('#term-dialog').waitFor({ state: 'hidden' });
+  await page.goto(config.Origin + '/requests'); await running.first().waitFor(); await settled();
+  // End now closes the time; carol stays on kbtest, and may ask again.
+  await running.getByRole('button', { name: 'End now', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#delete-title').textContent(), 'End this approved time now?'); assert.equal(await page.locator('#delete-name').textContent(), 'carol on kbtest');
+  await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Ended: carol on kbtest\. They stay on the account and can ask again\.$/ }).waitFor(); await settled();
+  assert.equal(await running.count(), 0); assert(await page.locator('#requests-running-head').isHidden());
+  assert.deepEqual(await states(), ['Ended early', 'Withdrawn']);
+  assert.equal(await doneAs('Ended early').getByRole('button').count(), 0, 'ended access could be ended again');
+  // Who signs in: carol stays on, needing approval. Bob, put on now, is
+  // offered Needs approval first, since kbtest has a rule.
+  await page.goto(`${config.Origin}/accounts/${kbAccount}`); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await carolChip.locator('.chip-term').textContent(), 'needs approval');
+  await page.locator('#account-change-who').click(); await page.locator('#people-dialog').waitFor({ state: 'visible' });
+  assert(await carolChoice.locator('input').isChecked(), 'carol came off kbtest when her time ended');
+  assert.equal(await carolChoice.locator('.role-text > span:not(.mode-box)').textContent(), 'Approver · needs approval');
+  const bobChoice = page.locator('#people-choices .role-option', { has: page.locator('strong', { hasText: /^bob$/ }) });
+  await bobChoice.locator('input').check();
+  assert.equal(await bobChoice.locator('.person-mode').inputValue(), 'yes', 'on an account with a rule, Needs approval was not chosen first');
+  await page.locator('#people-submit').click(); await page.locator('#people-dialog').waitFor({ state: 'hidden' }); await settled();
+  assert.equal(await page.locator('#account-request .rule-sentence').textContent(), 'bob and carol need approval for kbtest on Desk and Side, for up to 1 day each time, approved by any approver.');
+  // Bob's sheet lets him connect directly. Needing approval again asks
+  // first, and Cancel leaves him as he is. Then he comes off kbtest.
+  const bobChip = page.locator('#account-view-panel .person-chip', { hasText: 'bob' });
+  await bobChip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#term-approval-state').textContent(), 'Needs approval');
+  await page.locator('#term-approval').click(); await page.locator('#term-dialog .dialog-notice').filter({ hasText: /^bob connects to kbtest directly now\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#term-approval-state').textContent(), 'Connects directly'); assert.equal(await page.locator('#term-approval').textContent(), 'Require approval');
+  await page.locator('#term-approval').click(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#approval-confirm').textContent(), 'Require approval');
+  assert.equal(await page.locator('#approval-hint').textContent(), 'bob connects to kbtest directly now. This stops that at once and ends their open sessions through it. From then on they ask for access, and connect only for the time an approver allows.', 'bob was called an administrator');
+  await page.locator('#approval-cancel').click(); await page.locator('#approval-dialog').waitFor({ state: 'hidden' }); await settled();
+  assert.equal(await page.locator('#term-approval-state').textContent(), 'Connects directly');
+  await page.locator('#term-approval').click(); await page.locator('#approval-dialog').waitFor({ state: 'visible' });
+  await page.locator('#approval-confirm').click();
+  await page.locator('#term-dialog .dialog-notice').filter({ hasText: /^bob needs approval for kbtest now\. Their sessions through it ended\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#term-approval-state').textContent(), 'Needs approval');
+  await page.locator('#term-cancel').click(); await page.locator('#term-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#account-change-who').click(); await page.locator('#people-dialog').waitFor({ state: 'visible' });
+  await bobChoice.locator('input').uncheck(); await page.locator('#people-submit').click(); await page.locator('#people-dialog').waitFor({ state: 'hidden' }); await settled();
+  assert.equal(await page.locator('#account-request .rule-sentence').textContent(), 'carol needs approval for kbtest on Desk and Side, for up to 1 day each time, approved by any approver.');
+  await page.goto(config.Origin + '/requests'); await page.locator('#requests-panel').waitFor({ state: 'visible' }); await settled();
+  // Carol asks again; alice denies it, with a reason carol is shown.
+  await carol.reload(); await askCards.first().waitFor(); await carolSettled();
+  await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).click(); await carol.locator('#ask-dialog').waitFor({ state: 'visible' });
+  await carol.locator('#ask-times .time-option', { hasText: '15 minutes' }).click(); await carol.locator('#ask-reason').fill('Read one log line'); await carol.locator('#ask-submit').click();
+  await carol.locator('#ask-dialog').waitFor({ state: 'hidden' }); await carolSettled();
+  await page.reload(); await waiting.first().waitFor(); await settled();
+  await waiting.getByRole('button', { name: 'Deny', exact: true }).click(); await page.locator('#answer-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#answer-title').textContent(), 'Deny carol’s request?'); assert(await page.locator('#answer-note-field').isVisible(), 'denying offers no reason');
+  assert.equal(await page.locator('#answer-submit').textContent(), 'Deny');
+  await page.locator('#answer-note').fill('Use the staging box'); await page.locator('#answer-submit').click(); await page.locator('#answer-dialog').waitFor({ state: 'hidden' });
+  await page.locator('#notice').filter({ hasText: /^Denied: carol’s request for kbtest\.$/ }).waitFor(); await settled();
+  assert.deepEqual(await states(), ['Denied', 'Ended early', 'Withdrawn']);
+  await carol.reload(); await askCards.first().waitFor(); await carolSettled();
+  assert.equal(await askCards.first().locator('.ask-denied').textContent(), 'Your last request was not approved: Use the staging box');
+  assert.equal(await askCards.first().getByRole('button', { name: 'Ask for access', exact: true }).count(), 1, 'a denial stopped asking again');
+  // A card is checked whole: what it may ask for, and nothing it opens.
+  const base = { account: 'a'.repeat(32), server: 'b'.repeat(32), name: 'Elsewhere', protocol: 'ssh', username: 'deploy', trust: 'verified', ask: 'ask', longest: 3600, reaches: 1 };
+  const answerAsk = rows => carol.route(config.Origin + '/api/access', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(rows) }));
+  await answerAsk([{ ...base, alone: true }]); await carol.reload(); await askCards.first().waitFor(); await carolSettled();
+  assert.equal(await askCards.getByRole('button').count(), 0, 'a card nobody else could approve offered to ask');
+  assert.match(await askCards.locator('.server-help').textContent(), /nobody else could approve a request for it/);
+  await carol.unroute(config.Origin + '/api/access');
+  for (const bad of [{ ...base, longest: 7200 }, { ...base, ask: 'waiting' }, { ...base, ask: 'maybe' }, { ...base, until: 2e9 }, { ...base, files: 'both' }, { ...base, denied: 'no' },
+    { ...base, ask: 'waiting', request: 'c'.repeat(32), denied: 'Not now' }, { ...base, reaches: 0 }, { ...base, ask: 'waiting', request: 'c'.repeat(32), alone: true }, { ...base, ask: undefined }]) {
+    await answerAsk([bad]); await carol.reload(); await carolSettled();
+    await carol.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await carol.locator('#access .server-card').count(), 0, `the page showed a card it should refuse: ${JSON.stringify(bad)}`);
+    await carol.unroute(config.Origin + '/api/access');
+  }
+  // Activity says each step, in words.
+  await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await settled();
+  await page.locator('#activity-what').selectOption('requests'); await settled(); await page.locator('.activity-entry').first().waitFor();
+  const requestWords = (await page.locator('.activity-sentence').allTextContents()).join('\n');
+  for (const line of [/^alice made carol need approval for kbtest \(on 2 servers\)$/m, /^alice set the longest request for kbtest \(on 2 servers\) to 1 day$/m,
+    /^carol asked for kbtest \(on 2 servers\) for 8 hours: “Check the backup job”$/m, /^carol withdrew their request for kbtest \(on 2 servers\)$/m,
+    /^alice approved carol’s request for kbtest \(on 2 servers\), until .+$/m, /^alice ended carol’s approved time on kbtest \(on 2 servers\) early$/m,
+    /^alice put bob on kbtest \(on 2 servers\), needing approval$/m, /^alice let bob connect directly to kbtest \(on 2 servers\)$/m,
+    /^alice made bob need approval for kbtest \(on 2 servers\)$/m, /^alice denied carol’s request for kbtest \(on 2 servers\): “Use the staging box”$/m]) assert.match(requestWords, line);
+  assert.equal(await page.locator('.activity-entry[data-group=requests]').count(), await page.locator('.activity-entry').count(), 'Requests shows other kinds');
+  await page.locator('.rail-item[data-page=requests]').click(); await page.waitForURL(config.Origin + '/requests'); await settled();
+  // A request is checked whole: running only once approved, and End only
+  // while running.
+  const shown = await page.evaluate(async () => (await fetch('/api/requests')).json());
+  const approvedOne = shown.requests.find(q => q.state === 'ended');
+  for (const bad of [{ ...approvedOne, running: true }, { ...approvedOne, state: 'approved', end: true }, { ...approvedOne, state: 'waiting', running: true }, { ...approvedOne, running: 'yes' }]) {
+    await page.route(config.Origin + '/api/requests', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ ...shown, requests: [bad] }) }));
+    await page.reload(); await settled(); await page.locator('#notice').filter({ hasText: /./ }).waitFor();
+    assert.equal(await page.locator('#requests-panel .record:is(.request-row, .running-row)').count(), 0, `the page showed a request it should refuse: ${JSON.stringify(bad)}`);
+    await page.unroute(config.Origin + '/api/requests');
+  }
+  // Delete rule: everyone on it connects directly, so its sheet names them
+  // first. Carol stays on kbtest, and her cards connect again.
+  await page.reload(); await page.locator('#requests-rules .rule-row').waitFor(); await settled();
+  await page.locator('#requests-rules .rule-row').getByRole('button', { name: 'Delete rule', exact: true }).click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#delete-title').textContent(), 'Delete this rule?'); assert.equal(await page.locator('#delete-name').textContent(), 'kbtest');
+  assert.equal(await page.locator('#delete-lift').textContent(), 'carol will connect to kbtest directly, without asking. To keep them out, take them off it instead.');
+  assert.equal(await page.locator('#delete-hint').textContent(), 'They stay on the account. Requests waiting for it can no longer be approved, and an approved time running now ends.');
+  assert.equal(await page.locator('#confirm-delete').textContent(), 'Delete rule');
+  await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Deleted the rule for kbtest: everyone on it connects directly\.$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#requests-rules .rule-row').count(), 0);
+  assert.equal(await page.locator('#requests-rules .rule-none').textContent(), 'Nobody needs approval for any account now.');
+  assert(await page.locator('#new-rule').isVisible(), 'no rule left offers no new one');
+  await carol.reload(); await carol.locator('#access .server-card').first().waitFor(); await carolSettled();
+  assert.equal(await askCards.count(), 0, 'a card still asks after the rule was deleted');
+  assert.equal(await carol.locator('#access .server-card').getByRole('link', { name: 'Connect', exact: true }).count(), 2, 'carol, still on kbtest, cannot connect');
+  // Its own page says everyone connects directly, and offers a rule.
+  await page.locator('.rail-item[data-page=accounts]').click(); await page.waitForURL(config.Origin + '/accounts'); await settled();
+  assert.equal(await page.locator('#account-list .account-row', { hasText: 'kbtest' }).locator('.request-tag').count(), 0, 'Accounts still marks it On request');
+  await page.locator('#account-list .account-row', { hasText: 'kbtest' }).getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#account-request .rule-none').textContent(), 'Everyone on it connects directly. Make a rule when someone should connect only for a time, approved each time.');
+  await page.locator('#account-make-rule').click(); await page.locator('#rule-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#rule-title').textContent(), 'Make a rule for kbtest');
+  assert.equal(await preview(), 'Who? needs approval for kbtest on Desk and Side, for up to 1 day each time, approved by any approver.');
+  await page.locator('#rule-cancel').click();
+  await carolContext.close();
+
+  stage = 'a short window';
+  // An administrator's menu on a short window: Sign out stays in view, the
+  // pages scroll and keep the current one shown, and the folded menu still
+  // names a page beside it.
+  await page.setViewportSize({ width: 1280, height: 520 }); await page.waitForTimeout(200);
+  const short = await page.evaluate(() => { const nav = document.querySelector('.rail-nav'), out = document.getElementById('logout').getBoundingClientRect();
+    return { scrolls: nav.scrollHeight > nav.clientHeight, logout: out.top >= 0 && out.bottom <= innerHeight }; });
+  assert(short.scrolls && short.logout, `the short menu: ${JSON.stringify(short)}`);
+  await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await settled();
+  const inView = () => page.locator('.rail-item[data-page=account]').evaluate(item => { const box = item.getBoundingClientRect(), nav = item.closest('.rail-nav').getBoundingClientRect(); return box.top >= nav.top - 1 && box.bottom <= nav.bottom + 1; });
+  await page.locator('.rail-nav').evaluate(nav => { nav.scrollTop = 0; }); await page.reload(); await settled();
+  assert(await inView(), 'the current page is out of sight in the menu');
+  const folded = page.waitForResponse(response => response.url() === config.Origin + '/api/preferences' && response.request().method() === 'POST');
+  await page.locator('#rail-collapse').click(); assert.equal((await folded).status(), 204);
+  // The menu narrows over a quarter of a second; measure once it has.
+  await page.waitForFunction(() => document.body.getAnimations().length === 0);
+  await page.locator('.rail-item[data-page=account]').hover();
+  const peek = await page.locator('.rail-item[data-page=account] .rail-label').evaluate(async label => { await Promise.all(label.getAnimations().map(a => a.finished)); const box = label.getBoundingClientRect(), hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    const item = label.closest('.rail-item').getBoundingClientRect(); return { width: Math.round(box.width), beside: box.left >= item.right, level: Math.abs((box.top + box.bottom) / 2 - (item.top + item.bottom) / 2) < 2, hit: label.contains(hit) }; });
+  assert(peek.width > 40 && peek.beside && peek.level && peek.hit, `the folded menu's name: ${JSON.stringify(peek)}`);
+  const opened = page.waitForResponse(response => response.url() === config.Origin + '/api/preferences' && response.request().method() === 'POST');
+  await page.locator('#rail-collapse').click(); assert.equal((await opened).status(), 204);
+  await page.setViewportSize({ width: 1280, height: 1000 });
   page.off('response', listen);
   // Nothing the page holds, or any answer it got, carries a secret.
   assert.doesNotMatch(await page.content(), new RegExp(sharedPassword));
@@ -707,7 +1485,7 @@ try {
   for (const answer of await Promise.all(answers)) assert(!answer.includes(sharedPassword) && !answer.includes('b3BlbnNzaC1rZXktdjE') && !answer.includes('PRIVATE KEY'), 'an answer carried a secret');
 
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, and giving access from a person\'s page passed');
+  console.log('Servers page browser: list, refusals, compare-before-add, the first account, putting and replacing a key, This server, narrow pages, your servers and their card states, a terminal and a desktop through accounts, removal, renewal, unchecked desktop, giving access from a person\'s page, accounts across servers, changing an account\'s kind, access on request, two administrators, and a short window passed');
 } catch (error) {
   console.log('Servers browser stage:', stage, error.code === 'ERR_ASSERTION' ? error.message : error.name);
   if (process.env.KEYBASH_SERVERS_SCREENSHOT) await page.screenshot({ path: process.env.KEYBASH_SERVERS_SCREENSHOT });

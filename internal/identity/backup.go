@@ -46,8 +46,10 @@ const (
 	// MaxBackupFile bounds what restore reads.
 	MaxBackupFile   = maxBackupBody + 4096
 	maxBackupRecord = 160 * 1024
-	// The records the quotas allow, and the activity record's blocks.
-	maxBackupEntries = 8192 + 1024 + 64
+	// The records the quotas allow, the requests for access, the changes an
+	// earlier version let wait for a second administrator (ADR 0019), and the
+	// activity record's blocks.
+	maxBackupEntries = 8192 + maxRequests + retiredChanges + 1024 + 64
 )
 
 // backupBuckets is every namespace a backup carries, in file order. A store
@@ -64,8 +66,9 @@ type backupBucket struct {
 }
 
 var backupBuckets = []backupBucket{{1, metaBucket, false, false}, {2, accountBucket, false, false}, {3, nameBucket, false, false}, {4, credentialBucket, false, true},
-	{5, connectionBucket, true, true}, {6, serverBucket, true, false}, {7, preferenceBucket, true, false}, {8, sharedBucket, true, true}, {9, serverAccountBucket, true, false},
-	{10, activityBucket, true, false}, {11, installationBucket, true, false}}
+	{5, connectionBucket, true, true}, {6, serverBucket, true, false}, {7, preferenceBucket, true, false}, {8, sharedBucket, true, true}, {9, serverAccountV1Bucket, true, false},
+	{10, activityBucket, true, false}, {11, installationBucket, true, false}, {12, serverAccountBucket, true, false}, {13, requestBucket, true, false},
+	{14, changeBucket, true, true}}
 
 type backupFile struct {
 	Header, Sealed []byte // Header is also the sealed body's associated data
@@ -308,9 +311,11 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 		return BackupSummary{}, errRefused
 	}
 	summary.Servers = len(servers)
-	// Each server account reads, on a listed server, within the quotas, with a
-	// name of its own there, and lists only people who exist and are not
+	// Each server account reads, on listed servers, within the quotas, with a
+	// name of its own on each, and lists only people who exist and are not
 	// auditors: deleting a person or making them an auditor takes them off.
+	// An earlier version's accounts were converted when the store opened, or
+	// in the restore's own transaction (retiredLeft above).
 	list, e := s.serverAccounts(tx, "")
 	if e != nil {
 		return BackupSummary{}, errRefused
@@ -322,13 +327,28 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 				return BackupSummary{}, errRefused
 			}
 		}
-		name := strings.ToLower(a.Current.Username)
-		if slices.Contains(here[a.Server], name) || len(here[a.Server]) >= maxServerAccounts {
-			return BackupSummary{}, errRefused
+		// The approvers named for its requests are approvers (ADR 0019):
+		// a change of role takes one off.
+		for _, person := range a.Approvers {
+			if p, e := s.readAccount(tx, person); !accounts[person] || e != nil || p.Role != roleApprover {
+				return BackupSummary{}, errRefused
+			}
 		}
-		here[a.Server] = append(here[a.Server], name)
+		name := strings.ToLower(a.Current.Username)
+		for _, link := range a.Links {
+			if slices.Contains(here[link.Server], name) || len(here[link.Server]) >= maxServerAccounts {
+				return BackupSummary{}, errRefused
+			}
+			here[link.Server] = append(here[link.Server], name)
+		}
 	}
 	summary.ServerAccounts = len(list)
+	// Every request for access reads, within its count. One may name an
+	// account or a person removed since: it no longer applies, and leaves
+	// with its time.
+	if _, e := s.requests(tx); e != nil {
+		return BackupSummary{}, errRefused
+	}
 	// Every block of the activity record reads, within its count; whether the
 	// chain holds is reported, not required.
 	if b := tx.Bucket(activityBucket); b != nil {
@@ -478,8 +498,9 @@ func restoreStore(dir string, key, data []byte, now time.Time) (*Store, []SetupC
 				return errRefused
 			}
 		}
-		// Its access lists go too, before anything is checked.
-		if s.eraseRetired(tx) != nil {
+		// Its access lists go too, and its accounts become accounts across
+		// servers (ADR 0018), before anything is checked.
+		if s.eraseRetired(tx) != nil || s.convertAccounts(tx) != nil {
 			return errRefused
 		}
 		var e error

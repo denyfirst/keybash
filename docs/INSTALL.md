@@ -116,7 +116,10 @@ shred -u "$HOME/keybash-tls/key.pem"
 
 Open the printed address in the browser, for example
 `https://keybash.lan:8443/login`. Create the first account with the bootstrap
-code, then set up the phone and save the recovery codes.
+code, then set up the phone and save the recovery codes. Last, answer who will
+use this Keybash: **Just me** or **A team**. Just me leaves People, Requests
+and Sessions out of the menu; Installation shows them again whenever you need
+them (`GUIDE.md`, "Who uses it").
 
 If the bootstrap code has expired:
 
@@ -221,6 +224,8 @@ page invites people, without the terminal:
 
 1. **Invite someone:** choose a username and a role.
    - **User:** connects to the servers an administrator puts them on.
+   - **Approver:** connects like a user, and approves or denies requests for
+     access on the Requests page (see `GUIDE.md`).
    - **Auditor:** sees the servers and who may use them; reaches no server.
    - **Administrator:** manages servers and people, and connects where they
      put themselves.

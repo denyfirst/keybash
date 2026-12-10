@@ -275,14 +275,24 @@ func overlaps(list []webServer, w webServer) bool {
 // addServer stores a new SSH server at a literal address, with no accounts. A
 // listed server at the same address and port is refused.
 func (s *Store) addServer(actor, name, address string, port uint16, hostKey []byte, now time.Time, notes ...activityEntry) (string, error) {
-	return s.addWebServer(actor, webServer{Name: name, Protocol: "ssh", Address: address, Port: port, HostKey: bytes.Clone(hostKey)}, now, notes...)
+	return s.addServerTo(actor, "", name, address, port, hostKey, now, notes...)
+}
+
+// addServerTo is addServer straight into a listed folder, or into none.
+func (s *Store) addServerTo(actor, folder, name, address string, port uint16, hostKey []byte, now time.Time, notes ...activityEntry) (string, error) {
+	return s.addWebServer(actor, webServer{Name: name, Protocol: "ssh", Address: address, Port: port, HostKey: bytes.Clone(hostKey), Folder: folder}, now, notes...)
 }
 
 // addRDPServer stores a new RDP server at a literal address, identified by its
 // exact certificate, with no accounts. Unchecked records that the
 // administrator chose not to compare it on the server's own screen.
 func (s *Store) addRDPServer(actor, name, address string, port uint16, certificate []byte, unchecked bool, now time.Time, notes ...activityEntry) (string, error) {
-	return s.addWebServer(actor, webServer{Name: name, Protocol: "rdp", Address: address, Port: port, Certificate: bytes.Clone(certificate), Unchecked: unchecked}, now, notes...)
+	return s.addRDPServerTo(actor, "", name, address, port, certificate, unchecked, now, notes...)
+}
+
+// addRDPServerTo is addRDPServer straight into a listed folder, or into none.
+func (s *Store) addRDPServerTo(actor, folder, name, address string, port uint16, certificate []byte, unchecked bool, now time.Time, notes ...activityEntry) (string, error) {
+	return s.addWebServer(actor, webServer{Name: name, Protocol: "rdp", Address: address, Port: port, Certificate: bytes.Clone(certificate), Unchecked: unchecked, Folder: folder}, now, notes...)
 }
 
 func (s *Store) addWebServer(actor string, w webServer, now time.Time, notes ...activityEntry) (string, error) {
@@ -301,6 +311,19 @@ func (s *Store) addWebServer(actor string, w webServer, now time.Time, notes ...
 		}
 		if overlaps(list, w) {
 			return errDuplicate
+		}
+		// Into a folder listed now, named in its entry as it is called now
+		// (ADR 0017); errMissing: deleted since the page showed it.
+		if w.Folder != "" {
+			folders, _, e := s.folders(tx)
+			if e != nil {
+				return errRefused
+			}
+			at := folders.find(w.Folder)
+			if at < 0 {
+				return errMissing
+			}
+			noteDetail(notes, "folder", folders.Folders[at].Name)
 		}
 		for i := range notes {
 			notes[i].Server, notes[i].ServerName = id, w.Name
@@ -351,7 +374,7 @@ func (s *Store) repinServer(actor, id string, hostKey []byte, notes ...activityE
 	if _, ok := ed25519HostKey(hostKey); !ok {
 		return errRefused
 	}
-	return s.editServer(actor, id, func(_ *bolt.Tx, w *webServer) error {
+	return s.editServer(actor, id, func(tx *bolt.Tx, w *webServer) error {
 		if w.Protocol != "ssh" {
 			return errRefused
 		}
@@ -363,10 +386,10 @@ func (s *Store) repinServer(actor, id string, hostKey []byte, notes ...activityE
 // repinCertificate replaces an RDP server's pinned certificate. Sessions
 // through its accounts end, and new ones are checked against the new one.
 // Checked on the console, the server is checked from then on; pinned without
-// that check,
-// a new certificate leaves it unchecked, and the same one leaves it as it was.
+// that check, a new certificate leaves it unchecked, and the same one leaves
+// it as it was.
 func (s *Store) repinCertificate(actor, id string, certificate []byte, unchecked bool, notes ...activityEntry) error {
-	return s.editServer(actor, id, func(_ *bolt.Tx, w *webServer) error {
+	return s.editServer(actor, id, func(tx *bolt.Tx, w *webServer) error {
 		if w.Protocol != "rdp" {
 			return errRefused
 		}
@@ -374,6 +397,65 @@ func (s *Store) repinCertificate(actor, id string, certificate []byte, unchecked
 		w.Certificate = bytes.Clone(certificate)
 		return nil
 	}, notes...)
+}
+
+// moveServer puts a server at another literal address or port (ADR 0005),
+// with the identity that answered there. If that identity is the one pinned,
+// the server stays as it was, checked or not. A different one replaces it, and
+// an RDP server is left unchecked only if the administrator chose that. was
+// is the identity the administrator's page compared against; if it changed
+// meanwhile, nothing moves. No other listed server may answer at the new
+// address. Sessions through its accounts end, as when its identity changes.
+func (s *Store) moveServer(actor, id string, was []byte, address string, port uint16, identity []byte, unchecked bool, notes ...activityEntry) error {
+	if _, ok := serverAddress(address); !ok || port == 0 {
+		return errRefused
+	}
+	return s.editServer(actor, id, func(tx *bolt.Tx, w *webServer) error {
+		// Only a server at a literal address moves: one at a DNS name came
+		// from the server file with the addresses its name was pinned to.
+		if w.Hostname != "" || !bytes.Equal(w.identity(), was) || unchecked && w.Protocol != "rdp" {
+			return errRefused
+		}
+		if w.Address == address && w.Port == port {
+			return errUnchanged
+		}
+		w.Address, w.Port = address, port
+		if !bytes.Equal(identity, was) {
+			if w.Protocol == "rdp" {
+				w.Certificate, w.Unchecked = bytes.Clone(identity), unchecked
+			} else {
+				w.HostKey = bytes.Clone(identity)
+			}
+		}
+		list, e := s.servers(tx)
+		if e != nil {
+			return errRefused
+		}
+		if overlaps(slices.DeleteFunc(list, func(other webServer) bool { return other.ID == id }), *w) {
+			return errDuplicate
+		}
+		return nil
+	}, notes...)
+}
+
+// listedServer reads one listed server, never a removed marker: errMissing
+// when there is none.
+func (s *Store) listedServer(id string) (webServer, error) {
+	var w webServer
+	missing := false
+	e := s.view(func(tx *bolt.Tx) error {
+		var e error
+		w, e = s.server(tx, id)
+		missing = e == errMissing || e == nil && w.Removed
+		return e
+	})
+	switch {
+	case missing:
+		return webServer{}, errMissing
+	case e != nil:
+		return webServer{}, e
+	}
+	return w, nil
 }
 
 // deleteServer removes a server. One that came from the file stays as a
@@ -388,7 +470,7 @@ func (s *Store) deleteServer(actor, id string, notes ...activityEntry) error {
 			return errMissing
 		}
 		// Its accounts go with it.
-		if dropServerAccounts(tx, id) != nil {
+		if s.dropServerAccounts(tx, id) != nil {
 			return errRefused
 		}
 		if !w.FromFile {

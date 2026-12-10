@@ -33,7 +33,9 @@ func (l *Lab) remoteAsset(w http.ResponseWriter, r *http.Request, s *session) bo
 		"/remote-desktop.mjs": "remote-desktop.mjs", "/remote-desktop-input.mjs": "remote-desktop-input.mjs", "/remote-desktop-gfx.mjs": "remote-desktop-gfx.mjs",
 		"/vendor/ironrdp/ironrdp_web.js": "vendor/ironrdp/ironrdp_web.js", "/vendor/ironrdp/ironrdp_web_bg.wasm": "vendor/ironrdp/ironrdp_web_bg.wasm",
 		// The Files page (ADR 0011).
-		"/files.mjs": "files.mjs", "/files-socket.mjs": "files-socket.mjs", "/files.css": "files.css"}
+		"/files.mjs": "files.mjs", "/files-socket.mjs": "files-socket.mjs", "/files.css": "files.css",
+		// When access to an open session's account ends (ADR 0016).
+		"/session-ends.mjs": "session-ends.mjs"}
 	file := assets[r.URL.Path]
 	protocol := ""
 	account := ""
@@ -104,11 +106,18 @@ func (l *Lab) remoteAsset(w http.ResponseWriter, r *http.Request, s *session) bo
 		// Mark the body tag whatever else it carries. A page that cannot be
 		// marked would fall back to the lab login, so it is refused instead.
 		mark := `<body data-owned-remote="` + html.EscapeString(protocol) + `" data-account="` + html.EscapeString(account) + `"`
-		// A desktop opens with the account's chosen picture, one fixed word,
-		// and every session page in the account's chosen scheme.
+		// A desktop opens with the account's chosen picture, one fixed word, and
+		// its zoom, a terminal with its chosen text size, each one of the fixed
+		// steps, and every session page in the account's chosen scheme.
 		look := l.store.preferencesOf(s.owner)
 		if picture := look.Picture; protocol == "rdp" && (picture == "smooth" || picture == "sharp") {
 			mark += ` data-picture="` + picture + `"`
+		}
+		if zoom, ok := stepInput(look.Zoom, desktopZooms); protocol == "rdp" && ok && zoom != "" {
+			mark += ` data-zoom="` + zoom + `"`
+		}
+		if text, ok := stepInput(look.Text, textSizes); protocol == "ssh" && ok && text != "" {
+			mark += ` data-text="` + text + `"`
 		}
 		marked := bytes.Replace(data, []byte("<body"), []byte(mark), 1)
 		themed, ok := withLook(marked, look.Theme)
