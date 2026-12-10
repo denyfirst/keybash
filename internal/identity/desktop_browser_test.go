@@ -77,7 +77,12 @@ func TestBrowserDesktopPage(t *testing.T) {
 	server, origin := tlsFixture(t)
 	store, _, _ := bootstrapped(t)
 	f := &adminLab{t: t, store: store, now: time.Now(), target: catalogSSHFixture(t)}
-	_, _, codes := enrollFixture(t, store, "alice", f.now)
+	alice, _, codes := enrollFixture(t, store, "alice", f.now)
+	// The desktop page is a team's page here: the question after setup is
+	// answered as it would be (ADR 0021).
+	if store.setMode(alice.ID, modeTeam, true, activityEntry{Time: f.now.Unix(), Kind: "mode-chosen", Actor: alice.ID}) != nil {
+		t.Fatal("fixture mode refused")
+	}
 	proxy := &pageProxy{endings: []terminalweb.Reason{terminalweb.ReasonCredentials, ""}, forwarded: make(chan []byte, 4)}
 	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{f.target}, echoSSHWorker{}, proxy, sessionlimits.Default(), TargetNetworks(serverNetworks, serverProtected), WatchCertificates(24*time.Hour))
 	if e != nil {

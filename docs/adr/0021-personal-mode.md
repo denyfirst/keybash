@@ -1,18 +1,17 @@
 # 0021 — Just me or a team: Personal mode
 
-Date: 2026-12-08. Status: proposed, design only. It follows ADR 0020:
-Personal and Team are one edition, one release and one install command, and
-the person chooses on the first page after installing. Nothing here is built
-yet.
+Date: 2026-12-08. Status: accepted, and built on 10 December 2026. It
+follows ADR 0020: Personal and Team are one edition, one release and one
+install command, and the person chooses on the first page after installing.
 
 ## Context
 
 Most people who try Keybash first are one person with a few servers: a home
 lab, a small business, a freelancer. Today they meet everything a team needs
-at once: People, Requests, approvers, May ask, Sessions, Two
-administrators, and "Who signs in with it?" on every account, where the only
-choice is themselves. All of it works, but none of it is for them yet, and
-it makes a simple tool look hard.
+at once: People, Requests, approvers, Needs approval, Sessions, and "Who
+signs in with it?" on every account, where the only choice is themselves.
+All of it works, but none of it is for them yet, and it makes a simple tool
+look hard.
 
 A separate, lighter build would split the code, the tests and the releases,
 and moving from it to a team would need a migration. ADR 0020 rules that out.
@@ -28,14 +27,24 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
 - **Both answers keep every security rule:** the phone, recovery codes,
   Activity, backups, updates and signed releases are the same.
 - **Skipping:** the page cannot be skipped. The question has no default, so
-  nobody ends up in a mode they did not choose.
+  nobody ends up in a mode they did not choose. It shows alone, like the
+  phone's setup, whatever address is opened.
 - **Recorded:** Activity records the choice (`mode-chosen`, with `personal`
   or `team`).
+- **Who is asked:** a copy set up by this version. Setup writes the record
+  `ask` with the first administrator, in the same transaction. A copy from
+  before has no record and is not asked (see Storage).
+- **No fresh factor for the answer:** it comes straight after the phone is
+  set up, and changes only the pages.
+- **The API:** `POST /api/mode/choose {"mode": "personal"|"team"}`, from
+  `ask` only; 409 once answered.
 
 ### Personal mode is a view
 
-- **What it hides:** the menu leaves out People, Requests and Sessions; an
-  account's page leaves out May ask, Approvers and the longest request.
+- **What it hides:** the menu leaves out People, Requests and Sessions, and
+  their addresses open Your servers. An account's page leaves out its
+  approval rule (who needs approval, the longest time and who answers), and
+  Make a rule. A rule still set from a team shows, so it can be lifted.
 - **What it keeps:** Your servers, Files, Servers, Accounts, Activity,
   Backups, Installation and Your account, unchanged.
 - **New accounts:** in Personal mode, a new account puts its administrator
@@ -43,7 +52,11 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
   place of the list of people.
 - **The gateway does not change:** every check, limit and record is the same
   in both modes, and every API stays. The mode changes only what the pages
-  show. Nothing is refused or allowed because of it.
+  show. Nothing is refused or allowed because of it, except the way back to
+  just me below.
+- **Who is told:** only administrators, in `/api/session` and on
+  Installation (`/api/installation`, with how many other people have an
+  account). Other roles' pages are the same in both modes.
 
 ### Moving between the two
 
@@ -63,6 +76,17 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
 - **Recording:** each move is recorded in Activity (`mode-changed`).
 - **Fresh factor:** a move needs a factor proved within ten minutes, like
   other changes to the installation.
+- **The API:** `POST /api/mode/change {"mode": "personal"|"team"}`. 428 asks
+  for the code; 409 refuses the mode in use, a copy still asking, and just
+  me while others remain.
+- **A second person shows the team pages at once,** however they get an
+  account: an invite (the page needs Use with a team first, but the API does
+  not refuse one), or an account made at the server's console. The move is
+  made in the transaction that makes the account, and recorded as
+  `mode-changed` to `team`, by whoever invited, or by no one for the console.
+  So Personal mode always means one person, and nobody's access is out of
+  the administrator's sight. A second person added before the question is
+  answered answers it: a team.
 
 ### Storage
 
@@ -71,7 +95,8 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
 - **No record:** an installation from before this decision has no record, and
   shows as a team, exactly as today.
 - **A record that cannot be read** also shows as a team: showing more pages
-  is the safe side. Nothing is hidden on a guess.
+  is the safe side. Nothing is hidden on a guess. It is never overwritten: a
+  move answers 503, and a backup's check refuses it, like every record.
 - **Backups:** the record is carried by backups and restored with them.
 
 ## Consequences
@@ -87,11 +112,19 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
 
 - **Not a boundary:** Personal mode is a view. The only boundaries are the
   gateway's checks, and they are the same in both modes.
-- **A personal installation is not safer for having fewer pages.** Two
-  administrators, approvers and May ask do not apply to one person. Someone
-  who later adds people should look at them; Use with a team says so.
+- **A personal installation is not safer for having fewer pages.** Approvers
+  and Needs approval do not apply to one person. Someone who later adds
+  people should look at them; Use with a team says so.
 
-## Tests, when built
+## Tests
+
+`internal/identity/mode_test.go`: `TestTheModeIsAskedOnceAndReadSafely`,
+`TestJustMeWaitsUntilNobodyElseRemains`,
+`TestASecondPersonShowsTheTeamPages`,
+`TestTheModeIsAViewForAdministratorsOnly` and
+`TestTheModeIsBackedUpAndCheckedLikeEveryRecord`. In the browser,
+`TestBrowserPersonalMode` (`web/personal-browser-test.mjs`), and the
+question in `TestBrowserDurableCustody`. They cover:
 
 - **Store:**
   - the record;
