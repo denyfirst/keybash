@@ -13,8 +13,9 @@ import (
 )
 
 // writeRetired stores, as an earlier version did, a personal key record, a
-// connection, a shared credential and an access list on server. The records
-// are sealed opaque bytes: nothing reads them any more.
+// connection, a shared credential and an access list on server, and Two
+// administrators' setting and a change that waited. The records are sealed
+// opaque bytes: nothing reads them any more.
 func writeRetired(t *testing.T, s *Store, owner, server string) {
 	t.Helper()
 	if e := s.update(func(tx *bolt.Tx) error {
@@ -25,7 +26,7 @@ func writeRetired(t *testing.T, s *Store, owner, server string) {
 		if e := tx.Bucket(credentialBucket).Put([]byte(owner+"/"+strings.Repeat("1", 32)), sealed); e != nil {
 			return e
 		}
-		for _, name := range [][]byte{connectionBucket, sharedBucket} {
+		for _, name := range [][]byte{connectionBucket, sharedBucket, changeBucket} {
 			b, e := tx.CreateBucketIfNotExists(name)
 			if e != nil {
 				return e
@@ -33,6 +34,9 @@ func writeRetired(t *testing.T, s *Store, owner, server string) {
 			if e := b.Put([]byte(server), sealed); e != nil {
 				return e
 			}
+		}
+		if e := writeTwoAdmins(tx, sealed); e != nil {
+			return e
 		}
 		w, e := s.server(tx, server)
 		if e != nil {
@@ -54,14 +58,28 @@ func writeRetired(t *testing.T, s *Store, owner, server string) {
 	}
 }
 
-// What earlier versions stored for the personal path is erased when a
-// database opens, once; a database with nothing left is not written.
+// writeTwoAdmins stores Two administrators' setting beside the other
+// settings, as an earlier version did.
+func writeTwoAdmins(tx *bolt.Tx, sealed []byte) error {
+	b, e := tx.CreateBucketIfNotExists(installationBucket)
+	if e != nil {
+		return e
+	}
+	return b.Put(twoAdminsKey, sealed)
+}
+
+// What earlier versions stored for the personal path and for Two
+// administrators is erased when a database opens, once; a database with
+// nothing left is not written.
 func TestRetiredRecordsAreErasedOnOpen(t *testing.T) {
 	s, key, dir := bootstrapped(t)
 	alice, _ := s.lookup("alice")
 	server, e := s.addServer(alice.ID, "Web", "10.20.0.7", 22, hostKeyFixture(t).Marshal(), time.Now())
 	if e != nil {
 		t.Fatal("fixture server refused")
+	}
+	if _, e := s.addFolder(alice.ID, "Production", time.Now()); e != nil {
+		t.Fatal("fixture folder refused")
 	}
 	writeRetired(t, s, alice.ID, server)
 	if s.view(func(tx *bolt.Tx) error {
@@ -104,8 +122,11 @@ func TestRetiredRecordsAreErasedOnOpen(t *testing.T) {
 		} else if k, _ := b.Cursor().First(); k != nil {
 			return errRefused
 		}
-		if tx.Bucket(connectionBucket) != nil || tx.Bucket(sharedBucket) != nil {
+		if tx.Bucket(connectionBucket) != nil || tx.Bucket(sharedBucket) != nil || tx.Bucket(changeBucket) != nil {
 			return errRefused
+		}
+		if b := tx.Bucket(installationBucket); b == nil || b.Get(twoAdminsKey) != nil || b.Get(foldersKey) == nil {
+			return errRefused // the setting goes, and nothing beside it
 		}
 		w, e := reopened.server(tx, server)
 		if e != nil || len(w.Access) != 0 || w.Name != "Web" {
@@ -147,5 +168,56 @@ func TestRetiredRecordsAreErasedOnStart(t *testing.T) {
 	left := true
 	if s.view(func(tx *bolt.Tx) error { var e error; left, e = s.retiredLeft(tx); return e }) != nil || left {
 		t.Fatal("a start left personal records")
+	}
+}
+
+// Two administrators' setting alone, or a change that waited alone, is
+// something left: the backup check refuses it, and opening erases it.
+func TestTwoAdministratorsLeftoversAreErased(t *testing.T) {
+	for _, only := range []string{"setting", "change"} {
+		t.Run(only, func(t *testing.T) { twoAdministratorsLeftover(t, only) })
+	}
+}
+
+// twoAdministratorsLeftover stores one leftover, the "setting" or a
+// "change", and checks that it is refused, then erased.
+func twoAdministratorsLeftover(t *testing.T, only string) {
+	s, key, dir := bootstrapped(t)
+	if e := s.update(func(tx *bolt.Tx) error {
+		if only == "setting" {
+			return writeTwoAdmins(tx, []byte("opaque"))
+		}
+		b, e := tx.CreateBucketIfNotExists(changeBucket)
+		if e != nil {
+			return e
+		}
+		return b.Put([]byte(strings.Repeat("2", 32)), []byte("opaque"))
+	}); e != nil {
+		t.Fatal("fixture failed")
+	}
+	left := false
+	if s.view(func(tx *bolt.Tx) error { var e error; left, e = s.retiredLeft(tx); return e }) != nil || !left {
+		t.Fatalf("the %s alone did not count as left", only)
+	}
+	if s.view(func(tx *bolt.Tx) error { _, e := s.verifyAll(tx); return e }) == nil {
+		t.Fatalf("a store holding the %s verified", only)
+	}
+	_ = s.Close()
+	reopened, e := openStore(dir, key)
+	if e != nil {
+		t.Fatal("reopen refused")
+	}
+	defer reopened.Close()
+	if reopened.view(func(tx *bolt.Tx) error {
+		if left, e := reopened.retiredLeft(tx); e != nil || left {
+			return errRefused
+		}
+		if b := tx.Bucket(installationBucket); b != nil && b.Get(twoAdminsKey) != nil || tx.Bucket(changeBucket) != nil {
+			return errRefused
+		}
+		_, e := reopened.verifyAll(tx)
+		return e
+	}) != nil {
+		t.Fatalf("opening did not erase the %s", only)
 	}
 }

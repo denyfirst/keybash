@@ -403,14 +403,10 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			Update string `json:"update,omitempty"`
 			// The last backup failed (ADR 0015), told to administrators only.
 			BackupFailed bool `json:"backup_failed,omitempty"`
-			// Two administrators is on (ADR 0019): the pages say which changes
-			// wait. Told to administrators only.
-			TwoAdmins bool `json:"two_admins,omitempty"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, false}
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false}
 		if s.stage == "ready" && l.roleLocked(s) == roleAdmin {
 			data.Update = l.newerLocked()
 			data.BackupFailed = l.backupFailedLocked()
-			data.TwoAdmins = l.store.TwoAdmins()
 		}
 		l.mu.Unlock()
 		jsonReply(w, data)
@@ -630,12 +626,6 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	// administrators answer.
 	if r.URL.Path == "/api/requests" || strings.HasPrefix(r.URL.Path, "/api/requests/") {
 		l.requestsHTTP(w, r, id, s)
-		return
-	}
-	// Two administrators (ADR 0019): the setting, and the changes that wait
-	// for a second administrator.
-	if r.URL.Path == "/api/changes" || strings.HasPrefix(r.URL.Path, "/api/changes/") || r.URL.Path == "/api/two-admins" {
-		l.changesHTTP(w, r, id, s)
 		return
 	}
 	// An auditor reaches no server; only an administrator sees how this copy

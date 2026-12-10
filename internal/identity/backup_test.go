@@ -605,8 +605,9 @@ func TestBackupNeverBesideItsKey(t *testing.T) {
 }
 
 // A backup an earlier version took still restores: its personal keys,
-// passwords, connections and shared credentials are read past and dropped,
-// and its access lists are erased before the restore is checked.
+// passwords, connections, shared credentials and changes that waited for a
+// second administrator are read past and dropped, and its access lists and
+// Two administrators setting are erased before the restore is checked.
 func TestEarlierBackupRestoresWithoutItsPersonalRecords(t *testing.T) {
 	s, key, _ := bootstrapped(t)
 	now := time.Now()
@@ -646,8 +647,8 @@ func TestEarlierBackupRestoresWithoutItsPersonalRecords(t *testing.T) {
 			retired++
 		}
 	}
-	if retired != 3 {
-		t.Fatalf("the fixture holds %d personal records", retired)
+	if retired != 4 {
+		t.Fatalf("the fixture holds %d retired records", retired)
 	}
 	restored, _, summary, e := restoreStore(emptyDataDir(t), key, sealBackup(t, s, header, encodeBody(backupSchema, "keybash earlier", entries)), now)
 	if e != nil {

@@ -104,7 +104,7 @@ var activityKinds = map[string][]string{
 	"account-removed":        {"servers"},
 	// An account put on one more server, or taken off one (ADR 0018), and a
 	// password typed to put one on that was not its own.
-	"account-put-on":      {"asked"}, // asked: put on as a change another administrator approved (ADR 0019)
+	"account-put-on":      {"asked"}, // asked: see two-admins-on below
 	"account-taken-off":   nil,
 	"account-proof-wrong": nil,
 	// A listed person's term on an account (ADR 0016): blocked, unblocked,
@@ -135,12 +135,13 @@ var activityKinds = map[string][]string{
 	"request-denied":      {"request", "reason", "servers"},
 	"request-expired":     {"request", "why", "servers"},
 	"request-ended":       {"request", "servers"},
-	// Two administrators (ADR 0019): the setting turned on, or off once
-	// another administrator approved it; and each change that waits: asked,
-	// denied, withdrawn by its asker, or expired (no actor), unanswered or
-	// no longer applying ("why"). An approved change is recorded as itself,
-	// by the administrator who approved it, with "asked" naming the one who
-	// asked for it.
+	// Two administrators (ADR 0019), which an earlier version had: the
+	// setting turned on, or off once another administrator approved it; and
+	// each change that waited: asked, denied, withdrawn by its asker, or
+	// expired (no actor). An approved change was recorded as itself, by the
+	// administrator who approved it, with "asked" naming the one who asked
+	// for it. None of these, and no "asked", is written since 9 December
+	// 2026; a record from before still reads.
 	"two-admins-on":    nil,
 	"two-admins-off":   {"asked"},
 	"change-asked":     {"change", "kind", "name", "role", "until", "seconds", "fingerprint", "to", "adding", "servers"},
@@ -173,7 +174,7 @@ var activityKinds = map[string][]string{
 	"console-account-added":     nil,
 	"console-account-recovered": {"what"},
 	"console-setup-code":        nil,
-	"console-two-admins-off":    nil, // the host turned Two administrators off (ADR 0019)
+	"console-two-admins-off":    nil, // the host turned Two administrators off (an earlier version)
 	"restored":                  nil,
 	"record-trimmed":            {"count", "until"},
 	// The update check (ADR 0013): the daily check turned on or off, and a

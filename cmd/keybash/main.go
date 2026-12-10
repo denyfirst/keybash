@@ -71,7 +71,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		return updates.Answer(ctx, listener, &updates.Fetcher{})
 	}
 	switch command {
-	case "init", "bootstrap-renew", "account-add", "account-recover", "two-admins-off", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls":
+	case "init", "bootstrap-renew", "account-add", "account-recover", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls":
 	default:
 		return refused
 	}
@@ -234,15 +234,6 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		}
 		_, e = fmt.Fprintf(output, "Backup of instance %s written %s: %d accounts, %d servers, %d server accounts. It opens only with the instance key; keep the key's recovery code apart from it.\n",
 			summary.Instance, summary.Created.Format(time.RFC3339), summary.Accounts, summary.Servers, summary.ServerAccounts)
-		return e
-	case "two-admins-off":
-		// Two administrators off (ADR 0019), for when no second administrator
-		// can sign in: like account recovery, it needs the instance key and the
-		// exclusive lock, and it is recorded.
-		if store.TurnOffTwoAdmins() != nil {
-			return refused
-		}
-		_, e = fmt.Fprintln(output, "Two administrators is off. Changes still waiting stay until another administrator answers them or they expire.")
 		return e
 	case "bootstrap-renew":
 		code, e := store.RenewBootstrap()

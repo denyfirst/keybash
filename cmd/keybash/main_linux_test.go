@@ -107,15 +107,10 @@ func TestOperatorLinuxInitBootstrapAndOfflineRecovery(t *testing.T) {
 		t.Fatal("administrator recovery refused")
 	}
 	setupCode("administrator recovery")
-	// Two administrators off, from the host (ADR 0019): no flag of its own,
-	// and one line saying what it did. Off already is no error.
-	if call("two-admins-off", "", "--admin") == nil || output.Len() != 0 {
-		t.Fatal("two-admins-off accepted --admin")
+	// A command an earlier version had is refused like any unknown one.
+	if call("two-admins-off", "") == nil || output.Len() != 0 {
+		t.Fatal("two-admins-off accepted")
 	}
-	if call("two-admins-off", "") != nil || !strings.HasPrefix(output.String(), "Two administrators is off.") || strings.Count(output.String(), "\n") != 1 {
-		t.Fatal("two-admins-off refused or said something else")
-	}
-	output.Reset()
 	if store, e = identity.OpenFiles(data, key); e != nil {
 		t.Fatal("store refused after recovery")
 	}

@@ -225,13 +225,6 @@ become that person.
 Each change asks for the phone and signs that person out at once. An
 administrator cannot change their own account there, so one always remains.
 
-With **Two administrators** on (Installation; see `GUIDE.md`), some of these
-wait on the Requests page until another administrator approves them: inviting
-an administrator or an approver, making someone one, changing an
-administrator's role, blocking or deleting an administrator, unblocking
-anyone, and **Both**, whose new invite hands the account to whoever holds its
-code. The administrator who approves an invite, or Both, gets its code.
-
 If no administrator can sign in, recover one on the server. The database is
 locked while the gateway runs, so stop it first:
 
@@ -245,25 +238,6 @@ sudo systemctl start keybash-gateway
 
 It reads the username and a new password on two lines of standard input, and
 prints a setup code when the account has no factor.
-
-### Turning Two administrators off
-
-With **Two administrators** on (Installation), turning it off waits for a
-second administrator like every change that gives access. If no other
-administrator can sign in any more, turn it off on the server, the same way:
-
-```sh
-sudo systemctl stop keybash-gateway
-sudo setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups --reset-env -- \
-  /usr/local/libexec/keybash/keybash two-admins-off \
-  --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key
-sudo systemctl start keybash-gateway
-```
-
-It prints one line, and Activity records it as done on the server's console.
-Changes still waiting stay on Requests until another administrator answers
-them or they expire. To bring back a second administrator instead, recover one
-with `account-recover --admin` above.
 
 ## Adding a server later
 

@@ -93,13 +93,6 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
     recorded with the reason given.
   - A request nobody answers expires after 24 hours; one that no longer
     applies when answered closes.
-  - Two administrators (part 2), off unless turned on at Installation, so
-    that one administrator account alone cannot give access or trust. While
-    it is on, each such change (putting someone on, unblocking, a later end,
-    new administrators and approvers, a server's new identity, turning it
-    off) waits on Requests until another administrator approves it, and is
-    made then with every check. Taking access away never waits. The host can
-    turn it off with `keybash two-admins-off`.
 - Folders arrange servers (ADR 0017).
   - Administrators make, rename and delete them, and move a server into one
     from its page.

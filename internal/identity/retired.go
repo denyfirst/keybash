@@ -6,13 +6,21 @@ import (
 
 // What earlier versions stored for personal keys and passwords, personal
 // connections, server access lists and the one shared credential per server
-// (ADR 0010). This version erases it on opening a database, and never writes
-// it. The credentials namespace itself stays, empty: an earlier binary put
-// back without a restore requires it, and then finds no personal records.
+// (ADR 0010), and for Two administrators: the setting and the changes that
+// waited (ADR 0019, removed on 9 December 2026). This version erases it on
+// opening a database, and never writes it. The credentials namespace itself
+// stays, empty: an earlier binary put back without a restore requires it,
+// and then finds no personal records.
 var (
 	connectionBucket = []byte("connections-v1")
 	sharedBucket     = []byte("shared-credentials-v1")
+	changeBucket     = []byte("admin-changes-v1")
+	twoAdminsKey     = []byte("two-admins")
 )
+
+// retiredChanges is how many changes an earlier version let wait at once: a
+// backup it made may carry them, and a restore reads past them.
+const retiredChanges = 32
 
 // retiredLeft reports whether tx still holds anything eraseRetired erases, or
 // accounts an earlier version kept that convertAccounts has not converted.
@@ -22,7 +30,10 @@ func (s *Store) retiredLeft(tx *bolt.Tx) (bool, error) {
 			return true, nil
 		}
 	}
-	if tx.Bucket(connectionBucket) != nil || tx.Bucket(sharedBucket) != nil || tx.Bucket(serverAccountV1Bucket) != nil {
+	if tx.Bucket(connectionBucket) != nil || tx.Bucket(sharedBucket) != nil || tx.Bucket(serverAccountV1Bucket) != nil || tx.Bucket(changeBucket) != nil {
+		return true, nil
+	}
+	if b := tx.Bucket(installationBucket); b != nil && b.Get(twoAdminsKey) != nil {
 		return true, nil
 	}
 	list, e := s.servers(tx)
@@ -53,10 +64,13 @@ func (s *Store) eraseRetired(tx *bolt.Tx) error {
 			}
 		}
 	}
-	for _, name := range [][]byte{connectionBucket, sharedBucket} {
+	for _, name := range [][]byte{connectionBucket, sharedBucket, changeBucket} {
 		if tx.Bucket(name) != nil && tx.DeleteBucket(name) != nil {
 			return errRefused
 		}
+	}
+	if b := tx.Bucket(installationBucket); b != nil && b.Get(twoAdminsKey) != nil && b.Delete(twoAdminsKey) != nil {
+		return errRefused
 	}
 	list, e := s.servers(tx)
 	if e != nil {

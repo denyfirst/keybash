@@ -9,8 +9,7 @@ import (
 )
 
 // The Installation page's facts need a ready session and say only the build
-// and what this copy serves, and Two administrators: no path, address, key
-// or account.
+// and what this copy serves: no path, address, key or account.
 func TestInstallationFactsNeedAReadySession(t *testing.T) {
 	_, store, c, _, _ := remoteFixture(t, "https://127.0.0.1:8443")
 	w := c.expect("GET", "/api/installation", "", 200)
@@ -23,7 +22,7 @@ func TestInstallationFactsNeedAReadySession(t *testing.T) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	if strings.Join(keys, " ") != "admins built modified rdp revision servers ssh two_admins version" {
+	if strings.Join(keys, " ") != "built modified rdp revision servers ssh version" {
 		t.Fatalf("installation facts carry %v", keys)
 	}
 	c.l.mu.Lock()

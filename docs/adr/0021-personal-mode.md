@@ -35,8 +35,7 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
 ### Personal mode is a view
 
 - **What it hides:** the menu leaves out People, Requests and Sessions; an
-  account's page leaves out May ask, Approvers and the longest request; and
-  Installation leaves out Two administrators.
+  account's page leaves out May ask, Approvers and the longest request.
 - **What it keeps:** Your servers, Files, Servers, Accounts, Activity,
   Backups, Installation and Your account, unchanged.
 - **New accounts:** in Personal mode, a new account puts its administrator
@@ -56,9 +55,9 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
   access can be hidden from the administrator.
   - **While others remain,** the gateway refuses (409, nothing recorded).
   - **On the page,** the button is disabled. A card in the same style as
-    Two administrators says why and what to do: how many people still have
-    an account here, "Delete them on People first: then you can go back to
-    just me", with a link to People.
+    the other Installation cards says why and what to do: how many people
+    still have an account here, "Delete them on People first: then you can
+    go back to just me", with a link to People.
   - **The gateway checks again** when the move is made. A person invited
     meanwhile refuses it.
 - **Recording:** each move is recorded in Activity (`mode-changed`).
@@ -67,8 +66,8 @@ and moving from it to a team would need a migration. ADR 0020 rules that out.
 
 ### Storage
 
-- **The record:** the mode is one sealed record, like the Two administrators
-  setting.
+- **The record:** the mode is one sealed record beside the other
+  installation settings, like the backup schedule.
 - **No record:** an installation from before this decision has no record, and
   shows as a team, exactly as today.
 - **A record that cannot be read** also shows as a team: showing more pages
