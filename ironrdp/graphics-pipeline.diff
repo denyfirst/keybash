@@ -1,7 +1,19 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index ab946ba4140bb039fa93b7f7c5aa742bd290a71f..e37fdd3ceccae3bef72f0ad3eb1bcf316377f67f 100644
+index ab946ba4140bb039fa93b7f7c5aa742bd290a71f..8904647112eae6e12e051d5488409901f59b8595 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
+@@ -1605,9 +1605,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+ 
+ [[package]]
+ name = "ecdsa"
+-version = "0.17.0"
++version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
++checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
+ dependencies = [
+  "der 0.8.3",
+  "digest 0.11.3",
 @@ -3940,6 +3940,7 @@ dependencies = [
   "ironrdp",
   "ironrdp-cliprdr-format",
