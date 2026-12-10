@@ -1,11 +1,12 @@
 # 0022 — Passkeys
 
-Date: 2026-12-09. Status: accepted, design only. It is item 6 of the
-roadmap approved on 27 November ("passkeys"), and it answers the open
-decision in `PRODUCT-PLAN.md`, "When passkeys come", with the relying-party,
-name and backup questions left there. The maintainer asked for the safest
-choice in each case (7 December); the choices below follow that rule. Nothing
-here is built yet.
+Date: 2026-12-09. Status: accepted; part 1's first step, the check and the
+store, built on 10 December 2026. It is item 6 of the roadmap approved on
+27 November ("passkeys"), and it answers the open decision in
+`PRODUCT-PLAN.md`, "When passkeys come", with the relying-party, name and
+backup questions left there. The maintainer asked for the safest choice in
+each case (7 December); the choices below follow that rule, and so do the
+ones made while building, which "Built so far" lists.
 
 ## Context
 
@@ -84,6 +85,8 @@ authenticator's binary CBOR encoding.
   anyone. People shows how many passkeys each person has, and nothing else
   about them.
 - **Removing:** a person removes their own at once, with a fresh proof.
+  Removing one is how a lost device is shut out, so it also ends every
+  session of theirs, as a new password does. Adding one ends none.
 - **Reset access:** **Their phone** and **Both** also remove every passkey
   the person has, since a reset is for a lost factor. The sheet says so.
   **Their password** keeps them.
@@ -125,8 +128,9 @@ part of this decision; it would be its own ADR.
 ### How Keybash checks a passkey
 
 - **No new dependency:** SHA-256, P-256 ECDSA (`-7`), Ed25519 (`-8`), RSA of
-  2048 bits or more (`-257`) and JSON, all from the Go standard library. Any
-  other algorithm is refused.
+  2048 to 4096 bits (`-257`) and JSON, all from the Go standard library. Any
+  other algorithm is refused, and so is a larger RSA key, which only slows
+  each check.
 - **No attestation:** Keybash asks for `none`. It trusts no claim about the
   device's maker or model. A new passkey proves only that it was added in
   that person's session, with a fresh proof.
@@ -136,7 +140,8 @@ part of this decision; it would be its own ADR.
 - **Adding, checked by the server:**
   - The type is `webauthn.create`, and the challenge is Keybash's: 32
     random bytes, for that session only, used once, for five minutes.
-  - The origin is exactly Keybash's, not cross-origin.
+  - The origin is exactly Keybash's, not cross-origin and with no top
+    origin.
   - The relying party hash matches the name, the person was present and
     verified, and the credential ID inside the authenticator data equals
     the one sent.
@@ -147,6 +152,8 @@ part of this decision; it would be its own ADR.
     (a short sign-in cookie) less than two minutes ago and is used once.
   - The origin is exact, the relying party hash matches, and the person was
     present and verified.
+  - A passkey is synced only if it is eligible to be, and stays as eligible
+    as it was when it was made.
   - The signature over the authenticator data and the hash of the client
     data verifies with the stored key, and the user handle matches.
   - **The counter:** when the passkey or the record has a non-zero counter,
@@ -168,11 +175,27 @@ part of this decision; it would be its own ADR.
   holds a passkey's private key.
 - **Older records:** the new fields are left out when empty, so a record
   without passkeys keeps the earlier schema.
+- **No separate index:** a copy holds at most 256 accounts, so finding a
+  handle or a credential ID reads them, and nothing else has to be kept in
+  step with the records.
+- **After the phone:** a record holding passkeys without a phone, or without
+  a handle, is refused like any other inconsistent record. Everything that
+  clears a phone clears the passkeys in the same step.
+- **The handle stays** after the passkeys go. A passkey added again then
+  replaces the old one in a password manager, and an old one finds no
+  passkey to match.
+- **Size:** an account record may now take 64 KiB, so ten passkeys with the
+  longest IDs and RSA keys fit.
 
 ## Order of work
 
 1. **Part 1, the check and the store:** Go only. A software authenticator in
-   the tests makes real passkeys, and sabotage breaks each check in turn.
+   the tests makes real passkeys, and sabotage breaks each check in turn. It
+   comes in two steps:
+   - the check, and the passkeys in the account record, with everything that
+     clears them (built);
+   - the gateway's requests: challenges, adding and removing, signing in,
+     confirming, the limits and Activity.
 2. **Part 2, the pages:**
    - Your account's Passkeys;
    - Sign in with a passkey, and the browser's list;
@@ -203,6 +226,29 @@ test PC, and a test certificate for that name.
   manager that keeps it.
 - **No particular authenticators:** with no attestation, Keybash cannot
   require a particular make of security key. That would be its own decision.
+
+## Built so far
+
+The check and the store (part 1's first step) are in `passkey.go` and
+`passkey_store.go`. Nothing asks for a passkey yet: no request reaches them
+until the next step. Their tests:
+
+- `TestPasskeysBelongToTheExactName`: the relying party, and none under an
+  address, a name without a dot, or a malformed origin.
+- `TestPasskeysAreAddedAndSignWithEachAlgorithm`: real passkeys of all three
+  algorithms, on one device or synced.
+- `TestEachCheckRefusesANewPasskey` and `TestEachCheckRefusesASignature`:
+  each check alone, with everything else right and signed.
+- `TestACounterThatGoesBackSuggestsACopy`.
+- `TestPasskeysAreKeptInTheAccountRecord`, `TestAPasskeyUseMovesItsCounterOnce`
+  and `TestRemovingAPasskeyEndsThePersonsSessions`: names, ten each, IDs and
+  handles nobody else's, the counter checked again as a use commits.
+- `TestEverythingThatResetsAPhoneRemovesPasskeys`: Reset access, starting
+  over, the console's lost-factor recovery and a restore clear them; a
+  password reset and the console's password recovery keep them; deleting a
+  person leaves nothing to find.
+- `TestAccountRecordsHoldPasskeysOnlyAfterThePhone`: the record's form and
+  limits.
 
 ## Tests, when built
 

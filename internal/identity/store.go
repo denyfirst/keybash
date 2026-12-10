@@ -108,6 +108,11 @@ type durableAccount struct {
 	// factor. Omitted when empty, like Enrollment.
 	PasswordReset    []byte `json:",omitempty"`
 	PasswordResetEnd int64  `json:",omitempty"`
+	// Passkeys (ADR 0022): the random handle the person's passkeys carry in
+	// place of an account ID, and the passkeys, public keys only. Omitted
+	// when empty, like Enrollment.
+	Handle   []byte          `json:",omitempty"`
+	Passkeys []storedPasskey `json:",omitempty"`
 }
 
 // A password alone must not let whoever learns it first enroll their own
@@ -493,7 +498,8 @@ func (s *Store) readAccount(tx *bolt.Tx, id string) (durableAccount, error) {
 		return a, e
 	}
 	defer clear(plain)
-	if decodeRecord(plain, &a, 16*1024) != nil || a.ID != id || !usernameInput(a.Username) || !a.password().valid() || a.Revision != rev || len(a.Recovery) > 10 || a.LastCounter < -1 || a.FactorCount < 0 || a.FactorCount > 5 {
+	// Ten passkeys with the longest IDs and RSA keys fit in 64 KiB.
+	if decodeRecord(plain, &a, 64*1024) != nil || a.ID != id || !usernameInput(a.Username) || !a.password().valid() || a.Revision != rev || len(a.Recovery) > 10 || a.LastCounter < -1 || a.FactorCount < 0 || a.FactorCount > 5 {
 		return durableAccount{}, errRefused
 	}
 	if a.Seed != "" && !validSeed(a.Seed) || a.EnrollmentEnd < 0 || len(a.Enrollment) != 0 && len(a.Enrollment) != 32 || (len(a.Enrollment) == 0) != (a.EnrollmentEnd == 0) || a.Seed != "" && len(a.Enrollment) != 0 {
@@ -503,6 +509,9 @@ func (s *Store) readAccount(tx *bolt.Tx, id string) (durableAccount, error) {
 		return durableAccount{}, errRefused
 	}
 	if a.PasswordResetEnd < 0 || len(a.PasswordReset) != 0 && len(a.PasswordReset) != 32 || (len(a.PasswordReset) == 0) != (a.PasswordResetEnd == 0) || a.Invited && len(a.PasswordReset) != 0 {
+		return durableAccount{}, errRefused
+	}
+	if !validPasskeys(a) {
 		return durableAccount{}, errRefused
 	}
 	return a, nil
@@ -738,9 +747,7 @@ func (s *Store) RecoverAccount(name, password string, lostFactor, admin bool) (s
 			a.Role, a.Disabled = roleAdmin, false
 		}
 		if lostFactor {
-			a.Seed = ""
-			a.Recovery = nil
-			a.LastCounter = -1
+			clearFactors(&a) // the phone, recovery codes and passkeys
 		}
 		if a.Seed == "" {
 			if setup, e = issueEnrollment(&a, time.Now()); e != nil {

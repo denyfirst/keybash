@@ -326,8 +326,10 @@ func resetAccess(now time.Time) (func(*durableAccount) error, *string) {
 	code := new(string)
 	return func(a *durableAccount) error {
 		var e error
-		a.Seed, a.Recovery, a.LastCounter = "", nil, -1
-		a.PasswordReset, a.PasswordResetEnd = nil, 0 // it needed the phone just cleared
+		// The phone, recovery codes and passkeys; and a password reset code,
+		// which needed the phone just cleared.
+		clearFactors(a)
+		a.PasswordReset, a.PasswordResetEnd = nil, 0
 		*code, e = issueEnrollment(a, now)
 		return e
 	}, code
@@ -417,7 +419,8 @@ func (s *Store) startOverAccount(actor, target string, hash PasswordHash, now ti
 		if e = s.deleteOwned(tx, p.ID); e != nil {
 			return e
 		}
-		p.Hash, p.Invited, p.Seed, p.Recovery, p.LastCounter = storedPassword(hash), true, "", nil, -1
+		p.Hash, p.Invited = storedPassword(hash), true
+		clearFactors(&p) // the phone, recovery codes and passkeys
 		p.PasswordReset, p.PasswordResetEnd = nil, 0
 		if code, e = issueEnrollment(&p, now); e != nil {
 			return errRefused
