@@ -300,6 +300,9 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		case "/systems.mjs":
 			serveAsset(w, "systems.mjs")
 			return
+		case "/clock.mjs":
+			serveAsset(w, "clock.mjs")
+			return
 		case "/auth.css":
 			serveAsset(w, "auth.css")
 			return

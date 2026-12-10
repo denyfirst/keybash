@@ -671,6 +671,13 @@ release by hand.
   When Keybash asks for the code, type it at once: it goes by itself as the
   sixth digit arrives. **Use a recovery code** under the boxes takes one of
   those instead.
+- **When a right code is refused:** the 6-digit code follows the time, and
+  Keybash checks it against the Keybash server's clock, one 30-second step
+  either way. When such a code is refused and the Keybash server's clock
+  differs from your device's by 30 seconds or more, the refusal says by how
+  much and which way. If your device's time is right, an administrator sets
+  the Keybash server's clock (`INSTALL.md`, "The server's clock"). A recovery
+  code does not follow the time, but works only once.
 - **Recovery codes:** one-time codes for signing in when your phone is lost.
   Making new ones stops the old ones at once.
 
