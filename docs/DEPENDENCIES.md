@@ -74,11 +74,12 @@ uses the build from step 3.
 - The built module is vendored in `web/vendor/ironrdp/`
   (`scripts/vendor-ironrdp-web.py`), with IronRDP's licences, the crate list
   and a manifest of the pin. CI rebuilds it and fails unless the vendored
-  bytes are that build's. On 9 December `ironrdp_web_bg.wasm` is 6,358,652
-  bytes (SHA-256 `664147fe…`, as CI builds it) and `ironrdp_web.js` 71,831
-  bytes. Before `serde` moved, the wasm was 6,358,557 bytes (`a071aad2…`);
-  before `serde_json` moved, 6,358,085 bytes (`49dda193…`). On 19 November, before `pin-project-lite` moved, it was
-  6,355,712 bytes (`ee732622…`).
+  bytes are that build's. On 10 December `ironrdp_web_bg.wasm` is 6,360,695
+  bytes (SHA-256 `fa821c46…`, as CI builds it) and `ironrdp_web.js` 71,831
+  bytes. Before `ecdsa` moved, the wasm was 6,358,652 bytes (`664147fe…`);
+  before `serde` moved, 6,358,557 bytes (`a071aad2…`); before
+  `serde_json` moved, 6,358,085 bytes (`49dda193…`). On 19 November,
+  before `pin-project-lite` moved, it was 6,355,712 bytes (`ee732622…`).
 - Toolchain: Rust 1.94.1, which IronRDP's `rust-toolchain.toml` names, and
   wasm-bindgen 0.2.129, which its `Cargo.lock` holds. The script refuses any
   other version of either. Its flags are IronRDP's own release flags for the

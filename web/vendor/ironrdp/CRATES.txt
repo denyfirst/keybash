@@ -68,7 +68,7 @@ digest 0.10.7 MIT OR Apache-2.0
 digest 0.11.3 MIT OR Apache-2.0
 displaydoc 0.2.7 MIT OR Apache-2.0
 dunce 1.0.5 CC0-1.0 OR MIT-0 OR Apache-2.0
-ecdsa 0.17.0 Apache-2.0 OR MIT
+ecdsa 0.17.1 Apache-2.0 OR MIT
 ed25519 3.0.0 Apache-2.0 OR MIT
 ed25519-dalek 3.0.0 BSD-3-Clause
 either 1.19.0 MIT OR Apache-2.0
