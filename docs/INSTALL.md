@@ -94,6 +94,12 @@ sudo sh scripts/install.sh --stage="$HOME/keybash-stage" --target-networks=192.1
   --listen=192.168.1.10:8443 --allow-from=192.168.1.0/24 --server-name=keybash.lan
 ```
 
+The name is also what passkeys belong to (ADR 0022). Keybash offers them only
+when browsers reach it by a name with a dot, such as `keybash.lan`, never by
+its address. Choose the name to keep: a later change of name makes every
+passkey useless, and people sign in with their password and phone again and
+add new ones.
+
 At the end the terminal shows two codes, **once**:
 
 - **The bootstrap code** creates the first account and is valid for 15
@@ -241,12 +247,12 @@ servers they sign in to, and as which account, with **Give access** and
 deletes them, which takes them off every server account. "Reset access" asks
 what the person lost, and gives a one-time code to hand over:
 - **Their phone:** they sign in as usual with their own password, and the
-  code lets them set up a new phone.
+  code lets them set up a new phone. Their passkeys are removed.
 - **Their password:** on the sign-in page they choose "Forgot password?" and
   enter the code with the current code from their phone (or a recovery code),
-  then a new password.
+  then a new password. Their passkeys stay.
 - **Both:** their password and phone stop at once, and they accept a new
-  invite. The servers they sign in to stay.
+  invite. Their passkeys are removed. The servers they sign in to stay.
 
 Neither code alone opens the account, so the administrator who holds it cannot
 become that person.
