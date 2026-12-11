@@ -62,10 +62,10 @@ type activityEntry struct {
 var activityKinds = map[string][]string{
 	// Signing in, and a person's own account.
 	"first-admin":      nil,
-	"signed-in":        {"factor"},
+	"signed-in":        {"factor", "passkey"}, // passkey: its name, when factor is "passkey"
 	"sign-in-refused":  {"count", "step"},
-	"confirmed":        {"factor"},
-	"confirm-refused":  nil,
+	"confirmed":        {"factor", "passkey"},
+	"confirm-refused":  {"factor"},
 	"signed-out":       {"why"},
 	"invite-taken":     nil,
 	"reset-taken":      nil,
@@ -73,6 +73,11 @@ var activityKinds = map[string][]string{
 	"phone-replaced":   nil,
 	"password-changed": nil,
 	"recovery-renewed": nil,
+	// Passkeys (ADR 0022), by their names: one added or removed by its
+	// person, and one whose counter went back, which suggests a copy.
+	"passkey-added":   {"passkey"},
+	"passkey-removed": {"passkey"},
+	"passkey-counter": {"passkey"},
 	// People.
 	"person-invited":   {"role", "asked"},
 	"role-changed":     {"role", "asked"},

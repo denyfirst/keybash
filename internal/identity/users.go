@@ -78,6 +78,8 @@ type accountSummary struct {
 	Username string `json:"username"`
 	Role     string `json:"role"`
 	State    string `json:"state"` // active, setup, invited, expired or blocked
+	// How many passkeys they have (ADR 0022), and nothing else about them.
+	Passkeys int `json:"passkeys,omitempty"`
 }
 
 func summarize(a durableAccount, now time.Time) accountSummary {
@@ -92,7 +94,7 @@ func summarize(a durableAccount, now time.Time) accountSummary {
 	case a.Seed == "":
 		state = "setup"
 	}
-	return accountSummary{a.ID, a.Username, roleWord(a.Role), state}
+	return accountSummary{a.ID, a.Username, roleWord(a.Role), state, len(a.Passkeys)}
 }
 
 func (s *Store) accounts(tx *bolt.Tx) ([]durableAccount, error) {

@@ -2633,7 +2633,7 @@ async function reloadPersonOrList(id) { if (route.name === 'person') await loadP
 // are written as text. An entry of a kind this page does not know is shown
 // by its kind's word alone.
 const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'confirmed', 'confirm-refused', 'signed-out', 'invite-taken', 'reset-taken',
-  'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
+  'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'passkey-added', 'passkey-removed', 'passkey-counter', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
   'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
@@ -2701,19 +2701,22 @@ function sentence(e, oneServer = false) {
   // Where a file was moved or changed: nothing more to say with one server.
   const on = word => oneServer ? [] : [word, server];
   const recovery = d.factor === 'recovery' ? ' with a recovery code' : '';
+  // A passkey is named by what its person called it (ADR 0022).
+  const passkey = { b: d.passkey || 'a passkey' };
   const path = { code: d.path ?? '' }, size = d.size ? ` (${bytesWord(d.size)})` : '';
   const out = (d.outcome && d.outcome !== 'done' ? ` (${outcomeWords[d.outcome] ?? d.outcome})` : '') + (d.cut ? ' (shortened: too long to keep whole)' : '');
   switch (e.kind) {
     case 'first-admin': return [who, ' set up Keybash and became its first administrator'];
-    case 'signed-in': return [who, ` signed in${recovery}`];
+    case 'signed-in': return d.factor === 'passkey' ? [who, ' signed in with the passkey ', passkey] : [who, ` signed in${recovery}`];
     case 'sign-in-refused': {
       const n = Number(d.count) || 1, times = n === 1 ? 'once' : `${n} times`;
       if (d.step === 'code') return ['A wrong authenticator code for ', who, ` (${times})`];
       if (d.step === 'reset') return ['A password reset for ', who, ` was refused (${times})`];
+      if (d.step === 'passkey') return e.actor ? ['A passkey sign-in for ', who, ` was refused (${times})`] : [`A sign-in with a passkey that is nobody’s (${times})`];
       return e.actor ? ['A wrong password for ', who, ` (${times})`] : [`A sign-in with a name that is no account (${times})`];
     }
-    case 'confirmed': return [who, ` confirmed a change with their authenticator${recovery}`];
-    case 'confirm-refused': return ['A wrong confirmation code for ', who];
+    case 'confirmed': return d.factor === 'passkey' ? [who, ' confirmed a change with the passkey ', passkey] : [who, ` confirmed a change with their authenticator${recovery}`];
+    case 'confirm-refused': return d.factor === 'passkey' ? ['A passkey confirmation for ', who, ' was refused'] : ['A wrong confirmation code for ', who];
     case 'signed-out': return d.why === 'idle' ? [who, ' was signed out after 15 minutes without use'] : d.why === 'expired' ? [who, ' was signed out at the end of their 8-hour sign-in'] : [who, ' signed out'];
     case 'invite-taken': return [who, ' took up their invitation and chose a password'];
     case 'reset-taken': return [who, ' set a new password with a reset code'];
@@ -2721,6 +2724,9 @@ function sentence(e, oneServer = false) {
     case 'phone-replaced': return [who, ' replaced their authenticator'];
     case 'password-changed': return [who, ' changed their password'];
     case 'recovery-renewed': return [who, ' made new recovery codes'];
+    case 'passkey-added': return [who, ' added the passkey ', passkey];
+    case 'passkey-removed': return [who, ' removed the passkey ', passkey];
+    case 'passkey-counter': return ['The passkey ', passkey, ' of ', who, ' was refused: its counter went back, which suggests a copy'];
     case 'person-invited': return [who, ' invited ', person, ` as ${roleNames[d.role] ?? d.role ?? 'a user'}`];
     case 'role-changed': return [who, ' made ', person, ` ${roleNames[d.role] ?? d.role ?? ''}`];
     case 'person-blocked': return [who, ' blocked ', person];
