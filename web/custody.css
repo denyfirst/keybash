@@ -411,6 +411,11 @@ dialog.stepup { width: min(27rem, 92vw); padding: 1.9rem 1.8rem 1.4rem; }
 /* Its two answers share the width under the boxes. */
 dialog.stepup .dialog-actions { flex-wrap: nowrap; }
 dialog.stepup .dialog-actions button { flex: 1; margin-top: 0.4rem; }
+/* A person with a passkey may confirm with it, above the code (ADR 0022). */
+.stepup-passkey, .passkey-or { display: none; }
+dialog.stepup[data-passkey] .stepup-passkey { display: block; margin-top: 1.2rem; }
+dialog.stepup[data-passkey] .passkey-or { display: inline; }
+.stepup-passkey .passkey-button { margin-top: 0; }
 #recovery-codes { min-height: 16rem; line-height: 1.8; }
 dialog input { margin-top: 0.8rem; }
 
@@ -860,7 +865,7 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
 .release-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.9rem 1.4rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
 .release-actions > button { flex: none; margin: 0; }
 /* Waiting for a check or the minute: drawn as every disabled button is. */
-:is(#release-check, #mode-move, #choose-done)[aria-disabled=true], :is(#release-check, #mode-move, #choose-done)[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
+:is(#release-check, #mode-move, #choose-done, #passkey-add)[aria-disabled=true], :is(#release-check, #mode-move, #choose-done, #passkey-add)[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
 /* ── Backups (ADR 0015): the last copy and the schedule side by side, the
    copies under them, each row a copy with its Download. ─────────────────── */
 #backups-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr)); align-items: start; gap: 1rem; }

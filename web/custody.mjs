@@ -129,45 +129,121 @@ async function requestFile(path, limit, retried = false) {
     return new Blob(chunks, { type: 'application/octet-stream' });
   } finally { clearTimeout(timer); }
 }
+// ── Passkeys (ADR 0022) ──────────────────────────────────────────────────
+// Offered only when browsers reach this copy by a name, and only in a
+// browser that has them. Every byte string goes to and from the server as
+// unpadded base64url.
+let passkeysOffered = false;
+const passkeysHere = () => passkeysOffered && typeof window.PublicKeyCredential === 'function' && typeof navigator.credentials?.get === 'function';
+function passkeyText(buffer) {
+  let text = ''; for (const byte of new Uint8Array(buffer)) text += String.fromCharCode(byte);
+  return btoa(text).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+const passkeyBytes = text => Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+// A value from the server: base64url for 1 to most bytes.
+const passkeyValueOK = (text, most) => typeof text === 'string' && /^[A-Za-z0-9_-]+$/.test(text) && text.length % 4 !== 1 && text.length <= Math.ceil(most * 4 / 3);
+const passkeyRPOK = rp => typeof rp === 'string' && rp === location.hostname;
+// The browser's own refusals, said in words: a cancel or a timeout, a name
+// the browser does not allow passkeys for, a passkey this device already has.
+function passkeyRefusal(error) {
+  if (error?.name === 'NotAllowedError' || error?.name === 'AbortError') return Object.assign(new Error('no passkey'), { status: 'passkey-unused' });
+  if (error?.name === 'SecurityError') return Object.assign(new Error('name refused'), { status: 'passkey-name' });
+  if (error?.name === 'InvalidStateError') return Object.assign(new Error('passkey here'), { status: 'passkey-here' });
+  return error;
+}
+// A passkey's signature as the server reads it. Every passkey Keybash makes
+// says whose it is (a discoverable credential), so its handle is required.
+function passkeySigned(credential) {
+  const response = credential?.response;
+  if (!(response instanceof AuthenticatorAssertionResponse) || !response.userHandle) throw Object.assign(new Error('no handle'), { status: 'passkey-handle' });
+  return { id: passkeyText(credential.rawId), client: passkeyText(response.clientDataJSON), auth: passkeyText(response.authenticatorData), signature: passkeyText(response.signature), handle: passkeyText(response.userHandle) };
+}
+// Asks the browser for a signature over the server's challenge.
+async function passkeySign(options, allow, extra = {}) {
+  if (!passkeyValueOK(options?.challenge, 32) || !passkeyRPOK(options.rp) || allow && (!Array.isArray(allow) || allow.length > 10 || !allow.every(id => passkeyValueOK(id, 1023)))) throw new Error('invalid passkey options');
+  const publicKey = { challenge: passkeyBytes(options.challenge), rpId: options.rp, userVerification: 'required', timeout: 120000 };
+  if (allow) publicKey.allowCredentials = allow.map(id => ({ type: 'public-key', id: passkeyBytes(id) }));
+  try { return passkeySigned(await navigator.credentials.get({ publicKey, ...extra })); }
+  catch (error) { throw passkeyRefusal(error); }
+}
+// Whether this person has a passkey to confirm with, asked when the step-up
+// dialog opens. Not knowing leaves the code alone.
+async function havePasskeys() {
+  if (!passkeysHere()) return false;
+  try { const data = await request('/api/passkeys'); return Array.isArray(data?.passkeys) && data.passkeys.length > 0; } catch { return false; }
+}
+
 // The step-up dialog: the second factor alone renews the fresh window. It
 // settles the waiting action's request: resolved after the server accepts a
-// code, rejected on cancel or when the session has ended (five wrong codes
-// end it, and the person signs in again).
+// code or a passkey, rejected on cancel or when the session has ended (five
+// refusals end it, and the person signs in again).
 let stepping = null;
 function stepUp() {
   if (stepping) return stepping;
   stepping = new Promise((resolve, reject) => {
-    const dialog = $('stepup-dialog'), input = $('stepup-code'), submit = $('stepup-submit');
+    const dialog = $('stepup-dialog'), input = $('stepup-code'), submit = $('stepup-submit'), passkey = $('stepup-passkey');
     let sending = false;
     const finish = error => {
-      $('stepup-form').removeEventListener('submit', send); $('stepup-cancel').removeEventListener('click', cancel); dialog.removeEventListener('cancel', cancel);
+      $('stepup-form').removeEventListener('submit', send); $('stepup-cancel').removeEventListener('click', cancel); dialog.removeEventListener('cancel', cancel); passkey.removeEventListener('click', usePasskey);
       input.value = ''; input.parentElement.dataset.filled = '0'; $('stepup-error').textContent = ''; if (dialog.open) dialog.close(); stepping = null;
       if (error) reject(error); else resolve();
     };
+    // A refusal from the server: the session may have ended with it.
+    async function refused(error, words) {
+      if (error.status === 401) {
+        try { await request('/api/session'); }
+        catch { finish(Object.assign(new Error('session ended'), { status: 'ended' })); clearAll(); location.replace('/login'); return; }
+        $('stepup-error').textContent = words;
+      } else $('stepup-error').textContent = error.status === 429 ? 'Too many attempts. Wait a minute and try again.' : 'That could not be checked. Check your connection and try again.';
+    }
+    async function usePasskey() {
+      if (sending) return;
+      sending = true; submit.disabled = passkey.disabled = true; $('stepup-error').textContent = '';
+      try {
+        const options = await request('/api/reauth/passkey/options', 'POST', {});
+        await request('/api/reauth/passkey', 'POST', await passkeySign(options, options?.allow));
+        finish(); return;
+      } catch (error) {
+        if (error.status === 'passkey-unused') $('stepup-error').textContent = 'No passkey was used. Try again, or enter the code.';
+        else if (error.status === 'passkey-name' || error.status === 'passkey-handle') $('stepup-error').textContent = errorMessage(error);
+        // Removed meanwhile, as in another tab: the code is left.
+        else if (error.status === 409) { delete dialog.dataset.passkey; $('stepup-error').textContent = 'You have no passkey any more. Enter the code.'; }
+        else await refused(error, 'That passkey was not accepted. Try another, or enter the code.');
+      } finally { sending = false; submit.disabled = passkey.disabled = false; }
+      if (stepping) input.focus();
+    }
     async function send(event) {
       event.preventDefault();
       const code = input.value.trim(); input.value = ''; input.parentElement.dataset.filled = '0';
       if (sending || !code) return;
       sending = true; submit.disabled = true; $('stepup-error').textContent = '';
       try { await request('/api/reauth', 'POST', { code }); finish(); return; }
-      catch (error) {
-        if (error.status === 401) {
-          try { await request('/api/session'); }
-          catch { finish(Object.assign(new Error('session ended'), { status: 'ended' })); clearAll(); location.replace('/login'); return; }
-          $('stepup-error').textContent = withClock('That code was not accepted. Enter the current code from the app: a code works only once.', codeRefused(error, code));
-        } else $('stepup-error').textContent = error.status === 429 ? 'Too many attempts. Wait a minute and try again.' : 'The code could not be checked. Check your connection and try again.';
-      } finally { sending = false; submit.disabled = false; }
-      input.focus();
+      catch (error) { await refused(error, withClock('That code was not accepted. Enter the current code from the app: a code works only once.', codeRefused(error, code))); }
+      finally { sending = false; submit.disabled = false; }
+      if (stepping) input.focus();
     }
     function cancel(event) { event?.preventDefault(); finish(Object.assign(new Error('cancelled'), { status: 'cancelled' })); }
-    $('stepup-form').addEventListener('submit', send); $('stepup-cancel').addEventListener('click', cancel); dialog.addEventListener('cancel', cancel);
-    codeMode(dialog, 'phone'); $('stepup-error').textContent = ''; submit.disabled = false; dialog.showModal(); input.focus();
+    $('stepup-form').addEventListener('submit', send); $('stepup-cancel').addEventListener('click', cancel); dialog.addEventListener('cancel', cancel); passkey.addEventListener('click', usePasskey);
+    codeMode(dialog, 'phone'); $('stepup-error').textContent = ''; submit.disabled = passkey.disabled = false; delete dialog.dataset.passkey;
+    dialog.showModal(); input.focus();
+    // A person with a passkey may confirm with it: the dialog says so once it knows.
+    void havePasskeys().then(have => { if (have && stepping && dialog.open) dialog.dataset.passkey = ''; });
   });
   return stepping;
 }
 function errorMessage(error) {
   if (error.status === 'cancelled') return 'Confirmation cancelled. Nothing changed.';
   if (error.status === 'ended') return 'Too many wrong codes: this session was closed. Sign in again.';
+  if (error.status === 'passkey-unused') return 'No passkey was used, so nothing changed.';
+  if (error.status === 'passkey-name') return 'This browser does not allow passkeys for this name. Use your password and authentication code.';
+  if (error.status === 'passkey-here') return 'This device already has a passkey for your account. Use it, or remove it on the device first.';
+  if (error.status === 'passkey-handle') return 'That passkey did not say whose it is. Use another one.';
+  if (error.status === 'passkey-signin') return 'That passkey did not sign you in. It may have been removed: sign in with your password and authentication code.';
+  if (error.status === 'passkey-full') return 'You have ten passkeys, the most Keybash keeps. Remove one first.';
+  if (error.status === 'passkey-taken') return 'That passkey is on your account already, or you have ten. Nothing changed.';
+  if (error.status === 'passkey-named') return 'A passkey’s name is 1 to 40 characters.';
+  if (error.status === 'passkey-old') return 'This browser cannot hand over the passkey in the form Keybash reads. Update it and try again.';
+  if (error.status === 'passkey-none') return 'No passkey was used. Try again, or sign in with your password.';
   if (error.status === 'code-shape') return 'That code is incomplete: it has 43 letters, digits, - and _. Paste the whole code again.';
   if (error.status === 'setup') return 'The setup code was not accepted. Use the newest one-time code from your administrator: a new code replaces the old one, and a code expires after 72 hours.';
   if (error.status === 'reset') return withClock('That did not match. Check your username, the newest code from your administrator and your current authentication code (or a recovery code). A code works once and expires after 72 hours.', error);
@@ -258,6 +334,8 @@ const svgNS = 'http://www.w3.org/2000/svg';
 // Lines of one weight, as on the menu, and the odd solid mark ('dot:').
 const keyIcon = ['M8 11.4a4.6 4.6 0 1 1 0 9.2a4.6 4.6 0 1 1 0-9.2z', 'dot:M8 14.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z', 'M11.3 12.7L20 4', 'M16.6 7.4l2.4 2.4', 'M14.3 9.7l1.8 1.8'];
 const icons = {
+  // A person and their key: a passkey (ADR 0022).
+  passkey: ['M9 4.2a3.4 3.4 0 1 1 0 6.8a3.4 3.4 0 1 1 0-6.8z', 'M3.4 19.6c.5-3.4 2.8-5.6 5.6-5.6 1.3 0 2.5.4 3.4 1.2', 'M17.2 10.2a2.4 2.4 0 1 1 0 4.8a2.4 2.4 0 1 1 0-4.8z', 'M17.2 15v5.4M17.2 17.9h1.9M17.2 20.1h1.4'],
   ssh: ['M5.6 4.5h12.8a2.6 2.6 0 0 1 2.6 2.6v9.8a2.6 2.6 0 0 1-2.6 2.6H5.6A2.6 2.6 0 0 1 3 16.9V7.1a2.6 2.6 0 0 1 2.6-2.6z', 'M3 8.6h18', 'M7 12.2l2.4 2-2.4 2', 'dot:M12.2 15.2h3.4a.6.6 0 0 1 .6.6v.7a.6.6 0 0 1-.6.6h-3.4a.6.6 0 0 1-.6-.6v-.7a.6.6 0 0 1 .6-.6z'],
   rdp: ['M5.4 4h13.2A2.4 2.4 0 0 1 21 6.4v8.2a2.4 2.4 0 0 1-2.4 2.4H5.4A2.4 2.4 0 0 1 3 14.6V6.4A2.4 2.4 0 0 1 5.4 4z', 'M9 20.5h6', 'M12 17v3.5', 'dot:M9.8 7.4l5.6 2.3-2.4.9-.9 2.4z'],
   play: ['dot:M8 6.3v11.4a1.2 1.2 0 0 0 1.8 1l9-5.7a1.2 1.2 0 0 0 0-2L9.8 5.3A1.2 1.2 0 0 0 8 6.3z'],
@@ -794,6 +872,8 @@ async function loadPeople() {
   if (!idOK(data?.self) || !Array.isArray(data.accounts) || data.accounts.length > 256) throw new Error('invalid users');
   for (const person of data.accounts) {
     if (!idOK(person.id) || typeof person.username !== 'string' || !/^[a-z0-9._-]{1,64}$/.test(person.username) || !Object.hasOwn(roleWords, person.role) || !Object.hasOwn(stateWords, person.state)) throw new Error('invalid person');
+    // How many passkeys they have, and nothing else about them (ADR 0022).
+    if (person.passkeys !== undefined && (!Number.isInteger(person.passkeys) || person.passkeys < 1 || person.passkeys > 10)) throw new Error('invalid person');
   }
   people = new Map(data.accounts.map(person => [person.id, person]));
   for (const person of data.accounts) names.set(person.id, person.username);
@@ -2426,12 +2506,13 @@ function openRole(person) {
 const signInsOf = id => accountList.filter(account => account.people.includes(id));
 // A person as a row: who, which role, in what state, and where they sign in.
 // Nothing about their password or phone is ever part of it.
+const passkeyWords = person => person.passkeys ? `${person.passkeys} passkey${person.passkeys === 1 ? '' : 's'}` : '';
 function personRow(person) {
   const row = make('article', 'record person'); row.dataset.person = person.id;
   const tile = make('span', 'record-icon', person.username[0]); tile.setAttribute('aria-hidden', 'true');
   const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
   name.append(pageLink(`/users/${person.id}`, person.username, 'record-link'));
-  titles.append(name, make('p', 'record-meta', roleWords[person.role]));
+  titles.append(name, make('p', 'record-meta', [roleWords[person.role], passkeyWords(person)].filter(Boolean).join(' · ')));
   if (person.id === self) titles.append(make('span', 'record-badge', 'You'));
   const where = signInsOf(person.id);
   if (remoteEnabled) titles.append(make('p', 'server-access', person.role === 'auditor' ? 'Signs in to no server' : where.length ? `Signs in to ${where.map(account => `${whereWords(account)} as ${account.username}`).join(', ')}` : 'No servers yet'));
@@ -2454,7 +2535,7 @@ function paintPerson(person) {
   const card = make('article', 'record person person-detail'); card.dataset.person = person.id;
   const tile = make('span', 'record-icon', person.username[0]); tile.setAttribute('aria-hidden', 'true');
   const titles = make('div', 'record-titles');
-  titles.append(make('h2', 'record-name', 'Access to Keybash'), make('p', 'record-meta', person.id === self ? 'This is you: your own password and phone are on Your account.' : 'Their own password and phone authenticator.'));
+  titles.append(make('h2', 'record-name', 'Access to Keybash'), make('p', 'record-meta', person.id === self ? `This is you: your own password${passkeysOffered ? ', phone and passkeys' : ' and phone'} are on Your account.` : `Their own password and phone authenticator${person.passkeys ? `, and ${passkeyWords(person)}` : ''}.`));
   const state = make('span', 'pill person-state', stateWords[person.state]); state.dataset.state = person.state;
   const actions = make('div', 'record-actions');
   card.append(tile, titles, state, actions);
@@ -2564,6 +2645,7 @@ const confirmKinds = {
   endrequest: { title: 'End this approved time now?', hint: 'Their sessions through the account end at once. They stay on it, and can ask again.', path: x => `/api/requests/${x.id}/end`, method: 'POST', word: 'End now' },
   norule: { title: 'Delete this rule?', hint: '', path: x => `/api/accounts/${x.id}/approval-lift`, method: 'POST', word: 'Delete rule' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once, on every server it is on. You can put them on again later.', path: x => `/api/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
+  passkey: { title: 'Remove this passkey?', hint: 'It no longer signs you in. Your other sessions end now, as for a lost device; this one stays.', word: 'Remove' },
 };
 function askConfirm(kind, record) {
   pendingDelete = { kind, ...record };
@@ -2584,6 +2666,15 @@ function askConfirm(kind, record) {
 click('confirm-delete', async () => {
   const pending = pendingDelete ?? {}; pendingDelete = null; $('delete-dialog').close();
   const kind = confirmKinds[pending.kind];
+  // A passkey is named by its credential ID, not by one of Keybash's own.
+  if (pending.kind === 'passkey') {
+    if (!passkeyValueOK(pending.id, 1023)) return;
+    // The server issued this session again, with a new CSRF token: the page
+    // reads it, then the list.
+    await request('/api/passkeys/remove', 'POST', { id: pending.id }); await loadAccount();
+    notice(`Removed ${pending.name}. Your other sessions have ended.`);
+    return;
+  }
   if (!kind || !idOK(pending.id) || ['account', 'takeoff'].includes(pending.kind) && !idOK(pending.server) || pending.kind === 'revoke' && !idOK(pending.person)) return;
   if (pending.kind === 'endsession' || pending.kind === 'endblock') {
     // A session that ended while the sheet was open is not an error.
@@ -3505,7 +3596,7 @@ const pages = {
   serveraccount: { under: 'accounts', panel: 'account-view-panel', title: 'Account', lead: '', guide: 'an-accounts-page' },
   users: { path: '/users', panel: 'users-panel', title: 'People', lead: 'Who signs in to Keybash, and where.', guide: 'people' },
   person: { under: 'users', panel: 'person-panel', title: 'Person', lead: '', guide: 'people' },
-  account: { path: '/account', panel: 'account-panel', title: 'Your account', lead: 'Your password, phone authenticator and recovery codes.', guide: 'your-account' },
+  account: { path: '/account', panel: 'account-panel', title: 'Your account', lead: 'Your password, authenticator, recovery codes and passkeys.', guide: 'your-account' },
   installation: { path: '/installation', panel: 'installation-panel', title: 'Installation', lead: 'What this copy runs, and how to update it.', guide: 'installation' },
   backups: { path: '/backups', panel: 'backups-panel', title: 'Backups', lead: 'Copies of everything Keybash keeps, made on this server and checked.', guide: 'backups' },
   sessions: { path: '/sessions', panel: 'sessions-panel', title: 'Sessions', lead: 'Who is connected now, and to what.', guide: 'sessions' },
@@ -3573,6 +3664,7 @@ async function loadPage() {
   else if (page === 'sessions') await loadSessions();
   else if (page === 'requests') await loadRequests();
   else if (page === 'activity') await loadActivity();
+  else if (page === 'account') await loadPasskeys();
   if (!['servers', 'server'].includes(page) && role === 'admin' && remoteEnabled) void checkAttention();
   if (page !== 'requests' && ['admin', 'approver'].includes(role) && remoteEnabled && !personal()) void checkRequests();
 }
@@ -3598,6 +3690,8 @@ async function loadAccount() {
   if (typeof data?.username !== 'string' || !/^[a-z0-9._-]{1,64}$/.test(data.username) || typeof data.csrf !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(data.csrf) || !['enroll', 'challenge', 'ready'].includes(data.stage) || !Object.hasOwn(access, data.role)) throw new Error('invalid session');
   // The mode, said to administrators only (ADR 0021).
   if (data.mode !== undefined && (data.role !== 'admin' || !['ask', 'personal', 'team'].includes(data.mode))) throw new Error('invalid session');
+  if (typeof data.passkeys !== 'boolean') throw new Error('invalid session');
+  passkeysOffered = data.passkeys; if (passkeysOffered) document.body.dataset.passkeys = ''; else delete document.body.dataset.passkeys;
   csrf = data.csrf; role = data.role; myName = data.username; useMode = data.mode ?? ''; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username;
   // A new copy's administrator answers one question before anything else:
   // the page shows it alone, like the phone's setup, and cannot be skipped.
@@ -3675,6 +3769,8 @@ function showForm(which) {
   for (const name of Object.keys(signinForms)) $(name).hidden = name !== which;
   $('show-claim').hidden = $('show-recover').hidden = which !== 'signin'; $('show-signin').hidden = which === 'signin';
   $('signin-title').textContent = signinForms[which][0]; document.title = `Keybash · ${signinForms[which][0]}`;
+  // The browser's list waits in the sign-in form's field only.
+  if (which === 'signin') waitInField(); else void stopFieldWait();
   $(signinForms[which][1]).focus();
 }
 // On a phone the menu folds behind one button: it opens when asked, and
@@ -3826,6 +3922,117 @@ bind('password-change', async () => {
 });
 click('reset-mfa', async () => { await request('/api/mfa/reset', 'POST', {}); await loadAccount(); });
 click('regenerate-recovery', async () => { showCodes(await request('/api/mfa/recovery', 'POST', {})); });
+
+// ── Your passkeys (ADR 0022) ─────────────────────────────────────────────
+// The list says what the server keeps: each passkey's name, whether a
+// password manager syncs it, when it was added and when last used. Under an
+// address the card says why there are none.
+const passkeyMost = 10;
+const passkeyNameOK = name => name.length > 0 && [...name].length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(name);
+const passkeyOK = p => passkeyValueOK(p?.id, 1023) && typeof p.name === 'string' && passkeyNameOK(p.name) && typeof p.synced === 'boolean' && Number.isSafeInteger(p.added) && p.added > 0 && (p.used === undefined || Number.isSafeInteger(p.used) && p.used > 0);
+const addedWords = seconds => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+function passkeyRow(p) {
+  const row = make('article', 'record passkey'); row.dataset.passkey = p.id;
+  const tile = make('span', 'record-icon'); tile.setAttribute('aria-hidden', 'true'); tile.append(glyph('passkey', 'server-glyph'));
+  const titles = make('div', 'record-titles'), kind = make('span', 'record-badge passkey-kind', p.synced ? 'Synced' : 'This device only');
+  kind.title = p.synced ? 'Your password manager keeps it on all your devices.' : 'It stays on this device or security key.';
+  titles.append(make('h3', 'record-name', p.name), kind, make('p', 'record-meta', `Added ${addedWords(p.added)} · ${p.used ? `last used ${momentWords(p.used)}` : 'not used yet'}`));
+  const actions = make('div', 'record-actions');
+  buttonIn(actions, 'Remove', 'ghost destructive', () => askConfirm('passkey', { id: p.id, name: p.name }));
+  row.append(tile, titles, actions);
+  return row;
+}
+async function loadPasskeys() {
+  $('passkeys-unnamed').hidden = passkeysOffered; $('passkeys-part').hidden = !passkeysOffered;
+  $('account-factors').textContent = 'Signs in with a password and an authenticator app.';
+  if (!passkeysOffered) { $('passkey-list').replaceChildren(); return; }
+  const data = await request('/api/passkeys');
+  if (!Array.isArray(data?.passkeys) || data.passkeys.length > passkeyMost || !data.passkeys.every(passkeyOK)) throw new Error('invalid passkeys');
+  const count = data.passkeys.length, here = passkeysHere(), full = count >= passkeyMost;
+  $('passkey-list').replaceChildren(...data.passkeys.map(passkeyRow));
+  if (count) $('account-factors').textContent = 'Signs in with a passkey, or with a password and an authenticator app.';
+  $('passkey-add').hidden = !here; $('passkey-add').setAttribute('aria-disabled', String(full));
+  $('passkeys-lead').textContent = !here ? 'This browser cannot make or use passkeys. Your password and authenticator keep working.'
+    : `A passkey signs you in with your fingerprint, face or device PIN, in place of your password and code. Your password and authenticator keep working.${full ? ' Ten is the most Keybash keeps: remove one to add another.' : ''}`;
+}
+// Adding one: a name first, then the browser makes it. The name is checked
+// here as the server checks it, so a passkey is never made for a name the
+// server would refuse.
+$('passkey-add')?.addEventListener('click', () => {
+  if (busy) return;
+  if ($('passkey-add').getAttribute('aria-disabled') === 'true') { notice(errorMessage({ status: 'passkey-full' })); return; }
+  dialogNotice(''); $('passkey-name').value = ''; $('passkey-dialog').showModal(); $('passkey-name').focus();
+});
+$('passkey-cancel')?.addEventListener('click', () => $('passkey-dialog').close());
+bind('passkey-form', async () => {
+  const name = $('passkey-name').value.trim();
+  if (!passkeyNameOK(name)) throw Object.assign(new Error('name'), { status: 'passkey-named' });
+  let options;
+  try { options = await request('/api/passkeys/options', 'POST', {}); }
+  catch (error) { throw error.status === 409 ? Object.assign(new Error('full'), { status: 'passkey-full' }) : error; }
+  if (!passkeyValueOK(options?.challenge, 32) || !passkeyRPOK(options.rp) || !passkeyValueOK(options.handle, 32) || passkeyBytes(options.handle).length !== 32 || typeof options.name !== 'string' || !/^[a-z0-9._-]{1,64}$/.test(options.name)
+    || !Array.isArray(options.exclude) || options.exclude.length >= passkeyMost || !options.exclude.every(id => passkeyValueOK(id, 1023))
+    || !Array.isArray(options.algorithms) || options.algorithms.length < 1 || !options.algorithms.every(alg => [-8, -7, -257].includes(alg))) throw new Error('invalid passkey options');
+  let credential;
+  try {
+    credential = await navigator.credentials.create({ publicKey: {
+      challenge: passkeyBytes(options.challenge), rp: { id: options.rp, name: 'Keybash' },
+      user: { id: passkeyBytes(options.handle), name: options.name, displayName: options.name },
+      pubKeyCredParams: options.algorithms.map(alg => ({ type: 'public-key', alg })),
+      excludeCredentials: options.exclude.map(id => ({ type: 'public-key', id: passkeyBytes(id) })),
+      authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
+      attestation: 'none', timeout: 120000,
+    } });
+  } catch (error) { throw passkeyRefusal(error); }
+  const response = credential?.response;
+  if (!(response instanceof AuthenticatorAttestationResponse) || typeof response.getPublicKey !== 'function') throw Object.assign(new Error('old browser'), { status: 'passkey-old' });
+  const key = response.getPublicKey();
+  if (!key) throw Object.assign(new Error('no key'), { status: 'passkey-old' });
+  const fields = { id: passkeyText(credential.rawId), client: passkeyText(response.clientDataJSON), auth: passkeyText(response.getAuthenticatorData()), key: passkeyText(key), algorithm: String(response.getPublicKeyAlgorithm()), name };
+  try { await request('/api/passkeys', 'POST', fields); }
+  catch (error) { throw error.status === 409 ? Object.assign(new Error('taken'), { status: 'passkey-taken' }) : error; }
+  $('passkey-dialog').close(); await loadPasskeys(); notice(`Added ${name}. It signs you in from now on.`);
+});
+$('passkey-dialog')?.addEventListener('close', () => { $('passkey-name').value = ''; });
+
+// ── Sign in with a passkey (ADR 0022) ────────────────────────────────────
+// The button asks the browser at once. Where the browser can, its own list
+// of passkeys also opens from the username field and waits there; it is
+// asked again before its challenge's two minutes end.
+let fieldWaits = false, fieldWait = null;
+function stopFieldWait() {
+  const waiting = fieldWait; fieldWait = null;
+  if (!waiting) return Promise.resolve();
+  waiting.controller.abort(); return waiting.done;
+}
+async function passkeySignIn(fields) {
+  try { await request('/api/passkey/sign-in', 'POST', fields); }
+  catch (error) { throw error.status === 401 ? Object.assign(new Error('refused'), { status: 'passkey-signin' }) : error; }
+  location.replace('/');
+}
+function waitInField() {
+  if (!fieldWaits || fieldWait || $('signin')?.hidden !== false) return;
+  const controller = new AbortController(); let timer;
+  const mine = () => fieldWait?.controller === controller;
+  const done = (async () => {
+    try {
+      const options = await request('/api/passkey/sign-in/options', 'POST', {});
+      if (!mine()) return;
+      timer = setTimeout(() => { if (mine()) void stopFieldWait().then(waitInField); }, 100000);
+      const fields = await passkeySign(options, undefined, { mediation: 'conditional', signal: controller.signal });
+      if (!mine()) return;
+      fieldWait = null;
+      void run(async () => { try { await passkeySignIn(fields); } catch (error) { waitInField(); throw error; } });
+    } catch { if (mine()) fieldWait = null; }
+    finally { clearTimeout(timer); }
+  })();
+  fieldWait = { controller, done };
+}
+click('passkey-signin-button', async () => {
+  await stopFieldWait();
+  try { await passkeySignIn(await passkeySign(await request('/api/passkey/sign-in/options', 'POST', {}))); }
+  catch (error) { waitInField(); throw error.status === 'passkey-unused' ? Object.assign(error, { status: 'passkey-none' }) : error; }
+});
 click('saved-recovery', async () => { $('recovery-codes').value = ''; await loadAccount(); });
 const signOut = async () => { clearInputs(); await request('/api/session', 'DELETE', {}); clearAll(); location.replace('/login'); };
 click('logout', signOut); click('focus-logout', signOut);
@@ -3835,9 +4042,16 @@ window.addEventListener('pagehide', clearAll);
 window.addEventListener('pageshow', event => { if (event.persisted) { clearAll(); location.reload(); } });
 void run(async () => {
   if (document.body.dataset.screen === 'login') {
-    const data = await request('/api/setup'); if (typeof data?.initialized !== 'boolean') throw new Error('invalid setup');
+    const data = await request('/api/setup'); if (typeof data?.initialized !== 'boolean' || typeof data.passkeys !== 'boolean') throw new Error('invalid setup');
     $(data.initialized ? 'signin' : 'bootstrap').hidden = false; $('signin-switch').hidden = !data.initialized;
     if (!data.initialized) { $('signin-title').textContent = 'Set up Keybash'; document.title = 'Keybash · Set up'; }
+    // Passkeys, where this copy offers them and this browser has them.
+    passkeysOffered = data.passkeys;
+    if (data.initialized && passkeysHere()) {
+      $('passkey-signin').hidden = false; $('username').autocomplete = 'username webauthn';
+      try { fieldWaits = await PublicKeyCredential.isConditionalMediationAvailable?.() === true; } catch { fieldWaits = false; }
+      waitInField();
+    }
   } else await loadAccount();
 });
 setInterval(() => {

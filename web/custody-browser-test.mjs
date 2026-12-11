@@ -26,7 +26,7 @@ async function fixture(action) { const response = await page.request.post(config
 async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled); }
 async function session() { return (await page.request.get(config.Origin + '/api/session')).json(); }
 async function api(path, data, method = 'POST') { const state = await session(); return page.request.fetch(config.Origin + path, { method, headers: { Origin: config.Origin, 'X-Keybash-Request': '1', 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }, data }); }
-async function login() { await page.locator('#username').fill(config.Username); await page.locator('#password').fill(config.Password); await page.locator('#signin button').click(); await page.waitForURL(config.Origin + '/'); await settled(); }
+async function login() { await page.locator('#username').fill(config.Username); await page.locator('#password').fill(config.Password); await page.locator('#signin button[type=submit]').click(); await page.waitForURL(config.Origin + '/'); await settled(); }
 async function lapse() { for (let i = 0; i < 10; i++) await fixture('tick'); } // past the ten-minute fresh window
 // The code goes by itself as its sixth digit arrives; the field takes it with no click first.
 async function stepUp(code) { await page.locator('#stepup-dialog').waitFor({ state: 'visible' }); assert.equal(await page.evaluate(() => document.activeElement.id), 'stepup-code', 'the step-up code needs a click first'); await page.keyboard.type(code); }
@@ -92,6 +92,10 @@ try {
   assert(await page.locator('#invite-person').isVisible());
   await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
   assert(!(await page.locator('#users-panel').isVisible())); assert.equal(await page.locator('h1').textContent(), 'Your account'); assert.equal(await page.title(), 'Keybash · Your account'); assert(!(await page.locator('#invite-person').isVisible()));
+  // Reached by its address, this copy offers no passkey, and says why (ADR 0022).
+  assert(await page.locator('#passkeys-unnamed').isVisible() && await page.locator('#passkeys-part').isHidden(), 'an address offered passkeys');
+  assert.equal(await page.locator('#passkeys-unnamed .hint').textContent(), 'Passkeys need Keybash to have a name, such as keybash.lan. This copy is reached by its address.');
+  assert(await page.locator('#reset-dialog .passkey-words').first().evaluate(words => getComputedStyle(words).display === 'none'), 'the reset sheet spoke of passkeys under an address');
   // The look is the account's: a chosen scheme and a collapsed menu come back
   // with the page from the server, and nothing is kept in the browser's
   // storage. The browser holds only the server's copy of the scheme. The
@@ -231,7 +235,7 @@ try {
   await skew(28); await stepUp(otp(Math.floor(seconds / 30) + 7)); await page.locator('#stepup-error').filter({ hasText: 'not accepted' }).waitFor(); assert.equal(await clockSays('stepup-error'), '');
   await skew(32); await stepUp(otp(Math.floor(seconds / 30) + 8)); await page.locator('#stepup-error').filter({ hasText: '30 seconds ahead of' }).waitFor(); assert.equal(await clockSays('stepup-error'), '30 seconds ahead of');
   await skew(45); await stepUp(otp(Math.floor(seconds / 30) + 9)); await page.locator('#stepup-error').filter({ hasText: '45 seconds ahead of' }).waitFor(); assert.equal(await clockSays('stepup-error'), '45 seconds ahead of'); await skew(null);
-  assert.equal(await page.locator('#stepup-dialog input').count(), 1, 'step-up asked for more than the code'); assert(!(await page.locator('#recovery').isVisible()));
+  assert.equal(await page.locator('#stepup-dialog input').count(), 1, 'step-up asked for more than the code'); assert(await page.locator('#stepup-dialog .stepup-passkey').isHidden(), 'a copy under an address offered a passkey to confirm'); assert(!(await page.locator('#recovery').isVisible()));
   await stepUp(otp()); await page.locator('#recovery').waitFor({ state: 'visible' }); await settled();
   assert.equal(await page.locator('#stepup-dialog').evaluate(el => el.open), false); assert.equal(await page.locator('#stepup-code').inputValue(), '');
   codes = (await page.locator('#recovery-codes').inputValue()).split('\n'); assert.equal(codes.length, 10);
@@ -327,7 +331,7 @@ try {
   assert.equal(await page.locator('#code-title').textContent(), 'New authenticator code for invitee'); assert.match(await page.locator('#code-steps').textContent(), /sign in as usual/);
   resetCode = await page.locator('#person-code').textContent(); assert.match(resetCode, /^[A-Za-z0-9_-]{43}$/); await page.locator('#close-code').click();
   await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login');
-  await page.locator('#username').fill('invitee'); await page.locator('#password').fill(inviteePassword); await page.locator('#signin button').click();
+  await page.locator('#username').fill('invitee'); await page.locator('#password').fill(inviteePassword); await page.locator('#signin button[type=submit]').click();
   await page.waitForURL(config.Origin + '/'); await page.locator('#enroll').waitFor({ state: 'visible' }); await settled();
   assert(await page.locator('#setup-proof').isVisible(), 'a reset account was not asked for its code');
   await page.locator('#enroll-setup').fill(' ' + resetCode + ' '); await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); await settled();
