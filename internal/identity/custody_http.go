@@ -321,9 +321,12 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 				refuse(w, 503)
 				return
 			}
+			// Passkeys are offered only under a name (ADR 0022).
+			_, passkeys := passkeyRP(l.origin)
 			jsonReply(w, struct {
 				Initialized bool `json:"initialized"`
-			}{ready})
+				Passkeys    bool `json:"passkeys"`
+			}{ready, passkeys})
 			return
 		}
 	}
@@ -337,6 +340,14 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/password-reset" && r.Method == "POST" {
 		l.passwordResetHTTP(w, r)
+		return
+	}
+	if (r.URL.Path == "/api/passkey/sign-in/options" || r.URL.Path == "/api/passkey/sign-in") && r.Method == "POST" {
+		if r.URL.Path == "/api/passkey/sign-in" {
+			l.passkeySignInHTTP(w, r)
+		} else {
+			l.passkeySignInOptionsHTTP(w, r)
+		}
 		return
 	}
 	if r.URL.Path == "/api/session" && r.Method == "POST" {
@@ -416,7 +427,10 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			// only: "ask", "personal" or "team". It changes what the pages
 			// show, never what the server allows.
 			Mode string `json:"mode,omitempty"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, ""}
+			// Passkeys are offered: browsers reach this copy by a name.
+			Passkeys bool `json:"passkeys"`
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, "", false}
+		_, data.Passkeys = passkeyRP(l.origin)
 		admin := s.stage == "ready" && l.roleLocked(s) == roleAdmin
 		if admin {
 			data.Update = l.newerLocked()
@@ -539,6 +553,11 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			refuse(w, 401)
 			return
 		}
+	}
+	// A person's own passkeys (ADR 0022), and confirming with one.
+	if r.URL.Path == "/api/passkeys" || strings.HasPrefix(r.URL.Path, "/api/passkeys/") || strings.HasPrefix(r.URL.Path, "/api/reauth/passkey") {
+		l.passkeysHTTP(w, r, id, s)
+		return
 	}
 	if r.URL.Path == "/api/preferences" && r.Method == "POST" {
 		// How this account's pages look, for every role: it reaches no server

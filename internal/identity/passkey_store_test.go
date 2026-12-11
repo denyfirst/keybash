@@ -106,7 +106,7 @@ func TestAPasskeyUseMovesItsCounterOnce(t *testing.T) {
 		t.Fatal("fixture passkey refused")
 	}
 	later := now.Add(time.Hour)
-	if s.usePasskey(alice.ID, stored, 3, later) != nil {
+	if s.usePasskey(alice.ID, stored, 3, later, activityEntry{}, activityEntry{}) != nil {
 		t.Fatal("a use was refused")
 	}
 	got := mustLookup(t, s, "alice").Passkeys[0]
@@ -116,7 +116,7 @@ func TestAPasskeyUseMovesItsCounterOnce(t *testing.T) {
 	// A use that lost the race to a larger counter is a copy's, and changes
 	// nothing.
 	for _, count := range []uint32{3, 2, 0} {
-		if e := s.usePasskey(alice.ID, stored, count, later.Add(time.Minute)); !errors.Is(e, errPasskeyCounter) {
+		if e := s.usePasskey(alice.ID, stored, count, later.Add(time.Minute), activityEntry{}, activityEntry{}); !errors.Is(e, errPasskeyCounter) {
 			t.Fatalf("counter %d after 3: %v", count, e)
 		}
 	}
@@ -126,12 +126,12 @@ func TestAPasskeyUseMovesItsCounterOnce(t *testing.T) {
 	// Only the key that verified, for a passkey still there.
 	moved := stored
 	moved.Key = newSoftPasskey(t, passkeyES256, false).spki(t)
-	if s.usePasskey(alice.ID, moved, 4, later) == nil {
+	if s.usePasskey(alice.ID, moved, 4, later, activityEntry{}, activityEntry{}) == nil {
 		t.Fatal("a use verified with another key was recorded")
 	}
 	moved = stored
 	moved.ID = randomBytes(t, 32)
-	if s.usePasskey(alice.ID, moved, 4, later) == nil {
+	if s.usePasskey(alice.ID, moved, 4, later, activityEntry{}, activityEntry{}) == nil {
 		t.Fatal("a use of a passkey not stored was recorded")
 	}
 	// A passkey that keeps 0, as synced ones do, is used every time.
@@ -140,7 +140,7 @@ func TestAPasskeyUseMovesItsCounterOnce(t *testing.T) {
 		t.Fatal("fixture passkey refused")
 	}
 	for range 3 {
-		if s.usePasskey(alice.ID, zero, 0, later) != nil {
+		if s.usePasskey(alice.ID, zero, 0, later, activityEntry{}, activityEntry{}) != nil {
 			t.Fatal("a counter kept at 0 was refused")
 		}
 	}
@@ -169,7 +169,7 @@ func TestRemovingAPasskeyEndsThePersonsSessions(t *testing.T) {
 	if after.Revision != alice.Revision+1 || len(after.Passkeys) != 1 || !bytes.Equal(after.Passkeys[0].ID, second.ID) {
 		t.Fatal("the removal did not end the sessions, or removed the wrong passkey")
 	}
-	if s.usePasskey(alice.ID, first, 9, now) == nil {
+	if s.usePasskey(alice.ID, first, 9, now, activityEntry{}, activityEntry{}) == nil {
 		t.Fatal("a removed passkey was used")
 	}
 	if s.removePasskey(after.ID, after.Revision, second.ID) != nil {

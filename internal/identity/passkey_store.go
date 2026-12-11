@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -109,7 +110,8 @@ func (s *Store) addPasskey(id string, revision uint64, handle []byte, p storedPa
 
 // removePasskey removes one of the person's own passkeys. Removing one is
 // how a lost device is shut out, so it ends every session of theirs, as a new
-// password does; the caller issues the current one again.
+// password does; the caller issues the current one again. Each note is given
+// the passkey's name as the record held it.
 func (s *Store) removePasskey(id string, revision uint64, credential []byte, notes ...activityEntry) error {
 	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
 		a, e := s.readAccount(tx, id)
@@ -120,6 +122,7 @@ func (s *Store) removePasskey(id string, revision uint64, credential []byte, not
 		if i < 0 {
 			return errMissing
 		}
+		namePasskey(notes, a.Passkeys[i].Name)
 		a.Passkeys = slices.Delete(a.Passkeys, i, i+1)
 		a.Revision++
 		return s.saveAccount(tx, a)
@@ -128,29 +131,54 @@ func (s *Store) removePasskey(id string, revision uint64, credential []byte, not
 
 // usePasskey records a verified use of passkey p: its new counter, checked
 // again here against a use that won meanwhile, and when. The passkey must
-// still be stored with the key that verified it.
-func (s *Store) usePasskey(id string, p storedPasskey, count uint32, now time.Time) error {
+// still be stored with the key that verified it, on an account that is not
+// blocked. used is written with the use, and back instead when the counter
+// went back, each in the same transaction and named after the passkey.
+func (s *Store) usePasskey(id string, p storedPasskey, count uint32, now time.Time, used, back activityEntry) error {
 	var why error
 	e := s.update(func(tx *bolt.Tx) error {
 		a, e := s.readAccount(tx, id)
-		if e != nil {
+		if e != nil || a.Disabled {
 			return errRefused
 		}
 		i := passkeyIndex(a, p.ID)
 		if i < 0 || !bytes.Equal(a.Passkeys[i].Key, p.Key) || a.Passkeys[i].Alg != p.Alg {
 			return errRefused
 		}
+		note := used
 		if !counterForward(a.Passkeys[i].Count, count) {
-			why = errPasskeyCounter
-			return nil
+			why, note = errPasskeyCounter, back
+		} else {
+			a.Passkeys[i].Count, a.Passkeys[i].Used = count, now.Unix()
+			if e := s.saveAccount(tx, a); e != nil {
+				return e
+			}
 		}
-		a.Passkeys[i].Count, a.Passkeys[i].Used = count, now.Unix()
-		return s.saveAccount(tx, a)
+		if note.Kind == "" {
+			return nil // the store's own tests record nothing
+		}
+		notes := []activityEntry{note}
+		namePasskey(notes, a.Passkeys[i].Name)
+		return s.appendActivity(tx, now, notes...)
 	})
 	if e != nil {
 		return errRefused
 	}
 	return why
+}
+
+// namePasskey puts a passkey's name in each note's detail, where its kind
+// takes one.
+func namePasskey(notes []activityEntry, name string) {
+	for i := range notes {
+		if contains(activityKinds[notes[i].Kind], "passkey") {
+			notes[i].Detail = maps.Clone(notes[i].Detail)
+			if notes[i].Detail == nil {
+				notes[i].Detail = map[string]string{}
+			}
+			notes[i].Detail["passkey"] = name
+		}
+	}
 }
 
 // passkeyOwner finds the account whose handle a passkey carried. An

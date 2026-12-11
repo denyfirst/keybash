@@ -13,8 +13,8 @@ import (
 // activityGroups are what the Activity page filters by: plain groups of the
 // record's kinds.
 var activityGroups = map[string][]string{
-	"sign-ins": {"first-admin", "signed-in", "sign-in-refused", "confirmed", "confirm-refused", "signed-out", "invite-taken", "reset-taken"},
-	"accounts": {"phone-set", "phone-replaced", "password-changed", "recovery-renewed"},
+	"sign-ins": {"first-admin", "signed-in", "sign-in-refused", "confirmed", "confirm-refused", "signed-out", "invite-taken", "reset-taken", "passkey-counter"},
+	"accounts": {"phone-set", "phone-replaced", "password-changed", "recovery-renewed", "passkey-added", "passkey-removed"},
 	"people":   {"person-invited", "role-changed", "person-blocked", "person-unblocked", "phone-reset", "password-reset", "person-restarted", "person-deleted", "mode-chosen", "mode-changed"},
 	"servers": {"server-added", "server-renamed", "server-picture", "server-files", "server-identity", "server-address", "server-removed",
 		"account-added", "account-person-added", "account-person-removed", "account-password", "account-key-made", "account-key-dropped", "account-key-switched", "account-kind-password", "account-key-used", "account-removed",

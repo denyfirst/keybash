@@ -102,7 +102,11 @@ and what a stolen or unattended session lacks is the phone. Wrong codes spend
 the durable factor budget and the per-account step-up limit, and five in a
 row end that session (`stepUpFailures`), so a stolen session gets five
 guesses rather than one every few seconds for eight hours. A previously used
-TOTP must wait for the next code. Adding a record, creating a connection,
+TOTP must wait for the next code. Under a name, a passkey (ADR 0022) does the
+same: `POST /api/reauth/passkey/options` gives the session a challenge for
+five minutes, and `POST /api/reauth/passkey` takes the signature, with the
+same limit and the same five refusals. A passkey sign-in counts as fresh
+proof from that moment. Adding a record, creating a connection,
 trusting a catalog identity and opening an approved connection need only a
 ready MFA session.
 

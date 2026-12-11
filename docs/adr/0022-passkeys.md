@@ -1,12 +1,12 @@
 # 0022 — Passkeys
 
-Date: 2026-12-09. Status: accepted; part 1's first step, the check and the
-store, built on 10 December 2026. It is item 6 of the roadmap approved on
-27 November ("passkeys"), and it answers the open decision in
-`PRODUCT-PLAN.md`, "When passkeys come", with the relying-party, name and
-backup questions left there. The maintainer asked for the safest choice in
-each case (7 December); the choices below follow that rule, and so do the
-ones made while building, which "Built so far" lists.
+Date: 2026-12-09. Status: accepted; part 1 built: the check and the store on
+10 December 2026, the gateway's requests on 11 December. It is item 6 of the
+roadmap approved on 27 November ("passkeys"), and it answers the open
+decision in `PRODUCT-PLAN.md`, "When passkeys come", with the relying-party,
+name and backup questions left there. The maintainer asked for the safest
+choice in each case (7 December); the choices below follow that rule, and so
+do the ones made while building, which "Built so far" lists.
 
 ## Context
 
@@ -195,7 +195,7 @@ part of this decision; it would be its own ADR.
    - the check, and the passkeys in the account record, with everything that
      clears them (built);
    - the gateway's requests: challenges, adding and removing, signing in,
-     confirming, the limits and Activity.
+     confirming, the limits and Activity (built).
 2. **Part 2, the pages:**
    - Your account's Passkeys;
    - Sign in with a passkey, and the browser's list;
@@ -249,6 +249,62 @@ until the next step. Their tests:
   person leaves nothing to find.
 - `TestAccountRecordsHoldPasskeysOnlyAfterThePhone`: the record's form and
   limits.
+
+The gateway's requests (part 1's second step) are in `passkey_http.go`. A
+copy reached by its address refuses every one of them, and `/api/setup` and
+`/api/session` say whether passkeys are offered.
+
+| Request | Needs |
+| --- | --- |
+| `POST /api/passkey/sign-in/options` | nothing: a challenge in a cookie of its own |
+| `POST /api/passkey/sign-in` | that challenge |
+| `GET /api/passkeys` | a ready session |
+| `POST /api/reauth/passkey/options`, `POST /api/reauth/passkey` | a ready session |
+| `POST /api/passkeys/options`, `POST /api/passkeys`, `POST /api/passkeys/remove` | a factor proved within ten minutes |
+
+Choices made while building them:
+
+- **The sign-in challenge** lives in a `__Host-` cookie for two minutes. It
+  is used once, and only from the address it was given to. A browser asking
+  again replaces its own. At most eight wait from one address and 256 in
+  all, and past either bound the answer is to wait.
+- **Without a challenge in time,** a sign-in is refused before anything is
+  counted or looked up.
+- **The limits:** a passkey sign-in counts against its address first, then
+  against the person, on the same counters as a password. A passkey nobody
+  has is recorded without a name, like a name that is no account.
+- **A blocked person** is refused as the use commits, in the same
+  transaction that moves the counter.
+- **Confirming** takes a challenge given to the session for five minutes.
+  It has the same limit per person and the same count of refusals that ends
+  the session as a code.
+- **Adding:** the options carry the person's handle (a new one with their
+  first passkey), the passkeys they have, for the browser to leave out, and
+  the three algorithms. Asking for options and adding or removing count 20 a
+  minute per person.
+- **Removing** issues the current session again, with the fresh proof it
+  had. Every other session of the person's ends.
+- **People** shows how many passkeys each person has.
+- **Activity:**
+  - `passkey-added`, `passkey-removed` and `passkey-counter` name the
+    passkey;
+  - `signed-in` and `confirmed` carry the factor `passkey` and its name;
+  - refusals carry the step or factor `passkey`.
+
+Their tests:
+
+- `TestAPasskeyIsAddedAndSignsIn`: all three algorithms added and signing in
+  on a new browser; the options; the list; the count on People.
+- `TestAPasskeySignInIsRefusedLikeAWrongPassword`: each refusal, the
+  entries, both limits shared with the password, and the bounds on waiting
+  challenges.
+- `TestPasskeysNeedANameAndAFreshProof`: nothing under an address; adding
+  and removing behind a fresh proof.
+- `TestAPasskeyConfirmsAChange`: the ten minutes start again, and the
+  refusals end the session as wrong codes do.
+- `TestRemovingAPasskeyKeepsOnlyThisSession`.
+- `TestEachAdditionRefusesWhatItShould`: each refusal of a new passkey, ten
+  in all, and the limit per person.
 
 ## Tests, when built
 

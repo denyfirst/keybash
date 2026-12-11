@@ -69,6 +69,9 @@ type session struct {
 	reauthUntil   time.Time
 	stepFailures  int    // wrong step-up codes in this session; see stepUpFailures
 	source        string // where the sign-in came from (Lab.source), for the activity record
+	// Passkey challenges given to this session (ADR 0022): to add one, and
+	// to confirm a change with one.
+	passkeyAdd, passkeyConfirm passkeyWaiting
 }
 
 // Lab is a single-process, loopback HTTPS identity boundary. NewLab is memory-
@@ -86,6 +89,8 @@ type Lab struct {
 	asks         map[string]*window           // requests for access sent per person, by their ID; see asksLeftLocked
 	refusals     map[refusalKey]*refusalCount // refused sign-ins waiting to be recorded
 	commands     map[string]*commandBudget    // command lines each person may still record one by one
+	// Passkey sign-in challenges waiting, by their cookie's ID (ADR 0022).
+	passkeySignIns map[[32]byte]passkeyWaiting
 	// The activity record's chain as last walked, and when (activityHTTP).
 	activity        activityCheck
 	activityChecked time.Time
@@ -171,7 +176,7 @@ func originHost(origin string, exposed bool) (string, bool) {
 }
 
 func NewLab(origin string, accounts []Account, options ...Option) (*Lab, error) {
-	l := &Lab{origin: origin, accounts: make(map[string]*account), sessions: make(map[[32]byte]*session), attempts: make(map[string]*window), refusals: make(map[refusalKey]*refusalCount),
+	l := &Lab{origin: origin, accounts: make(map[string]*account), sessions: make(map[[32]byte]*session), attempts: make(map[string]*window), refusals: make(map[refusalKey]*refusalCount), passkeySignIns: make(map[[32]byte]passkeyWaiting),
 		derive: make(chan struct{}, 2), now: time.Now, stop: make(chan struct{}), done: make(chan struct{})}
 	for _, option := range options {
 		if option == nil || option(l) != nil {
@@ -275,6 +280,7 @@ func (l *Lab) sweepLocked() {
 			delete(l.attempts, key)
 		}
 	}
+	l.sweepPasskeysLocked(now)
 	l.sweepRemotesLocked()
 }
 
