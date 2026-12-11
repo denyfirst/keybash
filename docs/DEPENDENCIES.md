@@ -260,6 +260,15 @@ it, so its crates are not part of Keybash's licence or advisory review. Among
 them is `aws-lc-rs`, which `ironrdp-server`'s TLS brings in; the proxy keeps
 ring.
 
+## Toolchain security update (2026-12-11)
+
+The pin moves from Go 1.27.4 to 1.27.5. The live vulnerability gate reported
+GO-2026-7052 on 1.27.4: excessive CPU use when many trailers are forwarded,
+in the HTTP/2 code inside `net/http`, which Keybash's server and its update
+check both reach. 1.27.5 contains the upstream correction, and the gate
+reports nothing on it. See the
+[Go release history](https://go.dev/doc/devel/release#go1.27.5).
+
 ## Toolchain and test tools (2026-11-13)
 
 Go moves from 1.26.11 to 1.27.4, the current release. 1.26 still receives
