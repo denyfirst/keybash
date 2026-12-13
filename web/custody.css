@@ -416,6 +416,22 @@ dialog.stepup .dialog-actions button { flex: 1; margin-top: 0.4rem; }
 dialog.stepup[data-passkey] .stepup-passkey { display: block; margin-top: 1.2rem; }
 dialog.stepup[data-passkey] .passkey-or { display: inline; }
 .stepup-passkey .passkey-button { margin-top: 0; }
+/* With Passkeys only, a passkey alone confirms: no code, no other way. */
+.only-words { display: none; }
+dialog[data-only] .only-words { display: inline; }
+dialog.stepup[data-only] :is(.phone-words, .recovery-words, .or-rule, .code-boxes, #stepup-submit, .stepup-foot) { display: none; }
+/* Passkeys only (ADR 0022): one card under the list, its state beside its
+   name, its button at the side where there is room. */
+#passkeys-only { flex-direction: row; align-items: center; margin-top: 1rem; }
+#passkeys-only > button { align-self: center; }
+#passkeys-only .pill { margin-left: 0.6rem; vertical-align: 0.1rem; }
+@media (max-width: 40rem) {
+  #passkeys-only { flex-direction: column; align-items: stretch; }
+  #passkeys-only > button { align-self: flex-start; }
+}
+.sheet-points { margin: 0.8rem 0 0; padding-left: 1.2rem; }
+.sheet-points li + li { margin-top: 0.35rem; }
+#passkeys-only-dialog:not([data-turn=on]) .only-turn-on, #passkeys-only-dialog:not([data-turn=off]) .only-turn-off { display: none; }
 #recovery-codes { min-height: 16rem; line-height: 1.8; }
 dialog input { margin-top: 0.8rem; }
 
@@ -865,7 +881,7 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
 .release-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.9rem 1.4rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
 .release-actions > button { flex: none; margin: 0; }
 /* Waiting for a check or the minute: drawn as every disabled button is. */
-:is(#release-check, #mode-move, #choose-done, #passkey-add)[aria-disabled=true], :is(#release-check, #mode-move, #choose-done, #passkey-add)[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
+:is(#release-check, #mode-move, #choose-done, #passkey-add, #passkeys-only-button)[aria-disabled=true], :is(#release-check, #mode-move, #choose-done, #passkey-add, #passkeys-only-button)[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
 /* ── Backups (ADR 0015): the last copy and the schedule side by side, the
    copies under them, each row a copy with its Download. ─────────────────── */
 #backups-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr)); align-items: start; gap: 1rem; }

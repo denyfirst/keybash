@@ -21,11 +21,12 @@ import (
 // passkeyLab is a persistent gateway reached by a name, or by an address,
 // from 192.168.1.0/24, with alice signed up and her phone set.
 type passkeyLab struct {
-	t    *testing.T
-	s    *Store
-	l    *Lab
-	now  *time.Time
-	seed string
+	t     *testing.T
+	s     *Store
+	l     *Lab
+	now   *time.Time
+	seed  string
+	codes recoveryCodes // alice's recovery codes
 }
 
 func newPasskeyLab(t *testing.T, origin string) *passkeyLab {
@@ -36,7 +37,7 @@ func newPasskeyLab(t *testing.T, origin string) *passkeyLab {
 	if e != nil || s.bootstrap(code, "alice", hash, now) != nil {
 		t.Fatal("fixture account failed")
 	}
-	_, seed, _ := enrollFixture(t, s, "alice", now)
+	_, seed, codes := enrollFixture(t, s, "alice", now)
 	l, e := NewPersistent(origin, s, FromSources([]netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}))
 	if e != nil {
 		t.Fatal("persistent lab refused")
@@ -45,7 +46,7 @@ func newPasskeyLab(t *testing.T, origin string) *passkeyLab {
 	l.mu.Lock()
 	l.now = func() time.Time { return now }
 	l.mu.Unlock()
-	return &passkeyLab{t: t, s: s, l: l, now: &now, seed: seed}
+	return &passkeyLab{t: t, s: s, l: l, now: &now, seed: seed, codes: codes}
 }
 
 func (f *passkeyLab) advance(d time.Duration) { advance(f.l, f.now, d) }

@@ -78,6 +78,9 @@ var activityKinds = map[string][]string{
 	"passkey-added":   {"passkey"},
 	"passkey-removed": {"passkey"},
 	"passkey-counter": {"passkey"},
+	// Passkeys only (ADR 0022, part 3), turned on or off by its person.
+	"passkeys-only-on":  nil,
+	"passkeys-only-off": nil,
 	// People.
 	"person-invited":   {"role", "asked"},
 	"role-changed":     {"role", "asked"},

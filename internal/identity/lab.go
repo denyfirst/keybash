@@ -37,6 +37,9 @@ type account struct {
 	mfa      bool
 	role     string
 	invited  bool // no password chosen yet: only the invite opens it
+	// Only a passkey signs this person in (ADR 0022): their password is
+	// refused at sign-in like a wrong one.
+	passkeysOnly bool
 }
 type window struct {
 	start time.Time
@@ -422,15 +425,21 @@ func (l *Lab) loginFrom(ctx context.Context, source, username, password, previou
 	if l.store != nil {
 		l.refreshLocked(username)
 	}
-	if !valid || a == nil || a.disabled || a.invited || a.revision != revision || l.closed || ctx.Err() != nil ||
+	if !valid || a == nil || a.disabled || a.invited || a.passkeysOnly || a.revision != revision || l.closed || ctx.Err() != nil ||
 		oldValid && oldSession != nil && l.sessions[oldID] != oldSession {
 		// A refusal for an account is counted for the activity record; a name
 		// that is no account is counted without it, since it may be a password.
-		owner := ""
+		owner, step := "", "password"
 		if a != nil && l.store != nil {
 			owner = a.id
 		}
-		l.refusedLocked(owner, source, "password")
+		// The right password of a person with Passkeys only gets a wrong
+		// one's answer, so it confirms nothing to whoever typed it. The
+		// record tells administrators it was right: someone knows it.
+		if valid && a != nil && a.passkeysOnly && !a.disabled && !a.invited {
+			step = "passkeys-only"
+		}
+		l.refusedLocked(owner, source, step)
 		return "", errRefused
 	}
 	raw, e := l.issueLocked(username, previous)

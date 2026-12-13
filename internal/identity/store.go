@@ -113,6 +113,10 @@ type durableAccount struct {
 	// when empty, like Enrollment.
 	Handle   []byte          `json:",omitempty"`
 	Passkeys []storedPasskey `json:",omitempty"`
+	// PasskeysOnly (ADR 0022, part 3): only a passkey signs the person in
+	// and confirms their changes; their password, phone and recovery codes
+	// stay stored, unused. It needs at least two passkeys.
+	PasskeysOnly bool `json:",omitempty"`
 }
 
 // A password alone must not let whoever learns it first enroll their own

@@ -569,7 +569,8 @@ again; passwords stay.
 Each person signs in to Keybash with their own password and the authenticator
 on their phone, or with their own passkeys where Keybash has a name. Nobody
 else ever sees any of them: the list shows how many passkeys a person has,
-and nothing else about them. They reach servers only through the accounts an
+and whether they use Passkeys only, and nothing else about them. They reach
+servers only through the accounts an
 administrator puts them on, and never see those accounts' keys or passwords.
 
 Roles:
@@ -697,6 +698,21 @@ release by hand.
     That also signs you out everywhere else; this page stays signed in.
   - Your password and authenticator keep working beside them. Under an
     address, the card says why there are none.
+- **Passkeys only:** with two passkeys or more, **Turn on** under them, and
+  confirm with one. From then on only your passkeys sign you in and confirm
+  changes. A passkey works only for this Keybash's own name, so a fake
+  sign-in page cannot use it, and your password and authenticator, which a
+  fake page could ask for, stop signing you in. They stay stored for when
+  you turn it off.
+  - Turning it on signs you out everywhere else.
+  - While it is on, you keep at least two passkeys: add another before you
+    remove one, or turn it off first.
+  - **Turn off** needs a passkey too. Your password and authenticator then
+    sign you in again.
+  - Lost every passkey: an administrator's **Reset access → Their
+    authenticator** removes them and turns Passkeys only off, and you set up
+    a new authenticator with the code they give you. The last administrator
+    does this on the server's console (`INSTALL.md`, "Adding people").
 
 ## How Keybash looks
 

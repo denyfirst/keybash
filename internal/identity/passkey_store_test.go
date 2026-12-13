@@ -259,13 +259,91 @@ func TestEverythingThatResetsAPhoneRemovesPasskeys(t *testing.T) {
 	}
 }
 
+// TestPasskeysOnlyGoesWithThePhone: whatever removes a person's passkeys
+// turns Passkeys only off, and is the way back for a person who lost them;
+// what keeps them keeps it, and nothing confirms with the phone meanwhile.
+func TestPasskeysOnlyGoesWithThePhone(t *testing.T) {
+	s, key, _ := bootstrapped(t)
+	now := time.Now()
+	alice, _, _ := enrollFixture(t, s, "alice", now)
+	seeds, codes := map[string]string{}, map[string]recoveryCodes{}
+	for _, name := range []string{"bob", "carol", "dave", "erin"} {
+		if _, e := s.CreateAccount(name, bobPassword); e != nil {
+			t.Fatal("fixture account refused")
+		}
+		_, seeds[name], codes[name] = enrollFixture(t, s, name, now)
+		handle := randomBytes(t, 32)
+		for _, device := range []string{"Laptop", "Phone"} {
+			if _, _, e := addSoftPasskey(t, s, mustLookup(t, s, name), handle, device, now); e != nil {
+				t.Fatal("fixture passkey refused")
+			}
+		}
+		a := mustLookup(t, s, name)
+		if s.setPasskeysOnly(a.ID, a.Revision, true) != nil || !mustLookup(t, s, name).PasskeysOnly {
+			t.Fatal("Passkeys only refused")
+		}
+	}
+	on := func(name string, want bool, how string) {
+		t.Helper()
+		a := mustLookup(t, s, name)
+		if a.PasskeysOnly != want || want && len(a.Passkeys) != 2 || !want && len(a.Passkeys) != 0 {
+			t.Fatalf("%s: Passkeys only %v with %d passkeys", how, a.PasskeysOnly, len(a.Passkeys))
+		}
+	}
+	// Neither the phone nor a recovery code confirms anything, and the
+	// recovery code stays.
+	erin := mustLookup(t, s, "erin")
+	later := now.Add(time.Minute)
+	if s.consumeFactor(erin.ID, erin.Revision, otpCode(t, seeds["erin"], later.Unix()/30), later) == nil || s.consumeFactor(erin.ID, erin.Revision, codes["erin"][0], later) == nil {
+		t.Fatal("a phone or recovery code was taken under Passkeys only")
+	}
+	if len(mustLookup(t, s, "erin").Recovery) != len(erin.Recovery) {
+		t.Fatal("a recovery code was spent under Passkeys only")
+	}
+	// Reset access → Their phone.
+	change, _ := resetAccess(now)
+	if s.changeAccount(alice.ID, mustLookup(t, s, "bob").ID, change) != nil {
+		t.Fatal("reset access refused")
+	}
+	on("bob", false, "Reset access")
+	// Their password has nothing to do: no code is given.
+	change, _ = passwordReset(now)
+	if e := s.changeAccount(alice.ID, mustLookup(t, s, "carol").ID, change); e != errUsesPasskeysOnly {
+		t.Fatalf("a password reset under Passkeys only: %v", e)
+	}
+	on("carol", true, "a refused password reset")
+	// Both: start over.
+	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, accounts(t)[1].Password, now); e != nil {
+		t.Fatal("start over refused")
+	}
+	on("carol", false, "starting over")
+	// The console: a new password keeps it; a lost factor does not.
+	if _, e := s.RecoverAccount("dave", bobPassword, false, false); e != nil {
+		t.Fatal("console recovery refused")
+	}
+	on("dave", true, "the console's password recovery")
+	if _, e := s.RecoverAccount("dave", bobPassword, true, false); e != nil {
+		t.Fatal("console recovery refused")
+	}
+	on("dave", false, "the console's lost-factor recovery")
+	// A restore, with every phone and passkey.
+	restored, _, _, e := restoreStore(emptyDataDir(t), key, backupOf(t, s, now), now)
+	if e != nil {
+		t.Fatal("restore refused")
+	}
+	t.Cleanup(func() { _ = restored.Close() })
+	if a, e := restored.lookup("erin"); e != nil || a.PasskeysOnly || len(a.Passkeys) != 0 {
+		t.Fatal("a restore kept Passkeys only")
+	}
+}
+
 func TestAccountRecordsHoldPasskeysOnlyAfterThePhone(t *testing.T) {
 	s, _, _ := bootstrapped(t)
 	now := time.Now()
 	alice, _, _ := enrollFixture(t, s, "alice", now)
 	// A record without passkeys keeps its earlier form.
 	plain, e := json.Marshal(alice)
-	if e != nil || bytes.Contains(plain, []byte(`"Handle"`)) || bytes.Contains(plain, []byte(`"Passkeys"`)) {
+	if e != nil || bytes.Contains(plain, []byte(`"Handle"`)) || bytes.Contains(plain, []byte(`"Passkeys"`)) || bytes.Contains(plain, []byte(`"PasskeysOnly"`)) {
 		t.Fatal("a record without passkeys gained fields")
 	}
 	// Ten passkeys at every limit still fit the record.
@@ -285,6 +363,11 @@ func TestAccountRecordsHoldPasskeysOnlyAfterThePhone(t *testing.T) {
 	if write(full) != nil {
 		t.Fatal("ten passkeys at every limit did not read back")
 	}
+	full.PasskeysOnly = true
+	if write(full) != nil {
+		t.Fatal("Passkeys only with ten passkeys did not read back")
+	}
+	full.PasskeysOnly = false
 	one := func(change func(p *storedPasskey)) durableAccount {
 		a := alice
 		a.Handle = randomBytes(t, 32)
@@ -316,15 +399,19 @@ func TestAccountRecordsHoldPasskeysOnlyAfterThePhone(t *testing.T) {
 			a.Passkeys = append(a.Passkeys, a.Passkeys[0])
 			return a
 		}(),
-		"no ID":                 one(func(p *storedPasskey) { p.ID = nil }),
-		"an ID too long":        one(func(p *storedPasskey) { p.ID = make([]byte, passkeyIDMax+1) }),
-		"no key":                one(func(p *storedPasskey) { p.Key = nil }),
-		"a key too long":        one(func(p *storedPasskey) { p.Key = make([]byte, passkeyKeyMax+1) }),
-		"an unknown algorithm":  one(func(p *storedPasskey) { p.Alg = -35 }),
-		"no name":               one(func(p *storedPasskey) { p.Name = "" }),
-		"a name too long":       one(func(p *storedPasskey) { p.Name = strings.Repeat("a", passkeyNameMax+1) }),
-		"no time added":         one(func(p *storedPasskey) { p.Added = 0 }),
-		"a use before the past": one(func(p *storedPasskey) { p.Used = -1 }),
+		// Passkeys only keeps two passkeys: one lost device still leaves a
+		// way in.
+		"Passkeys only with one passkey": func() durableAccount { a := one(func(*storedPasskey) {}); a.PasskeysOnly = true; return a }(),
+		"Passkeys only with none":        func() durableAccount { a := alice; a.PasskeysOnly = true; return a }(),
+		"no ID":                          one(func(p *storedPasskey) { p.ID = nil }),
+		"an ID too long":                 one(func(p *storedPasskey) { p.ID = make([]byte, passkeyIDMax+1) }),
+		"no key":                         one(func(p *storedPasskey) { p.Key = nil }),
+		"a key too long":                 one(func(p *storedPasskey) { p.Key = make([]byte, passkeyKeyMax+1) }),
+		"an unknown algorithm":           one(func(p *storedPasskey) { p.Alg = -35 }),
+		"no name":                        one(func(p *storedPasskey) { p.Name = "" }),
+		"a name too long":                one(func(p *storedPasskey) { p.Name = strings.Repeat("a", passkeyNameMax+1) }),
+		"no time added":                  one(func(p *storedPasskey) { p.Added = 0 }),
+		"a use before the past":          one(func(p *storedPasskey) { p.Used = -1 }),
 	} {
 		if write(a) == nil {
 			t.Fatalf("%s: the record was read", name)
