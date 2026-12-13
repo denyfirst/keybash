@@ -32,3 +32,11 @@ a.go-back {
 a.go-back:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 /* Sign in, or accept an invite: one link switches the form. */
 .signin-switch { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem 1.4rem; margin: 1rem 0 0; font-size: 0.9rem; }
+/* A passkey, offered beside the password or the code (ADR 0022): one
+   full-width button, set apart by a quiet "or". */
+.or-rule { display: flex; align-items: center; gap: 0.8rem; margin: 1.1rem 0 0; font-size: 0.82rem; color: var(--ink-faint); }
+.or-rule::before, .or-rule::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
+.passkey-button { width: 100%; margin-top: 0.8rem; }
+/* Words about passkeys show only where this copy offers them. */
+.passkey-words { display: none; }
+body[data-passkeys] .passkey-words { display: inline; }

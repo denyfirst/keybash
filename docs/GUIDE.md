@@ -471,11 +471,12 @@ in Keybash.
 What is in it:
 - **Signing in and out:** each sign-in and from which address, a recovery code
   used, a change confirmed, signing out, and being signed out when idle or
-  after 8 hours. Wrong passwords are counted, at most two entries per person
-  and address every ten minutes. A name that is no account is never written:
-  people sometimes type their password there.
+  after 8 hours. A sign-in or confirmation with a passkey names the passkey.
+  Wrong passwords are counted, at most two entries per person and address
+  every ten minutes, and so are refused passkeys. A name that is no account
+  is never written: people sometimes type their password there.
 - **Changes:** to people, roles, servers, their accounts and who is on them,
-  and to one's own password, authenticator and recovery codes.
+  and to one's own password, authenticator, recovery codes and passkeys.
 - **Sessions:** a terminal, desktop or Files page opened, on which server and
   account, and how long it lasted and why it ended.
 - **Command lines:** each line typed in a terminal, as the screen showed it
@@ -566,9 +567,10 @@ again; passwords stay.
 ## People
 
 Each person signs in to Keybash with their own password and the authenticator
-on their phone. Nobody else ever sees either. They reach servers only through
-the accounts an administrator puts them on, and never see those accounts'
-keys or passwords.
+on their phone, or with their own passkeys where Keybash has a name. Nobody
+else ever sees any of them: the list shows how many passkeys a person has,
+and nothing else about them. They reach servers only through the accounts an
+administrator puts them on, and never see those accounts' keys or passwords.
 
 Roles:
 - **User:** connects to the servers an administrator puts them on.
@@ -680,6 +682,21 @@ release by hand.
   code does not follow the time, but works only once.
 - **Recovery codes:** one-time codes for signing in when your phone is lost.
   Making new ones stops the old ones at once.
+- **Passkeys:** where browsers reach Keybash by a name, a passkey signs you
+  in with your fingerprint, face or device PIN, in place of your password and
+  code. Your browser or password manager makes and keeps it.
+  - **Add a passkey** asks for a name ("Work laptop") and then your browser.
+    You may have ten. The list says which are **Synced** (your password
+    manager keeps them on all your devices) and which stay on **This device
+    only**, when each was added and last used.
+  - **Signing in:** **Sign in with a passkey** under the password, or pick
+    one from the list your browser opens in the username field.
+  - **Confirming a change:** when Keybash asks for the code again, **Use a
+    passkey** does the same.
+  - **Remove** a passkey you no longer have, such as one on a lost laptop.
+    That also signs you out everywhere else; this page stays signed in.
+  - Your password and authenticator keep working beside them. Under an
+    address, the card says why there are none.
 
 ## How Keybash looks
 

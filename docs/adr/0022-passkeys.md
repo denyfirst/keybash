@@ -1,12 +1,13 @@
 # 0022 — Passkeys
 
 Date: 2026-12-09. Status: accepted; part 1 built: the check and the store on
-10 December 2026, the gateway's requests on 11 December. It is item 6 of the
-roadmap approved on 27 November ("passkeys"), and it answers the open
-decision in `PRODUCT-PLAN.md`, "When passkeys come", with the relying-party,
-name and backup questions left there. The maintainer asked for the safest
-choice in each case (7 December); the choices below follow that rule, and so
-do the ones made while building, which "Built so far" lists.
+10 December 2026, the gateway's requests on 11 December; part 2, the pages,
+built on 11 December. It is item 6 of the roadmap approved on 27 November
+("passkeys"), and it answers the open decision in `PRODUCT-PLAN.md`, "When
+passkeys come", with the relying-party, name and backup questions left there.
+The maintainer asked for the safest choice in each case (7 December); the
+choices below follow that rule, and so do the ones made while building, which
+"Built so far" lists.
 
 ## Context
 
@@ -196,7 +197,7 @@ part of this decision; it would be its own ADR.
      clears them (built);
    - the gateway's requests: challenges, adding and removing, signing in,
      confirming, the limits and Activity (built).
-2. **Part 2, the pages:**
+2. **Part 2, the pages (built):**
    - Your account's Passkeys;
    - Sign in with a passkey, and the browser's list;
    - Use a passkey wherever a code is asked;
@@ -305,6 +306,71 @@ Their tests:
 - `TestRemovingAPasskeyKeepsOnlyThisSession`.
 - `TestEachAdditionRefusesWhatItShould`: each refusal of a new passkey, ten
   in all, and the limit per person.
+
+The pages (part 2) are in `custody.mjs`, `custody-login.html` and
+`custody-workspace.html`:
+
+- **Your account** lists the passkeys under the three settings, with **Add a
+  passkey**. Under an address, a card says why there are none, as decided
+  above. A browser without passkeys is told so, and offered no button.
+- **Sign in with a passkey** comes under the password, after "or". Where the
+  browser can, its own list also waits in the username field
+  (`autocomplete="username webauthn"`, conditional mediation).
+- **Confirm it's you** offers **Use a passkey** above the code to a person
+  who has one. A passkey refused there counts like a wrong code.
+- **People** says "2 passkeys" beside the role; a person's page says so too.
+- **Reset access** says that **Their authenticator** and **Both** remove the
+  passkeys and **Their password** keeps them, only where passkeys are
+  offered.
+
+Choices made while building them:
+
+- **The name first:** the page checks a passkey's name as the server does
+  (1 to 40 characters, no control or format characters, no space at either
+  end) before the browser makes anything. A passkey is never made on a
+  device for a name the server would refuse.
+- **The list in the username field** asks for a new challenge every 100
+  seconds, before its two minutes end. It stops while another form shows,
+  and while the button asks.
+- **Discoverable only:** every passkey is made with a resident key and
+  verification required, so the browser can offer it with no name typed,
+  and a sign-in names its person by the passkey's handle.
+- **Values from the server** are checked before use: the relying party must
+  be the page's own host, each value base64url of the right size, each
+  algorithm one of the three.
+- **Confirm it's you** asks whether the person has a passkey when it opens,
+  and shows the code alone until it knows.
+- **Removing** reads the session again afterwards, since the server issued
+  it again.
+
+Their test, `TestBrowserPasskeys` (`web/passkey-browser-test.mjs`), runs
+Chromium with its virtual authenticator against a copy reached as
+`keybash.test`, a name the browser maps to the test's own loopback server.
+It sets up an administrator, then:
+
+- adds a passkey, and refuses a blank name and the same device twice before
+  the browser makes anything;
+- refuses, on the page, a passkey that does not say whose it is, and sends
+  it nowhere;
+- signs in with the button and from the username field, each without a code;
+- confirms a change with the passkey;
+- adds a synced passkey on a second device, then checks the count on People
+  and the sentences on Activity;
+- removes it, which ends the second device's session; this page stays
+  signed in, and a change from it goes through;
+- refuses the removed passkey when the second device tries to sign in;
+- shows what Reset access says;
+- reads what the page asked each browser for: every passkey discoverable
+  with verification required, the three algorithms and no attestation, and
+  every signature with verification, all for `keybash.test` alone.
+
+The virtual authenticator answers the browser's list in the username field
+at once, where a person would pick from it. A device the test marks "button
+only" therefore stands for a browser without that list. A browser that has
+no such list at all signs in with the button there instead, and says so in
+the test's log. The Go side then checks the store and the record.
+`TestBrowserDurableCustody` checks the card under an address, and that
+Confirm it's you offers no passkey there.
 
 ## Tests, when built
 
