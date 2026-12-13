@@ -209,6 +209,100 @@ try {
   await open(page, 'users'); await page.locator('.person', { hasText: 'bob' }).getByRole('link', { name: 'Open' }).click(); await settled(page);
   await page.locator('#person-card').getByRole('button', { name: 'New code', exact: true }).waitFor();
   assert(await page.locator('#reset-dialog .passkey-words').first().evaluate(words => getComputedStyle(words).display !== 'none'), 'the reset sheet hid what it does to passkeys');
+  assert(await page.locator('#reset-dialog .only-words').first().evaluate(words => getComputedStyle(words).display === 'none'), 'the reset sheet spoke of Passkeys only for someone without it');
+
+  stage = 'passkeys only needs two';
+  // One passkey is too few: losing it would leave no way in.
+  await open(page, 'account'); await page.locator('#passkeys-only').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#passkeys-only-button').getAttribute('aria-disabled'), 'true');
+  assert.match(await page.locator('#passkeys-only-text').textContent(), /It needs two passkeys, so one lost device still leaves a way in\.$/);
+  // A person may still press it (Playwright would not: it is marked switched off).
+  await page.locator('#passkeys-only-button').dispatchEvent('click');
+  assert.equal(await said(page), 'Passkeys only needs two passkeys, so one lost device still leaves a way in. Add another first.');
+  assert(!(await page.locator('#passkeys-only-dialog').isVisible()));
+
+  stage = 'a second passkey for it';
+  // The other device signs in with the password and the code again, and adds one.
+  await advance(30);
+  await other.goto(config.Origin + '/login'); await other.locator('#passkey-signin').waitFor({ state: 'visible' });
+  await other.locator('#username').fill('alice'); await other.locator('#password').fill(config.Password); await other.locator('#signin button[type=submit]').click();
+  await other.waitForURL(config.Origin + '/'); await other.locator('#factor-code').fill(otp(seed)); await other.locator('#vault').waitFor({ state: 'visible' }); await settled(other);
+  await open(other, 'account'); await addPasskey(other, 'Tablet'); await other.locator('#passkey-dialog').waitFor({ state: 'hidden' }); await settled(other);
+  assert.deepEqual(await rows(other), ['Work laptop', 'Tablet']);
+
+  stage = 'turn on passkeys only';
+  // With a passkey, in the same request; every other session ends.
+  await page.reload(); await settled(page);
+  assert.equal(await page.locator('#passkeys-only-button').getAttribute('aria-disabled'), 'false');
+  await page.locator('#passkeys-only-button').click(); await page.locator('#passkeys-only-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#passkeys-only-title').textContent(), 'Turn on Passkeys only?'); assert.equal(await page.locator('#passkeys-only-submit').textContent(), 'Turn on with a passkey');
+  assert(await page.locator('#passkeys-only-dialog .only-turn-on').isVisible()); assert(!(await page.locator('#passkeys-only-dialog .only-turn-off').isVisible()));
+  await shot(page, 'passkeys-only-sheet');
+  await page.locator('#passkeys-only-submit').click(); await page.locator('#passkeys-only-dialog').waitFor({ state: 'hidden' }); await settled(page);
+  assert.equal(await said(page), 'Passkeys only is on. Your other sessions have ended.');
+  assert(await page.locator('#passkeys-only-on').isVisible()); assert.equal(await page.locator('#passkeys-only-button').textContent(), 'Turn off');
+  assert.equal(await page.locator('#account-factors').textContent(), 'Signs in with a passkey only.');
+  assert.equal((await session(page)).passkeysOnly, true);
+  assert.equal(await session(other), 401, 'turning it on left another session open');
+  await shot(page, 'passkeys-only');
+
+  stage = 'a passkey alone confirms';
+  await advance(660);
+  await page.locator('#regenerate-recovery').click(); await page.locator('#stepup-dialog[data-only]').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#stepup-dialog .only-words').textContent(), 'This change needs one of your passkeys.');
+  for (const part of ['.code-boxes', '#stepup-submit', '.stepup-foot', '.or-rule', '.phone-words']) assert(!(await page.locator(`#stepup-dialog ${part}`).first().isVisible()), `${part} showed under Passkeys only`);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'stepup-passkey');
+  await shot(page, 'passkeys-only-confirm');
+  await page.locator('#stepup-passkey').click(); await page.locator('#recovery').waitFor({ state: 'visible' });
+  await page.locator('#saved-recovery').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled(page);
+
+  stage = 'the password signs nothing in';
+  // The right password gets a wrong one's answer; the page points to a passkey.
+  await other.goto(config.Origin + '/login'); await other.locator('#passkey-signin').waitFor({ state: 'visible' });
+  await other.locator('#username').fill('alice'); await other.locator('#password').fill(config.Password); await other.locator('#signin button[type=submit]').click();
+  await other.locator('#notice').filter({ hasText: 'That username and password did not sign you in. With Passkeys only, sign in with a passkey.' }).waitFor();
+  assert.equal(other.url(), config.Origin + '/login');
+  await other.locator('#passkey-signin-button').click(); await other.waitForURL(config.Origin + '/'); await other.locator('#vault').waitFor({ state: 'visible' }); await settled(other);
+
+  stage = 'two are kept';
+  await open(page, 'account');
+  await page.locator('.passkey', { hasText: 'Work laptop' }).getByRole('button', { name: 'Remove' }).click();
+  assert.equal(await said(page), 'Keep at least two passkeys while Passkeys only is on: add another, or turn it off first.');
+  assert(!(await page.locator('#delete-dialog').isVisible()));
+
+  stage = 'reset access with passkeys only';
+  // carol uses Passkeys only: her password would sign nothing in, so her
+  // authenticator is the way back, and it turns Passkeys only off.
+  assert.equal(await devices[0].page.evaluate(async control => (await fetch('/__fixture/passkeys-only-person', { method: 'POST', headers: { 'X-Fixture-Control': control } })).status, config.Control), 204);
+  await open(page, 'users');
+  assert.equal(await page.locator('.person', { hasText: 'alice' }).locator('.record-meta').textContent(), 'Administrator · 2 passkeys · Passkeys only');
+  assert.equal(await page.locator('.person', { hasText: 'carol' }).locator('.record-meta').textContent(), 'User · 2 passkeys · Passkeys only');
+  await page.locator('.person', { hasText: 'carol' }).getByRole('link', { name: 'Open' }).click(); await settled(page);
+  assert.match(await page.locator('#person-card .record-meta').first().textContent(), /^Their own passkeys only: 2 passkeys\./);
+  await page.locator('#person-card').getByRole('button', { name: 'Reset access…', exact: true }).click(); await page.locator('#reset-dialog').waitFor({ state: 'visible' });
+  assert(await page.locator('#reset-dialog input[value=password]').isDisabled(), 'Their password was offered under Passkeys only');
+  assert(await page.locator('#reset-dialog .only-words').first().isVisible());
+  await shot(page, 'passkeys-only-reset');
+  await page.locator('#reset-submit').click(); await page.locator('#stepup-dialog[data-only]').waitFor({ state: 'visible' });
+  await page.locator('#stepup-passkey').click(); await page.locator('#code-dialog').waitFor({ state: 'visible' }); await settled(page);
+  await page.locator('#close-code').click();
+
+  stage = 'turn it off';
+  // A passkey again; the other session stays: it began with a passkey.
+  await open(page, 'account');
+  await page.locator('#passkeys-only-button').click(); await page.locator('#passkeys-only-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#passkeys-only-title').textContent(), 'Turn off Passkeys only?');
+  assert(await page.locator('#passkeys-only-dialog .only-turn-off').isVisible()); assert(!(await page.locator('#passkeys-only-dialog .only-turn-on').isVisible()));
+  await page.locator('#passkeys-only-submit').click(); await page.locator('#passkeys-only-dialog').waitFor({ state: 'hidden' }); await settled(page);
+  assert.equal(await said(page), 'Passkeys only is off. Your password and authenticator sign you in again.');
+  assert(!(await page.locator('#passkeys-only-on').isVisible())); assert.equal(await page.locator('#passkeys-only-button').textContent(), 'Turn on');
+  assert.equal((await session(other)).stage, 'ready', 'turning it off ended another session');
+
+  stage = 'activity says so';
+  await open(page, 'activity'); await page.locator('.activity-entry').first().waitFor();
+  const told = await page.locator('.activity-sentence').allTextContents();
+  for (const line of ['alice turned on Passkeys only: only their passkeys sign them in', 'alice turned off Passkeys only: their password and authenticator sign them in again',
+    'The right password for alice was refused, since they use Passkeys only (once): someone knows it']) assert(told.includes(line), `Activity lacks “${line}”`);
 
   stage = 'what the page asked the browser for';
   // Every passkey is discoverable and verifies its person, with the server's

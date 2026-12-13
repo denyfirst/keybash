@@ -83,7 +83,8 @@ authenticator's binary CBOR encoding.
   - Up to ten per person. The same authenticator cannot be added twice
     (`excludeCredentials`).
 - **Only the person adds their own.** An administrator cannot add one for
-  anyone. People shows how many passkeys each person has, and nothing else
+  anyone. People shows how many passkeys each person has, and whether they
+  use Passkeys only, which Reset access needs to know, and nothing else
   about them.
 - **Removing:** a person removes their own at once, with a fresh proof.
   Removing one is how a lost device is shut out, so it also ends every
@@ -204,7 +205,7 @@ part of this decision; it would be its own ADR.
    - the count on People, and Activity.
 
    Browser tests use Chromium's virtual authenticator.
-3. **Part 3, Passkeys only.**
+3. **Part 3, Passkeys only (built).**
 
 **The live check** needs the test VM reached by a name: a hosts entry on the
 test PC, and a test certificate for that name.
@@ -371,6 +372,91 @@ no such list at all signs in with the button there instead, and says so in
 the test's log. The Go side then checks the store and the record.
 `TestBrowserDurableCustody` checks the card under an address, and that
 Confirm it's you offers no passkey there.
+
+Passkeys only (part 3) is in `passkey_store.go`, `factor.go`, `lab.go`,
+`passkey_http.go` and the same pages:
+
+- **Your account** shows a Passkeys only card under the passkeys, with
+  **Turn on** or **Turn off**. Its sheet says what turning it on does
+  before anything happens: the other sessions end, two passkeys stay, and
+  the way back is Reset access → Their authenticator, or the console for
+  the last administrator.
+- **Confirm it's you** shows **Use a passkey** alone to a person who uses
+  it.
+- **People** says "Passkeys only" beside the count, and a person's page
+  says their password and authenticator do not sign them in.
+- **Reset access** for such a person says that Their authenticator turns
+  Passkeys only off, and does not offer Their password.
+
+Choices made while building it:
+
+- **The right password, refused like a wrong one:** a person who uses
+  Passkeys only gets the same answer for their right password as for a
+  wrong one, with no cookie. A phished password is never confirmed to
+  whoever holds it. Activity records it apart, as a sign-in refused at the
+  step "passkeys-only", so administrators and auditors see that someone
+  knows that password.
+- **One check for every code:** the store's one place that spends a phone
+  or recovery code refuses every code while Passkeys only is on, and spends
+  nothing. Signing in, Confirm it's you and redeeming a password reset code
+  all go through it.
+- **The switch** is one request that carries a signature from one of the
+  person's passkeys and "on" or "off". A fresh code from minutes before
+  does not count: the passkey must sign this request.
+- **Turning it on** ends every session of the person's, since one may have
+  begun with the password it stops. The session that turned it on is
+  issued again, fresh from the signature. It also cancels a waiting
+  password reset code.
+- **Turning it off** ends nothing: every session the person has began with
+  a passkey.
+- **A new password code** is refused for a person who uses Passkeys only
+  (409). Their password would sign nothing in; they change it on Your
+  account. Reset access → Their authenticator is the way back.
+- **The record** refuses Passkeys only with fewer than two passkeys, so a
+  damaged or edited record cannot leave a person with one device and
+  nothing else.
+- **A copy moved to an address** offers no passkey, and Passkeys only still
+  refuses the password. Such a person signs in again after Reset access →
+  Their authenticator, or the console's `--lost-mfa` for the last
+  administrator, as after losing every passkey.
+- **What the pages claim:** the Passkeys only card is the one place that
+  says a fake sign-in page cannot use a passkey, as decided above.
+
+Its Go tests:
+
+- `TestPasskeysOnlyNeedsTwoPasskeysAndOneOfThem`: refused with one passkey,
+  malformed requests and a wrong signature; turned on with a passkey, which
+  ends the other session and issues this one again; the session, People and
+  Activity say so; twice is refused.
+- `TestPasskeysOnlyStopsThePasswordAndTheCodes`: a waiting reset code is
+  cancelled; the right password gets a wrong one's answer and is recorded
+  apart; the phone and a recovery code confirm nothing, and the recovery
+  code is not spent; a passkey signs in and confirms; turned off, the
+  password and code work again and the old reset code does not.
+- `TestPasskeysOnlyKeepsTwoPasskeys`: removal refused at two; a third added
+  and removed; turning off needs a signature and ends no session.
+- `TestPasskeysOnlyIsTheirsAndResetAccessEndsIt`: an administrator's new
+  password code is refused; Reset access → Their authenticator turns it
+  off; under an address, nothing is offered.
+- `TestPasskeysOnlyGoesWithThePhone`: every way that resets a phone turns
+  it off (Reset access, Both, the console's `--lost-mfa`, a restore); a new
+  password code and the console's password recovery keep it.
+- `TestAccountRecordsHoldPasskeysOnlyAfterThePhone`: Passkeys only with one
+  passkey or none is a damaged record.
+
+`TestBrowserPasskeys` goes on, after the steps above:
+
+- with one passkey, the card says two are needed and the button says so;
+- a second device adds another, and Passkeys only is turned on through the
+  sheet with a passkey; the second device's session ends;
+- Confirm it's you shows the passkey alone;
+- the right password is refused on the second device, whose page says to
+  sign in with a passkey, and a passkey signs it in;
+- removing at two is refused before anything is asked;
+- People shows Passkeys only for two people, and Reset access for one of
+  them offers no Their password and turns it off;
+- turning it off with a passkey keeps the second device signed in;
+- Activity says each step. The Go side then checks the store.
 
 ## Tests, when built
 

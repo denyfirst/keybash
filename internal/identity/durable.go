@@ -75,7 +75,7 @@ func (l *Lab) refreshLocked(name string) bool {
 		l.accounts[name] = a
 	}
 	a.id, a.password, a.revision, a.mfa = d.ID, d.password(), d.Revision, d.Seed != ""
-	a.role, a.disabled, a.invited = d.Role, d.Disabled, d.Invited
+	a.role, a.disabled, a.invited, a.passkeysOnly = d.Role, d.Disabled, d.Invited, d.PasskeysOnly
 	return true
 }
 

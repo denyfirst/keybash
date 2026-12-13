@@ -197,7 +197,7 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 	}
 	l.mu.Unlock()
 	switch {
-	case e == errTaken || e == errLastAdmin || e == errNoPhone:
+	case e == errTaken || e == errLastAdmin || e == errNoPhone || e == errUsesPasskeysOnly:
 		refuse(w, 409)
 	case e == errLimited:
 		identityError(w, errLimited)

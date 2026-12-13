@@ -320,6 +320,9 @@ func (l *Lab) passkeysHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 	case r.URL.Path == "/api/reauth/passkey" && r.Method == "POST":
 		l.confirmPasskeyLocked(w, r, id, s, now)
 		return
+	case r.URL.Path == "/api/passkeys/only" && r.Method == "POST":
+		l.passkeysOnlyLocked(w, r, id, s, now)
+		return
 	}
 	// The rest changes the person's own factors.
 	if r.Method != "POST" || r.URL.Path != "/api/passkeys/options" && r.URL.Path != "/api/passkeys" && r.URL.Path != "/api/passkeys/remove" {
@@ -443,14 +446,24 @@ func (l *Lab) removePasskeyLocked(w http.ResponseWriter, r *http.Request, s *ses
 	e := l.store.removePasskey(s.owner, s.revision, credential, l.noteLocked(s, "passkey-removed"))
 	if e != nil {
 		l.mu.Unlock()
-		if errors.Is(e, errMissing) {
+		switch {
+		case errors.Is(e, errMissing):
 			refuse(w, 404)
-		} else {
+		case errors.Is(e, errPasskeysKept):
+			refuse(w, 409) // Passkeys only keeps two
+		default:
 			refuse(w, 503)
 		}
 		return
 	}
-	name, source, until := s.username, s.source, s.reauthUntil
+	l.reissueLocked(w, s, s.reauthUntil)
+}
+
+// reissueLocked issues s's person a new session in place of s, after a change
+// to their factors ended every session of theirs: from s's address, with a
+// fresh proof until until. Returns with l.mu released.
+func (l *Lab) reissueLocked(w http.ResponseWriter, s *session, until time.Time) {
+	name, source := s.username, s.source
 	l.refreshLocked(name)
 	raw, e := l.issueLocked(name, "")
 	if e == nil {
@@ -502,8 +515,7 @@ func (l *Lab) confirmOptionsLocked(w http.ResponseWriter, r *http.Request, s *se
 }
 
 // confirmPasskeyLocked renews a ready session's fresh window with one of the
-// person's passkeys, as stepUp does with a code: the same limit per person,
-// and the same count of refusals that ends the session.
+// person's passkeys, as stepUp does with a code.
 func (l *Lab) confirmPasskeyLocked(w http.ResponseWriter, r *http.Request, id [32]byte, s *session, now time.Time) {
 	fields, ok := readFields(w, r, passkeyBodyLimit, "id", "client", "auth", "signature", "handle")
 	a, valid := passkeyAssertionInput(fields)
@@ -512,10 +524,66 @@ func (l *Lab) confirmPasskeyLocked(w http.ResponseWriter, r *http.Request, id [3
 		refuse(w, 400)
 		return
 	}
-	if !l.attemptLocked("reauth:"+s.username, reauthAttempts) {
+	e := l.passkeyConfirmedLocked(id, s, a, now)
+	l.mu.Unlock()
+	if e != nil {
+		identityError(w, e)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// passkeysOnlyLocked turns Passkeys only on or off (ADR 0022) with a
+// signature from one of the person's passkeys in the same request, whatever
+// proof the session had before: a code proves nothing to it. Turning it on
+// ends every session of the person's, since one may have begun with the
+// password it stops; this one is issued again, with the fresh proof the
+// signature gave. Returns with l.mu released.
+func (l *Lab) passkeysOnlyLocked(w http.ResponseWriter, r *http.Request, id [32]byte, s *session, now time.Time) {
+	fields, ok := readFields(w, r, passkeyBodyLimit, "id", "client", "auth", "signature", "handle", "on")
+	a, valid := passkeyAssertionInput(fields)
+	on := fields["on"] == "on"
+	if !ok || !valid || !on && fields["on"] != "off" {
+		l.mu.Unlock()
+		refuse(w, 400)
+		return
+	}
+	if !l.attemptLocked("passkeys:"+s.username, passkeyAttempts) {
 		l.mu.Unlock()
 		identityError(w, errLimited)
 		return
+	}
+	if e := l.passkeyConfirmedLocked(id, s, a, now); e != nil {
+		l.mu.Unlock()
+		identityError(w, e)
+		return
+	}
+	kind := "passkeys-only-off"
+	if on {
+		kind = "passkeys-only-on"
+	}
+	e := l.store.setPasskeysOnly(s.owner, s.revision, on, l.noteLocked(s, kind))
+	switch {
+	case errors.Is(e, errPasskeysKept) || errors.Is(e, errPasskeysOnly):
+		l.mu.Unlock()
+		refuse(w, 409)
+	case e != nil:
+		l.mu.Unlock()
+		refuse(w, 503)
+	case on:
+		l.reissueLocked(w, s, s.reauthUntil)
+	default:
+		l.mu.Unlock()
+		w.WriteHeader(204)
+	}
+}
+
+// passkeyConfirmedLocked checks a signature over the session's confirming
+// challenge and renews its fresh window, as stepUp does with a code: the same
+// limit per person, and the same count of refusals that ends the session.
+func (l *Lab) passkeyConfirmedLocked(id [32]byte, s *session, a passkeyAssertion, now time.Time) error {
+	if !l.attemptLocked("reauth:"+s.username, reauthAttempts) {
+		return errLimited
 	}
 	challenge, _ := s.passkeyConfirm.take(now)
 	e := errRefused
@@ -539,13 +607,10 @@ func (l *Lab) confirmPasskeyLocked(w http.ResponseWriter, r *http.Request, id [3
 		if s.stepFailures++; s.stepFailures >= stepUpFailures {
 			l.forgetLocked(id)
 		}
-		l.mu.Unlock()
-		refuse(w, 401)
-		return
+		return errRefused
 	}
 	s.stepFailures = 0
 	s.last = now // the person is present
 	s.reauthUntil = now.Add(freshProof)
-	l.mu.Unlock()
-	w.WriteHeader(204)
+	return nil
 }

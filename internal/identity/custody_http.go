@@ -429,8 +429,12 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			Mode string `json:"mode,omitempty"`
 			// Passkeys are offered: browsers reach this copy by a name.
 			Passkeys bool `json:"passkeys"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, "", false}
+			// The person signs in with passkeys only (ADR 0022), so the
+			// pages ask them for no code.
+			PasskeysOnly bool `json:"passkeysOnly"`
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, "", false, false}
 		_, data.Passkeys = passkeyRP(l.origin)
+		data.PasskeysOnly = data.Passkeys && l.accounts[s.username] != nil && l.accounts[s.username].passkeysOnly
 		admin := s.stage == "ready" && l.roleLocked(s) == roleAdmin
 		if admin {
 			data.Update = l.newerLocked()

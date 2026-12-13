@@ -18,6 +18,9 @@ var (
 	errMissing   = errors.New("no such account")
 	errLastAdmin = errors.New("no administrator would remain")
 	errNoPhone   = errors.New("no phone to confirm a new password with")
+	// Passkeys only (ADR 0022): the person's password does not sign them
+	// in, and their phone confirms nothing.
+	errUsesPasskeysOnly = errors.New("signs in with passkeys only")
 )
 
 // updateWhy is update that keeps the reason fn refused with; a failed commit
@@ -78,8 +81,11 @@ type accountSummary struct {
 	Username string `json:"username"`
 	Role     string `json:"role"`
 	State    string `json:"state"` // active, setup, invited, expired or blocked
-	// How many passkeys they have (ADR 0022), and nothing else about them.
-	Passkeys int `json:"passkeys,omitempty"`
+	// How many passkeys they have (ADR 0022), and whether they sign in with
+	// them only, which decides what Reset access can do: nothing else about
+	// them.
+	Passkeys     int  `json:"passkeys,omitempty"`
+	PasskeysOnly bool `json:"passkeysOnly,omitempty"`
 }
 
 func summarize(a durableAccount, now time.Time) accountSummary {
@@ -94,7 +100,7 @@ func summarize(a durableAccount, now time.Time) accountSummary {
 	case a.Seed == "":
 		state = "setup"
 	}
-	return accountSummary{a.ID, a.Username, roleWord(a.Role), state, len(a.Passkeys)}
+	return accountSummary{a.ID, a.Username, roleWord(a.Role), state, len(a.Passkeys), a.PasskeysOnly}
 }
 
 func (s *Store) accounts(tx *bolt.Tx) ([]durableAccount, error) {
@@ -342,12 +348,17 @@ func resetAccess(now time.Time) (func(*durableAccount) error, *string) {
 // and recovery codes stay until the code is used, and it works only with the
 // holder's own phone code or a recovery code: the administrator who receives
 // it still cannot become the account. An account without a phone, invited or
-// blocked has nothing to confirm it with.
+// blocked has nothing to confirm it with, and one with Passkeys only neither
+// signs in with its password nor confirms anything with its phone: its
+// person changes the password on Your account.
 func passwordReset(now time.Time) (func(*durableAccount) error, *string) {
 	code := new(string)
 	return func(a *durableAccount) error {
 		if a.Seed == "" || a.Invited || a.Disabled {
 			return errNoPhone
+		}
+		if a.PasskeysOnly {
+			return errUsesPasskeysOnly
 		}
 		raw, e := token()
 		if e != nil {

@@ -20,13 +20,24 @@ import (
 var (
 	errPasskeysFull = errors.New("ten passkeys already")
 	errPasskeyTaken = errors.New("passkey already added")
+	// Passkeys only (ADR 0022, part 3): too few passkeys to turn it on or to
+	// remove one while it is on, and a change it already made.
+	errPasskeysKept = errors.New("passkeys only keeps two passkeys")
+	errPasskeysOnly = errors.New("passkeys only is already so")
 )
+
+// passkeysOnlyLeast is how many passkeys Passkeys only needs: one lost
+// device then still leaves a way in.
+const passkeysOnlyLeast = 2
 
 // validPasskeys is readAccount's check of the passkey fields. Passkeys come
 // after the phone and go with it, so a record holding passkeys without a
 // phone, or on an invite, is refused like any other inconsistent record.
 func validPasskeys(a durableAccount) bool {
 	if len(a.Handle) != 0 && len(a.Handle) != passkeyHandleSize || len(a.Passkeys) > passkeyMax {
+		return false
+	}
+	if a.PasskeysOnly && len(a.Passkeys) < passkeysOnlyLeast {
 		return false
 	}
 	if len(a.Passkeys) == 0 {
@@ -46,13 +57,14 @@ func validPasskeys(a durableAccount) bool {
 }
 
 // clearFactors removes every second factor an account has: its phone, its
-// recovery codes and its passkeys. Everything that resets a phone (Reset
-// access, starting over, the console's lost-factor recovery and a restore)
-// goes through it, so no passkey outlives the phone it came after. The
-// handle stays: a passkey added again then replaces the old one in a
-// password manager, and an old one finds no passkey to match.
+// recovery codes and its passkeys, and turns Passkeys only off with them.
+// Everything that resets a phone (Reset access, starting over, the console's
+// lost-factor recovery and a restore) goes through it, so no passkey
+// outlives the phone it came after, and a person who lost every passkey has
+// this way back. The handle stays: a passkey added again then replaces the
+// old one in a password manager, and an old one finds no passkey to match.
 func clearFactors(a *durableAccount) {
-	a.Seed, a.Recovery, a.LastCounter, a.Passkeys = "", nil, -1, nil
+	a.Seed, a.Recovery, a.LastCounter, a.Passkeys, a.PasskeysOnly = "", nil, -1, nil, false
 }
 
 // passkeyIndex is where credential ID id sits in a's passkeys, or -1.
@@ -122,9 +134,39 @@ func (s *Store) removePasskey(id string, revision uint64, credential []byte, not
 		if i < 0 {
 			return errMissing
 		}
+		if a.PasskeysOnly && len(a.Passkeys) <= passkeysOnlyLeast {
+			return errPasskeysKept
+		}
 		namePasskey(notes, a.Passkeys[i].Name)
 		a.Passkeys = slices.Delete(a.Passkeys, i, i+1)
 		a.Revision++
+		return s.saveAccount(tx, a)
+	})
+}
+
+// setPasskeysOnly turns Passkeys only on or off for the person's own account.
+// On needs two passkeys. It ends every session of theirs, since one may have
+// begun with the password it now stops, and spends a password reset code
+// waiting for them, which their phone would have confirmed; the caller
+// issues the current session again. Off ends nothing: every session the
+// person has began with a passkey.
+func (s *Store) setPasskeysOnly(id string, revision uint64, on bool, notes ...activityEntry) error {
+	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
+		a, e := s.readAccount(tx, id)
+		if e != nil || a.Revision != revision || a.Disabled {
+			return errRefused
+		}
+		if a.PasskeysOnly == on {
+			return errPasskeysOnly
+		}
+		if on && len(a.Passkeys) < passkeysOnlyLeast {
+			return errPasskeysKept
+		}
+		a.PasskeysOnly = on
+		if on {
+			a.PasswordReset, a.PasswordResetEnd = nil, 0
+			a.Revision++
+		}
 		return s.saveAccount(tx, a)
 	})
 }

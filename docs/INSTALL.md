@@ -246,11 +246,14 @@ servers they sign in to, and as which account, with **Give access** and
 **Take off**. It also changes their role, blocks and unblocks them, and
 deletes them, which takes them off every server account. "Reset access" asks
 what the person lost, and gives a one-time code to hand over:
-- **Their phone:** they sign in as usual with their own password, and the
-  code lets them set up a new phone. Their passkeys are removed.
+- **Their authenticator:** they sign in as usual with their own password, and
+  the code lets them set up a new phone. Their passkeys are removed, and
+  Passkeys only turns off with them.
 - **Their password:** on the sign-in page they choose "Forgot password?" and
   enter the code with the current code from their phone (or a recovery code),
-  then a new password. Their passkeys stay.
+  then a new password. Their passkeys stay. Not for a person who uses
+  Passkeys only: their password signs nothing in, and they change it on Your
+  account.
 - **Both:** their password and phone stop at once, and they accept a new
   invite. Their passkeys are removed. The servers they sign in to stay.
 
@@ -271,7 +274,9 @@ sudo systemctl start keybash-gateway
 ```
 
 It reads the username and a new password on two lines of standard input, and
-prints a setup code when the account has no factor.
+prints a setup code when the account has no factor. `--lost-mfa` also removes
+the administrator's passkeys and turns Passkeys only off; an administrator
+who uses Passkeys only and lost every passkey needs it.
 
 ## Adding a server later
 

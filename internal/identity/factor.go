@@ -182,8 +182,13 @@ func (s *Store) consumeFactor(id string, revision uint64, code string, now time.
 }
 
 // spendFactor accepts the current phone code, strictly after the last one
-// used, or spends one recovery code, and records either on a.
+// used, or spends one recovery code, and records either on a. With Passkeys
+// only (ADR 0022) it accepts neither: signing in, confirming a change and a
+// password reset code then all need a passkey.
 func (s *Store) spendFactor(a *durableAccount, code string, now time.Time) bool {
+	if a.PasskeysOnly {
+		return false
+	}
 	if counter, ok := factorCounter(a.Seed, code, now, a.LastCounter); ok {
 		a.LastCounter = counter
 		return true
