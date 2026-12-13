@@ -173,13 +173,19 @@ type fakeMail struct {
 	data        string
 }
 
-func newFakeMail(t *testing.T, cert tls.Certificate, implicit bool) *fakeMail {
+// newFakeMail starts a fake with the settings a test gives. They are made
+// before it starts, since the race detector cannot see that a connection
+// orders a test's writes before the server's reads.
+func newFakeMail(t *testing.T, cert tls.Certificate, implicit bool, settings ...func(*fakeMail)) *fakeMail {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &fakeMail{t: t, listener: l, cert: cert, implicit: implicit, mechanisms: "PLAIN LOGIN", user: "alerts@example.test", pass: "pässword 1", greeting: "220 fake ESMTP"}
+	for _, set := range settings {
+		set(f)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

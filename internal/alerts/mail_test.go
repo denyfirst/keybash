@@ -62,8 +62,7 @@ func TestMailGoesOnlyOverVerifiedTLS(t *testing.T) {
 // the username, the password or the message is sent.
 func TestMailRefusesWhatIsNotVerifiedTLS(t *testing.T) {
 	ca := newAuthority(t)
-	stripped := newFakeMail(t, ca.issue(t, mailHost), false)
-	stripped.noSTARTTLS = true
+	stripped := newFakeMail(t, ca.issue(t, mailHost), false, func(f *fakeMail) { f.noSTARTTLS = true })
 	r := mailRequest()
 	if got := mailTo(stripped, 587).sender(ca.roots).deliver(context.Background(), r); got != NoTLS {
 		t.Errorf("no STARTTLS: %c", got)
@@ -116,8 +115,7 @@ func TestMailSaysHowItFailed(t *testing.T) {
 		"a busy server":         {func(f *fakeMail) { f.greeting = "421 busy" }, Busy},
 		"no service":            {func(f *fakeMail) { f.greeting = "554 no service" }, Refused},
 	} {
-		fake := newFakeMail(t, cert, false)
-		c.setup(fake)
+		fake := newFakeMail(t, cert, false, c.setup)
 		if got := mailTo(fake, 587).sender(ca.roots).deliver(context.Background(), mailRequest()); got != c.want {
 			t.Errorf("%s: %c, want %c", name, got, c.want)
 		}

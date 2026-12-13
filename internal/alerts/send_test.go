@@ -10,9 +10,22 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// needsHalfClose skips, on Windows only, a test in which the gateway's
+// half-close must reach the sender. Windows' AF_UNIX loses one now and then
+// (4 in 2000 tries, in plain Go), which leaves the reader waiting for its
+// deadline. The sender runs only on Linux, where the kernel always delivers
+// it, and CI runs these there.
+func needsHalfClose(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows' AF_UNIX loses a half-close now and then; the sender runs on Linux, where CI runs this")
+	}
+}
 
 // socketDir is short, so the socket's path fits on every system.
 func socketDir(t *testing.T) string {
@@ -47,6 +60,7 @@ func serveOnce(t *testing.T, socket string, s *sender) chan error {
 // and the status comes back. A request that fails its checks is answered
 // Invalid and never sent.
 func TestTheGatewayAndTheSenderSpeakOverTheSocket(t *testing.T) {
+	needsHalfClose(t)
 	ca := newAuthority(t)
 	fake := newFakeTelegram(t, ca.issue(t, telegramHost))
 	route := &routed{routes: map[string]string{telegramHost + ":443": fake.server.Listener.Addr().String()}}
@@ -116,6 +130,7 @@ func TestTheGatewayAndTheSenderSpeakOverTheSocket(t *testing.T) {
 // A sender that is missing, silent or speaks in another shape gives no
 // status, only an error that says which.
 func TestTheGatewayReadsOnlyAStatus(t *testing.T) {
+	needsHalfClose(t)
 	dir := socketDir(t)
 	if _, err := Send(context.Background(), filepath.Join(dir, "none.sock"), telegramRequest()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("no sender: %v", err)
@@ -155,6 +170,7 @@ func TestTheGatewayReadsOnlyAStatus(t *testing.T) {
 // serve's error, not into the answer, whichever way a send ends. Telegram
 // takes it in the address, and an error about a request repeats its address.
 func TestTheTokenGoesOnlyToTelegram(t *testing.T) {
+	needsHalfClose(t)
 	var logged bytes.Buffer
 	log.SetOutput(&logged)
 	defer log.SetOutput(os.Stderr)
