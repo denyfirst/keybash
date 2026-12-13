@@ -18,10 +18,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/alerts"
 	"github.com/denyfirst/keybash/internal/identity"
 	"github.com/denyfirst/keybash/internal/ingress"
 	"github.com/denyfirst/keybash/internal/operatorconfig"
@@ -69,6 +71,26 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return updates.Answer(ctx, listener, &updates.Fetcher{})
+	}
+	// The alert sender (ADR 0024), started by keybash-alerts.socket only:
+	// it sends one alert the gateway hands it, answers how that ended, and
+	// exits. It takes no options and reads no Keybash file. Two processors
+	// and a memory goal keep it inside its unit's 16 tasks and 64 MiB on any
+	// machine.
+	if command == "send-alert" {
+		if len(args) != 1 {
+			return refused
+		}
+		listener, e := alerts.Activated()
+		if e != nil {
+			return refused
+		}
+		defer listener.Close()
+		runtime.GOMAXPROCS(2)
+		debug.SetMemoryLimit(48 << 20)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return alerts.Serve(ctx, listener)
 	}
 	switch command {
 	case "init", "bootstrap-renew", "account-add", "account-recover", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls":

@@ -49,6 +49,13 @@ func ask(ctx context.Context, socket string, read func(sums, sig []byte) (string
 // Activated is the listening socket systemd started this process with, and
 // only that: exactly one, passed to this process.
 func Activated() (net.Listener, error) {
+	return ActivatedBy("keybash-updates.socket")
+}
+
+// ActivatedBy is Activated for any helper systemd starts on a socket of
+// Keybash's: the alert sender's too (ADR 0024). The name only labels the
+// file.
+func ActivatedBy(socket string) (net.Listener, error) {
 	pid, fds := os.Getenv("LISTEN_PID"), os.Getenv("LISTEN_FDS")
 	_ = os.Unsetenv("LISTEN_PID")
 	_ = os.Unsetenv("LISTEN_FDS")
@@ -56,7 +63,7 @@ func Activated() (net.Listener, error) {
 	if !activatedHere(pid, fds, os.Getpid()) {
 		return nil, errNotActivated
 	}
-	file := os.NewFile(3, "keybash-updates.socket")
+	file := os.NewFile(3, socket)
 	if file == nil {
 		return nil, errNotActivated
 	}
@@ -72,7 +79,7 @@ func Activated() (net.Listener, error) {
 	return l, nil
 }
 
-var errNotActivated = errors.New("updates: not started by keybash-updates.socket")
+var errNotActivated = errors.New("updates: not started by its systemd socket")
 
 // activatedHere reports whether systemd's variables pass exactly one socket
 // to this process: LISTEN_PID is this process's ID, written plainly, and

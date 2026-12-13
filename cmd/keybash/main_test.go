@@ -53,7 +53,8 @@ func TestOperatorRemoteFlagsAndProtocolGate(t *testing.T) {
 // `keybash version` says what the program is and takes nothing else (ADR 0013).
 // The update checker answers only on the socket systemd started it with: run
 // by hand, with options, or with another process's socket, it refuses before
-// it reaches the network.
+// it reaches the network. So does the alert sender (ADR 0024), which takes no
+// setting on its command line either: they come on its socket.
 func TestTheCheckerRunsOnlyFromItsSocket(t *testing.T) {
 	var output bytes.Buffer
 	for name, c := range map[string]struct {
@@ -65,6 +66,14 @@ func TestTheCheckerRunsOnlyFromItsSocket(t *testing.T) {
 		"another process's": {[]string{"fetch-release-list"}, "1", "1"},
 		"two sockets":       {[]string{"fetch-release-list"}, strconv.Itoa(os.Getpid()), "2"},
 		"no socket":         {[]string{"fetch-release-list"}, strconv.Itoa(os.Getpid()), "0"},
+		// The alert sender (ADR 0024) the same way.
+		"the sender by hand":            {[]string{"send-alert"}, "", ""},
+		"the sender with an option":     {[]string{"send-alert", "--data=/var/lib/keybash"}, "", ""},
+		"the sender with a setting":     {[]string{"send-alert", "smtp.example.com"}, strconv.Itoa(os.Getpid()), "1"},
+		"another process's sender":      {[]string{"send-alert"}, "1", "1"},
+		"the sender with two sockets":   {[]string{"send-alert"}, strconv.Itoa(os.Getpid()), "2"},
+		"the sender with no socket":     {[]string{"send-alert"}, strconv.Itoa(os.Getpid()), "0"},
+		"the sender under another name": {[]string{"send-alerts"}, strconv.Itoa(os.Getpid()), "1"},
 	} {
 		t.Setenv("LISTEN_PID", c.pid)
 		t.Setenv("LISTEN_FDS", c.fds)
