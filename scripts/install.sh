@@ -37,7 +37,7 @@ done
 
 libexec=/usr/local/libexec/keybash
 runtime=/usr/local/lib/keybash/rdp
-units='keybash.slice keybash-gateway.service keybash-ssh-manager.service keybash-rdp-manager.service keybash-updates.socket keybash-updates.service'
+units='keybash.slice keybash-gateway.service keybash-ssh-manager.service keybash-rdp-manager.service keybash-updates.socket keybash-updates.service keybash-alerts.socket keybash-alerts.service'
 
 # --- Host -------------------------------------------------------------------
 test "$(id -u)" = 0 || refuse 'run as root'
@@ -87,7 +87,7 @@ done
 
 # --- Fresh host: nothing of Keybash may exist ---------------------------------
 for path in "${libexec}" /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf \
-  /run/keybash-manager /run/keybash-rdp-manager /run/keybash-updates /run/systemd/system.control/keybash.slice.d; do
+  /run/keybash-manager /run/keybash-rdp-manager /run/keybash-updates /run/keybash-alerts /run/systemd/system.control/keybash.slice.d; do
   test ! -e "${path}" && test ! -L "${path}" || refuse "${path} already exists (this installer only installs fresh)"
 done
 inventory="$(systemctl list-unit-files --all --no-legend --no-pager; systemctl list-units --all --no-legend --no-pager --plain)" ||
@@ -196,6 +196,9 @@ grep -qx 'IPAddressDeny=0.0.0.0/0 ::/0' "${work}/preview/keybash-gateway.service
 # private address but the stub resolver.
 grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/preview/keybash-updates.service" &&
   grep -qx 'DynamicUser=yes' "${work}/preview/keybash-updates.service" || refuse 'the service plan has no boundary for the update checker'
+# So does the alert sender (ADR 0024), which reaches mail servers and Telegram.
+grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/preview/keybash-alerts.service" &&
+  grep -qx 'DynamicUser=yes' "${work}/preview/keybash-alerts.service" || refuse 'the service plan has no boundary for the alert sender'
 
 # --- Install: the first change -------------------------------------------------
 changed=yes
@@ -248,10 +251,12 @@ recovery="$(as_gateway "${libexec}/keybash" key-export --data=/var/lib/keybash -
 
 enabled='keybash-ssh-manager.service'
 test "${rdp}" = no || enabled="${enabled} keybash-rdp-manager.service"
-# The update checker's socket; the checker itself starts per request.
-enabled="${enabled} keybash-updates.socket keybash-gateway.service"
+# The update checker's and the alert sender's sockets; each program starts per
+# request.
+enabled="${enabled} keybash-updates.socket keybash-alerts.socket keybash-gateway.service"
 # shellcheck disable=SC2086
-systemd-analyze verify /etc/systemd/system/keybash.slice /etc/systemd/system/keybash-updates.service $(printf '/etc/systemd/system/%s ' ${enabled})
+systemd-analyze verify /etc/systemd/system/keybash.slice /etc/systemd/system/keybash-updates.service /etc/systemd/system/keybash-alerts.service \
+  $(printf '/etc/systemd/system/%s ' ${enabled})
 systemctl daemon-reload
 # shellcheck disable=SC2086
 systemctl enable --now ${enabled}
