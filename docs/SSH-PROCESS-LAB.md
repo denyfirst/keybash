@@ -52,7 +52,10 @@ verification gate (no signature or password before the pin matched). There is
 no TLS/SSH preflight-then-redial authority or TOFU fallback. Ready means host
 verification, authentication with the one configured credential (key or
 password) and remote PTY/shell admission succeeded; a successful sandbox hello
-alone is not readiness.
+alone is not readiness. A host key other than the pin ends setup with its own
+empty frame (17), before any credential is offered: the gateway tells the
+terminal or Files page `identity-changed`, and the session's record ends with
+that word, apart from a server that could not be reached.
 
 ## Linux boundary
 
@@ -116,7 +119,9 @@ required two-million-execution target.
 
 `scripts/ssh-process-lab.sh` builds a static child and separate race-enabled
 test manager in disposable paths, then runs actual sandbox authentication,
-changed-pin-before-auth refusal, none-auth refusal, image/digest refusal,
+changed-pin-before-auth refusal and its own word (the launcher or the manager
+dropping it, or the launcher naming every failure so, must each fail),
+none-auth refusal, image/digest refusal,
 revocation and the owned MFA/vault/browser/logout flow. Synthetic loopback dial
 substitution stays in `_test.go`; the runtime adapter has no loopback flag.
 CI must pass this gate as well as all prior native RDP/browser/fuzz gates.

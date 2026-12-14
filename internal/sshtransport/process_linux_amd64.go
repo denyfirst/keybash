@@ -200,6 +200,9 @@ func launchSSHProcess(life, setup context.Context, w ProcessWorker, host string,
 		if errors.Is(err, ErrRefused) {
 			return nil, ErrRefused
 		}
+		if errors.Is(err, ErrHostKey) {
+			return nil, ErrHostKey
+		}
 		return nil, ErrProcess
 	}
 	return s, nil

@@ -198,8 +198,8 @@ func (l *Lab) remoteDesktop(w http.ResponseWriter, r *http.Request) {
 			_ = stream.Close()
 		}
 		if other {
-			why = "identity-changed"
-			_ = socket.Close(terminalweb.CloseIdentityChanged, "identity-changed")
+			why = string(terminalweb.ReasonIdentityChanged)
+			_ = socket.Close(terminalweb.CloseIdentityChanged, string(terminalweb.ReasonIdentityChanged))
 		} else if ctx.Err() == nil {
 			why = "unreachable"
 		}

@@ -84,6 +84,9 @@ func (w ManagerWorker) openKind(ctx context.Context, host string, dial func(cont
 		if errors.Is(err, ErrRefused) {
 			return nil, refusedReason(method)
 		}
+		if errors.Is(err, ErrHostKey) {
+			return nil, terminalweb.ReasonIdentityChanged
+		}
 		return nil, ErrProcess
 	}
 	return s, nil

@@ -28,6 +28,11 @@ const (
 	// The server took no method the credential offered: the one failure the
 	// page is told about, as a fixed word. Empty, like frameFailed.
 	frameRefused byte = 9
+	// The server showed a host key other than its pin: nothing was sent to
+	// it. The page is told and the record says so, as a fixed word. Empty.
+	// 10 to 16 are Files frames. An older gateway reads 17 as a failure,
+	// and an older worker sends frameFailed, so neither needs a new hello.
+	frameChanged byte = 17
 	// v3: the start frame also says which kind of session this is: a
 	// terminal, or Files with what it may do (ADR 0011). v2 carried one
 	// credential (a key or a password) rather than an Ed25519 seed. An older
@@ -48,7 +53,7 @@ func frameLimit(kind byte) int {
 		return len(workerHello)
 	case frameStart:
 		return startFrameLimit
-	case frameReady, frameFailed, frameRefused:
+	case frameReady, frameFailed, frameRefused, frameChanged:
 		return 0
 	case frameResize:
 		return 8
@@ -242,6 +247,10 @@ func serveSSHWorker(ctx context.Context, input io.ReadCloser, output io.WriteClo
 		if errors.Is(err, ErrRefused) {
 			_ = writeWorkerFrame(output, frameRefused, nil)
 			return ErrRefused
+		}
+		if errors.Is(err, ErrHostKey) {
+			_ = writeWorkerFrame(output, frameChanged, nil)
+			return ErrHostKey
 		}
 		_ = writeWorkerFrame(output, frameFailed, nil)
 		return ErrProcess

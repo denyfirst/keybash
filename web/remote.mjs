@@ -29,7 +29,8 @@ const endings={
  unrecorded:'Keybash could not write its activity record, so it did not go on with this session. Your administrator can see this.',
  'admin-ended':'An administrator ended this session.',
  'blocked':'An administrator blocked your access to this server.',
- 'access-ended':'Your access to this server ended at the time an administrator set.'
+ 'access-ended':'Your access to this server ended at the time an administrator set.',
+ 'identity-changed':'This server now shows a different identity, so Keybash did not sign in and used no password or key. Your administrator can see this and has to check it.'
 };
 export function endingMessage(word){return typeof word==='string'&&Object.hasOwn(endings,word)?endings[word]:null;}
 export function endedMessage(data){

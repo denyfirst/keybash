@@ -165,6 +165,36 @@ echo 'Actual SSH child over-refusal failed its intended assertion'
 restore_sources
 build_worker
 
+# A changed host pin reaches the page and the record as its own word only
+# through the launcher and the manager; each dropping it, and the launcher
+# naming every failure so, must fail its intended assertion.
+for mutation in launcher-drops manager-drops launcher-everything; do
+  python3 - "${mutation}" <<'PY'
+from pathlib import Path
+import sys
+mutation=sys.argv[1]
+p=Path('internal/sshtransport/manager_linux_amd64.go' if mutation=='manager-drops' else 'internal/sshtransport/process_linux_amd64.go')
+s=p.read_text()
+old='\t\tif errors.Is(err, ErrHostKey) {\n\t\t\treturn nil, ErrHostKey\n\t\t}\n\t\treturn nil, ErrProcess\n'
+assert s.count(old)==1
+p.write_text(s.replace(old,'\t\treturn nil, ErrHostKey\n' if mutation=='launcher-everything' else '\t\treturn nil, ErrProcess\n'))
+PY
+  go test -c -race -tags=sshprocesslab,browserlab -o "${build}/mutant.test" ./internal/sshtransport
+  sudo -n install -o root -g root -m 555 "${build}/mutant.test" "${lab}/mutant.test"
+  pattern='^TestSSHProcessChangedPinNeverAuthenticates$'
+  assertion='changed process host pin ended with SSH worker unavailable'
+  case "${mutation}" in
+    manager-drops) pattern='^TestSSHManagerUnprivilegedGateway$'; assertion='manager changed pin ended with SSH worker unavailable' ;;
+    launcher-everything) assertion='a closed process connection ended with session ended: identity-changed' ;;
+  esac
+  if run_manager mutant.test "${pattern}" > "${build}/identity-mutation.log" 2>&1; then
+    echo "changed identity ${mutation} mutation escaped its intended assertion" >&2; exit 1
+  fi
+  grep -q "${assertion}" "${build}/identity-mutation.log"
+  echo "Changed SSH identity ${mutation} mutation failed its intended assertion"
+  restore_sources
+done
+
 # Removing either required isolation layer must prevent the positive worker
 # from starting; original worker code refuses before reading session material.
 for layer in network seccomp; do
