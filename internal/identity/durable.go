@@ -48,6 +48,7 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	l.store = store
 	l.startReleasesLocked()
 	l.startBackupsLocked(newest)
+	l.startAlertsLocked()
 	l.mu.Unlock()
 	return l, nil
 }

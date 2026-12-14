@@ -423,6 +423,9 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			Update string `json:"update,omitempty"`
 			// The last backup failed (ADR 0015), told to administrators only.
 			BackupFailed bool `json:"backup_failed,omitempty"`
+			// A channel's last alert was not delivered (ADR 0024), told to
+			// administrators only.
+			AlertsFailed bool `json:"alerts_failed,omitempty"`
 			// Who this Keybash is for (ADR 0021), told to administrators
 			// only: "ask", "personal" or "team". It changes what the pages
 			// show, never what the server allows.
@@ -432,13 +435,14 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			// The person signs in with passkeys only (ADR 0022), so the
 			// pages ask them for no code.
 			PasskeysOnly bool `json:"passkeysOnly"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, "", false, false}
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, false, "", false, false}
 		_, data.Passkeys = passkeyRP(l.origin)
 		data.PasskeysOnly = data.Passkeys && l.accounts[s.username] != nil && l.accounts[s.username].passkeysOnly
 		admin := s.stage == "ready" && l.roleLocked(s) == roleAdmin
 		if admin {
 			data.Update = l.newerLocked()
 			data.BackupFailed = l.backupFailedLocked()
+			data.AlertsFailed = l.alertsFailedLocked()
 		}
 		store := l.store
 		l.mu.Unlock()
@@ -696,6 +700,11 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	// Copies on this server (ADR 0015): administrators only.
 	if r.URL.Path == "/api/backups" || strings.HasPrefix(r.URL.Path, "/api/backups/") {
 		l.backupsHTTP(w, r, id, s)
+		return
+	}
+	// Alerts by e-mail and Telegram (ADR 0024): administrators only.
+	if r.URL.Path == "/api/alerts" || strings.HasPrefix(r.URL.Path, "/api/alerts/") {
+		l.alertsHTTP(w, r, id, s)
 		return
 	}
 	// Just me or a team (ADR 0021): administrators only.
