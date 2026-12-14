@@ -536,7 +536,9 @@ mutate_upgrader '--output="${work}/plan" >/dev/null || refuse' \
 refused_upgrade sender-without-boundary "${work}/upgrader.sh" --stage="${stage}" &&
   grep -q '^upgrade refused: the new service plan has no boundary for the alert sender' "${work}/upgrade.err" ||
   { echo 'a plan without the sender'"'"'s boundary was not refused by its check' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
-mutate_upgrader '"${work}/plan/keybash-alerts.service" || refuse' '"${work}/plan/keybash-alerts.service" || true'
+# The first mutant's sed also names the sender's plan file, so this anchor is
+# the check's own message, which appears once.
+mutate_upgrader "|| refuse 'the new service plan has no boundary for the alert sender'" '|| true'
 if refused_upgrade sender-without-boundary "${work}/upgrader.sh" --stage="${stage}" >/dev/null 2>&1; then escaped_upgrade skip-sender-boundary-check; fi
 # That mutant installed a sender without the line; it goes, and comes back whole.
 no_sender
