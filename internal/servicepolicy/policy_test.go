@@ -20,7 +20,7 @@ func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 	c.RDPWorkerDigest = strings.Repeat("b", 64)
 	c.RDPRuntimeDigest = strings.Repeat("c", 64)
 	files, e := Render(c)
-	if e != nil || len(files) != 7 {
+	if e != nil || len(files) != 9 {
 		t.Fatal("valid RDP service plan refused")
 	}
 	for _, required := range []string{"Slice=keybash.slice", "PrivateNetwork=yes", "KillMode=control-group", "--role=rdp-manager", "--runtime-sha256=" + c.RDPRuntimeDigest, "--worker-sha256=" + c.RDPWorkerDigest, "InaccessiblePaths=-/var/lib/keybash -/etc/keybash/keys -/etc/keybash/tls"} {
@@ -52,7 +52,7 @@ func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 func TestServicePlanFiniteIdentityAndInjection(t *testing.T) {
 	c := fixtureConfig()
 	files, err := Render(c)
-	if err != nil || len(files) != 6 || !strings.Contains(files["keybash.slice"], "MemoryMax=1024M\nMemorySwapMax=0\nTasksMax=512") {
+	if err != nil || len(files) != 8 || !strings.Contains(files["keybash.slice"], "MemoryMax=1024M\nMemorySwapMax=0\nTasksMax=512") {
 		t.Fatal("valid finite service plan refused")
 	}
 	for _, name := range []string{"keybash-gateway.service", "keybash-ssh-manager.service"} {
@@ -245,6 +245,67 @@ func TestTheCheckerIsBoundedLikeAStranger(t *testing.T) {
 	// rewrites nothing it already had.
 	if strings.Contains(files["keybash-gateway.service"], "keybash-updates") {
 		t.Error("the gateway unit names the checker")
+	}
+}
+
+// The alert sender's units (ADR 0024): only the gateway's group may reach its
+// socket, and the sender is sandboxed line for line like the update checker,
+// with the same kernel boundary, but runs its own command within smaller
+// limits.
+func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
+	files, err := Render(fixtureConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := func(unit string, ours, theirs string, differ map[string]string) {
+		t.Helper()
+		a, b := strings.Split(ours, "\n"), strings.Split(theirs, "\n")
+		if len(a) != len(b) {
+			t.Fatalf("%s has %d lines, the checker's %d", unit, len(a), len(b))
+		}
+		used := 0
+		for i := range a {
+			key, _, _ := strings.Cut(b[i], "=")
+			if want, ok := differ[key]; ok {
+				used++
+				if a[i] != want {
+					t.Errorf("%s: %q, want %q", unit, a[i], want)
+				}
+				continue
+			}
+			if a[i] != b[i] {
+				t.Errorf("%s: %q where the checker has %q", unit, a[i], b[i])
+			}
+		}
+		if used != len(differ) {
+			t.Errorf("%s: %d of %d differences found", unit, used, len(differ))
+		}
+	}
+	same("keybash-alerts.socket", files["keybash-alerts.socket"], files["keybash-updates.socket"], map[string]string{
+		"Description":       "Description=Keybash alert socket",
+		"ListenStream":      "ListenStream=/run/keybash-alerts/send.sock",
+		"TriggerLimitBurst": "TriggerLimitBurst=20",
+	})
+	same("keybash-alerts.service", files["keybash-alerts.service"], files["keybash-updates.service"], map[string]string{
+		"Description": "Description=Keybash alert sender: sends one alert by e-mail or Telegram for the gateway",
+		"Requires":    "Requires=keybash-alerts.socket",
+		"After":       "After=keybash-alerts.socket",
+		"ExecStart":   "ExecStart=/usr/local/libexec/keybash/keybash send-alert",
+		"TasksMax":    "TasksMax=16",
+		"MemoryMax":   "MemoryMax=64M",
+	})
+	for _, required := range []string{"SocketUser=root\n", "SocketGroup=65533\n", "SocketMode=0660\n", "Accept=no\n"} {
+		if !strings.Contains(files["keybash-alerts.socket"], required) {
+			t.Errorf("the sender's socket lacks %q", required)
+		}
+	}
+	for _, required := range []string{"DynamicUser=yes\n", "IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=127.0.0.53/32\n", "RuntimeMaxSec=30s\n"} {
+		if !strings.Contains(files["keybash-alerts.service"], required) {
+			t.Errorf("the sender's service lacks %q", required)
+		}
+	}
+	if strings.Contains(files["keybash-gateway.service"], "keybash-alerts") || strings.Contains(files["keybash-updates.service"], "keybash-alerts") {
+		t.Error("another unit names the sender")
 	}
 }
 

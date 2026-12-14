@@ -1,11 +1,13 @@
 # 0024 — Alerts by e-mail and Telegram
 
-Date: 2026-12-13. Status: proposed. It is item 5 of the roadmap approved on
-27 November ("alerts outside Keybash, by e-mail and Telegram, following
-Rootwell's design"), in the order approved on 10 December: after passkeys,
-before OIDC. The maintainer asked for the safest choice in each case
-(7 December); the choices below follow that rule. ADR 0023 is kept for the
-Business edition's owner (ADR 0020).
+Date: 2026-12-13. Status: accepted; part 1a, the sender, built on
+13 December. It is item 5 of the roadmap approved on 27 November ("alerts
+outside Keybash, by e-mail and Telegram, following Rootwell's design"), in
+the order approved on 10 December: after passkeys, before OIDC. The
+maintainer asked for the safest choice in each case (7 December); the
+choices below follow that rule, and so do the ones made while building,
+which "Built so far" lists. ADR 0023 is kept for the Business edition's
+owner (ADR 0020).
 
 ## Context
 
@@ -174,7 +176,10 @@ Either or both. Each is optional, and each has **Send a test**.
 1. **Part 1, the sender:** `keybash send-alert`, its two units, the network
    rules at both ends, and the Telegram and mail clients. Tests use a fake
    Telegram and a fake mail server on loopback, reached through a test-only
-   seam. CI's service lab checks the units on a real systemd.
+   seam. CI's service lab checks the units on a real systemd. In two steps:
+   1a, the sender and its units in the service plan (built); 1b, the
+   installer, upgrade and removal scripts that put the units on a server,
+   with the install lab and `INSTALL.md`.
 2. **Part 2, the gateway:** the two records, `/api/alerts`, the cursor over
    Activity, gathering, the limits and retries, and Activity's new kinds.
 3. **Part 3, the page:** Alerts, with its browser test; GUIDE, INSTALL and
@@ -203,6 +208,114 @@ Either or both. Each is optional, and each has **Send a test**.
   is not reachable. Opening one would be root's choice at installation, and
   its own change.
 - **No webhooks** (Slack, Teams), no SMS, no plain SMTP without TLS.
+
+## Built so far
+
+Part 1a, the sender, is in `internal/alerts` and `keybash send-alert`; its
+two units are in the service plan (`servicepolicy.senderUnits`). Nothing
+asks it to send yet: the gateway's side comes in part 2, and the scripts
+that install the units in part 1b.
+
+### What crosses the socket
+
+- **The request:** a fixed first line, the channel, the number of fields,
+  then each field after its length. Telegram: the token, the chat and the
+  text. Mail: the server, its port, the username, the password, the sender
+  address, the subject, the text and one to ten recipients. The gateway
+  then closes its side; the sender reads at most 16 KiB, and nothing may
+  follow the last field.
+- **Checked on both sides** (`Request.Check`): the gateway checks before it
+  connects, the sender again before it sends. A request that fails is
+  answered "invalid" and never sent.
+- **The answer:** a fixed first line and one status byte. Nothing Telegram
+  or a mail server said comes back.
+
+| Status | Meaning |
+| --- | --- |
+| Sent | the channel took the message |
+| Sent to some | the mail server took it for some recipients and refused the others; it counts as delivered |
+| Invalid | the request failed the sender's checks |
+| No name | the server's name was not found |
+| Not public | the name led only to private, local or reserved addresses |
+| Unreachable | no connection, no answer in time, or an answer unlike the service's |
+| Untrusted | the certificate did not verify for the name |
+| No TLS | the mail server did not offer STARTTLS |
+| No password sign-in | the mail server does not take a username and password (PLAIN) |
+| Sign-in refused | the bot token, or the username and password, were refused |
+| Sender refused | the mail server refused the sender address |
+| Recipient refused | the chat, or every recipient, was refused |
+| Refused | the message itself was refused |
+| Busy | the service asked to wait: a temporary refusal, Telegram's "too many" or its server errors |
+
+### Choices made while building
+
+- **A mail server by name only:** lower case, two labels or more, never an
+  address. A certificate verifies for a name, and an address could name a
+  private host by another route.
+- **Bare addresses only,** in ASCII: `local@domain`, no display name,
+  quotes, comments, routes or address literals; the domain lower case. The
+  gateway lowers it before it saves.
+- **Text:** valid UTF-8 without control characters, line breaks only in the
+  text. At most 3500 bytes, under Telegram's 4096 characters, so a message
+  is never cut. Subjects at most 200 bytes, encoded; usernames and
+  passwords at most 256.
+- **Telegram:** a chat by number (negative for groups and channels) or a
+  public channel's `@name`. The token's characters are limited to those
+  Telegram issues, so nothing in it can change the address. Plain text, and
+  link previews off, so Telegram does not fetch the page the link names. No
+  redirect is followed.
+- **Mail:** the sender introduces itself as `localhost`, so the mail server
+  learns nothing of the installation. `To:` lists the recipients, one per
+  folded line. A message carries `Auto-Submitted: auto-generated`. When some
+  recipients are refused, the others still get it, and the status says so.
+- **Within the unit's limits:** the sender sets two processors and a
+  48 MiB memory goal itself, so its unit passes nothing in and stays the
+  checker's line for line but for its limits.
+- **The socket starts at most 20 senders a minute,** the checker's 10 being
+  too few for two channels plus tests. The gateway's own limits keep far
+  under it.
+- **Standard library only:** `net/smtp` and `net/http`.
+
+### Tests
+
+- `TestRequestsAreCheckedBeforeAnything`, `TestRequestsAreReadOnlyInTheirShape`
+  and `TestAnswersAreReadOnlyInTheirShape`: every field in its shape and
+  bounds, no field a channel does not take, nothing after the last field.
+- `TestNoSettingAddsAHeader`: exactly nine headers, all ASCII, the subject
+  encoded and the recipients folded, the text quoted-printable.
+- `TestTelegramSendsOneMessageToTheChat`, `TestTelegramSaysHowItFailed` and
+  `TestTelegramGoesOnlyOverVerifiedTLS`: one `sendMessage` to
+  `api.telegram.org:443`, previews off, a status for each refusal, no
+  redirect, nothing sent past a certificate that does not verify.
+- `TestMailGoesOnlyOverVerifiedTLS`, `TestMailRefusesWhatIsNotVerifiedTLS`
+  and `TestMailSaysHowItFailed`: the whole conversation on 465 and 587; a
+  server without STARTTLS, with another authority's certificate or one for
+  another name gets no password and no message; a status for each refusal.
+- `TestTheSenderReachesOnlyPublicAddresses`: a name that leads to loopback
+  is refused before a connection; ports other than 443, 465 and 587 too.
+- `TestTheGatewayAndTheSenderSpeakOverTheSocket`,
+  `TestTheGatewayReadsOnlyAStatus` and `TestTheTokenGoesOnlyToTelegram`:
+  the request whole, a bad one never sent, a missing or silent sender an
+  error, and the token in no log, error or answer.
+- `TestTheSenderIsBoundedLikeTheChecker`: the units are the checker's line
+  for line but for their names, command and limits.
+- `TestTheCheckerRunsOnlyFromItsSocket`: `keybash send-alert` refuses to
+  run by hand or with an option.
+- On a real systemd, `TestKeybashSystemdServiceBoundary`: the socket is
+  root's and the gateway group's, mode 0660; the worker's account is
+  refused; a token Telegram never issued comes back "sign-in refused",
+  through the sandbox, the stub resolver and verified TLS; the sender's two
+  network lines refuse the private ranges.
+- **Sabotage, both directions,** each case failing its test: controls in a
+  setting, a slash in a token, an address for a host, eleven recipients,
+  port 25, a recipient twice, a private address or another port dialled,
+  certificates unverified, STARTTLS skipped, PLAIN assumed, a redirect
+  followed, previews on, the token logged, a raw subject, bytes after a
+  request, the gateway's check skipped, and the unit's boundary, mode, user
+  or environment changed; and the other way, a public mail server refused,
+  a partial send called a refusal, named chats, the longest text, secret
+  or port 465 refused, hyphens or `+` refused, non-ASCII text refused,
+  fewer tasks, and a sent message or a busy service misread.
 
 ## Tests, when built
 

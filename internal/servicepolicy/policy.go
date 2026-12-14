@@ -184,6 +184,7 @@ TasksMax=%d
 		"keybash.conf":                fmt.Sprintf("g keybash-gateway %d\ng keybash-worker %d\nu keybash-gateway %d:%d \"Keybash gateway\" /nonexistent /usr/sbin/nologin\nu keybash-worker %d:%d \"Keybash SSH worker\" /nonexistent /usr/sbin/nologin\n", c.GatewayGID, c.WorkerGID, c.GatewayUID, c.GatewayGID, c.WorkerUID, c.WorkerGID),
 	}
 	files["keybash-updates.socket"], files["keybash-updates.service"] = checkerUnits(c.GatewayGID)
+	files["keybash-alerts.socket"], files["keybash-alerts.service"] = senderUnits(c.GatewayGID)
 	if c.HasRDP() {
 		for _, key := range []string{"BindsTo=", "After=", "PartOf="} {
 			gateway = strings.ReplaceAll(gateway, key+"keybash-ssh-manager.service", key+"keybash-ssh-manager.service keybash-rdp-manager.service")
@@ -208,7 +209,8 @@ TasksMax=%d
 // documentation, benchmarking, multicast and reserved space, and the IPv6
 // ranges that carry such an address. CheckerAllow is the one address let
 // through, systemd-resolved's stub resolver. The checker's code refuses the
-// same before it dials (updates.Public), so neither stands alone.
+// same before it dials (updates.Public), so neither stands alone. The alert
+// sender (ADR 0024) has the same two lines and the same rule in its code.
 const (
 	CheckerDeny  = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/3 ::/127 ::ffff:0:0/96 64:ff9b:1::/48 100::/64 2001::/32 2001:db8::/32 2002::/16 fc00::/7 fe80::/10 fec0::/10 ff00::/8"
 	CheckerAllow = "127.0.0.53/32"
@@ -282,6 +284,90 @@ LimitCORE=0
 LimitNOFILE=64
 TasksMax=32
 MemoryMax=128M
+MemorySwapMax=0
+RuntimeMaxSec=30s
+TimeoutStopSec=5s
+KillMode=control-group
+Restart=no
+StandardInput=null
+StandardOutput=null
+StandardError=journal
+`
+	return socket, service
+}
+
+// senderUnits are the alert sender's socket and service (ADR 0024), built
+// like the update checker's: the gateway's group may connect; each
+// connection starts the sender, which sends one alert, answers and exits.
+// It runs as a user systemd makes for the run, reads no Keybash file,
+// reaches only public addresses and the stub resolver, and is stopped after
+// 30 seconds, within 64 MiB and 16 tasks. Its sandbox is the checker's line
+// for line but for those limits (TestTheSenderIsBoundedLikeTheChecker).
+// An alert at most a minute and a test at most every ten seconds, for two
+// channels, stay well under the socket's 20 starts a minute.
+func senderUnits(gatewayGID uint32) (string, string) {
+	socket := fmt.Sprintf(`[Unit]
+Description=Keybash alert socket
+
+[Socket]
+ListenStream=/run/keybash-alerts/send.sock
+SocketUser=root
+SocketGroup=%d
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=no
+Backlog=4
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=20
+
+[Install]
+WantedBy=sockets.target
+`, gatewayGID)
+	service := `[Unit]
+Description=Keybash alert sender: sends one alert by e-mail or Telegram for the gateway
+Requires=keybash-alerts.socket
+After=keybash-alerts.socket
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/keybash/keybash send-alert
+Slice=keybash.slice
+DynamicUser=yes
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateUsers=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=` + CheckerDeny + `
+IPAddressAllow=` + CheckerAllow + `
+InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager
+LimitCORE=0
+LimitNOFILE=64
+TasksMax=16
+MemoryMax=64M
 MemorySwapMax=0
 RuntimeMaxSec=30s
 TimeoutStopSec=5s
