@@ -20,7 +20,8 @@ import (
 // when an administrator presses Check now, at most once a minute, and once a
 // day if an administrator turned that on; nothing else starts a check. What
 // a check found lives in memory only: a restart forgets it, and the next
-// check says it again.
+// check says it again. A newer release the daily check finds is also
+// written to Activity, once, so an alert can say one is out (ADR 0024).
 
 // installationBucket is an optional additive namespace for settings of the
 // whole installation; the update check's is its one record.
@@ -56,6 +57,7 @@ type releaseCheck struct {
 	running  func() string // this copy's release name; nil: version.Running
 	outcome  string        // how the last check ended; see outcomeOf
 	checked  time.Time     // when it ended
+	told     string        // the newer release the daily check last recorded
 }
 
 // CheckReleases lets administrators check for a newer release through the
@@ -130,8 +132,8 @@ func (s *Store) setDailyCheck(on bool, note activityEntry) error {
 
 // verifyInstallation is the backup's check of the namespace: the update
 // check's record, the backup schedule's (ADR 0015), the server folders (ADR
-// 0017), the mode (ADR 0021) and the alert settings and secrets (ADR 0024),
-// each readable and the last two agreeing, and nothing else. An
+// 0017), the mode (ADR 0021) and the alert settings, secrets and cursor (ADR
+// 0024), each readable and the last three agreeing, and nothing else. An
 // earlier version's Two administrators setting was erased before this runs
 // (eraseRetired).
 func (s *Store) verifyInstallation(tx *bolt.Tx) error {
@@ -150,8 +152,8 @@ func (s *Store) verifyInstallation(tx *bolt.Tx) error {
 			_, _, e = s.folders(tx)
 		case string(modeKey):
 			_, _, e = s.mode(tx)
-		case string(alertsKey), string(alertSecretsKey):
-			_, _, _, e = s.alertConfig(tx)
+		case string(alertsKey), string(alertSecretsKey), string(alertCursorKey):
+			_, _, e = s.alertConfig(tx)
 		default:
 			e = errRefused
 		}
@@ -227,15 +229,23 @@ func (l *Lab) startReleaseCheckLocked(by *session) bool {
 // finishReleaseCheck keeps what a check found. A list that does not verify
 // is recorded in the activity record, with whoever asked, and drops what was
 // known: nothing from that channel is believed until it verifies again. A
-// check that fails otherwise keeps the last release known. The entry is
-// written before the check ends, so whoever sees it ended finds it recorded.
+// check that fails otherwise keeps the last release known. A newer release
+// the daily check finds is recorded once, for alerts (ADR 0024); after a
+// restart, the next daily check records it again. An entry is written
+// before the check ends, so whoever sees it ended finds it recorded.
 func (l *Lab) finishReleaseCheck(latest string, e error, note activityEntry) {
 	l.mu.Lock()
 	now, store := l.now(), l.store
+	newer := e == nil && note.Actor == "" && latest != l.release.told && updates.Newer(l.runningLocked(), latest)
 	l.mu.Unlock()
 	if errors.Is(e, updates.ErrNotVerified) && store != nil {
 		note.Time = now.Unix()
 		_ = store.record(now, note)
+	}
+	if newer && store != nil && store.record(now, activityEntry{Time: now.Unix(), Kind: "release-newer", Detail: map[string]string{"release": latest}}) == nil {
+		l.mu.Lock()
+		l.release.told = latest
+		l.mu.Unlock()
 	}
 	l.mu.Lock()
 	l.release.checking, l.release.checked = false, now

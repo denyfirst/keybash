@@ -2749,7 +2749,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
-  'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
+  'updates-daily', 'release-unverified', 'release-newer', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
   'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off',
@@ -2916,6 +2916,7 @@ function sentence(e, oneServer = false) {
     case 'record-trimmed': return [`${d.count ?? 'Some'} older entries, up to ${d.until ? new Date(Number(d.until) * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, left the record: it keeps a year and about 90,000 entries`];
     case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
     case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
+    case 'release-newer': return ['The daily update check found a newer signed release, ', { code: d.release ?? '' }];
     case 'backup-made': {
       // How many older copies it replaces: they go once it is kept.
       const n = Number(d.replaces) || 0, replaces = n === 0 ? '' : n === 1 ? ', replacing the oldest copy' : `, replacing the ${n} oldest copies`;

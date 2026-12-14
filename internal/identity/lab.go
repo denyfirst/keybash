@@ -235,6 +235,8 @@ func (l *Lab) expirer() {
 			// Requests nobody answered in time expire (ADR 0019).
 			l.requestsDueLocked()
 			l.scheduledBackupLocked()
+			// Alerts from what Activity recorded (ADR 0024).
+			l.alertsDueLocked()
 			l.mu.Unlock()
 		}
 	}
