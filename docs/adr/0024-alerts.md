@@ -1,7 +1,8 @@
 # 0024 — Alerts by e-mail and Telegram
 
-Date: 2026-12-13. Status: accepted; part 1a, the sender, built on
-13 December. It is item 5 of the roadmap approved on 27 November ("alerts
+Date: 2026-12-13. Status: accepted; part 1, the sender and its
+installation, built on 13 and 14 December. It is item 5 of the roadmap
+approved on 27 November ("alerts
 outside Keybash, by e-mail and Telegram, following Rootwell's design"), in
 the order approved on 10 December: after passkeys, before OIDC. The
 maintainer asked for the safest choice in each case (7 December); the
@@ -177,9 +178,9 @@ Either or both. Each is optional, and each has **Send a test**.
    rules at both ends, and the Telegram and mail clients. Tests use a fake
    Telegram and a fake mail server on loopback, reached through a test-only
    seam. CI's service lab checks the units on a real systemd. In two steps:
-   1a, the sender and its units in the service plan (built); 1b, the
-   installer, upgrade and removal scripts that put the units on a server,
-   with the install lab and `INSTALL.md`.
+   1a, the sender and its units in the service plan; 1b, the installer,
+   upgrade and removal scripts that put the units on a server, with the
+   install lab and `INSTALL.md`. Both are built.
 2. **Part 2, the gateway:** the two records, `/api/alerts`, the cursor over
    Activity, gathering, the limits and retries, and Activity's new kinds.
 3. **Part 3, the page:** Alerts, with its browser test; GUIDE, INSTALL and
@@ -212,9 +213,10 @@ Either or both. Each is optional, and each has **Send a test**.
 ## Built so far
 
 Part 1a, the sender, is in `internal/alerts` and `keybash send-alert`; its
-two units are in the service plan (`servicepolicy.senderUnits`). Nothing
-asks it to send yet: the gateway's side comes in part 2, and the scripts
-that install the units in part 1b.
+two units are in the service plan (`servicepolicy.senderUnits`). Part 1b
+puts them on a server: `install.sh`, `upgrade.sh` and `uninstall.sh`
+handle them as they handle the update checker's. Nothing asks the sender
+to send yet: the gateway's side comes in part 2.
 
 ### What crosses the socket
 
@@ -316,6 +318,37 @@ that install the units in part 1b.
   a partial send called a refusal, named chats, the longest text, secret
   or port 465 refused, hyphens or `+` refused, non-ASCII text refused,
   fewer tasks, and a sent message or a busy service misread.
+- The three socket tests skip on Windows, whose AF_UNIX lost the
+  gateway's half-close 4 times in 2000 tries in a plain Go program; the
+  sender runs only on Linux, and CI runs them there.
+
+### Installation (part 1b)
+
+- **Install:** the units are among those a fresh host must not have, with
+  `/run/keybash-alerts`; the plan must give the sender the stub resolver's
+  line and a user of its own, or nothing is installed; its socket is
+  enabled with the checker's, and its service verified with
+  `systemd-analyze verify`.
+- **Upgrade:** the checker and the sender are each a pair, socket and
+  service. An install with a pair keeps it, compared byte for byte with
+  its plan like every unit; one without it gets it, and a failed upgrade
+  takes it back off; one with half a pair is refused, naming which. The
+  new plan's sender must have its boundary, as on install.
+- **Uninstall:** both units go, and `/run/keybash-alerts`.
+- `TestEveryPlannedUnitIsInstalledUpgradedAndRemoved`: the units the plan
+  renders are exactly those `install.sh` installs, `upgrade.sh` carries
+  over and `uninstall.sh` removes, on any system. Sabotage: a name left
+  out of any of the three, or a stray one added, fails it.
+- **The install lab**, on CI's real systemd, in both modes: the units
+  root's, 0644; the socket enabled, root's and the gateway group's, 0660;
+  the gateway's request for a token Telegram never issued comes back
+  "sign-in refused", and the worker is refused the socket. An upgrade
+  adds the sender alone and with the checker; a failed one leaves it
+  absent; half a sender is refused by its own message; uninstall leaves
+  neither units nor `/run/keybash-alerts`. Upgrader mutations, each
+  failing its check: a sender added but not switched on, and a new plan
+  without the sender's boundary, which the upgrade refuses with that
+  check and passes without it.
 
 ## Tests, when built
 

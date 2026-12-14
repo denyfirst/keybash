@@ -160,10 +160,11 @@ sudo systemctl start keybash-gateway
    gateway-owned 0700, the TLS pair 0600.
 3. **Initializes as the gateway**, through `setpriv` with a clean environment
    and no supplementary groups: `init`, then `key-export`.
-4. **Starts** the managers, the update checker's socket and the gateway after
-   `systemd-analyze verify`, and waits until the gateway is active and
-   listening. The checker itself starts only when an administrator checks
-   for a release (see "Checking for a newer release").
+4. **Starts** the managers, the update checker's and the alert sender's
+   sockets and the gateway after `systemd-analyze verify`, and waits until
+   the gateway is active and listening. The checker itself starts only when
+   an administrator checks for a release (see "Checking for a newer
+   release"), the sender only to send an alert (see "Sending alerts").
 5. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
    the instance key's recovery code (`BACKUP-RESTORE.md`).
 
@@ -484,9 +485,9 @@ An upgrade from a source checkout trusts the code GitHub serves over HTTPS;
 signed commits are checked in CI, not on the server. A signed release is
 checked on the server, against the release key.
 
-An install from before the update checker gets its two units at the next
-upgrade, and loses them again if that upgrade fails. An upgrade refuses an
-install that has only one of them.
+An install from before the update checker or the alert sender gets its two
+units at the next upgrade, and loses them again if that upgrade fails. An
+upgrade refuses an install that has only one of either pair.
 
 ### Checking for a newer release
 
@@ -518,11 +519,41 @@ It needs:
   says github.com could not be resolved.
 - **Direct HTTPS** to `github.com` and GitHub's file hosts. It uses no proxy.
 
+### Sending alerts
+
+Keybash sends alerts by e-mail or Telegram (ADR 0024). The gateway does not
+reach the internet, so a separate sender does it, bounded like the checker:
+
+- `keybash-alerts.socket` listens on `/run/keybash-alerts/send.sock`, owned
+  by root, group `keybash-gateway`, mode 0660.
+- Each connection starts `keybash-alerts.service`: `keybash send-alert`, as
+  a user systemd makes for the run, within 64 MiB, 16 tasks and 30 seconds.
+  It cannot read Keybash's data, keys, settings or backups, and the kernel
+  refuses it the same addresses as the checker. It sends the one message
+  the gateway hands it, answers how that ended, and exits.
+- Mail goes only to port 465 or 587, over TLS that verifies for the mail
+  server's name, from the first byte or after STARTTLS, and the password
+  only over that TLS. Telegram messages go only to `api.telegram.org` on
+  port 443.
+
+This version installs the sender but does not use it yet: the gateway's
+side and the Alerts page come in the next versions. To see what the sender
+did:
+
+```sh
+journalctl -u keybash-alerts.service -u keybash-alerts.socket
+```
+
+It needs DNS as the checker does, and direct connections to the mail
+server or to Telegram; it uses no proxy. A mail server at a private address,
+such as one on the host's own network, is refused.
+
 ## Uninstall
 
-`uninstall.sh` stops and disables the units (the update checker's too),
-removes unit files, the sysusers file, `/usr/local/libexec/keybash`,
-`/usr/local/lib/keybash` and `/run/keybash-updates`, and reloads systemd. It keeps `/var/lib/keybash`, `/etc/keybash` and both accounts; a fresh
+`uninstall.sh` stops and disables the units (the update checker's and the
+alert sender's too), removes unit files, the sysusers file,
+`/usr/local/libexec/keybash`, `/usr/local/lib/keybash`,
+`/run/keybash-updates` and `/run/keybash-alerts`, and reloads systemd. It keeps `/var/lib/keybash`, `/etc/keybash` and both accounts; a fresh
 install needs them removed deliberately, after a backup if the data matters:
 
 ```sh
