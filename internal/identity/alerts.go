@@ -38,6 +38,7 @@ type alertState struct {
 	tested   time.Time       // when the last test started
 	sends    []alertSend     // newest first, at most alertSendsKept
 	failing  map[string]bool // channels, by word, whose last send was not delivered
+	delivery alertDelivery   // see alerts_delivery.go
 }
 
 // alertSend is one send as the page lists it.
@@ -171,8 +172,8 @@ func (l *Lab) alertName() string {
 // testAlert is the test message's subject and text: fixed sentences, this
 // copy's name and the link to the Alerts page.
 func (l *Lab) testAlert() (string, string) {
-	head := "Keybash (" + l.alertName() + ")"
-	return head + ": a test message", head + ": a test message from the Alerts page. Alerts will come here.\nOpen: " + l.origin + "/alerts"
+	head := l.alertHead()
+	return alertSubject(head, "a test message"), head + ": a test message from the Alerts page. Alerts will come here.\nOpen: " + l.origin + "/alerts"
 }
 
 // lowerDomain lowers the part of a mail address after its @, as the sender
@@ -213,6 +214,10 @@ func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, n
 	saved, e := l.store.setAlerts(s.owner, note, change)
 	switch {
 	case e == nil:
+		if saved.any() != l.alert.settings.any() {
+			// The cursor was started or forgotten with the change.
+			l.resetDeliveryLocked()
+		}
 		l.alert.settings = saved
 		// A channel turned off takes its failures with it.
 		for channel := range l.alert.failing {

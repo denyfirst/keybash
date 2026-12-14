@@ -88,8 +88,9 @@ transfers. A person who wants those reads Activity.
   after a cursor kept with the alert settings, and moves the cursor as they
   are handled. One record says what happened, and an alert cannot exist
   for something Activity does not hold. A restart carries on from the
-  cursor, so nothing is lost or sent twice. An entry more than 24 hours old
-  is passed over: an alert that late helps nobody.
+  cursor, so nothing is lost; only a stop between a send and the cursor's
+  move sends that message twice. An entry more than 24 hours old is passed
+  over: an alert that late helps nobody.
 - **Gathered:** what arrives within a minute goes in one message, counted
   by kind. At most one message a minute.
 - **Bounded:** at most 30 messages an hour. Past that, one message says
@@ -187,8 +188,8 @@ Either or both. Each is optional, and each has **Send a test**.
    In two steps: 2a, the settings: the two records, `/api/alerts` with
    its test message, and the Activity kinds for changes; 2b, the
    delivery: the cursor, which entries make which alert, gathering, the
-   hourly bound and the retries. 2a is built. Before 2b, a changed SSH
-   identity gets its own word in the record (below).
+   hourly bound and the retries. Both are built. Before 2b, a changed SSH
+   identity got its own word in the record (below).
 3. **Part 3, the page:** Alerts, with its browser test; GUIDE, INSTALL and
    the upgrade steps.
 
@@ -224,7 +225,8 @@ puts them on a server: `install.sh`, `upgrade.sh` and `uninstall.sh`
 handle them as they handle the update checker's. Part 2a, the settings,
 is in `internal/identity` (`alerts.go`, `alerts_store.go`): an
 administrator can save channels, choose groups and send a test message.
-Nothing sends an alert from Activity yet: that is part 2b.
+Part 2b, the delivery, is in `alerts_delivery.go`: what Activity records
+becomes alerts. The Alerts page itself is part 3.
 
 ### What crosses the socket
 
@@ -490,6 +492,116 @@ stays `unreachable`.
   only a Linux sandbox runs them. Accepting a padded frame is caught only
   together with a raised frame limit: the frame reader refuses any payload
   first.
+
+### Delivery (part 2b)
+
+Once a minute the gateway reads the Activity entries after the cursor,
+counts the few kinds that alert, and sends what it gathered as one message
+on every channel set up.
+
+- **Which entries alert,** and nothing else does:
+
+  | Alert | Group | Entry | Page |
+  | --- | --- | --- | --- |
+  | the right password of someone who uses passkeys only was refused | Security | `sign-in-refused` at step `passkeys-only`, each refusal counted | Activity |
+  | a passkey's counter went back | Security | `passkey-counter` | Activity |
+  | ten sign-ins or more were refused within ten minutes | Security | `sign-in-refused` with a count of 9 or more | Activity |
+  | a session ended because a server showed another identity | Security | `session-ended` with why `identity-changed` | Activity |
+  | someone became an administrator | Security | `person-invited` or `role-changed` with role `admin` | Activity |
+  | an account was recovered on the server's console | Security | `console-account-recovered` | Activity |
+  | a backup was restored | Security | `restored` | Activity |
+  | a request for access waits for an answer | Requests | `access-requested` | Requests |
+  | a backup failed | Health | `backup-failed` | Backups |
+  | a release list did not verify with the release key | Health | `release-unverified` | Installation |
+  | a newer signed release is out | Health | `release-newer` | Installation |
+
+  Activity writes a group's first refused sign-in alone, with count 1, and
+  the rest of its ten minutes in one entry when they end: a later entry of
+  9 or more is a group of ten or more. An account added on the console is a
+  user, so it is no alert; made an administrator there, it is a console
+  recovery. The first administrator is never an alert: no channel exists
+  yet.
+- **A newer release** gets an entry of its own, `release-newer` with its
+  name, written by the daily check when it finds a signed release later than
+  this copy's: once per release while the gateway runs, and again after a
+  restart, as the check says it again (ADR 0013). Check now writes none: the
+  administrator who pressed it sees it.
+- **The cursor** is a third record beside the settings and secrets,
+  `alert-cursor`, sealed under its own name: the last entry handled. It
+  exists exactly while a channel is set up, or the records do not agree and
+  are refused. Setting up the first channel starts it at the newest entry,
+  so nothing from before alerts; turning off the last forgets it, and
+  nothing recorded while none was set up ever alerts. Only delivery moves
+  it, forward only, never past the newest entry, and only once nothing it
+  read waits to be sent. A restart reads again from it, so nothing is lost;
+  a stop between a send and the cursor's move sends that message twice.
+  The first pass comes a minute after a channel is set up, and at once
+  after a start.
+- **Gathered:** each pass makes at most one message, so at most one a
+  minute. What waits from earlier passes joins it. Each kind says how many
+  and since when, in the host's zone, with the date only on another day:
+  "2 since 14:02 UTC", or "At 14:02 UTC" for one.
+- **The text:** one kind is one sentence and its link:
+
+  > Keybash (keybash.lan): a request for access waits for an answer. 2
+  > since 14:02 UTC.
+  > Open: https://keybash.lan/requests
+
+  Several kinds are a count, then a line each, with one link per page,
+  kinds of one page together. All eleven at once, with the longest name a
+  host can have, stay under the sender's 3500 bytes. A mail subject that
+  the copy's name would make longer than 200 bytes says "Keybash:" alone;
+  so does the test message's.
+- **Bounded:** at most 30 messages are tried in an hour, counted from the
+  first. The 31st says "more alerts this hour", once, and nothing more goes
+  until the hour ends; then what waited goes as one message, with its
+  counts.
+- **Delivered:** a message counts as sent when one channel took it. When
+  none did, it is tried again after 1, 5, 15 and 60 minutes, then every
+  hour; what arrives meanwhile joins it. A kind whose newest entry is a day
+  old is dropped from it, and an entry a day old when read is passed over.
+- **Groups:** a kind whose group is off is passed over, and dropped from a
+  message waiting when its group is turned off.
+- **Reading:** a part of 512 entries at a time, the block holding the first
+  found by halving, since blocks are numbered one after another. A block
+  that does not read is passed over, as the Activity page passes it.
+
+Tests:
+
+- `TestEachKindMakesItsAlertAndNoOtherEntryDoes`: every row above, the
+  details that do not alert (a group of nine, another role or ending, a
+  console account), and every other kind with any detail.
+- `TestAlertsAreGatheredAndNameNothing`: one message on both channels for
+  four kinds, word for word; no name, address, reason, command or setting
+  in the text or subject; nothing new, no message; one kind, its sentence;
+  both channels off and one set up again, nothing from between.
+- `TestAtMostOneMessageAMinute` (mail alone), `TestTheHourIsBounded`,
+  `TestAMessageIsTriedAgainThenDropped` (tries at minutes 1, 2, 7, 22, 82
+  and 142; mail taking it while Telegram fails ends the tries; dropped
+  after a day), `TestARestartCarriesOnFromTheCursor` (a real restart on the
+  same store), `TestLateEntriesAndGroupsTurnedOffMakeNoAlert`,
+  `TestTheLongestMessageFits`, `TestTheCursorAndTheReading` (every entry
+  found by its number across blocks; a broken block passed over) and
+  `TestADailyCheckRecordsANewerReleaseOnce`.
+- `TestTheAlertRecordsAreCheckedLikeEveryRecord` covers the cursor too:
+  missing, alone, swapped, tampered or malformed; and
+  `TestBackupRestoresEveryRecordAndResetsMFA` carries the three records
+  through a backup.
+- **Sabotage, both directions,** each case failing its test: a name in a
+  sentence, the cursor moved before delivery, a late entry counted, a group
+  turned off ignored, no hourly bound, the hour's last message repeated, no
+  wait between tries, a message never dropped, the cursor started at zero,
+  kept with no channel, made by delivery, moved back or past the newest
+  entry, the records not required to agree, an entry skipped or the wrong
+  block read, the wrong size of group, passkeys-only counted once, any role
+  or ending alerting, a console account alerting, no reset when channels
+  come and go, a newer release recorded on Check now or every time, no
+  subject fallback, a link per kind, the date never shown, and a restart
+  reading from the start; and the other way, every channel needed, Telegram
+  alone counting, "sent to some" not counting, mail alone never delivered,
+  the cursor moved only after a send, a group turned off dropping the
+  others, a new administrator by role change lost, and the backup refusing
+  the cursor.
 
 ## Tests, when built
 

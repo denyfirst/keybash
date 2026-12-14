@@ -102,7 +102,7 @@ func alertsOf(t *testing.T, c *custodyClient) alertsView {
 func alertConfigOf(t *testing.T, s *Store) alertConfig {
 	t.Helper()
 	var c alertConfig
-	if s.view(func(tx *bolt.Tx) error { var e error; c, _, _, e = s.alertConfig(tx); return e }) != nil {
+	if s.view(func(tx *bolt.Tx) error { var e error; c, _, e = s.alertConfig(tx); return e }) != nil {
 		t.Fatal("the alert settings do not read")
 	}
 	return c
@@ -534,8 +534,8 @@ func TestNoSenderNoAlerts(t *testing.T) {
 	}
 }
 
-// The two records are checked like every record: each must read, the two
-// must agree, and neither reads in the other's place.
+// The three records are checked like every record: each must read, they
+// must agree, and none reads in another's place.
 func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
 	f := adminFixture(t)
 	withSender(f, &fakeSender{})
@@ -547,12 +547,15 @@ func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
 	if e := verify(); e != nil {
 		t.Fatalf("a store with the alert settings does not verify: %v", e)
 	}
-	var settings, secrets []byte
+	var settings, secrets, cursor []byte
 	_ = f.store.view(func(tx *bolt.Tx) error {
 		b := tx.Bucket(installationBucket)
-		settings, secrets = slices.Clone(b.Get(alertsKey)), slices.Clone(b.Get(alertSecretsKey))
+		settings, secrets, cursor = slices.Clone(b.Get(alertsKey)), slices.Clone(b.Get(alertSecretsKey)), slices.Clone(b.Get(alertCursorKey))
 		return nil
 	})
+	if cursor == nil {
+		t.Fatal("no cursor with channels set up")
+	}
 	put := func(key []byte, value []byte) {
 		t.Helper()
 		if f.store.update(func(tx *bolt.Tx) error {
@@ -573,7 +576,7 @@ func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
 			t.Errorf("%s read as set up", why)
 		}
 	}
-	restore := func() { put(alertsKey, settings); put(alertSecretsKey, secrets) }
+	restore := func() { put(alertsKey, settings); put(alertSecretsKey, secrets); put(alertCursorKey, cursor) }
 
 	put(alertsKey, secrets)
 	refused("the secrets record under the settings' key")
@@ -592,6 +595,20 @@ func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
 	put(alertSecretsKey, tampered)
 	refused("a tampered secrets record")
 	restore()
+	put(alertCursorKey, nil)
+	refused("channels without their cursor")
+	restore()
+	put(alertCursorKey, settings)
+	refused("the settings record under the cursor's key")
+	restore()
+	put(alertsKey, cursor)
+	refused("the cursor record under the settings' key")
+	restore()
+	tampered = slices.Clone(cursor)
+	tampered[len(tampered)/2] ^= 1
+	put(alertCursorKey, tampered)
+	refused("a tampered cursor")
+	restore()
 
 	// Records this version never writes, sealed properly, are refused too.
 	sealed := func(seal string, plain string) []byte {
@@ -606,14 +623,18 @@ func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
 		}
 		return out
 	}
-	for _, c := range []struct{ why, settings, secrets string }{
-		{"groups out of order", `{"off":["health","security"]}`, ""},
-		{"an unknown group", `{"off":["commands"]}`, ""},
-		{"a group twice", `{"off":["health","health"]}`, ""},
-		{"an unknown field", `{"other":1}`, ""},
-		{"a chat the sender refuses", `{"telegram":{"chat":"x"}}`, `{"token":"` + testToken + `"}`},
-		{"an empty secrets record", `{}`, `{}`},
-		{"a secret without its channel", `{}`, `{"password":"x"}`},
+	// Each case has the cursor exactly when it has a channel, or as given.
+	for _, c := range []struct{ why, settings, secrets, cursor string }{
+		{"groups out of order", `{"off":["health","security"]}`, "", ""},
+		{"an unknown group", `{"off":["commands"]}`, "", ""},
+		{"a group twice", `{"off":["health","health"]}`, "", ""},
+		{"an unknown field", `{"other":1}`, "", ""},
+		{"a chat the sender refuses", `{"telegram":{"chat":"x"}}`, `{"token":"` + testToken + `"}`, `{"seq":1}`},
+		{"an empty secrets record", `{}`, `{}`, ""},
+		{"a secret without its channel", `{}`, `{"password":"x"}`, ""},
+		{"a cursor without a channel", `{}`, "", `{"seq":1}`},
+		{"an unknown field in the cursor", `{"telegram":{"chat":"` + testChat + `"}}`, `{"token":"` + testToken + `"}`, `{"seq":1,"other":1}`},
+		{"a cursor that is no number", `{"telegram":{"chat":"` + testChat + `"}}`, `{"token":"` + testToken + `"}`, `{"seq":"1"}`},
 	} {
 		put(alertsKey, sealed(alertsSeal, c.settings))
 		if c.secrets == "" {
@@ -621,11 +642,30 @@ func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
 		} else {
 			put(alertSecretsKey, sealed(alertSecretsSeal, c.secrets))
 		}
+		if c.cursor == "" {
+			put(alertCursorKey, nil)
+		} else {
+			put(alertCursorKey, sealed(alertCursorSeal, c.cursor))
+		}
 		if verify() == nil {
 			t.Errorf("%s verified", c.why)
 		}
 		restore()
 	}
+	// The same records, well formed, verify: the cases fail for their reason.
+	put(alertsKey, sealed(alertsSeal, `{"telegram":{"chat":"`+testChat+`"}}`))
+	put(alertSecretsKey, sealed(alertSecretsSeal, `{"token":"`+testToken+`"}`))
+	put(alertCursorKey, sealed(alertCursorSeal, `{"seq":1}`))
+	if e := verify(); e != nil {
+		t.Fatalf("well-formed records do not verify: %v", e)
+	}
+	put(alertsKey, sealed(alertsSeal, `{"off":["requests"]}`))
+	put(alertSecretsKey, nil)
+	put(alertCursorKey, nil)
+	if e := verify(); e != nil {
+		t.Fatalf("groups alone do not verify: %v", e)
+	}
+	restore()
 	if e := verify(); e != nil {
 		t.Fatalf("the restored records do not verify: %v", e)
 	}

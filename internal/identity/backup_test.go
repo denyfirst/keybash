@@ -131,6 +131,21 @@ func TestBackupRestoresEveryRecordAndResetsMFA(t *testing.T) {
 	for _, id := range []string{passwordID, keyID} {
 		saved[id], _ = s.readServerAccount(server, id)
 	}
+	// Alerts (ADR 0024): a channel, its secret and the cursor.
+	if _, e := s.setAlerts(alice.ID, activityEntry{Time: now.Unix(), Kind: "alerts-channel-set", Actor: alice.ID, Detail: map[string]string{"channel": "telegram"}},
+		func(c *alertConfig) error {
+			c.settings.Telegram, c.secrets.Token = &telegramChannel{Chat: testChat}, testToken
+			return nil
+		}); e != nil {
+		t.Fatalf("fixture alerts refused: %v", e)
+	}
+	if e := s.moveAlertCursor(2); e != nil {
+		t.Fatalf("fixture cursor refused: %v", e)
+	}
+	alerting, e := s.alertConfigNow()
+	if e != nil || alerting.cursor == nil || alerting.cursor.Seq < 2 {
+		t.Fatal("fixture alerts did not read")
+	}
 	_, hostKey, _ := ed25519.GenerateKey(rand.Reader)
 	hostSigner, _ := ssh.NewSignerFromKey(hostKey)
 	ip := netip.MustParseAddr("10.34.0.9")
@@ -145,7 +160,7 @@ func TestBackupRestoresEveryRecordAndResetsMFA(t *testing.T) {
 	target := RemoteTarget{strings.Repeat("c", 32), "Synthetic SSH", "ssh", named, hostSigner.PublicKey().Marshal()}
 
 	data := backupOf(t, s, now)
-	for _, canary := range []string{"alice", "bob", "deploy", "operator-canary", "Synthetic", "BEGIN OPENSSH", seed} {
+	for _, canary := range []string{"alice", "bob", "deploy", "operator-canary", "Synthetic", "BEGIN OPENSSH", seed, testToken, testChat} {
 		if bytes.Contains(data, []byte(canary)) {
 			t.Fatalf("backup carries %q in plaintext", canary)
 		}
@@ -192,6 +207,9 @@ func TestBackupRestoresEveryRecordAndResetsMFA(t *testing.T) {
 	}
 	if got, e := restored.listRequests(); e != nil || !reflect.DeepEqual(got, asked) {
 		t.Fatal("the request did not survive restore")
+	}
+	if got, e := restored.alertConfigNow(); e != nil || !reflect.DeepEqual(got, alerting) {
+		t.Fatalf("the alert setting did not survive restore: %+v", got)
 	}
 	// The restored password still opens a session: it reaches the worker.
 	worker := &recordingSSHWorker{}

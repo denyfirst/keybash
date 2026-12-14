@@ -190,10 +190,12 @@ var activityKinds = map[string][]string{
 	"console-two-admins-off":    nil, // the host turned Two administrators off (an earlier version)
 	"restored":                  nil,
 	"record-trimmed":            {"count", "until"},
-	// The update check (ADR 0013): the daily check turned on or off, and a
-	// release list that did not verify with the release key.
+	// The update check (ADR 0013): the daily check turned on or off, a
+	// release list that did not verify with the release key, and a newer
+	// signed release the daily check found (ADR 0024), by its name.
 	"updates-daily":      {"to"},
 	"release-unverified": nil,
+	"release-newer":      {"release"},
 	// Copies on this server (ADR 0015): made by the schedule (no actor) or by
 	// an administrator, failed and why, downloaded, and the schedule changed.
 	"backup-made":       {"copy", "replaces"},
