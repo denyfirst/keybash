@@ -307,9 +307,10 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		if sources != nil && !covers(pair, origin, time.Now()) {
 			return refused
 		}
-		// Administrators may ask the update checker install.sh set up; on a
-		// host without it, a check says so and nothing else changes.
-		options := []identity.Option{identity.CheckReleases(updates.Socket)}
+		// Administrators may ask the update checker install.sh set up, and
+		// alerts go out through the sender it set up (ADR 0024); on a host
+		// without them, a check or a test says so and nothing else changes.
+		options := []identity.Option{identity.CheckReleases(updates.Socket), identity.SendAlerts(alerts.Socket)}
 		if sources != nil {
 			options = append(options, identity.FromSources(sources))
 		}

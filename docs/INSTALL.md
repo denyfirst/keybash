@@ -536,9 +536,9 @@ reach the internet, so a separate sender does it, bounded like the checker:
   only over that TLS. Telegram messages go only to `api.telegram.org` on
   port 443.
 
-This version installs the sender but does not use it yet: the gateway's
-side and the Alerts page come in the next versions. To see what the sender
-did:
+In this version the gateway uses the sender for test messages only, which
+an administrator sends through `/api/alerts`; alerts from Activity and the
+Alerts page come in the next versions. To see what the sender did:
 
 ```sh
 journalctl -u keybash-alerts.service -u keybash-alerts.socket

@@ -29,6 +29,7 @@ var activityGroups = map[string][]string{
 	"console":  {"console-account-added", "console-account-recovered", "console-setup-code", "console-two-admins-off", "restored", "record-trimmed"},
 	"updates":  {"updates-daily", "release-unverified"},
 	"backups":  {"backup-made", "backup-failed", "backup-downloaded", "backups-changed"},
+	"alerts":   {"alerts-channel-set", "alerts-channel-off", "alerts-groups", "alerts-test"},
 }
 
 // The whole chain is checked when Keybash starts and, when the Activity page

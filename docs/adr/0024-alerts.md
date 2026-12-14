@@ -1,7 +1,8 @@
 # 0024 — Alerts by e-mail and Telegram
 
 Date: 2026-12-13. Status: accepted; part 1, the sender and its
-installation, built on 13 and 14 December. It is item 5 of the roadmap
+installation, built on 13 and 14 December; part 2a, the settings, on 14
+December. It is item 5 of the roadmap
 approved on 27 November ("alerts
 outside Keybash, by e-mail and Telegram, following Rootwell's design"), in
 the order approved on 10 December: after passkeys, before OIDC. The
@@ -183,6 +184,10 @@ Either or both. Each is optional, and each has **Send a test**.
    install lab and `INSTALL.md`. Both are built.
 2. **Part 2, the gateway:** the two records, `/api/alerts`, the cursor over
    Activity, gathering, the limits and retries, and Activity's new kinds.
+   In two steps: 2a, the settings: the two records, `/api/alerts` with
+   its test message, and the Activity kinds for changes; 2b, the
+   delivery: the cursor, which entries make which alert, gathering, the
+   hourly bound and the retries. 2a is built.
 3. **Part 3, the page:** Alerts, with its browser test; GUIDE, INSTALL and
    the upgrade steps.
 
@@ -215,8 +220,10 @@ Either or both. Each is optional, and each has **Send a test**.
 Part 1a, the sender, is in `internal/alerts` and `keybash send-alert`; its
 two units are in the service plan (`servicepolicy.senderUnits`). Part 1b
 puts them on a server: `install.sh`, `upgrade.sh` and `uninstall.sh`
-handle them as they handle the update checker's. Nothing asks the sender
-to send yet: the gateway's side comes in part 2.
+handle them as they handle the update checker's. Part 2a, the settings,
+is in `internal/identity` (`alerts.go`, `alerts_store.go`): an
+administrator can save channels, choose groups and send a test message.
+Nothing sends an alert from Activity yet: that is part 2b.
 
 ### What crosses the socket
 
@@ -349,6 +356,105 @@ to send yet: the gateway's side comes in part 2.
   failing its check: a sender added but not switched on, and a new plan
   without the sender's boundary, which the upgrade refuses with that
   check and passes without it.
+
+### Settings (part 2a)
+
+- **The API,** for administrators only; approvers, auditors and users get
+  403 for every request:
+
+  | Request | Does |
+  | --- | --- |
+  | `GET /api/alerts` | the channels set up, the groups, the last 20 sends, whether a test runs; never a secret |
+  | `POST /api/alerts/telegram` | the chat and the bot token; an empty token keeps the one saved |
+  | `POST /api/alerts/mail` | the server, port, username, password, sender and recipients; an empty password keeps the one saved |
+  | `POST /api/alerts/off` | turns a channel off and forgets its secret |
+  | `POST /api/alerts/groups` | each group on or off |
+  | `POST /api/alerts/test` | a test message on a channel set up: 202, then the page asks again |
+
+- **Fresh proof and the limit:** every request but a test needs a factor
+  proved within ten minutes and counts against the administrator's twenty
+  changes a minute, like the backup schedule. Inside its transaction a
+  change is refused unless its author is still an active administrator.
+- **Without the sender,** on a host `install.sh` did not set up or in a
+  lab, nothing is saved and no test runs (503), as with the daily check.
+
+Choices made while building:
+
+- **Two records, two names:** the settings and the secrets are sealed
+  under names of their own (`alerts`, `alert-secrets`), not the
+  installation's, so neither opens in the other's place. Strict reading
+  already refuses a swapped record; the names make that hold whatever the
+  fields.
+- **They must agree:** a channel set up has its secret, no secret is kept
+  without its channel, and the secrets record exists only while it holds
+  one. A pair that does not agree is refused, so a backup with one cannot
+  be restored, and nothing is sent or overwritten on a guess.
+- **Checked before saving with the sender's own checks** (`Request.Check`),
+  so a channel saved is always one the sender takes. The gateway takes
+  what people type: spaces around a value go (never around the password),
+  the server's name and the domains of addresses are lowered, and
+  recipients may be separated by commas, semicolons, spaces or lines.
+- **A test goes only to a channel saved,** never to what a form holds
+  unsaved: a test needs no fresh proof, so a stolen session must not be
+  able to send to a place of its choosing. It is recorded (`alerts-test`)
+  in the transaction that reads the settings, before it leaves, as a
+  download is. It runs after the answer, which the server cuts after ten
+  seconds while a send may take forty.
+- **The test message** names the copy and links to its Alerts page:
+
+  > Keybash (keybash.lan): a test message from the Alerts page. Alerts
+  > will come here. Open: https://keybash.lan/alerts
+
+- **What was sent lives in memory,** as what the update check found and
+  how the last backup ended do: the last 20 sends, with fixed words for
+  each status, and the dot. A restart forgets them.
+- **The dot is per channel:** a channel whose last send was not delivered
+  keeps it until a send on that channel is delivered or the channel is
+  turned off. Mail working does not hide Telegram failing. "Sent to some"
+  counts as delivered.
+- **Activity's kinds:** `alerts-channel-set` and `alerts-channel-off` with
+  the channel, `alerts-groups` with each group's word, and `alerts-test`
+  with the channel; a group of their own, Alerts, on the Activity page.
+
+Tests:
+
+- `TestOnlyAnAdministratorSetsAlerts`: an approver, an auditor and a user
+  get 403 for every request and no dot; nothing is saved or sent.
+- `TestAlertSettingsNeedFreshProofAndAreRecorded`: each change without
+  fresh proof is 428 and leaves nothing; with it, saved and recorded with
+  the channel or groups alone, no chat, server, address or secret in any
+  entry; the same change twice writes once; a restart reads the settings
+  and writes nothing.
+- `TestASecretIsNeverShownAndAnEmptyFieldKeepsIt`: no page answer holds the
+  token or password; an empty field keeps it, a new one replaces it, off
+  forgets it, and then an empty field is refused.
+- `TestAlertSettingsAreCheckedBeforeSaving`: 29 bodies refused (chats,
+  tokens with `/` or `?`, a host that is an address or has a port, port
+  25, a display name, line breaks in an address, eleven recipients, one
+  twice, unknown groups and fields), and spaces, capitals and separators
+  taken.
+- `TestATestAlertGoesToTheChannelSetUp`: 409 before a channel is set up;
+  recorded while the sender still holds it; one at a time; one every ten
+  seconds; the exact request for each channel.
+- `TestAFailedSendShowsUntilOneIsDelivered`: the dot for administrators
+  only, cleared by a delivered send or by turning the channel off; twenty
+  sends kept; every status its own word.
+- `TestNoSenderNoAlerts`, `TestTheAlertRecordsAreCheckedLikeEveryRecord`
+  (swapped, missing, tampered, disagreeing or unknown records refused)
+  and `TestOnlyAnActiveAdministratorsChangeIsSaved`.
+- On Linux, `TestTheGatewayHandsTheSenderItsRequest`: `SendAlerts` hands
+  the request to a socket and reads its status.
+- **Sabotage, both directions,** each case failing its test: a secret in
+  the answer, no fresh proof, off keeping the token, an auditor let in,
+  the sender's checks skipped, no ten seconds, two tests at once, a test
+  not recorded, the backup's check skipping the records, records that do
+  not agree taken, the dot told to everyone or kept after its channel, any
+  person's change saved, the chat in Activity, a name in the text; and the
+  other way, an empty token refused, capitals refused, a test needing
+  fresh proof, "sent to some" called a failure, port 465 refused, a
+  restart forgetting the settings, the backup's check refusing them, ten
+  recipients refused, semicolons not separating, spaces around a token
+  refused.
 
 ## Tests, when built
 

@@ -2752,7 +2752,8 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'updates-daily', 'release-unverified', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
-  'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off']);
+  'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off',
+  'alerts-channel-set', 'alerts-channel-off', 'alerts-groups', 'alerts-test']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
@@ -2950,6 +2951,14 @@ function sentence(e, oneServer = false) {
     case 'change-expired': return ['The change to ', ...changeLine(d.kind, d, person, at, server), d.why === 'lapsed' ? ' closed: it no longer applied when it was approved' : ' expired: no other administrator answered it in 24 hours'];
     case 'backup-downloaded': return [who, ' downloaded the backup ', { code: d.copy ?? '' }];
     case 'backups-changed': return d.every === 'off' ? [who, ' turned off scheduled backups'] : [who, ` set backups to every ${d.every === 'week' ? 'week' : 'day'}, keeping the newest ${d.keep ?? ''}`];
+    // Alerts (ADR 0024): which channel, never where it sends.
+    case 'alerts-channel-set': return [who, d.channel === 'mail' ? ' saved where e-mail alerts go' : ' saved where Telegram alerts go'];
+    case 'alerts-channel-off': return [who, d.channel === 'mail' ? ' turned off e-mail alerts, and the mail password was forgotten' : ' turned off Telegram alerts, and the bot token was forgotten'];
+    case 'alerts-groups': {
+      const word = group => d[group] === 'off' ? 'off' : 'on';
+      return [who, ` chose which alerts are sent: security ${word('security')}, requests ${word('requests')}, health ${word('health')}`];
+    }
+    case 'alerts-test': return [who, d.channel === 'mail' ? ' sent a test alert by e-mail' : ' sent a test alert by Telegram'];
   }
   return [e.kind];
 }
@@ -2982,7 +2991,7 @@ const backupWhyShort = { folder: 'the backup folder could not be used', room: 'n
   check: 'the copy did not read back as it was written, so it was removed', store: 'the database could not be read whole', record: 'it could not be recorded, so the copy was removed' };
 const activityGroupOf = kind => /^(request|access-requested|may-ask|approv|longest|change-|two-admins)/.test(kind) ? 'requests' : kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
   : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates'
-  : kind.startsWith('backup') ? 'backups' : 'sign';
+  : kind.startsWith('backup') ? 'backups' : kind.startsWith('alerts-') ? 'alerts' : 'sign';
 const activityIcons = {
   sign: ['M10 7.5 14.5 12 10 16.5', 'M14.5 12H4', 'M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14'],
   session: ['M4 5.5h16v11H4z', 'M8 20h8', 'M7.5 9.5l2 1.5-2 1.5'],
@@ -2996,6 +3005,8 @@ const activityIcons = {
   commands: ['M5 7l4.5 4.5L5 16', 'M11.5 17H19'],
   updates: ['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'M19.5 4.5v4h-4'],
   backups: ['M4.7 4.5h14.6a1.2 1.2 0 0 1 1.2 1.2v2.1a1.2 1.2 0 0 1-1.2 1.2H4.7a1.2 1.2 0 0 1-1.2-1.2V5.7a1.2 1.2 0 0 1 1.2-1.2z', 'M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9', 'M10 13h4'],
+  // A bell: an alert sent outside Keybash (ADR 0024).
+  alerts: ['M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z', 'M10 20.5a2.2 2.2 0 0 0 4 0'],
 };
 function activityIcon(group) {
   const svg = document.createElementNS(svgNS, 'svg');

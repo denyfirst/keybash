@@ -110,7 +110,9 @@ type Lab struct {
 	// The update check (ADR 0013); see CheckReleases.
 	release releaseCheck
 	// Copies on this server (ADR 0015).
-	backup     backupState
+	backup backupState
+	// Alerts by e-mail and Telegram (ADR 0024); see SendAlerts.
+	alert      alertState
 	background sync.WaitGroup
 	// Where a refused desktop's line goes; see Journal. nil: nowhere.
 	journal   io.Writer

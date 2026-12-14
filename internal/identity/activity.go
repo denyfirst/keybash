@@ -200,6 +200,14 @@ var activityKinds = map[string][]string{
 	"backup-failed":     {"why"},
 	"backup-downloaded": {"copy"},
 	"backups-changed":   {"every", "keep"},
+	// Alerts (ADR 0024): a channel set up or changed, a channel turned off
+	// (its secret forgotten), the groups chosen (each "on" or "off"), and a
+	// test message, recorded before it leaves. Which channel, never its chat,
+	// server, addresses or secret.
+	"alerts-channel-set": {"channel"},
+	"alerts-channel-off": {"channel"},
+	"alerts-groups":      {"security", "requests", "health"},
+	"alerts-test":        {"channel"},
 }
 
 // valid checks an entry's shape before it is chained: a known kind, only its
