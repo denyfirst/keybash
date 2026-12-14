@@ -18,7 +18,7 @@ import (
 )
 
 func TestWorkerFrameBoundsAndSchemas(t *testing.T) {
-	for _, kind := range []byte{frameHello, frameStart, frameReady, frameInput, frameResize, frameOutput, frameErrorOutput, frameFailed, frameRefused} {
+	for _, kind := range []byte{frameHello, frameStart, frameReady, frameInput, frameResize, frameOutput, frameErrorOutput, frameFailed, frameRefused, frameChanged} {
 		data := bytes.Repeat([]byte{42}, frameLimit(kind))
 		var b bytes.Buffer
 		if writeWorkerFrame(&b, kind, data) != nil {
@@ -29,7 +29,7 @@ func TestWorkerFrameBoundsAndSchemas(t *testing.T) {
 			t.Fatal("valid frame changed")
 		}
 	}
-	for _, raw := range [][]byte{nil, {255, 0, 0, 0, 0}, {frameInput, 0xff, 0xff, 0xff, 0xff}, {frameResize, 0, 0, 0, 9}, {frameReady, 0, 0, 0, 1, 42}, {frameRefused, 0, 0, 0, 1, 42}, {frameInput, 0, 0, 0, 1}} {
+	for _, raw := range [][]byte{nil, {255, 0, 0, 0, 0}, {frameInput, 0xff, 0xff, 0xff, 0xff}, {frameResize, 0, 0, 0, 9}, {frameReady, 0, 0, 0, 1, 42}, {frameRefused, 0, 0, 0, 1, 42}, {frameChanged, 0, 0, 0, 1, 42}, {frameInput, 0, 0, 0, 1}} {
 		if _, _, err := readWorkerFrame(bytes.NewReader(raw)); err == nil {
 			t.Fatal("malformed or excessive frame accepted")
 		}
@@ -247,20 +247,50 @@ resize:
 func TestSSHWorkerCoreChangedPinRefusesBeforeAuth(t *testing.T) {
 	parent, fixture, done, cancel := workerCoreFixture(t, false)
 	defer cancel()
-	kind, _, err := readWorkerFrame(parent)
-	if err == nil && kind != frameFailed {
-		t.Fatal("changed host identity accepted")
+	// The worker says so by its own empty frame, which the gateway turns
+	// into the page's word and the record's.
+	kind, data, err := readWorkerFrame(parent)
+	if err != nil || kind != frameChanged || len(data) != 0 {
+		t.Fatalf("a changed host identity was answered %d %q, %v", kind, data, err)
 	}
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("changed pin did not fail")
+		if err != ErrHostKey {
+			t.Fatalf("changed pin ended with %v", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("pin refusal stalled")
 	}
 	if fixture.auth.Load() != 0 {
 		t.Fatal("credential reached changed host identity")
+	}
+}
+
+// A server that ends the connection before it shows any key is no changed
+// identity: the worker says only that setup failed.
+func TestSSHWorkerCoreOtherFailureIsNoChangedIdentity(t *testing.T) {
+	server, client := net.Pipe()
+	_ = server.Close()
+	parent, child := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer parent.Close()
+	done := make(chan error, 1)
+	go func() { done <- serveSSHWorker(ctx, child, child, client) }()
+	start := &workerStart{Version: workerVersion, Kind: kindTerminal, Host: "ssh.invalid", User: "lab-user", Pin: syntheticSigner(t).PublicKey().Marshal(), Method: methodPassword, Secret: []byte(syntheticRemotePassword)}
+	if writeWorkerFrame(parent, frameStart, ssh.Marshal(start)) != nil {
+		t.Fatal("start write failed")
+	}
+	if kind, data, err := readWorkerFrame(parent); err != nil || kind != frameFailed || len(data) != 0 {
+		t.Fatalf("a closed connection was answered %d %q, %v", kind, data, err)
+	}
+	select {
+	case err := <-done:
+		if err != ErrProcess {
+			t.Fatalf("a closed connection ended with %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the failure stalled")
 	}
 }
 

@@ -364,6 +364,9 @@ func connectSSHManager(life, setup context.Context, path, host string, dial func
 		if errors.Is(err, ErrRefused) {
 			return nil, ErrRefused
 		}
+		if errors.Is(err, ErrHostKey) {
+			return nil, ErrHostKey
+		}
 		return nil, ErrProcess
 	}
 	return s, nil

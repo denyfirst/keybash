@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/terminalweb"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -351,6 +352,18 @@ func TestSSHManagerGatewayChild(t *testing.T) {
 	}
 	if err == nil || f2.auth.Load() != 0 || !dialed || refusal.Err() != nil {
 		t.Fatal("manager changed pin reached authentication")
+	}
+	if err != terminalweb.ReasonIdentityChanged {
+		t.Fatalf("manager changed pin ended with %v", err)
+	}
+	// A server that ends the connection before any key is not one that
+	// changed: it stays a plain failure.
+	s3, err := worker.open(refusal, "ssh.invalid", func(context.Context) (net.Conn, error) { return closedTCPConn(t), nil }, host.PublicKey().Marshal(), "lab-user", user)
+	if s3 != nil {
+		_ = s3.Close()
+	}
+	if err != ErrProcess || refusal.Err() != nil {
+		t.Fatalf("a closed manager connection ended with %v", err)
 	}
 }
 

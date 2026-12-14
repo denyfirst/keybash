@@ -187,7 +187,8 @@ Either or both. Each is optional, and each has **Send a test**.
    In two steps: 2a, the settings: the two records, `/api/alerts` with
    its test message, and the Activity kinds for changes; 2b, the
    delivery: the cursor, which entries make which alert, gathering, the
-   hourly bound and the retries. 2a is built.
+   hourly bound and the retries. 2a is built. Before 2b, a changed SSH
+   identity gets its own word in the record (below).
 3. **Part 3, the page:** Alerts, with its browser test; GUIDE, INSTALL and
    the upgrade steps.
 
@@ -455,6 +456,40 @@ Tests:
   restart forgetting the settings, the backup's check refusing them, ten
   recipients refused, semicolons not separating, spaces around a token
   refused.
+
+### A changed SSH identity (before part 2b)
+
+A session ended "because the server showed another identity" is one of the
+security alerts, but only desktops said so. The SSH worker reported a host
+key other than the pin as a plain failure, so a terminal or Files session
+was recorded as `unreachable`, and an alert built on the record would have
+missed it. Now the worker says it by its own empty frame (17), before any
+credential is offered; the launcher and the manager pass it on; the page
+is told `identity-changed`, as for a refused key, and the record ends the
+session with that word. A server that ends the connection before any key
+stays `unreachable`.
+
+- **Older peers:** an older gateway reads frame 17 as a failure, and an
+  older worker sends its failure frame, so a mixed pair during an upgrade
+  falls back to today's `unreachable`; the worker's hello stays v3.
+- **Tests:** `TestSSHWorkerCoreChangedPinRefusesBeforeAuth`,
+  `TestSSHWorkerCoreOtherFailureIsNoChangedIdentity`,
+  `TestProcessSetupTellsRefusalApart`, the changed-pin and closed-connection
+  checks of `TestSSHProcessChangedPinNeverAuthenticates` and
+  `TestSSHManagerUnprivilegedGateway`,
+  `TestAChangedServerIdentityIsToldAndRecorded` (terminal and Files),
+  `TestServerAccountKeyReachesTheWorkerAndIsMarkedUsed` and the page's
+  sentence in `TestBrowserServersPage`.
+- **Sabotage, both directions:** the worker sending its failure frame, the
+  frame's limit lost, the gateway not reading the frame, the page or the
+  record not told, the terminal's or Files' word dropped; and the other
+  way, every failure named a changed identity by the worker, by the
+  gateway's frame reading or in the record, and every refusal told to the
+  page. The launcher and the manager dropping it, or the launcher naming
+  every failure so, are mutations the SSH process lab runs in CI, since
+  only a Linux sandbox runs them. Accepting a padded frame is caught only
+  together with a raised frame limit: the frame reader refuses any payload
+  first.
 
 ## Tests, when built
 

@@ -405,11 +405,12 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 				why = string(refused)
 			}
 		}
-		// The server refused the account's key or password: the page is told
-		// so, by its fixed word, before the socket closes. Nothing else that
-		// went wrong is told apart.
+		// The server refused the account's key or password, or showed another
+		// identity than its approved one: the page is told so, by its fixed
+		// word, before the socket closes. Nothing else that went wrong is
+		// told apart.
 		var reason terminalweb.Reason
-		if errors.As(e, &reason) && (reason == terminalweb.ReasonKey || reason == terminalweb.ReasonCredentials) && ctx.Err() == nil {
+		if errors.As(e, &reason) && (reason == terminalweb.ReasonKey || reason == terminalweb.ReasonCredentials || reason == terminalweb.ReasonIdentityChanged) && ctx.Err() == nil {
 			say, done := context.WithTimeout(ctx, time.Second)
 			_ = socket.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"`+string(reason)+`"}`))
 			done()

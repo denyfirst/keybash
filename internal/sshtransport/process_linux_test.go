@@ -44,6 +44,32 @@ func processFixtureKey(t *testing.T) (*sshkey.Key, []byte) {
 	t.Cleanup(key.Close)
 	return key, pem.EncodeToMemory(block)
 }
+
+// closedTCPConn is a real loopback connection, as the launcher and the
+// manager hand on only TCP, whose far side closes it before any SSH.
+func closedTCPConn(t *testing.T) net.Conn {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal("loopback listener failed")
+	}
+	accepted := make(chan struct{})
+	go func() {
+		defer close(accepted)
+		if c, e := listener.Accept(); e == nil {
+			_ = c.Close()
+		}
+	}()
+	client, err := net.DialTimeout("tcp", listener.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatal("loopback dial failed")
+	}
+	<-accepted
+	_ = listener.Close()
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
 func processFixtureManager(t *testing.T) ProcessWorker {
 	t.Helper()
 	path := os.Getenv("KEYBASH_SSH_WORKER")
@@ -112,11 +138,23 @@ func TestSSHProcessChangedPinNeverAuthenticates(t *testing.T) {
 	if err == nil {
 		t.Fatal("changed process host pin accepted")
 	}
+	if err != terminalweb.ReasonIdentityChanged {
+		t.Fatalf("changed process host pin ended with %v", err)
+	}
 	if ctx.Err() != nil {
 		t.Fatal("pin refusal stalled instead of completing")
 	}
 	if fixture.auth.Load() != 0 {
 		t.Fatal("worker used credential before server verification")
+	}
+	// A server that ends the connection before any key is not one that
+	// changed: it stays a plain failure.
+	stream, err = manager.open(ctx, "ssh.invalid", func(context.Context) (net.Conn, error) { return closedTCPConn(t), nil }, host.PublicKey().Marshal(), "lab-user", user)
+	if stream != nil {
+		_ = stream.Close()
+	}
+	if err != ErrProcess || ctx.Err() != nil {
+		t.Fatalf("a closed process connection ended with %v", err)
 	}
 }
 

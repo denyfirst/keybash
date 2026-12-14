@@ -33,6 +33,10 @@ const (
 	ReasonAdminEnded    Reason = "admin-ended"    // an administrator ended this session on the Sessions page (ADR 0014)
 	ReasonBlocked       Reason = "blocked"        // an administrator blocked the person on this account (ADR 0016)
 	ReasonAccessEnded   Reason = "access-ended"   // the person's access to this account reached the end an administrator set (ADR 0016)
+	// The server showed another identity than the one approved, so nothing
+	// was sent to it. It ends a session only before it starts: a terminal
+	// or Files says it as an ended message, a desktop by CloseIdentityChanged.
+	ReasonIdentityChanged Reason = "identity-changed"
 )
 
 var reasons = map[Reason]bool{ReasonIdle: true, ReasonExpired: true, ReasonSignedOut: true, ReasonAccessChanged: true,

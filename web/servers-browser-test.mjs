@@ -607,6 +607,16 @@ try {
   await refused.locator('#notice').filter({ hasText: /^The server did not accept the account’s key: its line is not on the server yet, or there is no such account there. Your administrator can check it on the server’s page.$/ }).waitFor();
   await refused.close();
   assert.equal((await refuseKeys(false)).status(), 204);
+  stage = 'a changed identity';
+  // A server that shows another identity than its approved one is named so,
+  // and nothing was used on it.
+  const identityChanged = on => page.request.post(`${config.Origin}/__fixture/identity-changed?on=${on ? 1 : 0}`, { headers: { 'X-Fixture-Control': config.Control } });
+  assert.equal((await identityChanged(true)).status(), 204);
+  const [changed] = await Promise.all([page.waitForEvent('popup'), connect.click()]);
+  changed.on('pageerror', error => errors.push(error.name));
+  await changed.locator('#notice').filter({ hasText: /^This server now shows a different identity, so Keybash did not sign in and used no password or key\. Your administrator can see this and has to check it\.$/ }).waitFor();
+  await changed.close();
+  assert.equal((await identityChanged(false)).status(), 204);
 
   stage = 'terminal';
   const [terminal] = await Promise.all([page.waitForEvent('popup'), connect.click()]);

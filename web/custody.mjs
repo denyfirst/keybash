@@ -2774,7 +2774,7 @@ const endWords = {
   'signed-out': ', when they were signed out', 'access-changed': ', because the server or their access changed', credentials: ': the server refused the password',
   key: ': the server refused the key', account: ': the server refused the account', 'taken-over': ': another connection took it over',
   'remote-ended': ': the remote computer ended it', unreachable: ': the server could not be reached', 'not-responding': ': the remote side stopped responding',
-  refused: ': the server sent something Keybash does not accept', unrecorded: ': Keybash could not write its record', 'identity-changed': ': the server showed another certificate', 'admin-ended': ', when an administrator ended it',
+  refused: ': the server sent something Keybash does not accept', unrecorded: ': Keybash could not write its record', 'identity-changed': ': the server showed another identity than the approved one', 'admin-ended': ', when an administrator ended it',
   blocked: ', when an administrator blocked them on it', 'access-ended': ', when their access ended at the time set',
 };
 const outcomeWords = { cancelled: 'cancelled', exists: 'refused: the name is taken', missing: 'refused: it is not there', denied: 'refused: the server account may not', 'not-empty': 'refused: the folder is not empty', 'too-large': 'refused: too large', 'not-allowed': 'refused: the server allows downloads only', failed: 'failed' };

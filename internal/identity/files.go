@@ -201,7 +201,7 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var reason terminalweb.Reason
-		if errors.As(e, &reason) && (reason == terminalweb.ReasonKey || reason == terminalweb.ReasonCredentials) && ctx.Err() == nil {
+		if errors.As(e, &reason) && (reason == terminalweb.ReasonKey || reason == terminalweb.ReasonCredentials || reason == terminalweb.ReasonIdentityChanged) && ctx.Err() == nil {
 			say, done := context.WithTimeout(ctx, time.Second)
 			_ = socket.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"`+string(reason)+`"}`))
 			done()

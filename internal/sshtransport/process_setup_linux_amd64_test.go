@@ -9,13 +9,16 @@ import (
 	"time"
 )
 
-// The gateway's side of the worker pipe tells a refused credential apart from
-// every other end of setup, and only by the one empty refused frame.
+// The gateway's side of the worker pipe tells a refused credential and a
+// changed server identity apart from every other end of setup, and only by
+// their own empty frames.
 func TestProcessSetupTellsRefusalApart(t *testing.T) {
 	for name, answer := range map[string][]byte{
 		"refused":         {frameRefused, 0, 0, 0, 0},
+		"changed":         {frameChanged, 0, 0, 0, 0},
 		"failed":          {frameFailed, 0, 0, 0, 0},
 		"refused, padded": {frameRefused, 0, 0, 0, 1, 42},
+		"changed, padded": {frameChanged, 0, 0, 0, 1, 42},
 		"closed":          nil,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -45,8 +48,11 @@ func TestProcessSetupTellsRefusalApart(t *testing.T) {
 			defer stop()
 			err = finishProcessSetup(s, setup, "ssh.invalid", syntheticSigner(t).PublicKey().Marshal(), "lab-user", methodPassword, []byte(syntheticRemotePassword), workerKind{})
 			want := ErrProcess
-			if name == "refused" {
+			switch name {
+			case "refused":
 				want = ErrRefused
+			case "changed":
+				want = ErrHostKey
 			}
 			if err != want {
 				t.Fatalf("got %v, want %v", err, want)

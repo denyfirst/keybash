@@ -42,6 +42,9 @@ func finishProcessSetup(s *processStream, setup context.Context, host string, pi
 	if err == nil && kind == frameRefused && len(data) == 0 && setup.Err() == nil && s.ctx.Err() == nil {
 		return ErrRefused
 	}
+	if err == nil && kind == frameChanged && len(data) == 0 && setup.Err() == nil && s.ctx.Err() == nil {
+		return ErrHostKey
+	}
 	if err != nil || kind != frameReady || len(data) != 0 || setup.Err() != nil || s.ctx.Err() != nil {
 		return ErrProcess
 	}

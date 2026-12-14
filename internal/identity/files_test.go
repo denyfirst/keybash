@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -22,22 +23,34 @@ import (
 )
 
 // filesSSHWorker opens echoing terminals and Files sessions over a tiny
-// folder, and counts both, so a test can show what never started.
+// folder, and counts both, so a test can show what never started. With
+// refuse set it fails both instead, as the SSH worker does.
 type filesSSHWorker struct {
 	terminals, files atomic.Int32
 	mu               sync.Mutex
 	modes            []terminalweb.FilesMode
+	refuse           error
 }
 
 func (w *filesSSHWorker) OpenSSH(ctx context.Context, t *targetguard.NamedTarget, pin []byte, user string, auth sshkey.Credential) (terminalweb.Stream, error) {
 	w.terminals.Add(1)
+	w.mu.Lock()
+	refuse := w.refuse
+	w.mu.Unlock()
+	if refuse != nil {
+		return nil, refuse
+	}
 	return echoSSHWorker{}.OpenSSH(ctx, t, pin, user, auth)
 }
 func (w *filesSSHWorker) OpenFiles(ctx context.Context, _ *targetguard.NamedTarget, _ []byte, _ string, _ sshkey.Credential, mode terminalweb.FilesMode) (terminalweb.FilesStream, error) {
 	w.files.Add(1)
 	w.mu.Lock()
 	w.modes = append(w.modes, mode)
+	refuse := w.refuse
 	w.mu.Unlock()
+	if refuse != nil {
+		return nil, refuse
+	}
 	s := &folderStream{replies: make(chan terminalweb.FileReply, 16)}
 	context.AfterFunc(ctx, func() { _ = s.Close() })
 	return s, nil
@@ -328,4 +341,73 @@ func TestFilesLeaseIsCheckedAgainAtRedeem(t *testing.T) {
 	if f.worker.files.Load() != 0 {
 		t.Fatal("a lease for another mode started a Files worker")
 	}
+}
+
+// A server that shows another identity than its approved one ends a terminal
+// and a Files session before they start: the page is told by its own word,
+// and the record says why, apart from a server that cannot be reached.
+func TestAChangedServerIdentityIsToldAndRecorded(t *testing.T) {
+	f := filesFixture(t)
+	f.setFiles("both")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	ended := func() []activityEntry {
+		var all []activityEntry
+		for _, e := range readActivityPage(t, f.alice, "").Entries {
+			if e.Kind == "session-ended" {
+				all = append(all, e)
+			}
+		}
+		return all
+	}
+	for _, c := range []struct {
+		refuse error
+		said   string
+		why    string
+	}{
+		{terminalweb.ReasonIdentityChanged, `{"type":"ended","reason":"identity-changed"}`, "identity-changed"},
+		{errors.New("synthetic worker failure"), "", "unreachable"},
+	} {
+		for _, paths := range [][2]string{{"/api/remote/open", "/api/remote/socket"}, {"/api/remote/files", "/api/remote/files-socket"}} {
+			f.worker.mu.Lock()
+			f.worker.refuse = c.refuse
+			f.worker.mu.Unlock()
+			before := len(ended())
+			conn := f.socket(ctx, paths[1], f.lease(paths[0], 200))
+			_, data, e := conn.Read(ctx)
+			if c.said != "" && (e != nil || string(data) != c.said) {
+				t.Fatalf("%s, %v: the page was told %q, %v", paths[1], c.refuse, data, e)
+			}
+			if c.said == "" && e == nil {
+				t.Fatalf("%s, %v: the page was told %q", paths[1], c.refuse, data)
+			}
+			if c.said != "" {
+				if _, _, e := conn.Read(ctx); e == nil {
+					t.Fatalf("%s: the socket stayed open after the server's identity changed", paths[1])
+				}
+			}
+			_ = conn.CloseNow()
+			var last activityEntry
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				if all := ended(); len(all) > before {
+					for _, e := range all {
+						if e.Seq > last.Seq {
+							last = e
+						}
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s, %v: no session-ended entry", paths[1], c.refuse)
+				}
+			}
+			if last.Detail["why"] != c.why {
+				t.Fatalf("%s, %v: the record says %q", paths[1], c.refuse, last.Detail["why"])
+			}
+		}
+	}
+	f.worker.mu.Lock()
+	f.worker.refuse = nil
+	f.worker.mu.Unlock()
+	f.openTerminal(ctx).conn.CloseNow()
 }

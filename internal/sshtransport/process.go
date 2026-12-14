@@ -56,6 +56,9 @@ func (w ProcessWorker) open(ctx context.Context, host string, dial func(context.
 		if errors.Is(err, ErrRefused) {
 			return nil, refusedReason(method)
 		}
+		if errors.Is(err, ErrHostKey) {
+			return nil, terminalweb.ReasonIdentityChanged
+		}
 		return nil, ErrProcess
 	}
 	return stream, nil
