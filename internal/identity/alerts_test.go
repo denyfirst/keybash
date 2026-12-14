@@ -457,15 +457,19 @@ func TestAFailedSendShowsUntilOneIsDelivered(t *testing.T) {
 	withSender(f, sender)
 	auditor, _ := f.person("dave", roleAuditor)
 	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	test := func() {
+	testOn := func(channel string) {
 		t.Helper()
 		f.advance(alertTestEvery)
-		f.alice.expect("POST", "/api/alerts/test", inputJSON(map[string]string{"channel": "telegram"}), 202)
+		f.alice.expect("POST", "/api/alerts/test", inputJSON(map[string]string{"channel": channel}), 202)
 		tested(t, f.l)
+	}
+	test := func() { t.Helper(); testOn("telegram") }
+	if v := alertsOf(t, f.alice); v.Failing == nil || len(v.Failing) != 0 {
+		t.Fatalf("before any send: %+v", v)
 	}
 	sender.answer(alerts.SignInRefused, nil)
 	test()
-	if v := alertsOf(t, f.alice); !v.Failed || v.Sends[0].Outcome != "sign-in-refused" || sessionFlags(t, f.alice)["alerts_failed"] != true {
+	if v := alertsOf(t, f.alice); !v.Failed || !slices.Equal(v.Failing, []string{"telegram"}) || v.Sends[0].Outcome != "sign-in-refused" || sessionFlags(t, f.alice)["alerts_failed"] != true {
 		t.Fatalf("after a refused send: %+v", v)
 	}
 	if _, told := sessionFlags(t, auditor)["alerts_failed"]; told {
@@ -478,7 +482,7 @@ func TestAFailedSendShowsUntilOneIsDelivered(t *testing.T) {
 	}
 	sender.answer(alerts.SentToSome, nil)
 	test()
-	if v := alertsOf(t, f.alice); v.Failed || v.Sends[0].Outcome != "sent-to-some" {
+	if v := alertsOf(t, f.alice); v.Failed || len(v.Failing) != 0 || v.Sends[0].Outcome != "sent-to-some" {
 		t.Fatalf("after a delivered send: %+v", v)
 	}
 	if _, told := sessionFlags(t, f.alice)["alerts_failed"]; told {
@@ -488,10 +492,24 @@ func TestAFailedSendShowsUntilOneIsDelivered(t *testing.T) {
 	test()
 	f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}), 204)
 	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	if alertsOf(t, f.alice).Failed {
+	if v := alertsOf(t, f.alice); v.Failed || len(v.Failing) != 0 {
 		t.Fatal("a failure outlived its channel")
 	}
+	// Each channel is marked on its own: mail failing beside Telegram
+	// working is mail's mark alone, until mail delivers.
+	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
 	sender.answer(alerts.Sent, nil)
+	test()
+	sender.answer(alerts.NoTLS, nil)
+	testOn("mail")
+	if v := alertsOf(t, f.alice); !v.Failed || !slices.Equal(v.Failing, []string{"mail"}) || v.Sends[0].Channel != "mail" || v.Sends[0].Outcome != "no-tls" {
+		t.Fatalf("after mail failed beside Telegram: %+v", v)
+	}
+	sender.answer(alerts.Sent, nil)
+	testOn("mail")
+	if v := alertsOf(t, f.alice); v.Failed || len(v.Failing) != 0 {
+		t.Fatalf("after mail delivered: %+v", v)
+	}
 	for range 25 {
 		test()
 	}

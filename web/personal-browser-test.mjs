@@ -66,7 +66,7 @@ try {
   stage = 'just me';
   // The menu leaves out People, Requests and Sessions, and their addresses
   // land on Your servers.
-  assert.deepEqual(await menu(), ['access', 'files', 'servers', 'accounts', 'activity', 'backups', 'installation', 'account']);
+  assert.deepEqual(await menu(), ['access', 'files', 'servers', 'accounts', 'activity', 'backups', 'alerts', 'installation', 'account']);
   assert.equal((await session()).mode, 'personal');
   for (const path of ['/users', '/requests', '/sessions']) {
     await page.goto(config.Origin + path); await page.locator('#access-panel').waitFor({ state: 'visible' }); await settled();
@@ -92,7 +92,7 @@ try {
   await open('installation'); await page.locator('#mode-pill').filter({ hasText: 'Just me' }).waitFor();
   assert.equal(await page.locator('#mode-move').textContent(), 'Use with a team'); assert(!(await page.locator('#mode-others').isVisible()));
   await page.locator('#mode-move').click(); await page.locator('#mode-pill').filter({ hasText: 'A team' }).waitFor(); await settled();
-  assert.deepEqual(await menu(), ['access', 'files', 'servers', 'accounts', 'users', 'requests', 'sessions', 'activity', 'backups', 'installation', 'account']);
+  assert.deepEqual(await menu(), ['access', 'files', 'servers', 'accounts', 'users', 'requests', 'sessions', 'activity', 'backups', 'alerts', 'installation', 'account']);
   assert.equal(await page.locator('#mode-move').textContent(), 'Back to just me'); assert.equal(await page.locator('#mode-move').getAttribute('aria-disabled'), 'false');
   // An invite waiting holds the way back: the button is off, and a card says
   // how many remain and where to delete them.
@@ -113,7 +113,7 @@ try {
   await open('installation'); await page.locator('#mode-move').filter({ hasText: 'Back to just me' }).waitFor(); await settled();
   assert(!(await page.locator('#mode-others').isVisible()) && await page.locator('#mode-move').getAttribute('aria-disabled') === 'false', 'the way back stayed closed with nobody else here');
   await page.locator('#mode-move').click(); await page.locator('#mode-pill').filter({ hasText: 'Just me' }).waitFor(); await settled();
-  assert.deepEqual(await menu(), ['access', 'files', 'servers', 'accounts', 'activity', 'backups', 'installation', 'account']);
+  assert.deepEqual(await menu(), ['access', 'files', 'servers', 'accounts', 'activity', 'backups', 'alerts', 'installation', 'account']);
 
   stage = 'clean';
   assert.deepEqual(errors, [], 'the page threw'); assert.deepEqual(external, [], 'the page asked another origin');

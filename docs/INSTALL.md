@@ -489,6 +489,10 @@ An install from before the update checker or the alert sender gets its two
 units at the next upgrade, and loses them again if that upgrade fails. An
 upgrade refuses an install that has only one of either pair.
 
+An upgrade from a version without alerts leaves them off: nothing is sent
+until an administrator sets up a channel on the Alerts page, and nothing
+that happened before that moment is sent.
+
 ### Checking for a newer release
 
 Administrators check on the Installation page (ADR 0013). The gateway may
@@ -536,9 +540,12 @@ reach the internet, so a separate sender does it, bounded like the checker:
   only over that TLS. Telegram messages go only to `api.telegram.org` on
   port 443.
 
-In this version the gateway uses the sender for test messages only, which
-an administrator sends through `/api/alerts`; alerts from Activity and the
-Alerts page come in the next versions. To see what the sender did:
+Nothing is sent until an administrator sets up a channel on the Alerts page
+(`GUIDE.md`, "Alerts"). From then on the gateway reads Activity once a
+minute and hands the sender each message, in fixed sentences with no names.
+The page lists the last sends and what went wrong, in fixed words. The
+sender writes nothing of its own; the journal shows when systemd started it,
+and why it could not. To see it:
 
 ```sh
 journalctl -u keybash-alerts.service -u keybash-alerts.socket
