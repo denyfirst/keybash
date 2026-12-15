@@ -23,7 +23,7 @@ reset_host() {
   done
 }
 trap 'reset_host; sudo -n rm -rf -- "${work}"' EXIT
-installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-alerts.socket'
+installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-alerts.socket /etc/systemd/system/keybash-provider.socket'
 
 stage="${work}/stage"
 if test -n "${runtime}"; then
@@ -243,6 +243,61 @@ sender_works || {
 }
 echo 'The alert sender takes the gateway'"'"'s request to Telegram and back, and refuses another account'
 
+# The sign-in provider's helper (ADR 0025): its socket too is the gateway
+# group's only. The gateway's request for Google's discovery document goes
+# out through the helper's sandbox, over verified TLS, and comes back O with
+# a document whose issuer is Google's. Another account is refused the socket.
+ask_provider() {
+  sudo -n setpriv --reuid="$1" --regid="$1" --clear-groups --reset-env -- python3 -I -c '
+import json, socket, struct
+url = b"https://accounts.google.com/.well-known/openid-configuration"
+request = b"keybash-provider 1\nF\x01" + struct.pack(">H", len(url)) + url
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(45)
+try:
+    s.connect("/run/keybash-provider/ask.sock")
+except OSError:
+    print("refused")
+    raise SystemExit
+s.sendall(request)
+s.shutdown(socket.SHUT_WR)
+data = b""
+while chunk := s.recv(65536):
+    data += chunk
+head = b"keybash-provider-answer 1\n"
+if not data.startswith(head) or len(data) == len(head):
+    print("malformed")
+elif data[len(head)] != ord("O"):
+    print(chr(data[len(head)]) if len(data) == len(head) + 1 else "malformed")
+else:
+    body = data[len(head) + 5:]
+    try:
+        issuer = json.loads(body).get("issuer") if struct.unpack(">I", data[len(head) + 1:len(head) + 5])[0] == len(body) else None
+    except Exception:
+        issuer = None
+    print("O" if issuer == "https://accounts.google.com" else "malformed")
+'
+}
+provider_works() {
+  systemctl is-active --quiet keybash-provider.socket && test "$(systemctl is-enabled keybash-provider.socket)" = enabled &&
+    test "$(sudo -n stat -c '%U:%G %a %F' /run/keybash-provider/ask.sock)" = 'root:keybash-gateway 660 socket' &&
+    test "$(ask_provider keybash-gateway)" = O &&
+    test "$(ask_provider keybash-worker)" = refused
+}
+# What each helper answered the gateway, and the worker: for a failure's message.
+said() {
+  printf 'checker %s/%s, sender %s/%s, provider helper %s/%s' "$(ask_checker keybash-gateway)" "$(ask_checker keybash-worker)" \
+    "$(ask_sender keybash-gateway)" "$(ask_sender keybash-worker)" "$(ask_provider keybash-gateway)" "$(ask_provider keybash-worker)"
+}
+check_owner /etc/systemd/system/keybash-provider.socket 'root:root 644'
+check_owner /etc/systemd/system/keybash-provider.service 'root:root 644'
+provider_works || {
+  echo "the provider helper does not answer the gateway alone: $(ask_provider keybash-gateway) / $(ask_provider keybash-worker)" >&2
+  sudo -n journalctl --no-pager -n 30 -u keybash-provider.service -u keybash-provider.socket >&2 || true
+  exit 1
+}
+echo 'The provider helper takes the gateway'"'"'s request to Google and back, and refuses another account'
+
 # --- Upgrade ------------------------------------------------------------------
 # Stage B is stage A with an SSH worker that differs only in its build ID, so
 # its digest is new and every unit that pins it must change.
@@ -459,7 +514,7 @@ no_sender
 broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade of an install without both was not put back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 checker_absent && sender_absent || { echo 'a failed upgrade left the checker or the sender behind' >&2; exit 1; }
 upgrade_ok scripts/upgrade.sh "${stage_b}"
-checker_works && sender_works || { echo 'an upgrade did not add both the update checker and the alert sender' >&2; exit 1; }
+checker_works && sender_works || { echo "an upgrade did not add both the update checker and the alert sender: $(said)" >&2; exit 1; }
 sudo -n systemctl disable --now keybash-alerts.socket 2>/dev/null
 sudo -n rm -f /etc/systemd/system/keybash-alerts.socket
 sudo -n systemctl daemon-reload
@@ -473,6 +528,43 @@ sender_works || { echo 'the upgrade after a half-removed sender did not add a wo
 serves
 signs_in
 echo 'An upgrade adds the alert sender, alone or with the checker; a failed one does not, and half a sender is refused'
+
+# The same for the provider helper (ADR 0025), alone and together with the
+# checker and the sender, and half a helper is refused by name.
+no_provider() {
+  sudo -n systemctl disable --now keybash-provider.socket 2>/dev/null
+  sudo -n rm -f /etc/systemd/system/keybash-provider.socket /etc/systemd/system/keybash-provider.service
+  sudo -n systemctl daemon-reload
+}
+provider_absent() {
+  test ! -e /etc/systemd/system/keybash-provider.socket && test ! -e /etc/systemd/system/keybash-provider.service &&
+    test ! -e /etc/systemd/system/sockets.target.wants/keybash-provider.socket && ! systemctl is-active --quiet keybash-provider.socket
+}
+no_provider
+broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade of an install without the provider helper was not put back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+provider_absent || { echo 'a failed upgrade left the provider helper behind' >&2; exit 1; }
+upgrade_ok scripts/upgrade.sh "${stage_b}"
+provider_works || { echo "an upgrade did not add a working provider helper: $(said)" >&2; exit 1; }
+no_checker
+no_sender
+no_provider
+broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade of an install without all three was not put back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+checker_absent && sender_absent && provider_absent || { echo 'a failed upgrade left the checker, the sender or the provider helper behind' >&2; exit 1; }
+upgrade_ok scripts/upgrade.sh "${stage_b}"
+checker_works && sender_works && provider_works || { echo "an upgrade did not add the checker, the sender and the provider helper: $(said)" >&2; exit 1; }
+sudo -n systemctl disable --now keybash-provider.socket 2>/dev/null
+sudo -n rm -f /etc/systemd/system/keybash-provider.socket
+sudo -n systemctl daemon-reload
+refused_upgrade half-a-provider-helper scripts/upgrade.sh --stage="${stage_b}"
+grep -q "^upgrade refused: only one of the provider helper's two units is installed" "${work}/upgrade.err" ||
+  { echo 'half a provider helper was refused for another reason' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+sudo -n rm -f /etc/systemd/system/keybash-provider.service
+sudo -n systemctl daemon-reload
+upgrade_ok scripts/upgrade.sh "${stage_b}"
+provider_works || { echo "the upgrade after a half-removed provider helper did not add a working one: $(said)" >&2; exit 1; }
+serves
+signs_in
+echo 'An upgrade adds the provider helper, alone or with the checker and the sender; a failed one does not, and half a helper is refused'
 
 # Mutations on a copy of the upgrader, never the repository file. Each must
 # make the check it targets fail; a real upgrade then leaves the host working.
@@ -544,6 +636,19 @@ if refused_upgrade sender-without-boundary "${work}/upgrader.sh" --stage="${stag
 no_sender
 upgrade_ok scripts/upgrade.sh "${stage}"
 sender_works
+# Refusing direction: the same for the provider helper's line, refused by
+# its own check alone.
+fresh_upgrader
+mutate_upgrader '--output="${work}/plan" >/dev/null || refuse' \
+  "--output=\"\${work}/plan\" >/dev/null && sed -i '/^IPAddressAllow=/d' \"\${work}/plan/keybash-provider.service\" || refuse"
+refused_upgrade provider-helper-without-boundary "${work}/upgrader.sh" --stage="${stage}" &&
+  grep -q '^upgrade refused: the new service plan has no boundary for the provider helper' "${work}/upgrade.err" ||
+  { echo 'a plan without the provider helper'"'"'s boundary was not refused by its check' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+mutate_upgrader "|| refuse 'the new service plan has no boundary for the provider helper'" '|| true'
+if refused_upgrade provider-helper-without-boundary "${work}/upgrader.sh" --stage="${stage}" >/dev/null 2>&1; then escaped_upgrade skip-provider-helper-boundary-check; fi
+no_provider
+upgrade_ok scripts/upgrade.sh "${stage}"
+provider_works || { echo "the provider helper did not come back whole: $(said)" >&2; exit 1; }
 serves
 echo 'Upgrader mutations in both directions failed their intended checks; the host runs stage A again'
 
@@ -564,6 +669,7 @@ done
 test ! -e /usr/local/libexec/keybash
 checker_absent && test ! -e /run/keybash-updates || { echo 'uninstall left the update checker' >&2; exit 1; }
 sender_absent && test ! -e /run/keybash-alerts || { echo 'uninstall left the alert sender' >&2; exit 1; }
+provider_absent && test ! -e /run/keybash-provider || { echo 'uninstall left the provider helper' >&2; exit 1; }
 sudo -n test -f /var/lib/keybash/custody.db
 sudo -n test -f /etc/keybash/keys/instance.key
 if sudo -n sh scripts/install.sh ${base} >/dev/null 2>&1; then echo 'install reused leftover data' >&2; exit 1; fi
@@ -620,6 +726,15 @@ install_ok scripts/install.sh
 if ! sudo -n sh "${work}/mutant.sh" ${base} >/dev/null 2>"${work}/again.err" && grep -q '^install refused: .* already exists' "${work}/again.err"; then
   escaped skip-fresh-checks
 fi
+reset_host
+# Refusing direction: a plan whose provider helper lacks the stub resolver's
+# line stops the install before its first change, by that check's message.
+fresh_mutant
+mutate '--output="${work}/preview" >/dev/null ||' \
+  "--output=\"\${work}/preview\" >/dev/null && sed -i '/^IPAddressAllow=/d' \"\${work}/preview/keybash-provider.service\" ||"
+refused provider-helper-without-boundary "${work}/mutant.sh" ${base} &&
+  grep -q '^install refused: the service plan has no boundary for the provider helper' "${work}/refused.err" ||
+  { echo 'a plan without the provider helper'"'"'s boundary was not refused by its check' >&2; cat "${work}/refused.err" >&2; exit 1; }
 reset_host
 # Accepting direction: a valid install must succeed.
 fresh_mutant

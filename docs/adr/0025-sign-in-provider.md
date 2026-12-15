@@ -1,7 +1,7 @@
 # 0025 — Signing in through an organisation's provider (OpenID Connect)
 
-Date: 2026-12-15. Status: accepted; part 1a, the helper, built on 15
-December (below). It is the
+Date: 2026-12-15. Status: accepted; part 1, the helper and its units,
+built on 15 December (below). It is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -294,6 +294,9 @@ ADR 0020 fixes the rest:
   `id_token`. The helper keeps nothing and exits.
 - **The gateway's budget:** the socket starts at most 20 helpers a minute
   before systemd stops it, so the gateway asks far less.
+  - The helper's service may start as often. By systemd's default, a
+    sixth start within ten seconds fails and stops the socket, so six
+    sign-ins at once would turn sign-in off until root starts it again.
   - At most 2 requests at a time and 10 a minute, for everyone together.
     Past that, the page says to try again in a minute.
   - Keys are kept in memory, so a sign-in costs one exchange.
@@ -409,7 +412,7 @@ ADR 0020 fixes the rest:
      upgrade and removal scripts. CI's service lab checks the units on a
      real systemd, and the budget against the socket's limit. The units
      come with the scripts, since a test requires every planned unit to be
-     installed, upgraded and removed.
+     installed, upgraded and removed. Built (below).
 2. **Part 2, the gateway:**
    - 2a, the settings and the check: the two records, `/api/provider`,
      saving that checks the document and keys, the secret's end date, and
@@ -479,8 +482,9 @@ provider with a test account the maintainer chooses.
 ## Built so far
 
 Part 1a, the helper, is in `internal/provider` and `keybash ask-provider`.
-Nothing runs it yet: its units come with part 1b, and the gateway asks it
-from part 2.
+Part 1b, its units, is in the service plan and the installer, upgrade and
+removal scripts. Nothing asks the helper yet: the gateway does from
+part 2.
 
 ### What crosses the socket
 
@@ -556,6 +560,67 @@ from part 2.
     spaces, a verifier with a tilde, an ID token in bounds, a document in
     bounds, a public IPv6 address, and a document of the full bound, each
     refused.
+
+### Its units (part 1b)
+
+- **`keybash-provider.socket` and `keybash-provider.service`** are the
+  alert sender's line for line, but for their names, the command, and
+  `RuntimeMaxSec=15s`, over the 12 seconds the helper gives a question.
+  The socket is `/run/keybash-provider/ask.sock`, root and the gateway's
+  group, 0660, 20 starts a minute; the service runs as a user systemd
+  makes for the run, within 64 MiB and 16 tasks, with the checker's two
+  network lines.
+- **One line more than the sender:** `StartLimitIntervalSec=60s` and
+  `StartLimitBurst=20`, so the service may start as often as its socket
+  triggers it. Found while building the service lab's burst: systemd's
+  default of five starts in ten seconds fails the socket with
+  `service-start-limit-hit`, and the gateway's budget of ten a minute
+  would have tripped it. The sender and the checker start too seldom to
+  need it.
+- **The scripts:** `install.sh` checks the helper's boundary in the plan
+  before its first change and starts its socket with the others.
+  `upgrade.sh` carries the helper as a third pair, added to an install
+  without it, taken back off by a failed upgrade, refused by name when
+  half there. `uninstall.sh` removes both units and
+  `/run/keybash-provider`.
+
+### Tests of the units
+
+- **The plan:** `TestTheProviderHelperIsBoundedLikeTheSender` compares the
+  units with the sender's, line for line, for SSH and RDP installs, and
+  finds the two start-limit lines in the helper alone.
+  `TestEveryPlannedUnitIsInstalledUpgradedAndRemoved` finds the units in
+  each script.
+- **The service lab** (`TestKeybashSystemdServiceBoundary`, on a real
+  systemd):
+  - As the gateway, ten asks for Google's discovery document, two at a
+    time, each come back with a document whose issuer is Google's, and
+    the socket still listens after.
+  - The control: with systemd's default limit set in a drop-in, the same
+    burst leaves the socket failed with `service-start-limit-hit`.
+  - Another account is refused the socket, and the helper's two network
+    lines refuse a probe every private address but the stub resolver.
+- **The install lab:**
+  - The installed helper answers the gateway with Google's document and
+    refuses the worker.
+  - An upgrade adds it, alone and with the checker and the sender; a
+    failed one leaves it out; half a helper is refused by its message.
+  - Uninstall removes it.
+  - Mutations: a plan whose helper lacks the stub resolver's line is
+    refused by the installer's check and by the upgrader's, by their
+    messages, and without the upgrader's check the same upgrade goes
+    through.
+- **Sabotage, both directions,** 23 one-line cases on the plan and the
+  scripts, each failing its test.
+  - Loosened: the default start limit kept, the start interval dropped,
+    more time, the stub resolver's line dropped, the kernel boundary
+    emptied, the socket open to everyone, the gateway's own account, Keybash's
+    data readable, the socket's limit raised, another command, the
+    sender's socket taken or required, a capability given, a private
+    resolver let through, the units left out of the plan, and each script
+    without the helper.
+  - Tightened: a stricter start interval, less memory, the gateway shut
+    out, less time than the helper's 12 seconds, and fewer tasks.
 
 ## Tests, when built
 
