@@ -1,6 +1,7 @@
 # 0025 — Signing in through an organisation's provider (OpenID Connect)
 
-Date: 2026-12-15. Status: proposed; design only, nothing built. It is the
+Date: 2026-12-15. Status: accepted; part 1a, the helper, built on 15
+December (below). It is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -400,15 +401,15 @@ ADR 0020 fixes the rest:
 
 ## Order of work
 
-1. **Part 1, the helper:**
-   - `keybash ask-provider` and its two units, with the network rules at
-     both ends;
-   - the installer, upgrade and removal scripts.
-
-   Tests use a fake provider on loopback, reached through a test-only seam.
-   CI's service lab checks the units on a real systemd, and the budget
-   against the socket's limit. It comes in two steps, 1a and 1b, as the
-   alert sender did.
+1. **Part 1, the helper,** in two steps:
+   - 1a, `keybash ask-provider` itself, with the network rule in its code.
+     Tests use a fake provider on loopback, reached through a test-only
+     seam. Built (below).
+   - 1b, its two units with the kernel's network rule, and the installer,
+     upgrade and removal scripts. CI's service lab checks the units on a
+     real systemd, and the budget against the socket's limit. The units
+     come with the scripts, since a test requires every planned unit to be
+     installed, upgraded and removed.
 2. **Part 2, the gateway:**
    - 2a, the settings and the check: the two records, `/api/provider`,
      saving that checks the document and keys, the secret's end date, and
@@ -474,6 +475,87 @@ provider with a test account the maintainer chooses.
   update checker.
 - **A provider broken into** can pass its own step for a person. The second
   factor is what then stands in the way.
+
+## Built so far
+
+Part 1a, the helper, is in `internal/provider` and `keybash ask-provider`.
+Nothing runs it yet: its units come with part 1b, and the gateway asks it
+from part 2.
+
+### What crosses the socket
+
+- **Two questions:** **Fetch**, a GET of one address that must answer
+  with one JSON object; and **Exchange**, a POST of one code to the token
+  endpoint. The helper knows nothing of discovery: the gateway names every
+  address, so the same Fetch reads the discovery document and the keys.
+- **Every address** is HTTPS, a lower-case DNS name of two labels or more
+  and never an address, the port it names or 443, with no user, no
+  fragment, and only printable ASCII, at most 2048 bytes. Go's parser
+  already refuses a percent-coded host.
+- **An exchange** also carries the way the client proves itself (Basic,
+  Post or Assertion), the client ID and the secret (printable ASCII, 255
+  and 512 bytes at most), or the signed assertion (a compact JWS of 8 KiB
+  at most), the code (printable, no space, 4096 bytes at most), the PKCE
+  verifier (43 to 128 unreserved characters) and the address back, checked
+  like any address.
+- **Checked on both sides:** the gateway checks a request before it asks,
+  and the helper again after it reads it. Every field goes with its length,
+  and nothing may follow the last.
+- **The answer:** one status, and with OK only, the body after its
+  length: a JSON object of 64 KiB at most, or the ID token alone, of 16 KiB
+  at most.
+- **The statuses:** OK; Invalid; No name; Not public; Unreachable;
+  Untrusted; Too large; Refused, for another status or a redirect; Client
+  refused, for `invalid_client`, `unauthorized_client` or a 401; Grant
+  refused, for `invalid_grant`; Busy, for a 429 or a failure on the
+  provider's side. None repeats what the provider said.
+
+### Choices made while building
+
+- **No redirect, and one host per request:** the client's dial refuses
+  any host:port but the one asked, and it follows no redirect, which Go
+  would follow with a POST's body after a 307.
+- **One way to prove the client:** with Basic, the ID and secret go only
+  in the header, each form-encoded first as RFC 6749 2.3.1 says, and the
+  body has no `client_id`. With Post or Assertion, nothing goes in the
+  header.
+- **Only the ID token comes back** from an exchange, and only in JWS
+  form. The access and refresh tokens are read and dropped. Keybash asks
+  for no refresh token, but some providers send one anyway.
+- **Times:** 12 seconds inside the helper, under the unit's 15; 20
+  seconds for the gateway's whole call.
+
+### Tests
+
+- **Shape:** `TestProviderRequestsAreCheckedBeforeAnything`,
+  `TestProviderRequestsAreReadOnlyInTheirShape` and
+  `TestProviderAnswersAreReadOnlyInTheirShape`.
+- **Fetch and exchange:** `TestAFetchGetsOneDocument` and
+  `TestAnExchangeReturnsOnlyTheIDToken`.
+- **Network:** `TestTheHelperGoesOnlyOverVerifiedTLS` and
+  `TestTheHelperDialsOnlyPublicAddresses`.
+- **The socket:** `TestTheGatewayAndTheHelperSpeakOverTheSocket` and
+  `TestTheGatewayReadsOnlyAnAnswer`. They run on Linux only, as the
+  sender's do, since Windows' AF_UNIX loses a half-close now and then.
+- **The command:** `TestTheCheckerRunsOnlyFromItsSocket` refuses
+  `keybash ask-provider` run by hand, with an option or an address, or
+  from another process's socket.
+- **Sabotage, both directions,** 30 cases, each failing its test.
+  - The checks loosened: plain HTTP, an address taken as a name, a user
+    in the address, a short verifier, a secret too long, a line break in a
+    client ID, a fetch carrying a client, a byte after the last field, an
+    ID token over its bound, a way of two bytes.
+  - The network loosened: a redirect followed, the client reaching
+    another host, a private address dialled, another port dialled, TLS
+    not verified.
+  - What comes back: the whole token answer handed back, the secret sent
+    two ways, a page taken as a document, the Basic pair not form-encoded.
+  - Failures blurred: a refused code, a refused client, and an answer too
+    large not told apart.
+  - The other way: a named port, an address with a query, a secret with
+    spaces, a verifier with a tilde, an ID token in bounds, a document in
+    bounds, a public IPv6 address, and a document of the full bound, each
+    refused.
 
 ## Tests, when built
 
