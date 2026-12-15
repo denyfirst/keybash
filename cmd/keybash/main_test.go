@@ -54,7 +54,8 @@ func TestOperatorRemoteFlagsAndProtocolGate(t *testing.T) {
 // The update checker answers only on the socket systemd started it with: run
 // by hand, with options, or with another process's socket, it refuses before
 // it reaches the network. So does the alert sender (ADR 0024), which takes no
-// setting on its command line either: they come on its socket.
+// setting on its command line either: they come on its socket. And so does
+// the sign-in provider's helper (ADR 0025).
 func TestTheCheckerRunsOnlyFromItsSocket(t *testing.T) {
 	var output bytes.Buffer
 	for name, c := range map[string]struct {
@@ -74,6 +75,14 @@ func TestTheCheckerRunsOnlyFromItsSocket(t *testing.T) {
 		"the sender with two sockets":   {[]string{"send-alert"}, strconv.Itoa(os.Getpid()), "2"},
 		"the sender with no socket":     {[]string{"send-alert"}, strconv.Itoa(os.Getpid()), "0"},
 		"the sender under another name": {[]string{"send-alerts"}, strconv.Itoa(os.Getpid()), "1"},
+		// The sign-in provider's helper (ADR 0025) the same way.
+		"the helper by hand":            {[]string{"ask-provider"}, "", ""},
+		"the helper with an option":     {[]string{"ask-provider", "--data=/var/lib/keybash"}, "", ""},
+		"the helper with an address":    {[]string{"ask-provider", "https://login.example.com"}, strconv.Itoa(os.Getpid()), "1"},
+		"another process's helper":      {[]string{"ask-provider"}, "1", "1"},
+		"the helper with two sockets":   {[]string{"ask-provider"}, strconv.Itoa(os.Getpid()), "2"},
+		"the helper with no socket":     {[]string{"ask-provider"}, strconv.Itoa(os.Getpid()), "0"},
+		"the helper under another name": {[]string{"ask-providers"}, strconv.Itoa(os.Getpid()), "1"},
 	} {
 		t.Setenv("LISTEN_PID", c.pid)
 		t.Setenv("LISTEN_FDS", c.fds)
