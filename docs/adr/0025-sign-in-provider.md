@@ -1,0 +1,501 @@
+# 0025 — Signing in through an organisation's provider (OpenID Connect)
+
+Date: 2026-12-15. Status: proposed; design only, nothing built. It is the
+last feature in the order approved on 10 December (passkeys, alerts, then
+OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
+maintainer asked for the safest choice in each case (7 December). On 15
+December they agreed to build it on these conditions:
+
+- off until an administrator sets it up;
+- only the person's ID kept from the provider;
+- the gateway's network unchanged;
+- Keybash's own second factor kept.
+
+A review of the first draft found that an ID alone cannot show that the
+right person was linked. So the one round trip that makes a link also asks
+for the account's name, compares it with the name the administrator typed,
+and keeps nothing of it (below). Every other sign-in asks for the ID alone.
+
+## Context
+
+Today a person signs in with a Keybash password and the code from their
+phone, or with a passkey where Keybash has a name (ADR 0022).
+
+A team often already has an account for each person at its organisation's
+sign-in provider. That may be Microsoft Entra ID, Google Workspace or Okta,
+or one the organisation runs itself, such as Keycloak or Authentik. Such a
+team then keeps a second password per person in Keybash. When someone
+leaves, IT turns off their account at the provider, and an administrator
+must also remember to block them in Keybash.
+
+OpenID Connect lets Keybash ask the provider who someone is:
+
+1. The browser goes to the provider, and the person signs in there.
+2. The provider sends the browser back with a code.
+3. Keybash exchanges the code for a signed statement naming the person,
+   the ID token.
+
+Keybash never sees the person's password at the provider.
+
+Three things stand in the way here:
+
+- **The network lock:** the gateway reaches only loopback, the networks
+  people connect from and the networks servers are in, and only root
+  changes that (ADR 0013, ADR 0024). A provider is somewhere else, and an
+  administrator's setting must never widen what the gateway reaches.
+- **The promise:** no cloud account and no outside identity provider is
+  needed for daily work (`README.md`, `PRODUCT-PLAN.md`). That must stay
+  true.
+- **The provider joins sign-in:** a provider that is broken into, or down,
+  must neither hand out Keybash nor lock it.
+
+ADR 0020 fixes the rest:
+
+- it is free;
+- an administrator invites the person and links their identity;
+- nobody gets an account by signing in;
+- Keybash's own second factor stays required;
+- there are no groups and no provisioning.
+
+## Decision
+
+### Off until set up
+
+- **Nothing changes** until an administrator sets up a provider.
+  - The sign-in page then offers **Sign in with Name** under the password
+    fields, where Name is what the administrator called the provider.
+  - Without a provider, nothing about one appears anywhere.
+- **A team only:** in Just me (ADR 0021) the card is hidden. Only
+  administrators sign in there, and administrators never use the provider
+  (below).
+- **Only under a name,** as passkeys are: browsers must reach Keybash by a
+  DNS name (`--server-name`).
+  - The provider sends the browser back to one exact HTTPS address, and
+    several providers refuse a bare IP address.
+  - Google also refuses a name outside the public suffix list, such as
+    `keybash.lan`. It needs a name under a real domain, which may still
+    resolve only inside the network.
+  - Under an address, the card says why there is no provider.
+  - A later change of name or port changes the address the provider sends
+    people back to, and the card says to update it at the provider.
+- **One provider** for the installation.
+
+### Who signs in with it
+
+- **One way per person:** each person signs in either with a Keybash
+  password or with the provider, not both.
+  - A person turned off at the provider is then turned off here too.
+  - People and the person's own page say which way they use.
+- **Not administrators:** users, approvers and auditors may use the
+  provider. An administrator always signs in with Keybash's own password or
+  passkeys.
+  - A provider that is broken into then cannot hand anyone the keys to
+    Keybash.
+  - A provider that is down cannot lock the administrators out.
+- **The store holds that rule, not only the pages.** A record that is both
+  an administrator and a provider person is refused like any other
+  inconsistent record. So the store refuses:
+  - an invite as an administrator through the provider;
+  - Reset access → Both that would move an administrator to the provider;
+  - making a provider person an administrator, until they move to a
+    Keybash password (below).
+
+  On the console, `account-recover --admin` on a provider person moves them
+  to a Keybash password and drops their link.
+- **The second factor stays:** after the provider, Keybash asks for the
+  person's code, a recovery code or a passkey, exactly as it asks after a
+  password.
+  - With Passkeys only, it asks for a passkey alone.
+  - The provider takes the place of the password and of nothing else.
+- **A passkey alone does not sign them in.** For a provider person, **Sign
+  in with a passkey** says to sign in with the provider first. Otherwise
+  the provider would have no say over someone who still holds a passkey.
+- **Confirming a change** within ten minutes asks for the code or a
+  passkey, as now. The provider is not asked again.
+
+### How a person is linked
+
+- **Only through an invite:** nobody gets an account by signing in at the
+  provider, and nobody gets into one that way either.
+- **The administrator names the account.** An invite through the provider
+  takes a role and the person's account name at the provider, as IT knows
+  it, for example `aysel@example.com`.
+- **The invite makes the link:**
+  1. The person chooses **I have an invite** and enters their username and
+     the one-time code.
+  2. Keybash sends them to the provider with `prompt=login`, so the
+     provider asks them to sign in again and shows which account they use.
+     It asks for the scopes `openid profile email`, this once only.
+  3. When they come back, Keybash compares the account name the
+     administrator typed, ignoring case, with:
+     - `preferred_username`; or
+     - `email`, only when `email_verified` is true.
+
+     With Google, `hd` must also equal the domain of that name, so a
+     personal Google account under the same address does not pass.
+  4. When the names match, Keybash stores the provider's issuer and that
+     person's ID there (`sub`) on their account, and drops every other
+     claim.
+  5. They set up their phone. They choose no password.
+- **Another account comes back** (a colleague's, signed in on the same
+  computer): nothing is linked, and the invite still waits. The page says
+  that this is not the account the invite is for, and to sign out at the
+  provider and try again. Activity records the refusal.
+- **No unverified e-mail:** an `email` without `email_verified` true is
+  never compared. Entra ID sends none, so the comparison uses its
+  `preferred_username`. Trusting an unverified address is a known way to
+  take over accounts.
+- **How ADR 0020's "links their identity" is done:**
+  - The administrator decides who signs in with the provider, and as which
+    account.
+  - The provider confirms that account once.
+  - From then on, only the ID is used.
+
+  The account name stays on the person's page, as the administrator typed
+  it, so IT can check it.
+- **One ID, one person:** an ID already linked to another account is
+  refused.
+- **Moving an existing person** either way is **Reset access → Both**,
+  with the new way chosen.
+  - Their password or link stops at once, and so does their phone.
+  - They accept a new invite, and their servers stay.
+  - As Both does today, their passkeys are removed.
+- **Reset access → Their authenticator** works for a provider person as for
+  anyone else. **Their password** is not offered, since they have none.
+- **The code's holder:** as with every invite today, the administrator who
+  makes the code could accept it themselves. Here, they would also need to
+  sign in as the named account at the provider. Activity records who
+  invited, and when and from where the invite was accepted.
+
+### Setting it up
+
+- **Where:** People, on a **Sign-in provider** card, for administrators
+  only.
+- **The fields:**
+  - **The name on the button:** up to 32 letters, digits, spaces, `.`, `-`
+    and `&`.
+  - **The issuer,** copied from the provider's own discovery document:
+    an HTTPS address with a DNS name, with no query or fragment.
+    - Keybash compares it exactly, so a trailing `/` counts, as Authentik
+      writes it.
+    - Entra ID's names the tenant by its ID, not its domain:
+      `https://login.microsoftonline.com/<tenant ID>/v2.0`.
+  - **The client ID.**
+  - **How Keybash proves itself to the provider:**
+    - **A key** (`private_key_jwt`), offered first whenever the provider's
+      document lists it. Entra ID, Okta and Keycloak take one.
+    - **A secret,** otherwise. Google takes only a secret.
+  - **The secret's end date** (optional): Entra ID's secrets end after at
+    most two years. Thirty days before that date, the card is marked and
+    a Health alert is sent (ADR 0024), before anyone is locked out.
+- **The key:** Keybash makes an RSA key of 3072 bits and a certificate for
+  it, valid for two years.
+  - The card offers the certificate to download and give to the provider.
+    The private key never leaves the sealed store.
+  - The gateway signs each client assertion: RS256, a life of 60 seconds,
+    a unique `jti`, and the token endpoint as its audience. It hands the
+    helper only the signed assertion, never the key.
+  - Thirty days before the certificate ends, the card and a Health alert
+    say so. **Make a new key** keeps the old one working until the new one
+    first succeeds.
+- **The address to give the provider:** the card shows the exact address,
+  port included, with **Copy**. Providers call it the redirect URI. For
+  example: `https://keybash.example.com:8443/signin/provider/back`.
+- **Saving checks the provider first.** Keybash fetches the provider's
+  discovery document and its keys. It saves only when:
+  - the document names exactly the issuer typed;
+  - every endpoint in it is HTTPS;
+  - `id_token_signing_alg_values_supported` names an algorithm Keybash
+    accepts (below);
+  - the keys hold at least one usable signing key for it.
+
+  Keys of other kinds are ignored, not refused. Authentik with no signing
+  key signs with its client secret (HS256), which Keybash refuses; the
+  card says to give the provider a signing key.
+- **Kept from the save:** the endpoints, and whether the provider says it
+  sends `iss` back. They stay until the next save. Only the keys are
+  fetched again later.
+- **Fresh proof:** setting a provider up, changing it and turning it off
+  each need a factor proved within ten minutes. Activity records each
+  change, and never the secret or the key.
+- **The secret and the key are sealed** in a record of their own, like the
+  alert secrets. The page never gets either back, and an empty secret field
+  keeps the saved one.
+- **Turning it off** is the quick answer to a provider that is broken into.
+  - It stops every provider sign-in at once.
+  - It ends every session that began through the provider.
+  - The links stay stored, unused. Turning it on again with the same
+    issuer and client ID brings them back.
+  - The sheet says how many people cannot sign in until then.
+- **A different issuer or client ID drops every link.**
+  - An ID means something only at its own issuer.
+  - Entra ID gives each application its own IDs, so a new application
+    registration means new IDs.
+  - The sheet says how many people will need Reset access → Both.
+  - Changing the secret or making a new key keeps the links.
+- **Any change** also drops every sign-in still waiting at the provider:
+  each one is bound to the settings it started with.
+- **A refused client:** an exchange the provider refuses for Keybash's own
+  client, such as an expired secret, is recorded and marks the card. It is
+  a Health alert.
+
+### What leaves the server, and what comes back
+
+- **Asked for:** the scope `openid` at every sign-in. Making a link also
+  asks for `profile` and `email`, this once only, to compare the name
+  (above).
+- **Kept:** the issuer and the `sub` on the person's account.
+  - From the ID token Keybash reads `iss`, `sub`, `aud`, `azp`, `exp`,
+    `iat` and `nonce`, and while linking also `preferred_username`,
+    `email`, `email_verified` and `hd`. It keeps none of the last four.
+  - It never stores the token.
+  - It uses no access token and asks for no refresh token.
+- **What the provider sees:**
+  - that this person signs in to this Keybash, at its address, and when;
+  - the address of the person's browser;
+  - the Keybash server's address, when Keybash fetches keys and exchanges
+    a code.
+
+  Nothing about servers, sessions, Activity, passwords or keys reaches it.
+- **A provider of one's own:** with a provider the organisation runs
+  itself, even that stays inside the organisation. The guide says so.
+- **The card says it:** it lists what the provider sees, as Installation
+  lists what is sent.
+
+### The provider's helper
+
+- **The gateway stays locked.** A separate helper talks to the provider:
+  `keybash ask-provider` in `keybash-provider.service`.
+  - systemd starts it for each request on `keybash-provider.socket`:
+    `/run/keybash-provider/ask.sock`, owned by root, group
+    `keybash-gateway`, mode 0660.
+  - It is built like the alert sender: a temporary user of its own
+    (`DynamicUser`), no access to Keybash's data, no capabilities, and a
+    read-only system.
+  - It gets at most 15 seconds, 64 MiB and 16 tasks, inside `keybash.slice`.
+- **Its network:**
+  - The kernel denies it the update checker's list
+    (`servicepolicy.CheckerDeny`).
+  - In code it dials only public addresses, on the port each address
+    names, or 443 when it names none.
+  - It uses TLS 1.2 or later, and checks the name against the system's
+    certificate authorities.
+  - It follows no redirect. Go's client would send a POST's body again to
+    wherever a 307 points, secret included.
+- **Three questions, nothing more:**
+  - the discovery document;
+  - the keys at its `jwks_uri`;
+  - the code exchange at its `token_endpoint`, carrying the code, the PKCE
+    verifier, the address it came back to, the client ID, and either the
+    secret or the gateway's signed assertion.
+
+  Each answer is bounded to 64 KiB. The exchange hands back only the
+  `id_token`. The helper keeps nothing and exits.
+- **The gateway's budget:** the socket starts at most 20 helpers a minute
+  before systemd stops it, so the gateway asks far less.
+  - At most 2 requests at a time and 10 a minute, for everyone together.
+    Past that, the page says to try again in a minute.
+  - Keys are kept in memory, so a sign-in costs one exchange.
+  - **Sign in with Name** starts nothing while nobody signs in with the
+    provider and no provider invite waits. Strangers cannot use up the
+    budget of an installation that has no provider people.
+  - The service lab will show the budget holds under the socket's limit.
+- **The gateway decides:** the helper only fetches. The gateway parses the
+  document and the keys, and checks the ID token itself.
+  - A helper taken over through a flaw in its TLS or HTTP handling could
+    hand the gateway false keys, and so a false ID.
+  - That is one reason the second factor stays. The helper holds no
+    Keybash data to take, and never the client key.
+- **Names:** like the update checker, it resolves names through
+  systemd-resolved or a public DNS server. A DNS server on a private
+  network is out of its reach, and `INSTALL.md` will say so.
+
+### How Keybash checks a sign-in
+
+- **The flow:** the authorization code flow.
+  - It always uses PKCE (`S256`), `state` and `nonce`.
+  - The request is `response_type=code` and `response_mode=query`.
+  - The client proves itself with the key, or with `client_secret_basic`,
+    or with `client_secret_post` when the document offers only that.
+- **Starting:** a POST, with the same Origin, `Sec-Fetch-Site` and
+  request-header checks as sign-in today.
+  - Keybash makes the state, the nonce and the PKCE verifier, 32 random
+    bytes each, and keeps them in memory for five minutes, with the
+    settings they started under.
+  - They are bound to a short sign-in cookie: `__Host-` prefixed, HttpOnly,
+    Secure and SameSite=Lax, so it comes back on the provider's redirect.
+  - Keybash then sends the browser to the authorization endpoint.
+  - Waiting starts are bounded, and refused past the bound, as passkey
+    challenges are.
+- **Coming back:** `GET /signin/provider/back` is the only GET that signs
+  anyone in.
+  - It needs the cookie and the matching state, and each is used once.
+  - A link someone else sends arrives without the cookie, so it cannot sign
+    a browser in as them.
+  - `iss` in the answer (RFC 9207) must equal the issuer. When the provider
+    said it sends `iss`, an answer without it is refused.
+  - An `error` from the provider becomes a fixed sentence.
+- **The ID token:**
+  - It is a compact JWS of at most 16 KiB.
+  - Only RS256, PS256 (RSA of 2048 to 4096 bits), ES256 and EdDSA
+    (Ed25519) are accepted. `none` and every HMAC algorithm are refused.
+  - The key must be a signing key (`use` absent or `sig`), of the right
+    type, with no other `alg`. It is the key its `kid` names, or the only
+    such key.
+  - `iss` equals the issuer exactly. Google writes it two ways, so for
+    `https://accounts.google.com` alone `accounts.google.com` also passes,
+    as Google documents.
+  - `aud` holds the client ID. When `azp` is present, or `aud` holds more
+    than one value, `azp` equals the client ID.
+  - `exp` is in the future and `iat` is not. One minute of clock difference
+    is allowed, and `iat` is at most ten minutes old.
+  - `nonce` equals the one sent.
+  - `sub` is present, and 1 to 255 bytes long.
+- **Keys:** kept in memory, and fetched again once a day, or when a token
+  names an unknown `kid`, at most once a minute.
+- **Then:**
+  - The issuer and `sub` must name an account.
+  - The account must not be blocked, and must use the provider.
+  - The second step then follows, as after a password.
+
+  Anything else is refused with one sentence: "Name signed you in, but
+  this Keybash does not let that account in."
+- **Limits:** provider sign-ins count with password sign-ins, per address
+  and per person.
+
+### Activity
+
+- **The provider:** setting it up, changing it and turning it off, with
+  who did it and what changed: the name, the issuer, the client ID, and
+  whether a secret or a key is used. Never the secret or the key.
+- **An invite** says which way the person signs in, and through the
+  provider, which account name. Accepting it records the link, and an
+  account that did not match is recorded as refused.
+- **A sign-in** records that it was through the provider, and which second
+  factor followed. Turning the provider off records the sessions it ended.
+- **Refused provider sign-ins** are grouped with other refused sign-ins,
+  every ten minutes per address, with the reason in one word: not linked,
+  token refused, or provider said no.
+  - An ID that matches nobody is not stored, as unknown names are not.
+  - They count in the same groups, so ten or more still make a Security
+    alert.
+
+### Storage
+
+- **The account record:**
+  - holds the way the person signs in (`password` or `provider`), and for
+    a provider person the account name typed, the issuer and the `sub`;
+  - leaves them out when empty, so older records keep their schema;
+  - is refused when it is an administrator and a provider person at once.
+- **The settings,** and the secret or key, are two sealed records in
+  `installation-v1`, like the alerts' records.
+- **One ID, one account:** a copy holds at most 256 accounts, so the check
+  reads them.
+- **Backups and restores:**
+  - A backup keeps the settings and the links.
+  - **A restore drops every link,** as it removes every passkey (ADR 0022).
+    An older backup would otherwise bring back a link removed for a
+    reason. Provider people then need Reset access → Both, as everyone
+    already needs a new phone after a restore (ADR 0015).
+
+## Order of work
+
+1. **Part 1, the helper:**
+   - `keybash ask-provider` and its two units, with the network rules at
+     both ends;
+   - the installer, upgrade and removal scripts.
+
+   Tests use a fake provider on loopback, reached through a test-only seam.
+   CI's service lab checks the units on a real systemd, and the budget
+   against the socket's limit. It comes in two steps, 1a and 1b, as the
+   alert sender did.
+2. **Part 2, the gateway:**
+   - 2a, the settings and the check: the two records, `/api/provider`,
+     saving that checks the document and keys, the secret's end date, and
+     the ID token check. Tests use tokens they sign themselves, and
+     sabotage breaks each check in turn.
+   - 2b, signing in: start and back, linking through an invite with the
+     name compared, the second step, one way per person, administrators
+     refused in the store, Reset access → Both with the way chosen, the
+     budget, turning off, and Activity.
+   - 2c, the key: making it and its certificate, signed assertions, a new
+     key beside the old one, and the warning before it ends.
+3. **Part 3, the pages:**
+   - People's card and its sheet, the choice and account name in Invite,
+     the button on the sign-in page, Your account and the person's page;
+   - `GUIDE.md` and `INSTALL.md`, a line in `PRODUCT-PLAN.md`, and
+     `CUSTODY-LAB.md`'s "no external authentication";
+   - a browser test against a fake provider.
+4. **Part 4, a provider on a private network:**
+   - a root option at installation that names the provider's address and
+     port, and its certificate authority when it has its own;
+   - the helper dials that one private address, and no other private one.
+
+   The gateway's own lock is unchanged.
+
+**The live check:** Keycloak on a test VM through part 4, and one public
+provider with a test account the maintainer chooses.
+
+## Consequences
+
+- **Leaving takes one step:** a person turned off at the provider cannot
+  start a new Keybash sign-in.
+- **One password fewer** for each person who uses it.
+- **An outside dependency** for those people: while the provider is down,
+  they cannot sign in. Administrators still can, and can move them to a
+  password.
+- **The provider knows** when each of them signs in.
+
+## Limits
+
+- **The provider's step is the provider's policy:** a browser already
+  signed in there passes it without a password, for as long as the
+  provider keeps that session. Keybash's own second factor is asked every
+  time.
+- **Checked at sign-in only:** a person turned off at the provider keeps an
+  open Keybash session until its limits end it (15 minutes idle, 8 hours at
+  most).
+  - **End and block** on Sessions ends it at once.
+  - There is no logout from the provider's side, and no refresh token.
+- **Someone who administers both** Keybash and the provider can become a
+  provider person: reset their password at the provider, then use Reset
+  access → Their authenticator here. Activity records the reset. Where that
+  matters, keep the two roles with different people.
+- **IDs that come back:** Keybash trusts the provider never to give a
+  person's ID to someone else. Authentik must keep its default, an ID made
+  from a hash of the user's ID. Its username and e-mail modes let a new
+  user inherit an old user's ID, and the guide will say so.
+- **Administrators never use it.**
+- **One provider,** with no groups, no roles from the provider, no
+  automatic accounts and no SCIM. SAML and LDAP are Business candidates
+  (ADR 0020).
+- **Needs a name,** as passkeys do. Google needs one under a real domain.
+- **Public providers only** until part 4. Names resolve as they do for the
+  update checker.
+- **A provider broken into** can pass its own step for a person. The second
+  factor is what then stands in the way.
+
+## Tests, when built
+
+- **Sabotage, both directions,** for every ID token check:
+  - `none` and HMAC accepted, an encryption key used to verify, the wrong
+    issuer or audience, a missing `azp`;
+  - an expired token, `iat` in the future, a wrong nonce;
+  - a missing cookie, a state used twice, a missing or mismatched `iss`
+    parameter;
+  - an unknown `kid`, an RSA key below 2048 bits;
+  - a sign-in begun under old settings.
+- **Linking:** another account's name, an unverified e-mail, Google
+  without the right `hd`, an ID linked twice, an administrator refused in
+  the store, a passkey alone refused for a provider person, and a password
+  refused for one.
+- **Turning off and changing:** turning off stops sign-in and ends the
+  sessions it began, and a new issuer or client ID drops the links.
+- **The helper:** it refuses private addresses and every redirect, and the
+  budget holds under the socket's limit.
+- **The key:** the assertion verifies with the certificate, the helper
+  never receives the key, and a new key keeps the old one until it works.
+- **No leaks:** the secret and the key never appear in Activity, a log or
+  a page.
+- **In a browser,** against a fake provider; and **on a real systemd,** in
+  the service lab.

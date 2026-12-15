@@ -22,7 +22,8 @@ to rule out both.
 - Everything in this repository today, and everything added to it later.
 - Among others: access on request and approvers (ADR 0019), blocked and
   time-limited access (ADR 0016), backups, updates, Activity, restricted
-  accounts (`restrict,command=…` keys), and simple OIDC sign-in once built.
+  accounts (`restrict,command=…` keys), and simple OIDC sign-in (ADR 0025)
+  once built.
 - **Simple OIDC** means: an administrator invites the person and links their
   identity at the provider; nobody gets an account by signing in; Keybash's
   own second factor stays required; no groups and no provisioning.

@@ -180,6 +180,11 @@ trust boundary.
 - Passkeys, as ADR 0022 settles them: only where browsers reach Keybash by a
   name, unlocked by the person, with no outside library. TOTP is not claimed
   to resist phishing the way passkeys do.
+- Signing in through an organisation's provider (OpenID Connect), as ADR 0025
+  settles it, once built: off until an administrator sets one up, for people
+  who are not administrators, only through an invite for an account name
+  the provider confirms once, keeping only an ID from it, and with
+  Keybash's own second factor still asked.
 - The first account is created only with a one-time secret given to the local
   administrator. There is no default password and no open registration.
 - Secure, HttpOnly, SameSite cookies, CSRF protection, sign-in rate limits and
