@@ -20,7 +20,7 @@ func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 	c.RDPWorkerDigest = strings.Repeat("b", 64)
 	c.RDPRuntimeDigest = strings.Repeat("c", 64)
 	files, e := Render(c)
-	if e != nil || len(files) != 9 {
+	if e != nil || len(files) != 11 {
 		t.Fatal("valid RDP service plan refused")
 	}
 	for _, required := range []string{"Slice=keybash.slice", "PrivateNetwork=yes", "KillMode=control-group", "--role=rdp-manager", "--runtime-sha256=" + c.RDPRuntimeDigest, "--worker-sha256=" + c.RDPWorkerDigest, "InaccessiblePaths=-/var/lib/keybash -/etc/keybash/keys -/etc/keybash/tls"} {
@@ -52,7 +52,7 @@ func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 func TestServicePlanFiniteIdentityAndInjection(t *testing.T) {
 	c := fixtureConfig()
 	files, err := Render(c)
-	if err != nil || len(files) != 8 || !strings.Contains(files["keybash.slice"], "MemoryMax=1024M\nMemorySwapMax=0\nTasksMax=512") {
+	if err != nil || len(files) != 10 || !strings.Contains(files["keybash.slice"], "MemoryMax=1024M\nMemorySwapMax=0\nTasksMax=512") {
 		t.Fatal("valid finite service plan refused")
 	}
 	for _, name := range []string{"keybash-gateway.service", "keybash-ssh-manager.service"} {
@@ -248,6 +248,33 @@ func TestTheCheckerIsBoundedLikeAStranger(t *testing.T) {
 	}
 }
 
+// sameUnit checks that unit's text is the model's line for line, but for
+// the lines differ names by key, which must read as given.
+func sameUnit(t *testing.T, unit, ours, model string, differ map[string]string) {
+	t.Helper()
+	a, b := strings.Split(ours, "\n"), strings.Split(model, "\n")
+	if len(a) != len(b) {
+		t.Fatalf("%s has %d lines, its model %d", unit, len(a), len(b))
+	}
+	used := 0
+	for i := range a {
+		key, _, _ := strings.Cut(b[i], "=")
+		if want, ok := differ[key]; ok {
+			used++
+			if a[i] != want {
+				t.Errorf("%s: %q, want %q", unit, a[i], want)
+			}
+			continue
+		}
+		if a[i] != b[i] {
+			t.Errorf("%s: %q where its model has %q", unit, a[i], b[i])
+		}
+	}
+	if used != len(differ) {
+		t.Errorf("%s: %d of %d differences found", unit, used, len(differ))
+	}
+}
+
 // The alert sender's units (ADR 0024): only the gateway's group may reach its
 // socket, and the sender is sandboxed line for line like the update checker,
 // with the same kernel boundary, but runs its own command within smaller
@@ -257,29 +284,9 @@ func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	same := func(unit string, ours, theirs string, differ map[string]string) {
+	same := func(unit, ours, theirs string, differ map[string]string) {
 		t.Helper()
-		a, b := strings.Split(ours, "\n"), strings.Split(theirs, "\n")
-		if len(a) != len(b) {
-			t.Fatalf("%s has %d lines, the checker's %d", unit, len(a), len(b))
-		}
-		used := 0
-		for i := range a {
-			key, _, _ := strings.Cut(b[i], "=")
-			if want, ok := differ[key]; ok {
-				used++
-				if a[i] != want {
-					t.Errorf("%s: %q, want %q", unit, a[i], want)
-				}
-				continue
-			}
-			if a[i] != b[i] {
-				t.Errorf("%s: %q where the checker has %q", unit, a[i], b[i])
-			}
-		}
-		if used != len(differ) {
-			t.Errorf("%s: %d of %d differences found", unit, used, len(differ))
-		}
+		sameUnit(t, unit, ours, theirs, differ)
 	}
 	same("keybash-alerts.socket", files["keybash-alerts.socket"], files["keybash-updates.socket"], map[string]string{
 		"Description":       "Description=Keybash alert socket",
@@ -306,6 +313,58 @@ func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
 	}
 	if strings.Contains(files["keybash-gateway.service"], "keybash-alerts") || strings.Contains(files["keybash-updates.service"], "keybash-alerts") {
 		t.Error("another unit names the sender")
+	}
+}
+
+// The sign-in provider's helper's units (ADR 0025): only the gateway's
+// group may reach its socket, and the helper is sandboxed line for line
+// like the alert sender, with the same kernel boundary and limits, but runs
+// its own command for at most 15 seconds, over the 12 it gives a question,
+// and may start 20 times a minute, as its socket triggers it.
+func TestTheProviderHelperIsBoundedLikeTheSender(t *testing.T) {
+	c := fixtureConfig()
+	c.RDPWorkerDigest, c.RDPRuntimeDigest = strings.Repeat("b", 64), strings.Repeat("c", 64)
+	for _, rdp := range []bool{false, true} {
+		if !rdp {
+			c.RDPWorkerDigest, c.RDPRuntimeDigest = "", ""
+		}
+		files, err := Render(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sameUnit(t, "keybash-provider.socket", files["keybash-provider.socket"], files["keybash-alerts.socket"], map[string]string{
+			"Description":  "Description=Keybash sign-in provider socket",
+			"ListenStream": "ListenStream=/run/keybash-provider/ask.sock",
+		})
+		// It may start as often as its socket triggers it, and only it has
+		// these two lines.
+		service, limits := files["keybash-provider.service"], "After=keybash-provider.socket\nStartLimitIntervalSec=60s\nStartLimitBurst=20\n"
+		if strings.Count(service, "StartLimit") != 2 || !strings.Contains(service, limits) {
+			t.Error("the helper may not start as often as its socket triggers it")
+		}
+		service = strings.Replace(service, limits, "After=keybash-provider.socket\n", 1)
+		sameUnit(t, "keybash-provider.service", service, files["keybash-alerts.service"], map[string]string{
+			"Description":   "Description=Keybash sign-in provider helper: asks an organisation's sign-in provider for the gateway",
+			"Requires":      "Requires=keybash-provider.socket",
+			"After":         "After=keybash-provider.socket",
+			"ExecStart":     "ExecStart=/usr/local/libexec/keybash/keybash ask-provider",
+			"RuntimeMaxSec": "RuntimeMaxSec=15s",
+		})
+		for _, required := range []string{"SocketUser=root\n", "SocketGroup=65533\n", "SocketMode=0660\n", "Accept=no\n", "TriggerLimitIntervalSec=60s\nTriggerLimitBurst=20\n"} {
+			if !strings.Contains(files["keybash-provider.socket"], required) {
+				t.Errorf("the helper's socket lacks %q", required)
+			}
+		}
+		for _, required := range []string{"DynamicUser=yes\n", "IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=127.0.0.53/32\n", "MemoryMax=64M\n", "TasksMax=16\n"} {
+			if !strings.Contains(files["keybash-provider.service"], required) {
+				t.Errorf("the helper's service lacks %q", required)
+			}
+		}
+		for name, text := range files {
+			if !strings.HasPrefix(name, "keybash-provider.") && strings.Contains(text, "keybash-provider") {
+				t.Errorf("%s names the helper", name)
+			}
+		}
 	}
 }
 
