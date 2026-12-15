@@ -14,6 +14,7 @@ servers may be in, and the commands for each server are in `INSTALL.md`.
 - [Sessions](#sessions)
 - [Activity](#activity)
 - [Backups](#backups)
+- [Alerts](#alerts)
 - [People](#people)
 - [Installation](#installation)
 - [Your account](#your-account)
@@ -563,6 +564,123 @@ the copies. Without it no copy can be opened, by anyone.
 **Restoring** puts a copy onto a new server, from its command line:
 `BACKUP-RESTORE.md`, under "Restoring a copy". Everyone sets up their phone
 again; passwords stay.
+
+## Alerts
+
+Administrators only. Keybash sends a short message by Telegram, by e-mail or
+both when something needs you: a sign of a stolen password, a request for
+access waiting, a failed backup. Activity, behind sign-in, holds the details.
+
+**What is sent,** in three groups, each with its own switch. All three are
+on once a channel is set up:
+- **Security:** the right password of someone who uses Passkeys only was
+  refused; a passkey's counter went back, which suggests a copy; ten refused
+  sign-ins or more in one ten-minute group, for one person or from one
+  address; a session ended because a server showed another identity;
+  someone became an administrator (invited as one, made one, or added on the
+  server's console); an account recovered on the console; a backup restored.
+- **Requests:** a request for access waits for an answer. In Just me nobody
+  asks, so the page leaves this group out.
+- **Health:** a backup failed; a release list did not verify with the release
+  key ("Do not update"); a newer signed release is out, found by the daily
+  check on [Installation](#installation) when it is on.
+
+Nothing else is sent: not ordinary sign-ins, sessions, commands or files.
+
+**What a message says:** the kind of event, how many, when, and a link to the
+page that shows it, in fixed sentences. For example:
+
+```text
+Keybash (keybash.example.com): a request for access waits for an answer. 2 since 14:02.
+Open: https://keybash.example.com/requests
+```
+
+It never carries a person's name, a server's or an account's name, an
+address, a reason someone typed or a command. A message passes through a
+mail server, and through Telegram's computers: what it reveals is this copy's
+name, in the link, and that Keybash runs there. Times are the server's.
+
+**When:**
+- What happens within a minute comes in one message, so an alert arrives a
+  minute or two after the event. At most one message a minute, and 30 an
+  hour; past that, one message says more are waiting, and the rest come when
+  the hour ends.
+- A message counts as sent when one channel took it. When none did, it is
+  tried again after 1, 5, 15 and 60 minutes, then every hour; alerts more than
+  a day old are dropped.
+- Alerts start when the first channel is set up: nothing that happened before
+  is sent. Keybash resumes where it stopped after a restart; only a stop right
+  after a send can send that message twice.
+- A stopped Keybash sends nothing, and so cannot say it is down. Watch it from
+  outside for that.
+
+**On the page:**
+- Each channel's card says where alerts go, and is marked **On**, **Off** or
+  **Last send failed**. **Set up** (then **Change**) opens its form. The bot
+  token and the mail password are never shown again once saved: an empty
+  field keeps the one saved.
+- **Send a test** sends a test message on that channel as saved, never what
+  a form holds unsaved. One goes at a time, at most one every ten seconds,
+  and the page says how it went.
+- **Turn off** stops that channel and forgets its token or password at once.
+- **Last sends** lists the newest 20, tests included, with what went wrong in
+  fixed words. Keybash keeps them in memory: a restart forgets them.
+- A channel whose last send was not delivered marks Alerts in the menu until
+  a send on it is delivered, or it is turned off.
+
+Saving a channel, turning one off and turning a group on or off ask for your
+phone if you have not confirmed with it in the last ten minutes, so a stolen
+session can neither send alerts elsewhere nor silence them. Activity records
+each change and each test under Alerts, with who made it and which channel or
+group, never a chat, an address or a secret.
+
+Messages leave through a separate sender on this server, which reaches only
+public addresses, and the gateway itself never connects out (`INSTALL.md`,
+"Sending alerts"). So a mail server on a private network cannot be used.
+
+### Telegram
+
+Alerts go to one chat, group or channel, through a bot of your own:
+
+1. In Telegram, open @BotFather, send `/newbot`, and choose a name. It gives
+   you the bot's token, a number, a colon and a long code.
+2. Add the bot where alerts should go: to a group as a member, or to a
+   channel as an administrator allowed to post. For alerts to you alone, open
+   the bot and press **Start**: a bot cannot write first.
+3. Give Keybash the chat: a public channel's `@name`, or the chat's number.
+   To find the number, open
+   `https://api.telegram.org/bot<token>/getUpdates` in a private browser
+   window, with your token after `bot`, and look for `"chat":{"id":` in what
+   it shows. A group's or a channel's number is negative, often starting with
+   `-100`. The address holds the token, so close the window afterwards.
+4. Paste the chat and the token under **Set up**, save, and press **Send a
+   test**.
+
+When a test is refused, the page says whether Telegram refused the token or
+the chat. "Telegram refused the chat" usually means the bot is not in it, or
+may not post there.
+
+### E-mail
+
+Alerts go through a mail server for sending (SMTP submission), to one to ten
+addresses.
+
+- **Mail server and port:** its name, never an address, and port 587
+  (STARTTLS) or 465 (TLS from the first byte). There is no other port and no
+  plain mail: a server on 587 that does not offer STARTTLS is refused before
+  anything is sent.
+- **Its certificate** must verify for that name against the server's system
+  authorities, as a browser's would.
+- **Username and password:** what the mail server signs in with. Many mail
+  providers want a password made for one app rather than your own; it is sent
+  only over that TLS.
+- **From:** the address the mail comes from, one the mail server lets this
+  username send as.
+- **To:** one to ten bare addresses, like `ops@example.com`, separated by
+  commas, semicolons, spaces or lines.
+
+The server's name must lead to a public address: one on the host's own or a
+private network is refused, and the page says so.
 
 ## People
 

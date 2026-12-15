@@ -191,7 +191,7 @@ Either or both. Each is optional, and each has **Send a test**.
    hourly bound and the retries. Both are built. Before 2b, a changed SSH
    identity got its own word in the record (below).
 3. **Part 3, the page:** Alerts, with its browser test; GUIDE, INSTALL and
-   the upgrade steps.
+   the upgrade steps. Built (below).
 
 ## Consequences
 
@@ -226,7 +226,9 @@ handle them as they handle the update checker's. Part 2a, the settings,
 is in `internal/identity` (`alerts.go`, `alerts_store.go`): an
 administrator can save channels, choose groups and send a test message.
 Part 2b, the delivery, is in `alerts_delivery.go`: what Activity records
-becomes alerts. The Alerts page itself is part 3.
+becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
+`custody-workspace.html`, with `GUIDE.md` ("Alerts") and `INSTALL.md`
+("Sending alerts").
 
 ### What crosses the socket
 
@@ -602,6 +604,65 @@ Tests:
   the cursor moved only after a send, a group turned off dropping the
   others, a new administrator by role change lost, and the backup refusing
   the cursor.
+
+### The page (part 3)
+
+The Alerts page sits in the menu between Backups and Installation, for
+administrators only; the address `/alerts` serves the workspace like every
+page, and a role without it lands on its own first page.
+
+- **Cards, then sheets:** a card for each channel says where alerts go and
+  carries a mark: **Off**, **On**, or **Last send failed** in the amber of a
+  warning. **Set up** (then **Change**) opens a sheet with the channel's
+  fields; **Send a test** and **Turn off** appear once it is set up. Under
+  them, **What is sent** holds the three switches side by side, and **Last
+  sends** lists the newest 20 with fixed words for what went wrong, then
+  what a message says, with an example built from this copy's own address.
+- **One mark per channel:** `GET /api/alerts` now names each channel set up
+  whose last send was not delivered (`failing`), so the card of the channel
+  that failed is marked, not both. The menu's dot comes from
+  `alerts_failed` in the session, as before.
+- **Secrets:** a token or password leaves its field as it is sent, whether
+  the answer is a save or a refusal, and when the sheet closes. A saved one
+  is shown only as saved; its field is then optional, and empty keeps it.
+- **Words, not codes:** each status has a sentence per channel ("Telegram
+  refused the bot token", "the mail server refused the username or
+  password"). A refused save says what each field must be, in the sheet.
+- **A test follows itself:** the button says **Sending…** while the sender
+  holds it, then **Test again in N s** for the ten seconds, and the notice
+  says how it went. Polling stops when nothing waits.
+- **Turning off asks first,** on the sheet every removal uses, and says the
+  token or password is forgotten.
+- **Just me** has nobody to ask for access, so the Requests switch is left
+  out; its value is sent as it is.
+
+Tests:
+
+- `TestBrowserAlertsPage` drives the page against a gateway whose sender is
+  a fake in the test file, held and answered by authenticated fixture
+  controls: the menu's order; both cards off; a refused token in words and
+  nothing saved; Telegram saved, changed with an empty token; a test held
+  (**Sending…**, a second test refused), then delivered; a test refused, the
+  mark on the card and the menu across a reload; mail refused as an address,
+  then saved with recipients as typed; mail failing and then delivering
+  while Telegram stays marked; Health turned off after ten minutes with a
+  code; Telegram turned off, its mark gone and its token asked for again;
+  Just me; and a phone's width. Every answer the page reads and every
+  address it asks for is searched for the token and the password. Then the
+  test reads what the sender received and what the store and Activity hold.
+- `TestAFailedSendShowsUntilOneIsDelivered` checks `failing`: empty at
+  first, the channel that failed alone, mail failing beside Telegram
+  delivering, and cleared by a delivered send.
+- **Sabotage, both directions,** 20 cases, each failing its test: a token
+  or a mail password kept in its field after a refusal, the token in an
+  address, `failing` naming every channel set up, every card marked when one
+  channel fails, the menu's mark not following the page, the session's
+  mark ignored, Alerts out of the menu, no `/alerts` address, a test's
+  result never said, the wrong channel's words, a test button that never
+  waits, Turn off without the sheet, the Requests switch in Just me; and
+  the other way, a saved token required again, `failing` empty after a
+  refusal, a view with a test badge refused, port 465 or a group's chat
+  number refused by the page, and the Requests switch hidden from a team.
 
 ## Tests, when built
 

@@ -286,7 +286,7 @@ func TestWorkspacePagesAreOneDocumentBehindTheSession(t *testing.T) {
 	}
 	defer l.Close()
 	c := custodyClient{t: t, l: l}
-	pages := []string{"/", "/files", "/account", "/backups", "/accounts", "/servers/" + strings.Repeat("c", 32), "/users/" + strings.Repeat("d", 32), "/accounts/" + strings.Repeat("f", 32)}
+	pages := []string{"/", "/files", "/account", "/backups", "/alerts", "/accounts", "/servers/" + strings.Repeat("c", 32), "/users/" + strings.Repeat("d", 32), "/accounts/" + strings.Repeat("f", 32)}
 	for _, path := range pages {
 		if w := c.expect("GET", path, "", 303); w.Header().Get("Location") != "/login" || strings.Contains(w.Body.String(), "access-panel") {
 			t.Fatalf("signed-out %s did not go to sign-in", path)

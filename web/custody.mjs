@@ -289,6 +289,8 @@ function errorMessage(error) {
   if (error.status === 'ask-limit') return 'You have sent the most requests for now: eight may wait at once, and twenty go out in an hour. Withdraw one, or try later.';
   if (error.status === 'ask-gone') return 'You no longer need approval for this account, or an approved time runs already. Reload the page.';
   if (error.status === 'answer-stale') return 'This request no longer applies: it was answered, withdrawn or expired, or the person or the account changed. The list shows it as it is now.';
+  if (error.status === 'alert-telegram') return 'Telegram would not take that. The chat is its number (a group’s or a channel’s starts with -100) or a public channel’s @name, and the token is the whole line @BotFather gave.';
+  if (error.status === 'alert-mail') return 'That was not taken. The mail server is a name, not an address, and the port 587 or 465. From and each of one to ten recipients is a bare address, like name@example.com, each once. Every field but a saved password is needed.';
   if (error.status === 403) return 'That is not allowed. Reload the page and try again.';
   if (error.status === 404) return 'That is not here any more. Reload the page.';
   if (error.status === 428) return 'This needs your authentication code. Try again.';
@@ -372,6 +374,9 @@ const icons = {
   // Access on request (ADR 0019): a question, and the answer that lets in.
   ask: ['M5 4.5h14A1.5 1.5 0 0 1 20.5 6v9.5A1.5 1.5 0 0 1 19 17h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z', 'M10 9a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.3', 'dot:M12 13.35a.95.95 0 1 1 0 1.9a.95.95 0 1 1 0-1.9z'],
   approve: ['M12 3.2l6.8 2.6v5.4c0 4.3-2.8 7.9-6.8 9.4-4-1.5-6.8-5.1-6.8-9.4V5.8z', 'M9.3 12.1l1.9 1.9 3.6-3.8'],
+  // Where alerts go (ADR 0024): a paper plane for Telegram, an envelope for mail.
+  telegram: ['M20.6 4 3.4 10.8l5.9 2.3 2.3 6.4 3.3-4.2 4.5 3.2z', 'M9.3 13.1 20.6 4'],
+  mail: ['M4.5 5.5h15A1.5 1.5 0 0 1 21 7v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17V7a1.5 1.5 0 0 1 1.5-1.5z', 'M3.6 6.6 12 13l8.4-6.4'],
   // Something that does not hold as it reads: a rule someone reaches around.
   alert: ['M10.6 4.6a1.6 1.6 0 0 1 2.8 0l7.2 12.8a1.6 1.6 0 0 1-1.4 2.4H4.8a1.6 1.6 0 0 1-1.4-2.4z', 'M12 9.6v3.8', 'dot:M12 15.6a1 1 0 1 1 0 2a1 1 0 1 1 0-2z'],
 };
@@ -2664,6 +2669,8 @@ const confirmKinds = {
   norule: { title: 'Delete this rule?', hint: '', path: x => `/api/accounts/${x.id}/approval-lift`, method: 'POST', word: 'Delete rule' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once, on every server it is on. You can put them on again later.', path: x => `/api/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
   passkey: { title: 'Remove this passkey?', hint: 'It no longer signs you in. Your other sessions end now, as for a lost device; this one stays.', word: 'Remove' },
+  telegramoff: { title: 'Turn off Telegram alerts?', hint: 'Nothing more is sent there, and Keybash forgets the bot token at once. To set it up again, paste the token again.', word: 'Turn off' },
+  mailoff: { title: 'Turn off e-mail alerts?', hint: 'Nothing more is sent there, and Keybash forgets the mail password at once. To set it up again, type the password again.', word: 'Turn off' },
 };
 function askConfirm(kind, record) {
   pendingDelete = { kind, ...record };
@@ -2693,6 +2700,14 @@ click('confirm-delete', async () => {
     catch (error) { throw error.status === 409 ? Object.assign(new Error('kept'), { status: 'passkeys-kept' }) : error; }
     await loadAccount();
     notice(`Removed ${pending.name}. Your other sessions have ended.`);
+    return;
+  }
+  // A channel is named by its word; turning it off forgets its secret.
+  if (pending.kind === 'telegramoff' || pending.kind === 'mailoff') {
+    const channel = pending.kind === 'telegramoff' ? 'telegram' : 'mail';
+    await request('/api/alerts/off', 'POST', { channel });
+    await loadAlerts();
+    notice(channel === 'telegram' ? 'Telegram alerts are off, and the bot token is forgotten.' : 'E-mail alerts are off, and the mail password is forgotten.');
     return;
   }
   if (!kind || !idOK(pending.id) || ['account', 'takeoff'].includes(pending.kind) && !idOK(pending.server) || pending.kind === 'revoke' && !idOK(pending.person)) return;
@@ -3617,6 +3632,183 @@ function showBackupFailed(failed) {
   $('backup-notice').hidden = !backupFailed || route.name !== 'access';
 }
 
+// ── Alerts (ADR 0024) ───────────────────────────────────────────────────
+// Where alerts go, and which. The page never gets a secret back: a channel
+// set up has its own saved, and an empty field keeps it. Each change asks
+// for the authentication code after ten minutes; a test does not, and goes
+// only to a channel saved.
+const alertGroupWords = ['security', 'requests', 'health'];
+const alertGroupNames = { security: 'Security', requests: 'Requests', health: 'Health' };
+const alertChannelNames = { telegram: 'Telegram', mail: 'E-mail' };
+// How a send ended, in fixed words; the sender never repeats what Telegram
+// or a mail server said. One status reads differently on each channel.
+const alertOutcomeWords = {
+  sent: () => 'Delivered',
+  'sent-to-some': () => 'Delivered to some: the mail server refused the other recipients',
+  invalid: () => 'Not sent: the settings were refused before sending',
+  'no-name': c => c === 'mail' ? 'Not sent: the mail server’s name was not found' : 'Not sent: api.telegram.org was not found. Check this server’s DNS',
+  'not-public': c => c === 'mail' ? 'Not sent: the mail server’s name leads only to private or local addresses, and alerts go to public ones only' : 'Not sent: api.telegram.org led only to private or local addresses',
+  unreachable: c => `Not sent: ${c === 'mail' ? 'the mail server' : 'Telegram'} could not be reached, or did not answer in time`,
+  untrusted: c => `Not sent: ${c === 'mail' ? 'the mail server’s' : 'Telegram’s'} certificate did not verify for its name`,
+  'no-tls': () => 'Not sent: the mail server does not offer STARTTLS. Try port 465',
+  'no-password': () => 'Not sent: the mail server does not take a username and password',
+  'sign-in-refused': c => c === 'mail' ? 'Not sent: the mail server refused the username or password' : 'Not sent: Telegram refused the bot token',
+  'sender-refused': () => 'Not sent: the mail server refused the From address',
+  'recipient-refused': c => c === 'mail' ? 'Not sent: the mail server refused every recipient' : 'Not sent: Telegram refused the chat. Is the bot in it?',
+  refused: c => `Not sent: ${c === 'mail' ? 'the mail server' : 'Telegram'} refused the message`,
+  busy: c => `Not sent: ${c === 'mail' ? 'the mail server' : 'Telegram'} asked Keybash to wait`,
+  unavailable: () => 'Not sent: the sender did not answer. On the server, check that keybash-alerts.socket is running',
+};
+const alertDelivered = outcome => outcome === 'sent' || outcome === 'sent-to-some';
+// Why a send was not delivered, as a sentence of its own.
+const alertWhy = send => alertOutcomeWords[send.outcome](send.channel).replace(/^(Not sent|Delivered to some): /, '').replace(/^./, c => c.toUpperCase());
+let alertTimer = 0, alertView = null, alertTesting = null, alertsFailed = false;
+const alertChatOK = value => typeof value === 'string' && /^(-?[1-9][0-9]{0,19}|@[A-Za-z][A-Za-z0-9_]{4,31})$/.test(value);
+const alertTextOK = (value, limit) => typeof value === 'string' && value.length > 0 && value.length <= limit;
+function alertsOK(d) {
+  return typeof d === 'object' && d !== null && typeof d.available === 'boolean' && typeof d.testing === 'boolean' && typeof d.failed === 'boolean' &&
+    (d.telegram === null || typeof d.telegram === 'object' && alertChatOK(d.telegram.chat)) &&
+    (d.mail === null || typeof d.mail === 'object' && alertTextOK(d.mail.server, 253) && [465, 587].includes(d.mail.port) && alertTextOK(d.mail.username, 256) &&
+      alertTextOK(d.mail.from, 254) && Array.isArray(d.mail.to) && d.mail.to.length >= 1 && d.mail.to.length <= 10 && d.mail.to.every(to => alertTextOK(to, 254))) &&
+    typeof d.groups === 'object' && d.groups !== null && alertGroupWords.every(group => typeof d.groups[group] === 'boolean') &&
+    Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 10 && Array.isArray(d.failing) && d.failing.every(c => Object.hasOwn(alertChannelNames, c)) &&
+    Array.isArray(d.sends) && d.sends.length <= 20 && d.sends.every(s => typeof s === 'object' && s !== null && isoOK(s.time) && Object.hasOwn(alertChannelNames, s.channel) &&
+      (s.test === undefined || s.test === true) && Object.hasOwn(alertOutcomeWords, s.outcome));
+}
+// One send as a quiet row: how it ended, on which channel, and when.
+function sendRow(send) {
+  const item = make('article', 'record alert-send'), ok = alertDelivered(send.outcome);
+  item.dataset.outcome = ok ? 'delivered' : 'failed'; item.dataset.channel = send.channel;
+  const tile = make('span', 'record-icon'); tile.append(glyph(send.channel, 'server-glyph'));
+  const titles = make('div', 'record-titles'), name = make('h3', 'record-name', ok ? 'Delivered' : 'Not delivered');
+  if (send.test) name.append(' ', make('span', 'record-badge', 'Test'));
+  titles.append(name, make('p', 'record-meta', `${alertChannelNames[send.channel]} · ${backupWhen(send.time)}`));
+  if (!ok || send.outcome === 'sent-to-some') titles.append(make('p', 'record-meta alert-why', `${alertWhy(send)}.`));
+  item.append(tile, titles);
+  return item;
+}
+// A channel's card: its mark, where alerts go, and what can be done.
+function showChannel(d, channel) {
+  const set = d[channel], failing = d.failing.includes(channel), last = d.sends.find(s => s.channel === channel);
+  const [state, pill] = !set ? ['unknown', 'Off'] : failing ? ['warn', 'Last send failed'] : ['current', 'On'];
+  $(`${channel}-pill`).dataset.state = state; $(`${channel}-pill`).textContent = pill;
+  let words = channel === 'telegram' ? 'Alerts can go to a chat, a group or a channel, through a bot you make.' : 'Alerts can go to one to ten addresses, through a mail server you name.';
+  if (set) words = channel === 'telegram' ? `Alerts go to the chat ${set.chat}.` : `Alerts go to ${set.to.join(', ')}, from ${set.from}, through ${set.server} on port ${set.port}.`;
+  if (set && failing && last && !alertDelivered(last.outcome)) words += ` The last send failed. ${alertWhy(last)}.`;
+  $(`${channel}-state`).textContent = words;
+  $(`${channel}-set`).textContent = set ? 'Change' : 'Set up';
+  $(`${channel}-test`).hidden = $(`${channel}-off`).hidden = !set;
+  // aria-disabled, which run() leaves alone: a test waits for the one on
+  // its way and for ten seconds after the last.
+  const waiting = d.testing || d.wait > 0;
+  $(`${channel}-test`).setAttribute('aria-disabled', String(waiting));
+  $(`${channel}-test-label`).textContent = d.testing && alertTesting?.channel === channel ? 'Sending…' : d.wait > 0 && !d.testing ? `Test again in ${d.wait} s` : 'Send a test';
+  for (const id of [`${channel}-set`, `${channel}-off`]) $(id).setAttribute('aria-disabled', String(!d.available));
+}
+function showAlerts(d) {
+  $('alerts-unavailable').hidden = d.available;
+  showChannel(d, 'telegram'); showChannel(d, 'mail');
+  for (const group of alertGroupWords) { $(`group-${group}`).checked = d.groups[group]; $(`group-${group}`).disabled = !d.available; }
+  // Just me (ADR 0021) has nobody to ask for access.
+  $('group-requests-row').hidden = personal();
+  $('alert-sends').replaceChildren(...d.sends.map(sendRow));
+  $('alert-sends-empty').hidden = d.sends.length > 0;
+  $('alert-example').textContent = `Keybash (${location.hostname}): a request for access waits for an answer. 2 since 14:02.\nOpen: ${location.origin}/requests`;
+  showAlertsFailed(d.failed);
+}
+// A test that ended says how, where the person is looking.
+const sendKey = send => send ? `${send.time} ${send.channel} ${send.test === true}` : '';
+function sayTested(d) {
+  if (!alertTesting || d.testing) return;
+  const { channel, before } = alertTesting, ended = d.sends.find(s => s.channel === channel && s.test);
+  alertTesting = null;
+  if (!ended || sendKey(ended) === before) return;
+  const where = channel === 'mail' ? 'Look in the inbox' : 'Look in the chat';
+  notice(alertDelivered(ended.outcome) ? `The test message was delivered${ended.outcome === 'sent-to-some' ? ' to some recipients' : ''}. ${where}.` :
+    `The test message was not delivered. ${alertWhy(ended)}.`);
+}
+async function loadAlerts() {
+  clearTimeout(alertTimer);
+  const data = await request('/api/alerts');
+  if (!alertsOK(data)) throw new Error('invalid alerts');
+  if (route.name !== 'alerts') return;
+  alertView = data; showAlerts(data); sayTested(data);
+  // While a test is on its way, and while the next must wait, the cards follow.
+  if (data.testing || data.wait > 0) alertTimer = setTimeout(() => { if (route.name === 'alerts') loadAlerts().catch(() => {}); }, data.testing ? 1500 : 1000);
+}
+for (const channel of ['telegram', 'mail']) {
+  $(`${channel}-test`)?.addEventListener('click', () => $(`${channel}-test`).getAttribute('aria-disabled') !== 'true' && void run(async () => {
+    const before = sendKey(alertView?.sends.find(s => s.channel === channel && s.test));
+    try { await request('/api/alerts/test', 'POST', { channel }); }
+    catch (error) {
+      if (error.status === 429) notice('A test is on its way, or one went less than ten seconds ago. Wait a moment.');
+      else if (error.status === 409) notice(`${alertChannelNames[channel]} is not set up any more. The card shows it as it is now.`);
+      else throw error;
+      await loadAlerts(); return;
+    }
+    alertTesting = { channel, before };
+    await loadAlerts();
+  }));
+  $(`${channel}-set`)?.addEventListener('click', () => { if ($(`${channel}-set`).getAttribute('aria-disabled') !== 'true') (channel === 'telegram' ? openTelegram : openMail)(); });
+  $(`${channel}-off`)?.addEventListener('click', () => {
+    const set = alertView?.[channel];
+    if (!set || busy || $(`${channel}-off`).getAttribute('aria-disabled') === 'true') return;
+    askConfirm(`${channel}off`, { channel, name: channel === 'telegram' ? `The chat ${set.chat}` : set.to.join(', ') });
+  });
+  $(`${channel}-cancel`)?.addEventListener('click', () => $(`${channel}-dialog`).close());
+}
+// The first channel saved starts alerts from that moment: nothing that
+// happened before is sent.
+const alertsFrom = () => !alertView?.telegram && !alertView?.mail ? ' Alerts start from now: nothing that happened before is sent.' : '';
+function openTelegram() {
+  if (busy || !alertView?.available) return;
+  const set = alertView.telegram; dialogNotice('');
+  $('telegram-chat').value = set?.chat ?? ''; $('telegram-token').value = ''; $('telegram-token').required = !set;
+  $('telegram-token-hint').textContent = set ? 'A token is saved. Leave this empty to keep it, or paste a new one.' : 'As @BotFather gave it. Once saved, it is never shown again.';
+  $('telegram-dialog').showModal(); $('telegram-chat').focus();
+}
+bind('telegram-form', async () => {
+  const chat = $('telegram-chat').value.trim(), token = $('telegram-token').value.trim(), from = alertsFrom();
+  $('telegram-token').value = '';
+  try { await request('/api/alerts/telegram', 'POST', { chat, token }); }
+  catch (error) { throw error.status === 400 ? Object.assign(new Error('refused'), { status: 'alert-telegram' }) : error; }
+  $('telegram-dialog').close(); await loadAlerts();
+  notice(`Saved: alerts go to Telegram.${from} Send a test to check it.`);
+});
+function openMail() {
+  if (busy || !alertView?.available) return;
+  const set = alertView.mail; dialogNotice('');
+  $('mail-server').value = set?.server ?? ''; $('mail-port').value = String(set?.port ?? 587); $('mail-username').value = set?.username ?? '';
+  $('mail-password').value = ''; $('mail-password').required = !set;
+  $('mail-password-hint').textContent = set ? 'A password is saved. Leave this empty to keep it, or type a new one.' : 'Sent only over TLS. Once saved, it is never shown again.';
+  $('mail-from').value = set?.from ?? ''; $('mail-to').value = set?.to.join('\n') ?? '';
+  $('mail-dialog').showModal(); $('mail-server').focus();
+}
+bind('mail-form', async () => {
+  const value = { server: $('mail-server').value.trim(), port: $('mail-port').value, username: $('mail-username').value.trim(), password: $('mail-password').value,
+    from: $('mail-from').value.trim(), to: $('mail-to').value }, from = alertsFrom();
+  $('mail-password').value = '';
+  try { await request('/api/alerts/mail', 'POST', value); }
+  catch (error) { throw error.status === 400 ? Object.assign(new Error('refused'), { status: 'alert-mail' }) : error; }
+  $('mail-dialog').close(); await loadAlerts();
+  notice(`Saved: alerts go by e-mail.${from} Send a test to check it.`);
+});
+for (const channel of ['telegram', 'mail']) $(`${channel}-dialog`)?.addEventListener('close', () => { clearInputs(); });
+// A group on or off is sent with the others as they are.
+for (const group of alertGroupWords) $(`group-${group}`)?.addEventListener('change', () => {
+  const on = $(`group-${group}`).checked, groups = Object.fromEntries(alertGroupWords.map(g => [g, $(`group-${g}`).checked ? 'on' : 'off']));
+  void run(async () => {
+    try { await request('/api/alerts/groups', 'POST', groups); notice(on ? `${alertGroupNames[group]} alerts are on.` : `${alertGroupNames[group]} alerts are off: nothing of this group is sent.`); }
+    finally { await loadAlerts().catch(() => { $(`group-${group}`).checked = !on; }); }
+  });
+});
+// A send that failed marks Alerts in the menu, for administrators only,
+// until that channel delivers or is turned off.
+function showAlertsFailed(failed) {
+  alertsFailed = role === 'admin' && failed === true;
+  if ($('rail-alerts')) $('rail-alerts').hidden = !alertsFailed;
+}
+
 // ── Pages ────────────────────────────────────────────────────────────────
 // What each page leaves unsaid is in docs/GUIDE.md; the bar links to the
 // page's own section.
@@ -3635,6 +3827,7 @@ const pages = {
   account: { path: '/account', panel: 'account-panel', title: 'Your account', lead: 'Your password, authenticator, recovery codes and passkeys.', guide: 'your-account' },
   installation: { path: '/installation', panel: 'installation-panel', title: 'Installation', lead: 'What this copy runs, and how to update it.', guide: 'installation' },
   backups: { path: '/backups', panel: 'backups-panel', title: 'Backups', lead: 'Copies of everything Keybash keeps, made on this server and checked.', guide: 'backups' },
+  alerts: { path: '/alerts', panel: 'alerts-panel', title: 'Alerts', lead: 'A message by Telegram or e-mail when something needs you. Activity holds the details.', guide: 'alerts' },
   sessions: { path: '/sessions', panel: 'sessions-panel', title: 'Sessions', lead: 'Who is connected now, and to what.', guide: 'sessions' },
   requests: { path: '/requests', panel: 'requests-panel', title: 'Requests', lead: 'Requests for access: one person, one account, for a time.', guide: 'requests' },
   activity: { path: '/activity', panel: 'activity-panel', title: 'Activity', lead: 'Who did what, where and when. Nobody can change or remove it here.', guide: 'activity' },
@@ -3642,7 +3835,7 @@ const pages = {
 // Which pages each role sees; the first is where a role lands. The server
 // refuses the rest whatever the page shows.
 const access = { user: ['access', 'files', 'account'], approver: ['access', 'files', 'requests', 'account'],
-  admin: ['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'users', 'person', 'requests', 'sessions', 'activity', 'backups', 'installation', 'account'],
+  admin: ['access', 'files', 'servers', 'server', 'accounts', 'serveraccount', 'users', 'person', 'requests', 'sessions', 'activity', 'backups', 'alerts', 'installation', 'account'],
   auditor: ['servers', 'server', 'accounts', 'serveraccount', 'requests', 'sessions', 'activity', 'account'] };
 const route = { name: '', id: '' };
 function pageOf(path) {
@@ -3697,6 +3890,7 @@ async function loadPage() {
   else if (page === 'person') await loadPersonPage(route.id);
   else if (page === 'installation') await loadInstallation();
   else if (page === 'backups') await loadBackups();
+  else if (page === 'alerts') await loadAlerts();
   else if (page === 'sessions') await loadSessions();
   else if (page === 'requests') await loadRequests();
   else if (page === 'activity') await loadActivity();
@@ -3746,6 +3940,9 @@ async function loadAccount() {
   // The last backup failed, told to administrators only (ADR 0015).
   if (data.backup_failed !== undefined && data.backup_failed !== true) throw new Error('invalid session');
   showBackupFailed(ready && data.backup_failed === true);
+  // A channel's last alert was not delivered (ADR 0024), told to administrators only.
+  if (data.alerts_failed !== undefined && data.alerts_failed !== true) throw new Error('invalid session');
+  showAlertsFailed(ready && data.alerts_failed === true);
   $(ready ? 'vault' : asking ? 'choose' : data.stage).hidden = false; document.body.dataset.loaded = '';
   // The code is typed at once, with no click into the field first.
   if (data.stage === 'challenge') { codeMode($('challenge'), 'phone'); $('factor-code').focus(); }

@@ -132,10 +132,18 @@ type alertsView struct {
 	Testing   bool             `json:"testing"`
 	Wait      int              `json:"wait"` // seconds until a test may start
 	Failed    bool             `json:"failed"`
+	// Failing names each channel set up whose last send was not delivered,
+	// Telegram first, so the page marks the one that failed.
+	Failing []string `json:"failing"`
 }
 
 func (l *Lab) alertsViewLocked() alertsView {
-	v := alertsView{Available: l.alert.send != nil, Groups: map[string]bool{}, Sends: slices.Clone(l.alert.sends), Testing: l.alert.testing, Failed: l.alertsFailedLocked()}
+	v := alertsView{Available: l.alert.send != nil, Groups: map[string]bool{}, Sends: slices.Clone(l.alert.sends), Testing: l.alert.testing, Failed: l.alertsFailedLocked(), Failing: []string{}}
+	for _, channel := range []string{"telegram", "mail"} {
+		if l.alert.failing[channel] && l.alert.settings.setUp(channel) {
+			v.Failing = append(v.Failing, channel)
+		}
+	}
 	if t := l.alert.settings.Telegram; t != nil {
 		shown := *t
 		v.Telegram = &shown

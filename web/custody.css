@@ -906,6 +906,40 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
   .facts.backup-facts { grid-template-columns: minmax(0, 1fr); gap: 0.2rem; }
   .facts.backup-facts dd { margin-bottom: 0.6rem; }
 }
+/* ── Alerts (ADR 0024): the two channels side by side, then what is sent,
+   then the last sends across the page, each a quiet row. ────────────────── */
+#alerts-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); align-items: stretch; gap: 1rem; }
+#alerts-groups, .alerts-sends, .alerts-unavailable { grid-column: 1 / -1; }
+.alerts-unavailable {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  font-size: 0.9rem;
+  background: color-mix(in srgb, var(--weak) 9%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--weak) 38%, var(--rule));
+  border-radius: var(--radius);
+}
+/* Side by side, the two cards are one height, their buttons on one line. */
+.alert-channel { display: flex; flex-direction: column; }
+.alert-channel .release-state { flex: 1; overflow-wrap: anywhere; }
+:is(#telegram-test, #mail-test, #telegram-set, #mail-set)[aria-disabled=true], :is(#telegram-test, #mail-test, #telegram-set, #mail-set)[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
+:is(#telegram-off, #mail-off) { margin-left: auto; }
+:is(#telegram-off, #mail-off)[aria-disabled=true] { display: none; }
+.alert-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem 1.6rem; margin-top: 0.9rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.alert-groups .switch-row[hidden] { display: none; }
+#alert-sends:not(:empty) { margin: 0 0 0.4rem; }
+.alert-send { box-shadow: none; }
+.alert-send .record-meta { overflow-wrap: anywhere; }
+.alert-send .alert-why { flex-basis: 100%; color: var(--ink); }
+.alert-send[data-outcome=failed] .record-icon { color: var(--weak); background: color-mix(in srgb, var(--weak) 9%, var(--card)); border-color: color-mix(in srgb, var(--weak) 38%, var(--rule)); }
+.alert-example { display: block; padding: 0.5rem 0.7rem; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: var(--radius); }
+.mail-server { display: grid; grid-template-columns: minmax(0, 1fr) 11rem; gap: 0 0.8rem; }
+#mail-to { min-height: 5.2rem; resize: vertical; }
+@media (max-width: 520px) {
+  .mail-server { grid-template-columns: minmax(0, 1fr); }
+  .alert-channel .install-card-head { flex-wrap: wrap; }
+  .alert-channel .release-pill { margin-left: 3.8rem; }
+  :is(#telegram-off, #mail-off) { margin-left: 0; }
+}
 /* A switch, not a box to tick: on is the accent, and it slides. */
 .switch-row { display: flex; flex: 1 1 18rem; align-items: flex-start; gap: 0.7rem; margin: 0; cursor: pointer; }
 .switch-row input { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
