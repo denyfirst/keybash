@@ -1,7 +1,7 @@
 # 0025 — Signing in through an organisation's provider (OpenID Connect)
 
-Date: 2026-12-15. Status: accepted; part 1, the helper and its units,
-built on 15 December (below). It is the
+Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
+part 2a, the checks, built on 15 December (below). It is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -205,9 +205,11 @@ ADR 0020 fixes the rest:
 - **Saving checks the provider first.** Keybash fetches the provider's
   discovery document and its keys. It saves only when:
   - the document names exactly the issuer typed;
-  - every endpoint in it is HTTPS;
+  - every endpoint in it is HTTPS, and the three Keybash uses are
+    addresses the helper reaches;
   - `id_token_signing_alg_values_supported` names an algorithm Keybash
     accepts (below);
+  - the provider takes a way of proving the client that Keybash has;
   - the keys hold at least one usable signing key for it.
 
   Keys of other kinds are ignored, not refused. Authentik with no signing
@@ -354,7 +356,7 @@ ADR 0020 fixes the rest:
   - `exp` is in the future and `iat` is not. One minute of clock difference
     is allowed, and `iat` is at most ten minutes old.
   - `nonce` equals the one sent.
-  - `sub` is present, and 1 to 255 bytes long.
+  - `sub` is present: 1 to 255 bytes of printable ASCII.
 - **Keys:** kept in memory, and fetched again once a day, or when a token
   names an unknown `kid`, at most once a minute.
 - **Then:**
@@ -413,16 +415,21 @@ ADR 0020 fixes the rest:
      real systemd, and the budget against the socket's limit. The units
      come with the scripts, since a test requires every planned unit to be
      installed, upgraded and removed. Built (below).
-2. **Part 2, the gateway:**
-   - 2a, the settings and the check: the two records, `/api/provider`,
-     saving that checks the document and keys, the secret's end date, and
-     the ID token check. Tests use tokens they sign themselves, and
-     sabotage breaks each check in turn.
-   - 2b, signing in: start and back, linking through an invite with the
+2. **Part 2, the gateway,** in four steps. The first was planned as one
+   with the settings; it was split on 15 December, so that the checks
+   could be reviewed alone, with nothing else in the change:
+   - 2a, the checks: the issuer, the discovery document, the keys and
+     the ID token, in a package of their own that knows nothing of the
+     network. Tests use tokens they sign themselves, and sabotage breaks
+     each check in turn. Built (below).
+   - 2b, the settings: the two records, `/api/provider`, saving that
+     fetches the document and keys through the helper and checks them,
+     and the secret's end date.
+   - 2c, signing in: start and back, linking through an invite with the
      name compared, the second step, one way per person, administrators
      refused in the store, Reset access → Both with the way chosen, the
      budget, turning off, and Activity.
-   - 2c, the key: making it and its certificate, signed assertions, a new
+   - 2d, the key: making it and its certificate, signed assertions, a new
      key beside the old one, and the warning before it ends.
 3. **Part 3, the pages:**
    - People's card and its sheet, the choice and account name in Invite,
@@ -483,8 +490,8 @@ provider with a test account the maintainer chooses.
 
 Part 1a, the helper, is in `internal/provider` and `keybash ask-provider`.
 Part 1b, its units, is in the service plan and the installer, upgrade and
-removal scripts. Nothing asks the helper yet: the gateway does from
-part 2.
+removal scripts. Part 2a, the checks, is in `internal/oidc`. Nothing asks
+the helper or uses the checks yet: the gateway does from part 2b.
 
 ### What crosses the socket
 
@@ -622,15 +629,124 @@ part 2.
   - Tightened: a stricter start interval, less memory, the gateway shut
     out, less time than the helper's 12 seconds, and fewer tasks.
 
+### The checks (part 2a)
+
+`internal/oidc` reads what the provider publishes and checks what it
+signs. It uses the standard library alone, like the passkey code, and
+never touches the network: the helper fetches, and the gateway decides
+with what the package says.
+
+- **The issuer** (`ValidIssuer`): an address the helper reaches, as the
+  helper's own check says, with no query or fragment.
+  `DiscoveryURL` trims one final `/` and adds
+  `/.well-known/openid-configuration`.
+- **The discovery document** (`ReadDiscovery`), 64 KiB at most:
+  - its `issuer` is exactly the one typed;
+  - the authorization endpoint, the token endpoint and `jwks_uri`
+    are addresses the helper reaches;
+  - every other field named `*_endpoint` is an HTTPS address with a host;
+  - each list holds 32 entries at most;
+  - Keybash keeps its own algorithms among those listed, and its own ways
+    of proving the client among those listed, each in its own order.
+- **The keys** (`ReadKeys`), 64 at most. A key is used only when it is a
+  signing key of a kind Keybash accepts, for an algorithm the provider
+  listed:
+  - RSA: a modulus of 2048 to 4096 bits, and an odd exponent of at least
+    65537 that fits in 31 bits, each with no leading zero byte;
+  - EC: P-256, the point on the curve;
+  - OKP: Ed25519, 32 bytes, with no `y`.
+
+  Every other key, and every key that does not read, is passed over, not
+  refused.
+- **The ID token** (`CheckIDToken`) is checked as "How Keybash checks a
+  sign-in" says. Every refusal is the same error. A `kid` the keys lack is
+  a second error, so that 2c can fetch the keys again.
+- **What a token gives:** the `sub`, and for linking only, the account's
+  `preferred_username`, `email`, `email_verified` and Google's `hd`. A name
+  that is not a short line of text is dropped, and never refuses the
+  token.
+
+### Choices made while building the checks
+
+- **Endpoints Keybash never calls** need only HTTPS: the userinfo and
+  logout endpoints are never asked. Requiring the helper's rules there
+  too would refuse providers for an address they never reach.
+- **A way of proving the client** is now part of the save check. A
+  document that lists none of Keybash's three ways would fail every
+  sign-in. When the document lists none at all, `client_secret_basic` is
+  assumed, as OpenID Connect Discovery says.
+- **Members by their exact names:** the document, the keys, the token's
+  header and its claims are each read as one JSON object, member by
+  member. A name given twice, or anything after the object, refuses it.
+  Go's own decoding into a struct would take the last of two names, and
+  match a name in any case, so that a claim spelled `Nonce` or `EMAIL`
+  could stand in for the one the provider meant.
+- **Strict encodings:** every base64url value, in keys and tokens, is
+  read strictly, so the same bytes cannot be written two ways. An ES256
+  signature is the 64 bytes RFC 7518 gives, never DER, and a PS256 salt
+  is the hash's length.
+- **The header:** `crit` is refused, and `typ` must be absent or `JWT`, in
+  any case, so an access token in JWT form is not taken as an ID token.
+- **The key:** when two keys fit the token, it is refused. Each key
+  verifies only its own algorithm, even when called directly. An
+  algorithm Keybash does not accept is refused before the key is looked
+  for, so a `none` token naming an unknown `kid` cannot ask for the keys
+  again.
+- **Times** are JSON numbers, fractions allowed, from 1970 to the year
+  5000. A time written as text is refused.
+- **`sub`** is printable ASCII. OpenID Connect allows only ASCII there,
+  and a control character could break a line of Activity.
+- **The nonce** is compared in constant time. An empty issuer, client ID
+  or nonce expected refuses every token.
+- **`email_verified`** is true, or the text `true`, as some providers send
+  it.
+
+### Tests of the checks
+
+The tests make an RSA, a P-256 and an Ed25519 key, and sign each token
+themselves.
+
+- **Accepted:** a token for each of the four algorithms, and Google's
+  issuer written both ways.
+- **Each claim in turn,** refused when wrong and accepted at its bound:
+  - the issuer;
+  - the audience, one or many, with and without `azp`;
+  - `exp`, `iat`, and the minute of clock difference;
+  - the nonce, and `sub` of 255 and 256 bytes.
+- **Algorithm confusion:**
+  - `none`;
+  - HS256 keyed with the RSA key's bytes, and with the key as written;
+  - RS256 and EdDSA naming the P-256 key, and ES256 naming the RSA key.
+- **Shapes:** padding, a non-canonical character, four parts, a DER
+  signature, a longer salt, a token over 16 KiB, a long header, a `crit`
+  header, an access token's `typ`, and claims changed after signing.
+- **Members:** a name given twice, data after the object, an object cut
+  short, claims as a list or as text, and names in another case, which
+  neither stand in nor refuse.
+- **Documents:** shaped as Google, Entra ID and Keycloak write theirs,
+  plus 20 refused ones.
+- **Keys:** 24 kinds that must be passed over, beside the three usable
+  ones.
+- **Sabotage, both directions:** 71 one-line cases, each failing its
+  test.
+  - Loosened, in each check: issuer and audience, `azp`, times, nonce,
+    `sub`, `crit` and `typ`, the key choice, signature lengths and salts,
+    lax base64, weak RSA keys, other curves, encryption keys, names given
+    twice, data after an object, something other than an object, and
+    every bound.
+  - Tightened: no clock difference, five minutes of age, Google's short
+    issuer refused, RSA of 4096 bits refused, `azp` always required, no
+    default way of proving the client, a token naming no key refused,
+    `typ` required in upper case, keys that name their algorithm dropped,
+    exponents other than 65537 refused, an absent member refused, and
+    `"true"` as text refused.
+
 ## Tests, when built
 
-- **Sabotage, both directions,** for every ID token check:
-  - `none` and HMAC accepted, an encryption key used to verify, the wrong
-    issuer or audience, a missing `azp`;
-  - an expired token, `iat` in the future, a wrong nonce;
+- **Sabotage, both directions,** for every check of a sign-in (those of
+  the ID token are built, above):
   - a missing cookie, a state used twice, a missing or mismatched `iss`
     parameter;
-  - an unknown `kid`, an RSA key below 2048 bits;
   - a sign-in begun under old settings.
 - **Linking:** another account's name, an unverified e-mail, Google
   without the right `hd`, an ID linked twice, an administrator refused in
