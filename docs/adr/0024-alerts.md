@@ -1,8 +1,8 @@
 # 0024 — Alerts by e-mail and Telegram
 
-Date: 2026-12-13. Status: accepted; part 1, the sender and its
-installation, built on 13 and 14 December; part 2a, the settings, on 14
-December. It is item 5 of the roadmap
+Date: 2026-12-13. Status: accepted and built: part 1, the sender and its
+installation, on 13 and 14 December; parts 2a, the settings, 2b, the
+delivery, and 3, the page, on 14 December. It is item 5 of the roadmap
 approved on 27 November ("alerts
 outside Keybash, by e-mail and Telegram, following Rootwell's design"), in
 the order approved on 10 December: after passkeys, before OIDC. The
