@@ -237,7 +237,8 @@ func (s *Store) enroll(id string, revision uint64, seed, code string, now time.T
 func (s *Store) replacePassword(id string, revision uint64, next PasswordHash, notes ...activityEntry) error {
 	return s.updateRecorded(notes, func(tx *bolt.Tx) error {
 		a, e := s.readAccount(tx, id)
-		if e != nil || a.Revision != revision || !next.valid() {
+		// A provider person has no password to change (ADR 0025).
+		if e != nil || a.Revision != revision || !next.valid() || a.Way == wayProvider {
 			return errRefused
 		}
 		a.Hash = storedPassword(next)

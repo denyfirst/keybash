@@ -504,9 +504,7 @@ func TestAccountSetupFieldsMustBeConsistent(t *testing.T) {
 	} {
 		bad := original
 		mutate(&bad)
-		if s.update(func(tx *bolt.Tx) error { return s.saveAccount(tx, bad) }) != nil {
-			t.Fatal("fixture write failed")
-		}
+		plantAccount(t, s, bad)
 		if _, e := s.lookup("alice"); e == nil {
 			t.Fatal("an inconsistent setup-code record was accepted")
 		}

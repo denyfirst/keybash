@@ -198,7 +198,7 @@ func TestInviteLetsItsHolderChooseThePasswordOnce(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture hash failed")
 	}
-	if _, _, e = f.store.inviteAccount(mustLookup(t, f.store, "alice").ID, "ghost", roleUser, known, f.now); e != nil {
+	if _, _, e = f.store.inviteAccount(mustLookup(t, f.store, "alice").ID, "ghost", roleUser, "", "", known, f.now); e != nil {
 		t.Fatal("fixture invite failed")
 	}
 	(&custodyClient{t: t, l: f.l}).expect("POST", "/api/session", inputJSON(map[string]string{"username": "ghost", "password": bobPassword}), 401)
@@ -343,10 +343,10 @@ func TestAdministratorChangesTakeEffectAtOnce(t *testing.T) {
 	if e := f.store.changeAccount(self, c.ID, func(a *durableAccount) error { a.Role = roleUser; return nil }); e == nil {
 		t.Fatal("a demoted administrator still changed accounts")
 	}
-	if _, _, e := f.store.inviteAccount(self, "late", roleAdmin, mustLookup(t, f.store, "alice").password(), f.now); e == nil {
+	if _, _, e := f.store.inviteAccount(self, "late", roleAdmin, "", "", mustLookup(t, f.store, "alice").password(), f.now); e == nil {
 		t.Fatal("a demoted administrator still invited someone")
 	}
-	if _, _, e := f.store.inviteAccount(c.ID, "late", roleUser, mustLookup(t, f.store, "alice").password(), f.now); e != nil {
+	if _, _, e := f.store.inviteAccount(c.ID, "late", roleUser, "", "", mustLookup(t, f.store, "alice").password(), f.now); e != nil {
 		t.Fatal("an administrator could not invite")
 	}
 }
@@ -453,7 +453,19 @@ func TestCopiesFromBeforeRolesGetAnAdministrator(t *testing.T) {
 	if a, _ := store.lookup("alice"); a.Role != roleAdmin {
 		t.Fatal("the sole account was not named administrator")
 	}
+	// Nor is a provider person, who has no password (ADR 0025): the start
+	// goes on, writing nothing, and the operator's recovery names one.
 	setRole(t, store, "alice", roleUser)
+	setAccount(t, store, "alice", func(a *durableAccount) { a.Way, a.ProviderAccount = wayProvider, "alice@example.com" })
+	before = commits()
+	if l, e = NewPersistent("https://127.0.0.1:8443", store); e != nil {
+		t.Fatal("a start with a sole provider person refused")
+	}
+	_ = l.Close()
+	if a, _ := store.lookup("alice"); a.Role != roleUser || a.Way != wayProvider || commits() != before {
+		t.Fatal("a provider person was named administrator")
+	}
+	setAccount(t, store, "alice", func(a *durableAccount) { dropWay(a) })
 	if _, e = store.CreateAccount("bob", bobPassword); e != nil {
 		t.Fatal("second account failed")
 	}
@@ -487,9 +499,7 @@ func TestAccountRecordsRefuseUnknownRoles(t *testing.T) {
 		changed := a
 		bad(&changed)
 		changed.Revision++
-		if store.update(func(tx *bolt.Tx) error { return store.saveAccount(tx, changed) }) != nil {
-			t.Fatal("fixture save failed")
-		}
+		plantAccount(t, store, changed)
 		if _, e := store.lookup("alice"); e == nil {
 			t.Fatal("an account record with a bad role or invite was read")
 		}

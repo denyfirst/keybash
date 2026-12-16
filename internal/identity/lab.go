@@ -40,6 +40,9 @@ type account struct {
 	// Only a passkey signs this person in (ADR 0022): their password is
 	// refused at sign-in like a wrong one.
 	passkeysOnly bool
+	// They sign in through the organisation's provider (ADR 0025), and have
+	// no password that signs them in.
+	provider bool
 }
 type window struct {
 	start time.Time
@@ -434,7 +437,7 @@ func (l *Lab) loginFrom(ctx context.Context, source, username, password, previou
 	if l.store != nil {
 		l.refreshLocked(username)
 	}
-	if !valid || a == nil || a.disabled || a.invited || a.passkeysOnly || a.revision != revision || l.closed || ctx.Err() != nil ||
+	if !valid || a == nil || a.disabled || a.invited || a.passkeysOnly || a.provider || a.revision != revision || l.closed || ctx.Err() != nil ||
 		oldValid && oldSession != nil && l.sessions[oldID] != oldSession {
 		// A refusal for an account is counted for the activity record; a name
 		// that is no account is counted without it, since it may be a password.

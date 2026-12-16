@@ -251,6 +251,8 @@ function errorMessage(error) {
   if (error.status === 'uses-passkeys-only') return 'They use Passkeys only, so a new password would not sign them in: they change it on Your account. If they lost their passkeys, reset their authenticator.';
   if (error.status === 'signin') return `That username and password did not sign you in.${passkeysOffered ? ' With Passkeys only, sign in with a passkey.' : ''}`;
   if (error.status === 'passkey-signin') return 'That passkey did not sign you in. It may have been removed: sign in with your password and authentication code.';
+  if (error.status === 'provider-first') return 'You sign in through your organisation first. Your passkey comes after that, as the second step.';
+  if (error.status === 'uses-provider') return 'They sign in through your organisation, so they have no Keybash password. If they cannot sign in there, ask your IT team.';
   if (error.status === 'passkey-full') return 'You have ten passkeys, the most Keybash keeps. Remove one first.';
   if (error.status === 'passkey-taken') return 'That passkey is on your account already, or you have ten. Nothing changed.';
   if (error.status === 'passkey-named') return 'A passkey’s name is 1 to 40 characters.';
@@ -2783,6 +2785,8 @@ const activityPageOK = data => typeof data === 'object' && data !== null && Arra
   nameListOK(data.people) && nameListOK(data.servers);
 const sessionWords = { terminal: 'a terminal', desktop: 'a desktop', files: 'Files' };
 const roleNames = { user: 'a user', approver: 'an approver', admin: 'an administrator', auditor: 'an auditor' };
+// How an invited person signs in (ADR 0025), when the record says.
+const wayWords = (d) => d.way === 'provider' ? `, to sign in through the organisation as ${d.account ?? ''}` : d.way === 'password' ? ', to sign in with a password' : '';
 const filesWordsLong = { off: 'off', download: 'download only', both: 'upload and download' };
 const endWords = {
   closed: '', idle: ', when Keybash signed them out after 15 minutes without use', expired: ', at the end of their 8-hour sign-in',
@@ -2842,6 +2846,7 @@ function sentence(e, oneServer = false) {
       // The right password, refused: someone knows it.
       if (d.step === 'passkeys-only') return ['The right password for ', who, ` was refused, since they use Passkeys only (${times}): someone knows it`];
       if (d.step === 'passkey') return e.actor ? ['A passkey sign-in for ', who, ` was refused (${times})`] : [`A sign-in with a passkey that is nobody’s (${times})`];
+      if (d.step === 'provider-first') return ['A passkey alone did not sign in ', who, `, who signs in through the organisation first (${times})`];
       return e.actor ? ['A wrong password for ', who, ` (${times})`] : [`A sign-in with a name that is no account (${times})`];
     }
     case 'confirmed': return d.factor === 'passkey' ? [who, ' confirmed a change with the passkey ', passkey] : [who, ` confirmed a change with their authenticator${recovery}`];
@@ -2858,13 +2863,13 @@ function sentence(e, oneServer = false) {
     case 'passkey-counter': return ['The passkey ', passkey, ' of ', who, ' was refused: its counter went back, which suggests a copy'];
     case 'passkeys-only-on': return [who, ' turned on Passkeys only: only their passkeys sign them in'];
     case 'passkeys-only-off': return [who, ' turned off Passkeys only: their password and authenticator sign them in again'];
-    case 'person-invited': return [who, ' invited ', person, ` as ${roleNames[d.role] ?? d.role ?? 'a user'}`];
+    case 'person-invited': return [who, ' invited ', person, ` as ${roleNames[d.role] ?? d.role ?? 'a user'}${wayWords(d)}`];
     case 'role-changed': return [who, ' made ', person, ` ${roleNames[d.role] ?? d.role ?? ''}`];
     case 'person-blocked': return [who, ' blocked ', person];
     case 'person-unblocked': return [who, ' unblocked ', person];
     case 'phone-reset': return [who, ' reset the authenticator of ', person];
     case 'password-reset': return [who, ' gave ', person, ' a password reset code'];
-    case 'person-restarted': return [who, ' started ', person, ' over with a new invitation'];
+    case 'person-restarted': return [who, ' started ', person, ` over with a new invitation${wayWords(d)}`];
     case 'person-deleted': return [who, ' deleted ', person];
     // Who this Keybash is for (ADR 0021); a move with no actor came from a
     // person added at the server's console.
@@ -2925,7 +2930,7 @@ function sentence(e, oneServer = false) {
       return [who, ` typed ${n === 1 ? 'one more line' : `${n} more lines`} on `, ...at, ', faster than Keybash records them one by one'];
     }
     case 'console-account-added': return ['On the server’s console, the account ', person, ' was added'];
-    case 'console-account-recovered': return ['On the server’s console, ', person, `’s password was replaced${(d.what ?? '').includes('phone') ? ' and their authenticator reset' : ''}${(d.what ?? '').includes('admin') ? ', and they were made an administrator' : ''}`];
+    case 'console-account-recovered': return ['On the server’s console, ', person, `’s password was replaced${(d.what ?? '').includes('phone') ? ' and their authenticator reset' : ''}${(d.what ?? '').includes('admin') ? ', and they were made an administrator' : ''}${(d.what ?? '').includes('provider') ? '. They now sign in with that password, not through the organisation' : ''}`];
     case 'console-setup-code': return ['On the server’s console, a new setup code was made'];
     case 'restored': return ['Keybash was restored from a backup'];
     case 'record-trimmed': return [`${d.count ?? 'Some'} older entries, up to ${d.until ? new Date(Number(d.until) * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, left the record: it keeps a year and about 90,000 entries`];
@@ -4096,7 +4101,7 @@ bind('reset-form', async () => {
   if (!person || !Object.hasOwn(resetKinds, kind)) return;
   let reply;
   try { reply = await request(`/api/users/${person.id}/${resetKinds[kind].path}`, 'POST', {}); }
-  catch (error) { throw error.status === 409 ? Object.assign(new Error('conflict'), { status: kind !== 'password' ? 'last-admin' : person.passkeysOnly ? 'uses-passkeys-only' : 'no-phone' }) : error; }
+  catch (error) { throw error.status === 409 ? Object.assign(new Error('conflict'), { status: kind !== 'password' ? 'last-admin' : person.way === 'provider' ? 'uses-provider' : person.passkeysOnly ? 'uses-passkeys-only' : 'no-phone' }) : error; }
   $('reset-dialog').close(); await reloadPersonOrList(person.id); showCode(reply?.code, person.username, resetKinds[kind].dialog); notice(resetKinds[kind].done(person.username));
 });
 $('invite-person')?.addEventListener('click', () => {
@@ -4291,7 +4296,7 @@ function stopFieldWait() {
 }
 async function passkeySignIn(fields) {
   try { await request('/api/passkey/sign-in', 'POST', fields); }
-  catch (error) { throw error.status === 401 ? Object.assign(new Error('refused'), { status: 'passkey-signin' }) : error; }
+  catch (error) { throw error.status === 401 ? Object.assign(new Error('refused'), { status: 'passkey-signin' }) : error.status === 409 ? Object.assign(new Error('refused'), { status: 'provider-first' }) : error; }
   location.replace('/');
 }
 function waitInField() {

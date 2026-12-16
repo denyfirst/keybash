@@ -188,9 +188,7 @@ func TestAccountRecordsRefuseMalformedPasswordResets(t *testing.T) {
 		changed := a
 		bad(&changed)
 		changed.Revision++
-		if store.update(func(tx *bolt.Tx) error { return store.saveAccount(tx, changed) }) != nil {
-			t.Fatal("fixture save failed")
-		}
+		plantAccount(t, store, changed)
 		if _, e := store.lookup("alice"); e == nil {
 			t.Fatal("an account record with a malformed reset code was read")
 		}

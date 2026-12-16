@@ -82,13 +82,13 @@ var activityKinds = map[string][]string{
 	"passkeys-only-on":  nil,
 	"passkeys-only-off": nil,
 	// People.
-	"person-invited":   {"role", "asked"},
+	"person-invited":   {"role", "asked", "way", "account"},
 	"role-changed":     {"role", "asked"},
 	"person-blocked":   {"asked"},
 	"person-unblocked": {"asked"},
 	"phone-reset":      nil,
 	"password-reset":   nil,
-	"person-restarted": {"asked"},
+	"person-restarted": {"asked", "way", "account"},
 	"person-deleted":   {"asked"},
 	// Who this Keybash is for (ADR 0021): the first answer, and each move
 	// after it ("to" is personal or team). A move with no actor came from a

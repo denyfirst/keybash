@@ -117,6 +117,15 @@ type durableAccount struct {
 	// and confirms their changes; their password, phone and recovery codes
 	// stay stored, unused. It needs at least two passkeys.
 	PasskeysOnly bool `json:",omitempty"`
+	// Way (ADR 0025) is wayProvider for a person who signs in through the
+	// organisation's provider instead of a Keybash password, and empty for
+	// a password. ProviderAccount is their account name at the provider, as
+	// the administrator typed it. Issuer and Subject are the link, made when
+	// the invite is accepted there. All omitted when empty, like Enrollment.
+	Way             string `json:",omitempty"`
+	ProviderAccount string `json:",omitempty"`
+	Issuer          string `json:",omitempty"`
+	Subject         string `json:",omitempty"`
 }
 
 // A password alone must not let whoever learns it first enroll their own
@@ -503,24 +512,35 @@ func (s *Store) readAccount(tx *bolt.Tx, id string) (durableAccount, error) {
 	}
 	defer clear(plain)
 	// Ten passkeys with the longest IDs and RSA keys fit in 64 KiB.
-	if decodeRecord(plain, &a, 64*1024) != nil || a.ID != id || !usernameInput(a.Username) || !a.password().valid() || a.Revision != rev || len(a.Recovery) > 10 || a.LastCounter < -1 || a.FactorCount < 0 || a.FactorCount > 5 {
-		return durableAccount{}, errRefused
-	}
-	if a.Seed != "" && !validSeed(a.Seed) || a.EnrollmentEnd < 0 || len(a.Enrollment) != 0 && len(a.Enrollment) != 32 || (len(a.Enrollment) == 0) != (a.EnrollmentEnd == 0) || a.Seed != "" && len(a.Enrollment) != 0 {
-		return durableAccount{}, errRefused
-	}
-	if !validRole(a.Role) || a.Invited && (a.Seed != "" || len(a.Enrollment) == 0) {
-		return durableAccount{}, errRefused
-	}
-	if a.PasswordResetEnd < 0 || len(a.PasswordReset) != 0 && len(a.PasswordReset) != 32 || (len(a.PasswordReset) == 0) != (a.PasswordResetEnd == 0) || a.Invited && len(a.PasswordReset) != 0 {
-		return durableAccount{}, errRefused
-	}
-	if !validPasskeys(a) {
+	if decodeRecord(plain, &a, 64*1024) != nil || a.ID != id || a.Revision != rev || !validAccount(a) {
 		return durableAccount{}, errRefused
 	}
 	return a, nil
 }
+
+// validAccount: a record that agrees with itself. It is checked when a
+// record is read, and again before one is written, so a change that would
+// leave a record nobody can read is refused instead of saved.
+func validAccount(a durableAccount) bool {
+	if !usernameInput(a.Username) || !a.password().valid() || len(a.Recovery) > 10 || a.LastCounter < -1 || a.FactorCount < 0 || a.FactorCount > 5 {
+		return false
+	}
+	if a.Seed != "" && !validSeed(a.Seed) || a.EnrollmentEnd < 0 || len(a.Enrollment) != 0 && len(a.Enrollment) != 32 || (len(a.Enrollment) == 0) != (a.EnrollmentEnd == 0) || a.Seed != "" && len(a.Enrollment) != 0 {
+		return false
+	}
+	if !validRole(a.Role) || a.Invited && (a.Seed != "" || len(a.Enrollment) == 0) {
+		return false
+	}
+	if a.PasswordResetEnd < 0 || len(a.PasswordReset) != 0 && len(a.PasswordReset) != 32 || (len(a.PasswordReset) == 0) != (a.PasswordResetEnd == 0) || a.Invited && len(a.PasswordReset) != 0 {
+		return false
+	}
+	return validPasskeys(a) && validWay(a)
+}
+
 func (s *Store) saveAccount(tx *bolt.Tx, a durableAccount) error {
+	if !validID(a.ID) || !validAccount(a) {
+		return errRefused
+	}
 	plain, e := json.Marshal(a)
 	if e != nil {
 		return errRefused
@@ -580,6 +600,8 @@ func (s *Store) bootstrapValid(code string, now time.Time) bool {
 type newAccount struct {
 	role           string
 	setup, invited bool
+	// way and providerAccount: how the person signs in (ADR 0025).
+	way, providerAccount string
 }
 
 func (s *Store) createAccount(tx *bolt.Tx, name string, hash PasswordHash, now time.Time, kind newAccount) (durableAccount, string, error) {
@@ -594,7 +616,8 @@ func (s *Store) createAccount(tx *bolt.Tx, name string, hash PasswordHash, now t
 	if tx.Bucket(accountBucket).Get([]byte(id)) != nil {
 		return a, "", errRefused
 	}
-	a = durableAccount{ID: id, Username: name, Hash: storedPassword(hash), Revision: 1, LastCounter: -1, Role: kind.role, Invited: kind.invited}
+	a = durableAccount{ID: id, Username: name, Hash: storedPassword(hash), Revision: 1, LastCounter: -1, Role: kind.role, Invited: kind.invited,
+		Way: kind.way, ProviderAccount: kind.providerAccount}
 	setup := ""
 	if kind.setup {
 		if setup, e = issueEnrollment(&a, now); e != nil {
@@ -747,6 +770,10 @@ func (s *Store) RecoverAccount(name, password string, lostFactor, admin bool) (s
 		a.PasswordReset, a.PasswordResetEnd = nil, 0
 		a.Revision++
 		a.Invited = false // the operator chose the password
+		// So a provider person now signs in with it (ADR 0025), and their
+		// link to the provider goes.
+		fromProvider := a.Way == wayProvider
+		dropWay(&a)
 		if admin {
 			a.Role, a.Disabled = roleAdmin, false
 		}
@@ -767,6 +794,9 @@ func (s *Store) RecoverAccount(name, password string, lostFactor, admin bool) (s
 		}
 		if admin {
 			what += "-admin"
+		}
+		if fromProvider {
+			what += "-provider"
 		}
 		return s.appendActivity(tx, time.Now(), activityEntry{Kind: "console-account-recovered", Person: a.ID, Detail: map[string]string{"what": what}})
 	})

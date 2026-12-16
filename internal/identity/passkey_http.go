@@ -260,6 +260,14 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p, now := owner.Passkeys[i], l.now()
 	count, e := checkAssertion(l.origin, challenge, owner.Handle, p, a)
+	// A provider person's passkey is their second step, after the provider
+	// (ADR 0025): alone it would leave the provider no say. Only whoever
+	// holds the passkey learns why, and it is not spent.
+	if e == nil && account.provider {
+		l.refusedLocked(owner.ID, source, "provider-first")
+		reasonReply(w, 409, "provider-first")
+		return
+	}
 	if e == nil || errors.Is(e, errPasskeyCounter) {
 		used := activityEntry{Time: now.Unix(), Kind: "signed-in", Actor: owner.ID, Source: source, Detail: map[string]string{"factor": "passkey"}}
 		back := activityEntry{Time: now.Unix(), Kind: "passkey-counter", Actor: owner.ID, Source: source}
