@@ -112,7 +112,10 @@ type Lab struct {
 	// Copies on this server (ADR 0015).
 	backup backupState
 	// Alerts by e-mail and Telegram (ADR 0024); see SendAlerts.
-	alert      alertState
+	alert alertState
+	// Signing in through an organisation's provider (ADR 0025); see
+	// AskProvider.
+	provider   providerState
 	background sync.WaitGroup
 	// Where a refused desktop's line goes; see Journal. nil: nowhere.
 	journal   io.Writer
@@ -235,6 +238,8 @@ func (l *Lab) expirer() {
 			// Requests nobody answered in time expire (ADR 0019).
 			l.requestsDueLocked()
 			l.scheduledBackupLocked()
+			// The provider's secret ending soon (ADR 0025).
+			l.providerDueLocked()
 			// Alerts from what Activity recorded (ADR 0024).
 			l.alertsDueLocked()
 			l.mu.Unlock()

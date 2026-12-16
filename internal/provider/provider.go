@@ -112,7 +112,7 @@ func (r Request) Check() error {
 			return ErrInvalid
 		}
 	case Exchange:
-		if !visible(r.ClientID, MaxClientID, true) || !visible(r.Code, MaxCode, false) || !verifierForm.MatchString(r.Verifier) {
+		if !ValidClientID(r.ClientID) || !visible(r.Code, MaxCode, false) || !verifierForm.MatchString(r.Verifier) {
 			return ErrInvalid
 		}
 		if _, _, ok := Target(r.Redirect); !ok {
@@ -120,7 +120,7 @@ func (r Request) Check() error {
 		}
 		switch r.Auth {
 		case Basic, Post:
-			if !visible(r.Secret, MaxSecret, true) {
+			if !ValidSecret(r.Secret) {
 				return ErrInvalid
 			}
 		case Assertion:
@@ -135,6 +135,14 @@ func (r Request) Check() error {
 	}
 	return nil
 }
+
+// ValidClientID accepts a client ID the helper sends: 1 to MaxClientID
+// bytes of printable ASCII, spaces allowed (RFC 6749's VSCHAR).
+func ValidClientID(s string) bool { return visible(s, MaxClientID, true) }
+
+// ValidSecret accepts a client secret the helper sends: 1 to MaxSecret
+// bytes of printable ASCII, spaces allowed.
+func ValidSecret(s string) bool { return visible(s, MaxSecret, true) }
 
 // visible accepts one to limit bytes of printable ASCII: with spaces, the
 // characters RFC 6749 allows a client ID or secret (VSCHAR); without, a

@@ -2768,7 +2768,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
   'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off',
-  'alerts-channel-set', 'alerts-channel-off', 'alerts-groups', 'alerts-test']);
+  'alerts-channel-set', 'alerts-channel-off', 'alerts-groups', 'alerts-test', 'provider-set', 'provider-off', 'provider-secret-ending']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
@@ -2975,6 +2975,11 @@ function sentence(e, oneServer = false) {
       return [who, ` chose which alerts are sent: security ${word('security')}, requests ${word('requests')}, health ${word('health')}`];
     }
     case 'alerts-test': return [who, d.channel === 'mail' ? ' sent a test alert by e-mail' : ' sent a test alert by Telegram'];
+    // The sign-in provider (ADR 0025): which one, never its secret.
+    case 'provider-set': return [who, ' saved the sign-in provider ', { b: d.name ?? '' }, ' (', { code: d.issuer ?? '' }, ', client ', { code: d.client ?? '' }, ')',
+      d.secret === 'new' ? ' with a new client secret' : ', keeping its client secret', d.ends ? `, which ends on ${d.ends}` : ''];
+    case 'provider-off': return [who, ' turned off the sign-in provider, and its client secret was forgotten'];
+    case 'provider-secret-ending': return ['The sign-in provider’s client secret ends on ', { b: d.ends ?? '' }, ': save a new one before then'];
   }
   return [e.kind];
 }

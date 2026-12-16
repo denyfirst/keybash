@@ -578,12 +578,14 @@ on once a channel is set up:
   sign-ins or more in one ten-minute group, for one person or from one
   address; a session ended because a server showed another identity;
   someone became an administrator (invited as one, made one, or added on the
-  server's console); an account recovered on the console; a backup restored.
+  server's console); an account recovered on the console; a backup restored;
+  the sign-in provider set up, changed or turned off.
 - **Requests:** a request for access waits for an answer. In Just me nobody
   asks, so the page leaves this group out.
 - **Health:** a backup failed; a release list did not verify with the release
   key ("Do not update"); a newer signed release is out, found by the daily
-  check on [Installation](#installation) when it is on.
+  check on [Installation](#installation) when it is on; the sign-in
+  provider's client secret ends within thirty days.
 
 Nothing else is sent: not ordinary sign-ins, sessions, commands or files.
 
