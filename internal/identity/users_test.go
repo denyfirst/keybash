@@ -29,13 +29,13 @@ type adminLab struct {
 }
 
 func adminFixture(t *testing.T) *adminLab { return adminFixtureAt(t, "https://127.0.0.1:8443") }
-func adminFixtureAt(t *testing.T, origin string) *adminLab {
+func adminFixtureAt(t *testing.T, origin string, options ...Option) *adminLab {
 	t.Helper()
 	store, _, _ := bootstrapped(t)
 	f := &adminLab{t: t, store: store, now: time.Now(), target: remoteTargetFixture(t)}
 	_, _, codes := enrollFixture(t, store, "alice", f.now)
 	worker := &fixtureRDPWorker{expected: "Synthetic remote password", closed: make(chan struct{})}
-	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{f.target}, nil, worker, sessionlimits.Default())
+	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{f.target}, nil, worker, sessionlimits.Default(), options...)
 	if e != nil {
 		t.Fatal("remote constructor refused")
 	}

@@ -1,0 +1,438 @@
+package identity
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/denyfirst/keybash/internal/oidc"
+	"github.com/denyfirst/keybash/internal/provider"
+)
+
+// Signing in through an organisation's provider (ADR 0025), the gateway's
+// side of the settings. The gateway never connects to the provider: the
+// helper fetches over its socket (internal/provider), and the gateway reads
+// what comes back with internal/oidc. Administrators alone set the provider
+// up, change it and turn it off; each needs fresh proof and is recorded, and
+// the secret, once saved, never comes back to a page.
+
+const (
+	// providerAsksAtOnce and providerAsksAMinute are the gateway's budget for
+	// the helper, for everyone together: far under the socket's 20 starts a
+	// minute, past which systemd would stop it.
+	providerAsksAtOnce  = 2
+	providerAsksAMinute = 10
+	// providerWarnRetry spaces tries to record the end date's warning when
+	// the record cannot be written.
+	providerWarnRetry = time.Minute
+)
+
+var (
+	// errProviderBusy: the budget is spent; the page says to try again in a
+	// minute.
+	errProviderBusy = errors.New("the provider's budget is spent")
+	// errNoHelper: this copy has no helper, or is stopping.
+	errNoHelper = errors.New("no provider helper")
+)
+
+// providerState is what the gateway holds of the provider.
+type providerState struct {
+	// ask hands one request to the helper; nil when this copy has none.
+	ask      func(context.Context, provider.Request) (provider.Answer, error)
+	settings *providerSettings // as saved; never the secret
+	running  int               // asks under way
+	started  []time.Time       // when each ask of the last minute started
+	// warnAfter is when the end date's warning may be tried again.
+	warnAfter time.Time
+}
+
+// AskProvider lets the gateway ask the provider through the helper's socket
+// (provider.Socket on an installed host).
+func AskProvider(socket string) Option {
+	return func(l *Lab) error {
+		if socket == "" || l.provider.ask != nil {
+			return errRefused
+		}
+		l.provider.ask = func(ctx context.Context, r provider.Request) (provider.Answer, error) {
+			return provider.Ask(ctx, socket, r)
+		}
+		return nil
+	}
+}
+
+// startProviderLocked reads the settings once the store is open. It writes
+// nothing.
+func (l *Lab) startProviderLocked() {
+	if l.store != nil {
+		l.provider.settings = l.store.providerSettingsNow()
+	}
+}
+
+// providerTurnLocked takes one ask from the budget: at most
+// providerAsksAtOnce under way and providerAsksAMinute started in the last
+// minute. It reports false, and takes nothing, when either is spent.
+func (l *Lab) providerTurnLocked() bool {
+	now := l.now()
+	l.provider.started = slices.DeleteFunc(l.provider.started, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
+	if l.provider.running >= providerAsksAtOnce || len(l.provider.started) >= providerAsksAMinute {
+		return false
+	}
+	l.provider.running++
+	l.provider.started = append(l.provider.started, now)
+	return true
+}
+
+// askProvider asks the helper r within the budget: errProviderBusy when it
+// is spent, errNoHelper without a helper. It is called without l.mu.
+func (l *Lab) askProvider(ctx context.Context, r provider.Request) (provider.Answer, error) {
+	l.mu.Lock()
+	ask := l.provider.ask
+	switch {
+	case ask == nil || l.closed:
+		l.mu.Unlock()
+		return provider.Answer{}, errNoHelper
+	case !l.providerTurnLocked():
+		l.mu.Unlock()
+		return provider.Answer{}, errProviderBusy
+	}
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.provider.running--
+		l.mu.Unlock()
+	}()
+	return ask(ctx, r)
+}
+
+// providerReasons are the card's words for each way a fetch failed.
+var providerReasons = map[provider.Status]string{
+	provider.Invalid: "invalid", provider.NoName: "no-name", provider.NotPublic: "not-public", provider.Unreachable: "unreachable",
+	provider.Untrusted: "untrusted", provider.TooLarge: "too-large", provider.Refused: "refused", provider.Busy: "busy",
+}
+
+// documentReasons are the card's words for each way a document or the keys
+// were refused.
+var documentReasons = []struct {
+	err  error
+	word string
+}{
+	{oidc.ErrOtherIssuer, "other-issuer"}, {oidc.ErrEndpoint, "endpoint"}, {oidc.ErrNoAlgorithm, "no-algorithm"},
+	{oidc.ErrNoClientAuth, "no-client-proof"}, {oidc.ErrNoKey, "no-key"},
+}
+
+// documentReason names why oidc refused a document or keys; anything else,
+// oidc.ErrUnreadable included, is "unreadable".
+func documentReason(e error) string {
+	for _, r := range documentReasons {
+		if errors.Is(e, r.err) {
+			return r.word
+		}
+	}
+	return "unreadable"
+}
+
+// fetchProvider fetches one document through the helper: the document, or
+// the card's word for how the provider failed. An error is the budget's or
+// the helper's own.
+func (l *Lab) fetchProvider(ctx context.Context, address string) ([]byte, string, error) {
+	answer, e := l.askProvider(ctx, provider.Request{Op: provider.Fetch, URL: address})
+	switch {
+	case errors.Is(e, provider.ErrInvalid):
+		return nil, "invalid", nil
+	case e != nil:
+		return nil, "", e
+	case answer.Status == provider.OK:
+		return answer.Body, "", nil
+	}
+	if word, known := providerReasons[answer.Status]; known {
+		return nil, word, nil
+	}
+	return nil, "refused", nil
+}
+
+// checkProvider checks a provider before it is saved: its discovery document
+// names exactly the issuer, its endpoints are HTTPS and those Keybash uses
+// are addresses the helper reaches, it signs with an algorithm Keybash
+// accepts and takes a secret, and its keys hold a usable signing key. It
+// returns what it found, or the card's word for what failed.
+func (l *Lab) checkProvider(ctx context.Context, issuer string) (providerFound, string, error) {
+	document, reason, e := l.fetchProvider(ctx, oidc.DiscoveryURL(issuer))
+	if e != nil || reason != "" {
+		return providerFound{}, reason, e
+	}
+	p, e := oidc.ReadDiscovery(document, issuer)
+	if e != nil {
+		return providerFound{}, documentReason(e), nil
+	}
+	if secretWay(p.AuthMethods) == 0 {
+		// A provider that takes only a key waits for part 2d.
+		return providerFound{}, "no-secret-way", nil
+	}
+	keys, reason, e := l.fetchProvider(ctx, p.Keys)
+	if e != nil || reason != "" {
+		return providerFound{}, reason, e
+	}
+	if _, e = oidc.ReadKeys(keys, p.Algorithms); e != nil {
+		return providerFound{}, documentReason(e), nil
+	}
+	return providerFound{Authorization: p.Authorization, Token: p.Token, Keys: p.Keys, Algorithms: p.Algorithms, AuthMethods: p.AuthMethods, SendsIss: p.SendsIss}, "", nil
+}
+
+// providerBack is the address the provider sends browsers back to, when
+// this copy is reached by a DNS name: providers send them back to one exact
+// HTTPS address, and several refuse a bare IP address.
+func (l *Lab) providerBack() (string, bool) {
+	if _, named := passkeyRP(l.origin); !named {
+		return "", false
+	}
+	return l.origin + providerBackPath, true
+}
+
+// providerShown is the provider as the card shows it. A provider that is
+// on has its secret saved; the secret itself is never told.
+type providerShown struct {
+	Name       string   `json:"name"`
+	Issuer     string   `json:"issuer"`
+	ClientID   string   `json:"client_id"`
+	Way        string   `json:"way"`
+	On         bool     `json:"on"`
+	SecretEnds string   `json:"secret_ends"`
+	Ending     bool     `json:"ending"` // the secret ends within thirty days
+	Ended      bool     `json:"ended"`  // its end date has come
+	Moved      bool     `json:"moved"`  // the address back changed since saving
+	Checked    string   `json:"checked"`
+	Algorithms []string `json:"algorithms"`
+	Ways       []string `json:"ways"`
+	SendsIss   bool     `json:"sends_iss"`
+}
+
+// providerView is what the card is told.
+type providerView struct {
+	Available bool           `json:"available"` // this installation has the helper
+	Team      bool           `json:"team"`      // a team: in Just me the card is hidden
+	Named     bool           `json:"named"`     // reached by a DNS name, which a provider needs
+	Back      string         `json:"back"`      // the address to give the provider; "" without a name
+	Provider  *providerShown `json:"provider"`  // null when none was ever set up
+}
+
+// providerEnding reports whether p's secret ends within providerSecretWarn
+// of now, and whether its end date has come.
+func providerEnding(p *providerSettings, now time.Time) (bool, bool) {
+	ends, ok := providerDay(p.SecretEnds)
+	if p.SecretEnds == "" || !ok {
+		return false, false
+	}
+	return !now.Before(ends.Add(-providerSecretWarn)), !now.Before(ends)
+}
+
+func (l *Lab) providerViewLocked() providerView {
+	back, named := l.providerBack()
+	v := providerView{Available: l.provider.ask != nil, Named: named, Back: back}
+	if p := l.provider.settings; p != nil {
+		shown := providerShown{Name: p.Name, Issuer: p.Issuer, ClientID: p.ClientID, Way: p.Way, On: p.On, SecretEnds: p.SecretEnds,
+			Moved: p.Back != back, Checked: time.Unix(p.Checked, 0).UTC().Format(time.RFC3339),
+			Algorithms: slices.Clone(p.Found.Algorithms), Ways: slices.Clone(p.Found.AuthMethods), SendsIss: p.Found.SendsIss}
+		shown.Ending, shown.Ended = providerEnding(p, l.now())
+		v.Provider = &shown
+	}
+	return v
+}
+
+// providerEndsOK accepts an end date for the secret: a day after now's day,
+// at most providerEndsYears ahead.
+func providerEndsOK(s string, now time.Time) bool {
+	ends, ok := providerDay(s)
+	now = now.UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	return ok && ends.After(today) && !ends.After(today.AddDate(providerEndsYears, 0, 0))
+}
+
+// saveProviderLocked runs one change of the setting for the administrator
+// of session s and answers: 204 when saved or already so, 400 when it would
+// not be written, 409 outside a team, 428 without fresh proof, 503 when it
+// cannot be saved. It is called with l.mu held and releases it.
+func (l *Lab) saveProviderLocked(w http.ResponseWriter, id [32]byte, s *session, note activityEntry, change func(*providerConfig) error) {
+	if l.readyLocked(id, true) != s {
+		l.mu.Unlock()
+		refuse(w, http.StatusPreconditionRequired)
+		return
+	}
+	saved, e := l.store.setProvider(s.owner, note, change)
+	switch {
+	case e == nil:
+		l.provider.settings = saved
+	case errors.Is(e, errUnchanged):
+	case errors.Is(e, errProviderInvalid), errors.Is(e, errProviderSecret):
+		l.mu.Unlock()
+		refuse(w, 400)
+		return
+	case errors.Is(e, errNotTeam):
+		l.mu.Unlock()
+		refuse(w, 409)
+		return
+	case errors.Is(e, errNotAdmin):
+		l.mu.Unlock()
+		refuse(w, 403)
+		return
+	default:
+		l.mu.Unlock()
+		refuse(w, 503)
+		return
+	}
+	l.mu.Unlock()
+	w.WriteHeader(204)
+}
+
+// providerHTTP serves the provider's settings to administrators only:
+//
+//	GET  /api/provider      the provider and what saving found; never the secret
+//	POST /api/provider      {"name", "issuer", "client_id", "secret", "secret_ends"}:
+//	                        sets the provider up, or changes it, and turns it on;
+//	                        an empty secret keeps the one saved for the same issuer
+//	                        and client ID; "secret_ends" is "" or a day ahead
+//	POST /api/provider/off  {}: nobody signs in through it, and the secret is forgotten
+//
+// Saving first checks the provider through the helper: 422 {"reason"} names
+// what failed, and 429 says the budget is spent for a minute. Every change
+// needs a factor proved within freshProof (428), counts against the
+// administrator's limit, and needs a team (409) and a DNS name (409) to turn
+// the provider on. Without the helper, nothing is saved (503). It is called
+// with l.mu held and releases it.
+func (l *Lab) providerHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *session) {
+	if l.roleLocked(s) != roleAdmin || l.store == nil {
+		l.mu.Unlock()
+		refuse(w, 403)
+		return
+	}
+	switch {
+	case r.URL.Path == "/api/provider" && r.Method == "GET":
+		view, store := l.providerViewLocked(), l.store
+		l.mu.Unlock()
+		view.Team = store.currentMode() == modeTeam
+		jsonReply(w, view)
+	case r.URL.Path == "/api/provider" && r.Method == "POST":
+		if !l.freshChangeLocked(w, id, s) {
+			return
+		}
+		back, named := l.providerBack()
+		note, store := l.noteLocked(s, "provider-set"), l.store
+		l.mu.Unlock()
+		l.setUpProvider(w, r, id, s, store, back, named, note)
+	case r.URL.Path == "/api/provider/off" && r.Method == "POST":
+		if !l.freshChangeLocked(w, id, s) {
+			return
+		}
+		note := l.noteLocked(s, "provider-off")
+		l.mu.Unlock()
+		if _, ok := readFields(w, r, 1024); !ok {
+			refuse(w, 400)
+			return
+		}
+		l.mu.Lock()
+		l.saveProviderLocked(w, id, s, note, func(c *providerConfig) error {
+			if c.settings == nil || !c.settings.On {
+				return errUnchanged
+			}
+			// The end date and its warning belong to the secret forgotten.
+			c.settings.On, c.settings.SecretEnds, c.settings.Warned, c.secret = false, "", "", ""
+			return nil
+		})
+	default:
+		l.mu.Unlock()
+		refuse(w, 404)
+	}
+}
+
+// setUpProvider reads the fields, checks the provider through the helper,
+// then saves. The fields, the team and the secret are checked before the
+// helper is asked, so a request that cannot be saved spends none of the
+// budget; the store checks them again when it saves. The end date is
+// checked against note's time, read under l.mu when the request came. It is
+// called without l.mu.
+func (l *Lab) setUpProvider(w http.ResponseWriter, r *http.Request, id [32]byte, s *session, store *Store, back string, named bool, note activityEntry) {
+	fields, ok := readFields(w, r, 4*1024, "name", "issuer", "client_id", "secret", "secret_ends")
+	name, issuer, client := strings.TrimSpace(fields["name"]), strings.TrimSpace(fields["issuer"]), strings.TrimSpace(fields["client_id"])
+	secret, ends := fields["secret"], strings.TrimSpace(fields["secret_ends"])
+	if !ok || !providerName(name) || !providerIssuer(issuer) || !provider.ValidClientID(client) || secret != "" && !provider.ValidSecret(secret) ||
+		ends != "" && !providerEndsOK(ends, time.Unix(note.Time, 0)) {
+		refuse(w, 400)
+		return
+	}
+	if !named || store.currentMode() != modeTeam {
+		refuse(w, 409)
+		return
+	}
+	if secret == "" {
+		// Records that do not read read as none: there is no secret to keep.
+		current, _ := store.providerConfigNow()
+		if current.settings == nil || current.settings.Issuer != issuer || current.settings.ClientID != client || current.secret == "" {
+			refuse(w, 400)
+			return
+		}
+	}
+	found, reason, e := l.checkProvider(r.Context(), issuer)
+	switch {
+	case errors.Is(e, errProviderBusy):
+		w.Header().Set("Retry-After", "60")
+		refuse(w, http.StatusTooManyRequests)
+		return
+	case e != nil:
+		refuse(w, 503)
+		return
+	case reason != "":
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		jsonReply(w, map[string]string{"reason": reason})
+		return
+	}
+	note.Detail = map[string]string{"name": name, "issuer": issuer, "client": client, "way": providerWaySecret, "secret": "kept"}
+	if secret != "" {
+		note.Detail["secret"] = "new"
+	}
+	if ends != "" {
+		note.Detail["ends"] = ends
+	}
+	l.mu.Lock()
+	next := providerSettings{Name: name, Issuer: issuer, ClientID: client, Way: providerWaySecret, On: true, SecretEnds: ends, Back: back, Found: found, Checked: l.now().Unix()}
+	// The check took time: the proof must still be fresh when it saves.
+	l.saveProviderLocked(w, id, s, note, func(c *providerConfig) error {
+		kept := secret
+		if kept == "" {
+			if c.settings == nil || c.settings.Issuer != issuer || c.settings.ClientID != client || c.secret == "" {
+				return errProviderSecret
+			}
+			kept = c.secret
+		}
+		if c.settings != nil && c.settings.SecretEnds == ends {
+			next.Warned = c.settings.Warned
+		}
+		if c.settings.sameAs(&next) && kept == c.secret {
+			return errUnchanged
+		}
+		c.settings, c.secret = &next, kept
+		return nil
+	})
+}
+
+// providerDueLocked records, once, that the secret ends within thirty days,
+// so a Health alert says so (ADR 0024). A record that cannot be written is
+// tried again a minute later. Every change of the settings is saved under
+// l.mu, as this runs, so the store never holds a newer warning.
+func (l *Lab) providerDueLocked() {
+	// Off, there is no end date: it went with the secret.
+	p := l.provider.settings
+	if p == nil || p.SecretEnds == "" || p.Warned == p.SecretEnds || l.now().Before(l.provider.warnAfter) {
+		return
+	}
+	if ending, _ := providerEnding(p, l.now()); !ending {
+		return
+	}
+	saved, e := l.store.warnProviderSecret(p.SecretEnds, activityEntry{Time: l.now().Unix(), Kind: "provider-secret-ending", Detail: map[string]string{"ends": p.SecretEnds}})
+	if e != nil {
+		l.provider.warnAfter = l.now().Add(providerWarnRetry)
+		return
+	}
+	l.provider.settings = saved
+}

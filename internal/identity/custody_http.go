@@ -707,6 +707,11 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		l.alertsHTTP(w, r, id, s)
 		return
 	}
+	// The sign-in provider (ADR 0025): administrators only.
+	if r.URL.Path == "/api/provider" || strings.HasPrefix(r.URL.Path, "/api/provider/") {
+		l.providerHTTP(w, r, id, s)
+		return
+	}
 	// Just me or a team (ADR 0021): administrators only.
 	if strings.HasPrefix(r.URL.Path, "/api/mode/") {
 		l.modeHTTP(w, r, id, s)

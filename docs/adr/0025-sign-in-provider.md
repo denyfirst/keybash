@@ -1,7 +1,8 @@
 # 0025 — Signing in through an organisation's provider (OpenID Connect)
 
 Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
-part 2a, the checks, built on 15 December (below). It is the
+part 2a, the checks, built on 15 December, and part 2b, the settings, on
+16 December (below). It is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -424,7 +425,7 @@ ADR 0020 fixes the rest:
      each check in turn. Built (below).
    - 2b, the settings: the two records, `/api/provider`, saving that
      fetches the document and keys through the helper and checks them,
-     and the secret's end date.
+     and the secret's end date. Built (below).
    - 2c, signing in: start and back, linking through an invite with the
      name compared, the second step, one way per person, administrators
      refused in the store, Reset access → Both with the way chosen, the
@@ -740,6 +741,155 @@ themselves.
     `typ` required in upper case, keys that name their algorithm dropped,
     exponents other than 65537 refused, an absent member refused, and
     `"true"` as text refused.
+
+### The settings (part 2b)
+
+The gateway keeps the provider's settings, and asks the provider only
+through the helper, within its own budget.
+
+- **Two records** in `installation-v1`, each sealed under a name of its
+  own:
+  - `provider`, the settings:
+    - the name on the button, the issuer, the client ID, and the way
+      Keybash proves itself (a secret, until part 2d);
+    - whether it is on, the secret's end date, and the end date already
+      warned of;
+    - the address back as it was when saved;
+    - what saving found: the three endpoints, the algorithms and ways of
+      proving the client Keybash has among those listed, and whether the
+      provider sends `iss` back;
+    - when it was checked.
+  - `provider-secret`, the secret, written only while the provider is on.
+  - The two are read together. Records that do not read, or do not agree,
+    are refused, so nobody signs in through a provider on a guess:
+    - on without a secret, or a secret while off;
+    - an end date or a warning while off;
+    - a warning of another date.
+- **`/api/provider`,** administrators only (403 for anyone else):
+  - `GET` tells the card:
+    - whether this copy has the helper, is a team, and is reached by a
+      name, and the address back;
+    - the provider as saved, never the secret: whether its secret ends
+      within thirty days or has ended, and whether the address back moved
+      since it was saved.
+  - `POST` `{"name", "issuer", "client_id", "secret", "secret_ends"}` sets
+    the provider up, or changes it, and turns it on.
+  - `POST /off` `{}` turns it off.
+- **A save is checked in this order:**
+  1. a factor proved within ten minutes (428), and the administrator's
+     twenty changes a minute;
+  2. the fields (400);
+  3. a name and a team (409);
+  4. a secret to keep, when none is typed (400);
+  5. the provider, through the helper (below);
+  6. again in the transaction that saves:
+     - the proof still fresh (428);
+     - an active administrator (403);
+     - a team (409);
+     - the same issuer and client ID for a kept secret (400).
+- **The provider is checked** as "Setting it up" says:
+  - the discovery document, then the keys, each read by `internal/oidc`;
+  - a provider that takes no client secret waits for part 2d.
+  - A provider that fails is named to the card in one word, with 422:
+    - `no-name`, `not-public`, `unreachable`, `untrusted`, `too-large`,
+      `refused` or `busy`, as the helper said;
+    - `invalid`, when the helper refused the request itself;
+    - `other-issuer`, `endpoint`, `no-algorithm`, `no-client-proof`,
+      `no-key` or `unreadable`, as `internal/oidc` said;
+    - `no-secret-way`.
+  - Without the helper, nothing is saved (503).
+- **The budget:** at most two asks at once and ten a minute, for everyone
+  together, counted in the gateway. The socket allows twenty starts a
+  minute. Past the budget, 429 says to try again in a minute
+  (`Retry-After: 60`).
+- **The secret's end date** is optional: a day after today, at most ten
+  years ahead.
+  - From thirty days before it, the card marks it.
+  - Activity records it once, for a Health alert.
+  - A record that cannot be written is tried again a minute later.
+- **Activity:** `provider-set`, `provider-off` and
+  `provider-secret-ending`, in the People group.
+  - `provider-set` records the name, the issuer, the client ID, the way,
+    whether the secret is new or kept, and its end date, if any.
+  - Never the secret.
+- **Alerts:**
+  - setting the provider up, changing it and turning it off are a
+    Security alert;
+  - the secret's end within thirty days is a Health alert.
+
+### Choices made while building the settings
+
+- **Turning it off forgets the secret,** and its end date with it; the
+  rest of the settings stay, off.
+  - A secret nobody uses can still leak.
+  - A provider turned off because it was broken into needs a new secret
+    anyway.
+  - Turning it on again asks for the secret. The links (part 2c) still
+    stay.
+- **A Security alert for every change of the provider.** The plan above
+  had none.
+  - A new provider decides who signs in, as much as a new administrator
+    does, and the other administrators hear of it at once.
+- **A team only, in the store too:** turning a provider on in Just me, or
+  before the mode is chosen, is refused, not only hidden. Turning it off is
+  always allowed. Part 2c offers the button only in a team as well.
+- **A kept secret, checked twice:** an empty secret keeps the saved one
+  only for the same issuer and client ID.
+  - The transaction that saves checks it again.
+  - So a change another administrator saved meanwhile never hands one
+    client's secret to another.
+- **Nothing asked in vain:** the fields, the name, the team and the secret
+  to keep are checked before the helper is asked. A request that cannot
+  be saved spends none of the budget.
+- **The name on the button:** 1 to 32 letters of any script, digits,
+  spaces, `.`, `-` and `&`, with no space at either end or two together.
+- **Spaces pasted** around the name, the issuer and the client ID are
+  dropped, never from the secret.
+- **The issuer** is at most 255 bytes, so that Activity records it whole.
+- **The same settings again** write nothing, whenever they were checked.
+- **The address back** is kept as it was saved, so the card can say when
+  a new name or port moved it.
+
+### Tests of the settings
+
+A fake helper stands in for the real one: it checks each request as the
+real one does, and answers with documents and keys the tests make.
+
+- **Who:** an approver, an auditor and a user get 403 for each request;
+  without a session, 401.
+- **A save:**
+  - the helper is asked for the document, then the keys;
+  - the card is told everything but the secret;
+  - the secret is sealed in its own record;
+  - a restart reads the same settings.
+- **Fresh proof:** a stale proof saves nothing. Neither does a proof that
+  grew stale while the helper was asked.
+- **Fields:** 23 refused before the helper is asked, and each bound
+  accepted.
+- **The provider:** each word the helper or `internal/oidc` can give, and
+  a helper that is gone.
+- **The budget:** a third ask at once and an eleventh in the minute are
+  refused, and a minute later one passes.
+- **The secret:**
+  - kept for the same issuer and client ID, refused for another;
+  - a new secret alone is a change;
+  - Activity never holds one.
+- **Turning off:** the secret's record goes, the rest stays, and turning
+  it on again needs the secret.
+- **A team and a name:** Just me, the mode not chosen yet, and an address
+  are refused; turning off still works.
+- **The records:** 23 settings the store refuses to write, and records
+  that do not agree or were sealed under the other name.
+- **Changes while the helper is asked:** a role changed, another client
+  or issuer saved, the secret forgotten, Just me chosen, and records
+  broken.
+- **The end date:**
+  - marked to the second, and warned of once;
+  - warned of again for a new date;
+  - not warned of while off;
+  - tried again a minute after a record that could not be written.
+- **Sabotage, both directions:** 99 one-line cases, each
+  failing its test.
 
 ## Tests, when built
 
