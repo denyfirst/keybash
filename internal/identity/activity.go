@@ -62,12 +62,12 @@ type activityEntry struct {
 var activityKinds = map[string][]string{
 	// Signing in, and a person's own account.
 	"first-admin":      nil,
-	"signed-in":        {"factor", "passkey"}, // passkey: its name, when factor is "passkey"
+	"signed-in":        {"factor", "passkey", "way"}, // passkey: its name, when factor is "passkey"; way: "provider" after it (ADR 0025)
 	"sign-in-refused":  {"count", "step"},
 	"confirmed":        {"factor", "passkey"},
 	"confirm-refused":  {"factor"},
 	"signed-out":       {"why"},
-	"invite-taken":     nil,
+	"invite-taken":     {"way"}, // way: "provider" when the provider confirmed the account (ADR 0025)
 	"reset-taken":      nil,
 	"phone-set":        nil,
 	"phone-replaced":   nil,

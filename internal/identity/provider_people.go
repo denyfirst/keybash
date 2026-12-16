@@ -1,8 +1,10 @@
 package identity
 
 import (
+	"crypto/subtle"
 	"errors"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -168,4 +170,85 @@ func wayDetail(way, account string) map[string]string {
 		return map[string]string{"way": wayProvider, "account": account}
 	}
 	return map[string]string{"way": "password"}
+}
+
+// errLinkedElsewhere: the provider's ID is already another person's (ADR
+// 0025: one ID, one person).
+var errLinkedElsewhere = errors.New("that ID is linked to another person")
+
+// providerInvite is an invite through the provider waiting to be accepted:
+// the account, its revision when the code was checked, and the account
+// name the administrator typed.
+type providerInvite struct {
+	id       string
+	revision uint64
+	account  string
+}
+
+// providerInviteFor checks a provider person's invite code without using
+// it: the code is used when the provider confirms the account it names
+// (linkProvider). A wrong code, a password invite, a blocked person and an
+// invite past its time are refused alike.
+func (s *Store) providerInviteFor(name, code string, now time.Time) (providerInvite, error) {
+	digest, ok := tokenID(code)
+	if !ok {
+		return providerInvite{}, errRefused
+	}
+	var found providerInvite
+	e := s.view(func(tx *bolt.Tx) error {
+		if _, e := s.meta(tx); e != nil {
+			return e
+		}
+		id := tx.Bucket(nameBucket).Get(s.nameIndex(name))
+		if id == nil {
+			return errRefused
+		}
+		a, e := s.readAccount(tx, string(id))
+		if e != nil || a.Username != name || !waitingAtProvider(a, now) || subtle.ConstantTimeCompare(digest[:], a.Enrollment) != 1 {
+			return errRefused
+		}
+		found = providerInvite{a.ID, a.Revision, a.ProviderAccount}
+		return nil
+	})
+	if e != nil {
+		return providerInvite{}, errRefused
+	}
+	return found, nil
+}
+
+// waitingAtProvider: a's invite waits to be accepted at the provider. An
+// invite holds no link (validWay).
+func waitingAtProvider(a durableAccount, now time.Time) bool {
+	return a.Way == wayProvider && a.Invited && !a.Disabled && now.Unix() < a.EnrollmentEnd
+}
+
+// linkProvider accepts the invite checked as invite: the person is linked
+// by the provider's issuer and their ID there, and is no longer invited.
+// Their invite code stays their setup code until the phone is set up, as
+// with a password invite. Anything changed since the code was checked
+// (another Reset access, a block, the time) refuses it; so does an ID
+// already linked to someone else (errLinkedElsewhere).
+func (s *Store) linkProvider(invite providerInvite, issuer, subject string, now time.Time, notes ...activityEntry) error {
+	if !providerIssuer(issuer) || !providerSubject(subject) {
+		return errRefused
+	}
+	return s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
+		a, e := s.readAccount(tx, invite.id)
+		if e != nil || a.Revision != invite.revision || a.ProviderAccount != invite.account || !waitingAtProvider(a, now) {
+			return errRefused
+		}
+		all, e := s.accounts(tx)
+		if e != nil {
+			return errRefused
+		}
+		// a itself is linked to nobody yet.
+		for _, other := range all {
+			if other.Issuer == issuer && other.Subject == subject {
+				return errLinkedElsewhere
+			}
+		}
+		a.Issuer, a.Subject, a.Invited = issuer, subject, false
+		a.Revision++
+		return s.saveAccount(tx, a)
+	})
 }

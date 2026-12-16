@@ -141,6 +141,9 @@ func (l *Lab) confirmEnrollmentLocked(id [32]byte, code string) (string, recover
 	if !s.replacing {
 		signedIn := l.noteLocked(s, "signed-in")
 		signedIn.Detail = map[string]string{"factor": "phone"}
+		if s.provider {
+			signedIn.Detail["way"] = wayProvider
+		}
 		notes = []activityEntry{l.noteLocked(s, "phone-set"), signedIn}
 	}
 	codes, e := l.store.enroll(s.owner, s.revision, s.pendingSeed, code, l.now(), s.replacing, notes...)
