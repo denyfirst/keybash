@@ -1,9 +1,10 @@
 # 0025 — Signing in through an organisation's provider (OpenID Connect)
 
 Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
-part 2a, the checks, built on 15 December, and part 2b, the settings, and
-part 2c-1, the people, on 16 December, when the checks were also compared
-with go-oidc (below). It is the
+part 2a, the checks, built on 15 December, and part 2b, the settings,
+part 2c-1, the people, and part 2c-2a, the invite's round trip, on 16
+December, when the checks were also compared with go-oidc (below). It is
+the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -435,10 +436,13 @@ ADR 0020 fixes the rest:
        administrators refused in the store, invites and Reset access →
        Both with the way chosen, links dropped by a restore or another
        issuer or client ID, and Activity. Built (below).
-     - 2c-2, the round trip: start and back, linking through an invite
-       with the name compared, the second step, the budget, and turning
-       off. The keys are fetched again once for every sign-in that waits
-       on them.
+     - 2c-2, the round trip, split on 16 December in two as well:
+       - 2c-2a, the invite: start and back, the exchange, the keys fetched
+         again once for every sign-in that waits on them, and linking with
+         the name compared. Built (below).
+       - 2c-2b, signing in: **Sign in with Name**, the second step, the
+         budget kept for installations with provider people, and turning
+         off, which ends the sessions the provider began.
    - 2d, the key: making it and its certificate, signed assertions, a new
      key beside the old one, and the warning before it ends.
 3. **Part 3, the pages:**
@@ -1085,17 +1089,121 @@ through the provider yet: that comes with the round trip, in 2c-2.
 - **Sabotage, both directions:** 48 one-line cases, each
   failing its test.
 
+### The invite's round trip (part 2c-2a)
+
+An invited provider person now accepts their invite at the provider.
+**Sign in with Name** comes in 2c-2b, and the pages in part 3.
+
+- **Starting** (`POST /api/invite/provider` with the username and the
+  one-time code):
+  - The code is checked, not used. A wrong code, a password invite, a
+    blocked person and an invite past its time all get 401. Tries count as
+    invite claims do: per address, then five a name and minute.
+  - Without a provider that is on, a team and a DNS name there is no such
+    route (404).
+  - Keybash makes the state, the nonce and the PKCE verifier, 32 random
+    bytes each, under a cookie of the trip's own: `__Host-keybash-provider`,
+    HttpOnly, Secure and SameSite=Lax, for five minutes.
+  - At most 256 trips wait, 8 from one address; a browser that starts again
+    replaces its own.
+  - The answer is the provider's address, with `response_type=code`,
+    `response_mode=query`, PKCE (`S256`), the scopes
+    `openid profile email` and `prompt=login`. Nothing is asked of the
+    provider yet.
+- **Coming back** (`GET /signin/provider/back`), the only request that
+  carries a query:
+  - The trip's cookie, the same address, the same settings and the
+    matching state, in its five minutes. The trip ends at the first answer,
+    whatever follows.
+  - `iss` must be the issuer, and present when the provider said it sends
+    it. An `error` ends it as the provider's no.
+  - The code is exchanged through the helper, with the secret saved for
+    these settings, the verifier and the same address back.
+  - The ID token is checked with the provider's keys (part 2a).
+  - The account must be the one the invite names: `preferred_username`, or
+    `email` only when `email_verified` is true, equal to the name typed,
+    ignoring case. With Google, `hd` must also be the name's domain.
+  - An ID already linked to someone else is refused.
+  - The invite must still be as it was when the trip began: not invited
+    again, not blocked, not past its time, and naming the same account.
+  - Then the person is linked, is no longer invited, and sets up their
+    phone, with the invite as their setup code.
+- **The answer is always a redirect** to the sign-in page, whose fragment
+  names the outcome in one fixed word. Nothing the provider sent is shown,
+  and the code leaves the address bar.
+- **The keys** are kept in memory under the settings they were fetched for.
+  They are fetched again after a day, or when a token names a key they
+  lack, at most once a minute. While one fetch runs, everyone who needs the
+  keys waits for it, and starts no other, even when it fails.
+- **Activity:**
+  - The invite accepted records `"way": "provider"`, and the first sign-in
+    after it says it was through the organisation.
+  - Refusals are grouped with other refused sign-ins, for the invited
+    person, with one word: `provider-no`, `token`, `other-account` or
+    `taken`.
+  - A trip that is no longer this browser's records nothing, and neither
+    does a provider that cannot be reached.
+
+### Choices made while building the round trip
+
+- **The query is allowed on one path only.** Every other request with a
+  query is still refused before anything is read, as before.
+- **The session cookie stays SameSite=Strict.** The provider's redirect is
+  a navigation from another site, so a Strict cookie set there would not
+  come back on a redirect straight to the workspace. Coming back therefore
+  always ends on the sign-in page, and part 3 goes on from there.
+- **The settings' generation:** every save counts one. A trip, the keys
+  and a fetch under way each belong to one generation, so nothing begun
+  under older settings is used. Saving also forgets every trip waiting.
+- **The same address** is required to come back, as for passkey sign-in.
+  A browser that moves to another network within five minutes starts
+  again.
+- **Refusals the person did not cause are not recorded:** a provider that
+  cannot be reached, a busy helper, and a trip that is not this browser's.
+- **Checks made twice:** a trip that is not found has no time left either,
+  and saving both forgets the trips and counts a generation. Sabotage
+  shows each pair, removed together, failing its test.
+
+### Tests of the round trip
+
+- **Accepting:**
+  - the cookie, every parameter sent, and nothing asked of the provider
+    when starting;
+  - the exchange: the code, the secret, the address back, the way the
+    client proves itself, and a verifier that matches the challenge;
+  - the link, Activity, the phone set up with no password, and People;
+  - the same answer again, and the code once accepted.
+- **The way back:** twelve ways it is not this browser's, and three
+  requests with a query elsewhere. None asks or records anything, and the
+  invite still waits.
+- **The provider's answer:** fifteen refusals, each with its word, its
+  record or none, and the invite still waiting. An answer without `iss`
+  from a provider that never said it sends one, and the budget spent.
+- **The account:** six other accounts, an ID linked twice, the same ID from
+  another issuer, a verified address in another case, and fourteen
+  comparisons, Google's included.
+- **The invite at both ends:** wrong codes, password invites, limits,
+  blocked, past its time, off, outside a team and under an address; four
+  changes while the browser is at the provider.
+- **The keys:** one fetch for five waiting, then for four waiting on a
+  fetch that fails; again after a minute for a key they lack, after a day,
+  and not for older settings; a new key at the provider.
+- **The trips waiting:** a browser starting again, 8 from one address, 256
+  in all, and room made when their time ends. A save ends every trip and
+  the keys of the settings before it; saving the same again ends nothing.
+- **Sabotage, both directions:** 64 one-line cases, each failing its test.
+  The trip's generation, checked again by the save that forgets every
+  trip, passes when only one of the two is removed, and fails its test
+  when both are.
+
 ## Tests, when built
 
 - **Sabotage, both directions,** for every check of a sign-in (those of
-  the ID token are built, above):
+  the ID token, and of the invite's round trip, are built, above):
   - a missing cookie, a state used twice, a missing or mismatched `iss`
     parameter;
   - a sign-in begun under old settings.
-- **Linking:** another account's name, an unverified e-mail, Google
-  without the right `hd`, an ID linked twice, an administrator refused in
-  the store, a passkey alone refused for a provider person, and a password
-  refused for one.
+- **Linking:** built in parts 2c-1 and 2c-2a (above).
 - **Turning off and changing:** turning off stops sign-in and ends the
   sessions it began, and a new issuer or client ID drops the links.
 - **The helper:** it refuses private addresses and every redirect, and the

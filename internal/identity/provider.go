@@ -47,6 +47,14 @@ type providerState struct {
 	started  []time.Time       // when each ask of the last minute started
 	// warnAfter is when the end date's warning may be tried again.
 	warnAfter time.Time
+	// generation counts the settings saved: a trip to the provider begun
+	// under older ones is refused, and their keys are not kept.
+	generation uint64
+	// starts are the trips to the provider waiting for the browser to come
+	// back, by their cookie's ID (part 2c-2).
+	starts map[[32]byte]providerStart
+	// keys are the provider's, kept in memory.
+	keys providerKeyCache
 }
 
 // AskProvider lets the gateway ask the provider through the helper's socket
@@ -263,7 +271,10 @@ func (l *Lab) saveProviderLocked(w http.ResponseWriter, id [32]byte, s *session,
 	saved, e := l.store.setProvider(s.owner, note, change)
 	switch {
 	case e == nil:
+		// Trips begun under the old settings end, and their keys go.
 		l.provider.settings = saved
+		l.provider.generation++
+		clear(l.provider.starts)
 	case errors.Is(e, errUnchanged):
 	case errors.Is(e, errProviderInvalid), errors.Is(e, errProviderSecret):
 		l.mu.Unlock()

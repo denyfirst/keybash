@@ -2838,7 +2838,10 @@ function sentence(e, oneServer = false) {
   const out = (d.outcome && d.outcome !== 'done' ? ` (${outcomeWords[d.outcome] ?? d.outcome})` : '') + (d.cut ? ' (shortened: too long to keep whole)' : '');
   switch (e.kind) {
     case 'first-admin': return [who, ' set up Keybash and became its first administrator'];
-    case 'signed-in': return d.factor === 'passkey' ? [who, ' signed in with the passkey ', passkey] : [who, ` signed in${recovery}`];
+    case 'signed-in': {
+      const through = d.way === 'provider' ? ' through the organisation' : '';
+      return d.factor === 'passkey' ? [who, ` signed in${through} with the passkey `, passkey] : [who, ` signed in${through}${recovery}`];
+    }
     case 'sign-in-refused': {
       const n = Number(d.count) || 1, times = n === 1 ? 'once' : `${n} times`;
       if (d.step === 'code') return ['A wrong authenticator code for ', who, ` (${times})`];
@@ -2847,12 +2850,16 @@ function sentence(e, oneServer = false) {
       if (d.step === 'passkeys-only') return ['The right password for ', who, ` was refused, since they use Passkeys only (${times}): someone knows it`];
       if (d.step === 'passkey') return e.actor ? ['A passkey sign-in for ', who, ` was refused (${times})`] : [`A sign-in with a passkey that is nobody’s (${times})`];
       if (d.step === 'provider-first') return ['A passkey alone did not sign in ', who, `, who signs in through the organisation first (${times})`];
+      if (d.step === 'provider-no') return ['The organisation did not sign in ', who, ` (${times})`];
+      if (d.step === 'token') return ['The organisation’s answer for ', who, ` was refused (${times})`];
+      if (d.step === 'other-account') return ['Another organisation account came back for ', who, `’s invitation, which still waits (${times})`];
+      if (d.step === 'taken') return ['The organisation account that came back for ', who, ` is already another person’s (${times})`];
       return e.actor ? ['A wrong password for ', who, ` (${times})`] : [`A sign-in with a name that is no account (${times})`];
     }
     case 'confirmed': return d.factor === 'passkey' ? [who, ' confirmed a change with the passkey ', passkey] : [who, ` confirmed a change with their authenticator${recovery}`];
     case 'confirm-refused': return d.factor === 'passkey' ? ['A passkey confirmation for ', who, ' was refused'] : ['A wrong confirmation code for ', who];
     case 'signed-out': return d.why === 'idle' ? [who, ' was signed out after 15 minutes without use'] : d.why === 'expired' ? [who, ' was signed out at the end of their 8-hour sign-in'] : [who, ' signed out'];
-    case 'invite-taken': return [who, ' took up their invitation and chose a password'];
+    case 'invite-taken': return d.way === 'provider' ? [who, ' took up their invitation through the organisation'] : [who, ' took up their invitation and chose a password'];
     case 'reset-taken': return [who, ' set a new password with a reset code'];
     case 'phone-set': return [who, ' set up their authenticator'];
     case 'phone-replaced': return [who, ' replaced their authenticator'];

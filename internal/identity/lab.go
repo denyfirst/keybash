@@ -78,6 +78,8 @@ type session struct {
 	// Passkey challenges given to this session (ADR 0022): to add one, and
 	// to confirm a change with one.
 	passkeyAdd, passkeyConfirm passkeyWaiting
+	// provider: the provider signed this person in (ADR 0025).
+	provider bool
 }
 
 // Lab is a single-process, loopback HTTPS identity boundary. NewLab is memory-
