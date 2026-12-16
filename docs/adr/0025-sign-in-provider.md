@@ -1,9 +1,9 @@
 # 0025 — Signing in through an organisation's provider (OpenID Connect)
 
 Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
-part 2a, the checks, built on 15 December, and part 2b, the settings, on
-16 December, when the checks were also compared with go-oidc (below). It
-is the
+part 2a, the checks, built on 15 December, and part 2b, the settings, and
+part 2c-1, the people, on 16 December, when the checks were also compared
+with go-oidc (below). It is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -430,11 +430,15 @@ ADR 0020 fixes the rest:
    - 2b, the settings: the two records, `/api/provider`, saving that
      fetches the document and keys through the helper and checks them,
      and the secret's end date. Built (below).
-   - 2c, signing in: start and back, linking through an invite with the
-     name compared, the second step, one way per person, administrators
-     refused in the store, Reset access → Both with the way chosen, the
-     budget, turning off, and Activity. The keys are fetched again once for
-     every sign-in that waits on them.
+   - 2c, signing in, split on 16 December in two:
+     - 2c-1, the people: one way per person in the account record,
+       administrators refused in the store, invites and Reset access →
+       Both with the way chosen, links dropped by a restore or another
+       issuer or client ID, and Activity. Built (below).
+     - 2c-2, the round trip: start and back, linking through an invite
+       with the name compared, the second step, the budget, and turning
+       off. The keys are fetched again once for every sign-in that waits
+       on them.
    - 2d, the key: making it and its certificate, signed assertions, a new
      key beside the old one, and the warning before it ends.
 3. **Part 3, the pages:**
@@ -977,6 +981,108 @@ real one does, and answers with documents and keys the tests make.
   - not warned of while off;
   - tried again a minute after a record that could not be written.
 - **Sabotage, both directions:** 99 one-line cases, each
+  failing its test.
+
+### The people (part 2c-1)
+
+The account record says how each person signs in. Nobody can sign in
+through the provider yet: that comes with the round trip, in 2c-2.
+
+- **The record:**
+  - `Way` is `provider` for a provider person, and empty for a password.
+  - `ProviderAccount` is the account name the administrator typed.
+  - `Issuer` and `Subject` are the link. It is made when the invite is
+    accepted at the provider (2c-2).
+  - Each field is left out when empty, so older records keep their
+    schema.
+- **What the store refuses**, on reading a record and before writing one
+  (`validAccount`, `validWay`):
+  - a provider person who is an administrator;
+  - a provider person with no account name, or with a password reset code;
+  - an issuer without an ID, or an ID without an issuer;
+  - a link on an invite;
+  - anything of the provider on a password person.
+- **Invites** (`POST /api/users`): `way` and `account` may be added. A
+  provider invite needs a provider that is on, and a role other than
+  administrator. It can never be accepted with a password.
+- **Reset access → Both** (`POST /api/users/{id}/restart`) takes the same
+  two fields. Any link goes: a provider person makes a new one by
+  accepting the new invite.
+- **No password:**
+  - A provider person is never signed in by a password their record
+    holds.
+  - Their password is not changed on Your account, nor reset through
+    Their password (409 `uses-provider`).
+- **A passkey alone** (`/api/passkey/sign-in`): for a provider person it
+  is refused with 409 `provider-first`. This happens only after its
+  signature checks, and the passkey is not spent.
+- **Links dropped:**
+  - by a restore, with the passkeys;
+  - by another issuer or client ID, in the same write as the settings,
+    even while the provider is off.
+
+  Turning off, a new secret or a new name keeps them.
+- **The console:** `account-recover` sets a password, so a provider person
+  it touches moves to that password, and Activity says so.
+- **A start** that names the one account of a copy from before roles its
+  administrator never names a provider person. The start goes on, and the
+  operator's `account-recover --admin` names one.
+- **Activity:** an invite and Reset access → Both record the way, and the
+  account name for the provider. People shows the way, the account name
+  and whether the provider has confirmed it.
+
+### Choices made while building the people
+
+- **Every write checked as a read is.** The store used to check a record
+  only when reading it, so a faulty change could save a record that
+  nobody could read after. `saveAccount` now refuses what `readAccount`
+  would. Tests that need a broken record plant it from a test file.
+- **Reset access → Both without a way** moves the person to a password,
+  as before. Someone stays on the provider only when an administrator
+  says so.
+- **A provider invite needs a provider that is on,** so that no invite
+  waits that nobody could accept.
+- **Only a passkey's holder** learns that it must come after the
+  provider: a wrong signature still gets the wrong password's answer.
+- **Account names:** 1 to 255 bytes, no space or control character,
+  with spaces at the ends dropped. 2c-2 compares them ignoring case.
+- **The 422 reply of 2b** now carries its content type; it was set after
+  the status, where it was lost.
+
+### Tests of the people
+
+- **Invites:**
+  - refused with no provider, or as an administrator;
+  - eleven malformed ways refused, with nothing made;
+  - the name trimmed, and kept at 255 bytes;
+  - a password invite as before;
+  - Activity and People;
+  - no provider invite taken with a password.
+- **Administrators:** a provider person not made one, nor one moved to the
+  provider. The store refuses both, and neither writes nor reads such a
+  record.
+- **Reset access → Both:**
+  - each way;
+  - the link dropped, also for the same way;
+  - no way given meaning a password;
+  - malformed ways;
+  - the provider off.
+- **No password:** sign-in, a reset code and a change are each refused,
+  and work again once the person has a password.
+- **A passkey alone:**
+  - refused, not spent, and recorded;
+  - a wrong signature still answered as before.
+- **Links:**
+  - kept by a new secret, name, end date, and off and on;
+  - dropped by another client ID, and by another issuer while off;
+  - dropped by a restore.
+- **The console:** a provider person moved to a password.
+- **A start:** a sole provider person is not named administrator, and
+  nothing is written.
+- **Records:**
+  - 18 that are neither written nor read;
+  - 7 a provider person may be.
+- **Sabotage, both directions:** 48 one-line cases, each
   failing its test.
 
 ## Tests, when built

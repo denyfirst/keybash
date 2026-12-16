@@ -212,6 +212,14 @@ func jsonReply(w http.ResponseWriter, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
+// reasonReply refuses with status and {"reason": reason}: one word the page
+// turns into its sentence.
+func reasonReply(w http.ResponseWriter, status int, reason string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"reason": reason})
+}
+
 func (l *Lab) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	fields, ok := readFields(w, r, 16*1024, "code", "username", "password")
 	if !ok || !usernameInput(fields["username"]) || !passwordInput(fields["password"]) {

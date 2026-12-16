@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
 )
 
 // addSoftPasskey makes a passkey with a software authenticator, checks it as
@@ -226,7 +224,7 @@ func TestEverythingThatResetsAPhoneRemovesPasskeys(t *testing.T) {
 	}
 	kept("carol", "a password reset")
 	// Both: start over.
-	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, accounts(t)[1].Password, now); e != nil {
+	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, "", "", accounts(t)[1].Password, now); e != nil {
 		t.Fatal("start over refused")
 	}
 	gone("carol", "Starting over")
@@ -313,7 +311,7 @@ func TestPasskeysOnlyGoesWithThePhone(t *testing.T) {
 	}
 	on("carol", true, "a refused password reset")
 	// Both: start over.
-	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, accounts(t)[1].Password, now); e != nil {
+	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, "", "", accounts(t)[1].Password, now); e != nil {
 		t.Fatal("start over refused")
 	}
 	on("carol", false, "starting over")
@@ -354,9 +352,7 @@ func TestAccountRecordsHoldPasskeysOnlyAfterThePhone(t *testing.T) {
 		full.Passkeys = append(full.Passkeys, storedPasskey{ID: id, Key: bigRSA(t, passkeyRSAMax), Alg: passkeyRS256, Name: strings.Repeat("<", passkeyNameMax), Synced: true, Count: 1<<32 - 1, Added: now.Unix(), Used: now.Unix()})
 	}
 	write := func(a durableAccount) error {
-		if e := s.update(func(tx *bolt.Tx) error { return s.saveAccount(tx, a) }); e != nil {
-			t.Fatal("fixture record not written")
-		}
+		plantAccount(t, s, a)
 		_, e := s.lookup("alice")
 		return e
 	}

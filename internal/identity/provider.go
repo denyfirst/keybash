@@ -383,8 +383,7 @@ func (l *Lab) setUpProvider(w http.ResponseWriter, r *http.Request, id [32]byte,
 		refuse(w, 503)
 		return
 	case reason != "":
-		w.WriteHeader(http.StatusUnprocessableEntity)
-		jsonReply(w, map[string]string{"reason": reason})
+		reasonReply(w, http.StatusUnprocessableEntity, reason)
 		return
 	}
 	note.Detail = map[string]string{"name": name, "issuer": issuer, "client": client, "way": providerWaySecret, "secret": "kept"}

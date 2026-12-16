@@ -86,6 +86,12 @@ type accountSummary struct {
 	// them.
 	Passkeys     int  `json:"passkeys,omitempty"`
 	PasskeysOnly bool `json:"passkeysOnly,omitempty"`
+	// How they sign in (ADR 0025): "provider", with the account name typed
+	// at the invite and whether the provider has confirmed it; omitted for
+	// a password.
+	Way             string `json:"way,omitempty"`
+	ProviderAccount string `json:"providerAccount,omitempty"`
+	Linked          bool   `json:"linked,omitempty"`
 }
 
 func summarize(a durableAccount, now time.Time) accountSummary {
@@ -100,7 +106,7 @@ func summarize(a durableAccount, now time.Time) accountSummary {
 	case a.Seed == "":
 		state = "setup"
 	}
-	return accountSummary{a.ID, a.Username, roleWord(a.Role), state, len(a.Passkeys), a.PasskeysOnly}
+	return accountSummary{a.ID, a.Username, roleWord(a.Role), state, len(a.Passkeys), a.PasskeysOnly, a.Way, a.ProviderAccount, a.Subject != ""}
 }
 
 func (s *Store) accounts(tx *bolt.Tx) ([]durableAccount, error) {
@@ -135,17 +141,22 @@ func (s *Store) listAccounts(now time.Time) ([]accountSummary, error) {
 // inviteAccount makes an account whose holder chooses its password: hash is
 // of a random secret nobody keeps, and the returned code is the invite. Only
 // the code and the password the holder then chooses open it. The actor must
-// be an active administrator when it commits.
-func (s *Store) inviteAccount(actor, name, role string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, string, error) {
+// be an active administrator when it commits. With way wayProvider and the
+// person's account name there (ADR 0025), the holder chooses no password:
+// they accept the invite by signing in at the provider as that account.
+func (s *Store) inviteAccount(actor, name, role, way, account string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, string, error) {
 	var id, code string
 	e := s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
 		if by, e := s.readAccount(tx, actor); e != nil || !activeAdmin(by) {
 			return errRefused
 		}
+		if e := s.wayFor(tx, role, way, account); e != nil {
+			return e
+		}
 		if tx.Bucket(nameBucket).Get(s.nameIndex(name)) != nil {
 			return errTaken
 		}
-		made, setup, e := s.createAccount(tx, name, hash, now, newAccount{role: role, setup: true, invited: true})
+		made, setup, e := s.createAccount(tx, name, hash, now, newAccount{role: role, setup: true, invited: true, way: way, providerAccount: account})
 		if e != nil {
 			return e
 		}
@@ -181,7 +192,9 @@ func (s *Store) claimInvite(name, code string, hash PasswordHash, now time.Time,
 			return errRefused
 		}
 		a, e := s.readAccount(tx, string(id))
-		if e != nil || a.Username != name || !a.Invited || a.Disabled || now.Unix() >= a.EnrollmentEnd || subtle.ConstantTimeCompare(digest[:], a.Enrollment) != 1 {
+		// A provider person's invite is accepted at the provider, never with
+		// a password.
+		if e != nil || a.Username != name || !a.Invited || a.Disabled || a.Way != "" || now.Unix() >= a.EnrollmentEnd || subtle.ConstantTimeCompare(digest[:], a.Enrollment) != 1 {
 			return errRefused
 		}
 		a.Hash, a.Invited = storedPassword(hash), false
@@ -308,7 +321,9 @@ func (s *Store) adoptSoleAdmin() error {
 		if e != nil {
 			return e
 		}
-		if len(all) != 1 || all[0].Role == roleAdmin {
+		// A provider person is no administrator (ADR 0025): the operator's
+		// account-recover --admin gives them a password first.
+		if len(all) != 1 || all[0].Role == roleAdmin || all[0].Way != "" {
 			return nothing
 		}
 		a := all[0]
@@ -359,6 +374,9 @@ func passwordReset(now time.Time) (func(*durableAccount) error, *string) {
 		}
 		if a.PasskeysOnly {
 			return errUsesPasskeysOnly
+		}
+		if a.Way == wayProvider {
+			return errUsesProvider
 		}
 		raw, e := token()
 		if e != nil {
@@ -414,8 +432,10 @@ func (s *Store) resetPassword(name, code, factor string, hash PasswordHash, now 
 // transaction. Its ID, username and role stay, and so do the server accounts
 // it is on: they belong to the servers, and an administrator manages them
 // anyway. A blocked account stays blocked. hash is of a random secret nobody
-// keeps.
-func (s *Store) startOverAccount(actor, target string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, error) {
+// keeps. way and account are how the person signs in from now on, as at an
+// invite (ADR 0025): a provider link goes, and a provider person makes a new
+// one by accepting the new invite.
+func (s *Store) startOverAccount(actor, target, way, account string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, error) {
 	var code string
 	e := s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
 		if actor == target {
@@ -429,9 +449,13 @@ func (s *Store) startOverAccount(actor, target string, hash PasswordHash, now ti
 		if e != nil {
 			return errMissing
 		}
+		if e = s.wayFor(tx, p.Role, way, account); e != nil {
+			return e
+		}
 		if e = s.deleteOwned(tx, p.ID); e != nil {
 			return e
 		}
+		setWay(&p, way, account)
 		p.Hash, p.Invited = storedPassword(hash), true
 		clearFactors(&p) // the phone, recovery codes and passkeys
 		p.PasswordReset, p.PasswordResetEnd = nil, 0

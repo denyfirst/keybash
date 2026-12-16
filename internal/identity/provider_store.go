@@ -296,6 +296,10 @@ func (s *Store) setProvider(actor string, note activityEntry, change func(*provi
 		if e != nil {
 			return errRefused
 		}
+		var issuer, client string
+		if c.settings != nil {
+			issuer, client = c.settings.Issuer, c.settings.ClientID
+		}
 		if e = change(&c); e != nil {
 			return e
 		}
@@ -309,6 +313,13 @@ func (s *Store) setProvider(actor string, note activityEntry, change func(*provi
 		}
 		if e = s.putProvider(tx, c, revisions); e != nil {
 			return e
+		}
+		// Another issuer or client ID: the IDs people are linked by mean
+		// nothing to it (ADR 0025).
+		if c.settings != nil && (c.settings.Issuer != issuer || c.settings.ClientID != client) {
+			if _, e = s.dropLinks(tx); e != nil {
+				return e
+			}
 		}
 		saved = c.settings.copy()
 		return nil
