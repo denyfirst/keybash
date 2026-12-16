@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +73,14 @@ func TestAnIDTokenIsCheckedClaimByClaim(t *testing.T) {
 		{"issued eleven minutes ago", map[string]any{"iat": at(-11 * time.Minute)}, false},
 		{"issued nine minutes ago", map[string]any{"iat": at(-9 * time.Minute)}, true},
 		{"no issue time", map[string]any{"iat": nil}, false},
+		{"valid from two minutes ahead", map[string]any{"nbf": at(2 * time.Minute)}, false},
+		{"valid from a minute and a second ahead", map[string]any{"nbf": at(time.Minute + time.Second)}, false},
+		{"valid from a minute ahead", map[string]any{"nbf": at(time.Minute)}, true},
+		{"valid from a minute ago", map[string]any{"nbf": at(-time.Minute)}, true},
+		{"valid from as text", map[string]any{"nbf": strconv.FormatInt(at(-time.Minute), 10)}, false},
+		{"valid from a negative time", map[string]any{"nbf": -1}, false},
+		{"valid from past the year 5000", map[string]any{"nbf": int64(95617584001)}, false},
+		{"valid from null", map[string]any{"nbf": json.RawMessage("null")}, false},
 		{"another nonce", map[string]any{"nonce": "n-other"}, false},
 		{"no nonce", map[string]any{"nonce": nil}, false},
 		{"a nonce not text", map[string]any{"nonce": 7}, false},
