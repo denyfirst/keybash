@@ -94,7 +94,7 @@ func keySet(keys ...map[string]any) []byte {
 
 // standardKeys are one key of each kind, named a (RSA), b (P-256) and c
 // (Ed25519), read for every algorithm.
-func standardKeys(t *testing.T) Keys {
+func standardKeys(t testing.TB) Keys {
 	t.Helper()
 	k := testKeys()
 	keys, err := ReadKeys(keySet(jwkOf(&k.rsa.PublicKey, "a", "", "sig"), jwkOf(&k.ec.PublicKey, "b", "ES256", ""), jwkOf(k.ed.Public(), "c", "", "")), Algorithms)

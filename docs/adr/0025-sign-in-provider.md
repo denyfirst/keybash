@@ -2,7 +2,8 @@
 
 Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
 part 2a, the checks, built on 15 December, and part 2b, the settings, on
-16 December (below). It is the
+16 December, when the checks were also compared with go-oidc (below). It
+is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -354,12 +355,15 @@ ADR 0020 fixes the rest:
     as Google documents.
   - `aud` holds the client ID. When `azp` is present, or `aud` holds more
     than one value, `azp` equals the client ID.
-  - `exp` is in the future and `iat` is not. One minute of clock difference
-    is allowed, and `iat` is at most ten minutes old.
+  - `exp` is in the future, and `iat` is not, nor `nbf` when the token has
+    one. One minute of clock difference is allowed, and `iat` is at most
+    ten minutes old.
   - `nonce` equals the one sent.
   - `sub` is present: 1 to 255 bytes of printable ASCII.
 - **Keys:** kept in memory, and fetched again once a day, or when a token
-  names an unknown `kid`, at most once a minute.
+  names an unknown `kid`, at most once a minute. Sign-ins that arrive
+  while the keys are fetched wait for that one fetch, and never start
+  another.
 - **Then:**
   - The issuer and `sub` must name an account.
   - The account must not be blocked, and must use the provider.
@@ -429,7 +433,8 @@ ADR 0020 fixes the rest:
    - 2c, signing in: start and back, linking through an invite with the
      name compared, the second step, one way per person, administrators
      refused in the store, Reset access → Both with the way chosen, the
-     budget, turning off, and Activity.
+     budget, turning off, and Activity. The keys are fetched again once for
+     every sign-in that waits on them.
    - 2d, the key: making it and its certificate, signed assertions, a new
      key beside the old one, and the warning before it ends.
 3. **Part 3, the pages:**
@@ -712,7 +717,7 @@ themselves.
 - **Each claim in turn,** refused when wrong and accepted at its bound:
   - the issuer;
   - the audience, one or many, with and without `azp`;
-  - `exp`, `iat`, and the minute of clock difference;
+  - `exp`, `iat`, `nbf` when present, and the minute of clock difference;
   - the nonce, and `sub` of 255 and 256 bytes.
 - **Algorithm confusion:**
   - `none`;
@@ -741,6 +746,89 @@ themselves.
     `typ` required in upper case, keys that name their algorithm dropped,
     exponents other than 65537 refused, an absent member refused, and
     `"true"` as text refused.
+
+### Compared with go-oidc (16 December)
+
+The maintainer asked whether a well-known library would be safer than
+code of Keybash's own. The answer decides how every sign-in is checked,
+so the source of `github.com/coreos/go-oidc/v3` v3.22.0, and of
+`github.com/go-jose/go-jose/v4` v4.1.8 that it uses, was read check by
+check against `internal/oidc`.
+
+- **Checks go-oidc leaves to the caller:** the nonce, `azp` and the age
+  of `iat`. Keybash makes all three.
+- **Reading:** go-oidc decodes into Go structs, so a member named in
+  another case, or given twice, is taken. go-jose reads base64url
+  loosely, takes a PSS salt of any length, and sets no lower bound on an
+  RSA key. Keybash refuses each of these.
+- **Fetching:** go-oidc uses `http.DefaultClient` unless the caller gives
+  another: no time limit, redirects followed, any address dialled, and
+  the whole answer read. Endpoints in the document are not checked for
+  HTTPS. A token that names no key is tried with every key. Keybash
+  fetches only through the helper (HTTPS, public addresses, no redirects,
+  bounded sizes, its own sandbox), and refuses a token that two keys fit.
+- **Switches:** go-oidc has options that skip the issuer or the signature
+  check. Keybash has none, so a later change cannot turn one on.
+- **Advisories:** none for go-oidc itself. go-jose had six from 2024 to
+  2026, most set off by crafted input: panics, and memory or CPU used
+  without bound.
+
+**Decision:** keep `internal/oidc`, standard library only. A library
+would add two parties to trust and to follow for updates. And Keybash's
+stricter checks could not be laid over it: they are in how each member
+is read, which the library does before the caller sees anything.
+
+**What go-oidc had that Keybash lacked, now taken:**
+
+- `nbf` is honoured when a token has one, with the same minute of clock
+  difference as `iat`. go-oidc allows five minutes.
+- Key fetches started by an unknown `kid` are shared by every sign-in
+  that waits (part 2c).
+- Crafted input is what fuzzing finds, so the three readers are now
+  fuzzed (below).
+
+**Still owed:** before the final audit, the OpenID Foundation's
+conformance suite for relying parties runs against Keybash on a test
+machine. It needs Docker there, so it waits for the maintainer's word.
+
+### Fuzz tests
+
+`FuzzCheckIDToken`, `FuzzReadKeys` and `FuzzReadDiscovery` feed each
+reader what a provider, or someone in its place, could send. Their seeds
+run with every `go test`, and `go test -fuzz` searches further. The seeds
+hold good input and input that must be refused: tokens signed by the
+right key but wrong in one claim, a token changed after signing, `none`
+and HS256, keys that must be passed over, and documents with an endpoint
+the helper does not reach. So the checks below hold even without a
+search. Whatever arrives:
+
+- the reader does not panic, and answers only with its own errors;
+- a token is taken only when its signed part is one of the good tokens
+  the tests signed, and then only for their claims;
+- keys are only of the kinds and sizes Keybash accepts, for the
+  algorithms asked for, within their bounds;
+- a document is read only for its own issuer, with the endpoints Keybash
+  uses reachable by the helper, and what it keeps in Keybash's order.
+
+Each ran for three minutes before this was merged, and found nothing:
+8.6 million tokens, 6.0 million key sets and 6.8 million documents.
+
+Sabotage, both directions: 33 one-line cases, each failing its test.
+
+- Ten on `nbf`: ignored, read under another name, required, an
+  unreadable or null one taken, no clock difference, two or ten minutes,
+  one second stricter, and compared the wrong way.
+- 23 caught by the fuzz tests' seeds alone:
+  - a short token that panics;
+  - errors not the reader's own;
+  - no signature check;
+  - each claim loosened;
+  - `email_verified` read the wrong way;
+  - Ed25519 keys for ES256;
+  - weak, large or even RSA keys, and Ed25519 keys of 31 bytes;
+  - each of the three endpoints unchecked;
+  - another issuer;
+  - the document's own algorithms kept.
 
 ### The settings (part 2b)
 

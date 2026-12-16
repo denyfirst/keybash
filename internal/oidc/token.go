@@ -80,8 +80,8 @@ type Claims struct {
 //   - its iss exactly the issuer (Google's also written without https://);
 //     its aud holding the client ID, and its azp the client ID whenever azp
 //     is present or aud holds more than one;
-//   - exp after now and iat not, a minute's clock difference allowed, and
-//     iat at most ten minutes old;
+//   - exp after now, and iat and nbf, if any, not, a minute's clock
+//     difference allowed, and iat at most ten minutes old;
 //   - its nonce the one sent, and a sub of 1 to 255 printable ASCII bytes.
 //
 // ErrUnknownKey when it names a key the set lacks; ErrToken otherwise.
@@ -189,6 +189,12 @@ func readClaims(payload []byte, want Expect) (Claims, error) {
 	iat, okIat := numericDate(c["iat"])
 	if !okExp || !okIat || !want.Now.Before(exp.Add(clockSkew)) || iat.Add(-clockSkew).After(want.Now) || want.Now.Sub(iat) > maxAge {
 		return Claims{}, ErrToken
+	}
+	// nbf is optional; when present it is honoured (RFC 7519 4.1.5).
+	if raw, ok := c["nbf"]; ok {
+		if nbf, okNbf := numericDate(raw); !okNbf || nbf.Add(-clockSkew).After(want.Now) {
+			return Claims{}, ErrToken
+		}
 	}
 	if nonce == nil || subtle.ConstantTimeCompare([]byte(*nonce), []byte(want.Nonce)) != 1 {
 		return Claims{}, ErrToken
