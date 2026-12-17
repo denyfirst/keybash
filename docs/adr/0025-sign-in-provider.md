@@ -3,8 +3,8 @@
 Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
 part 2a, the checks, built on 15 December, and part 2b, the settings,
 part 2c-1, the people, and part 2c-2a, the invite's round trip, on 16
-December, when the checks were also compared with go-oidc (below). It is
-the
+December, when the checks were also compared with go-oidc (below), and
+part 2c-2b, signing in, on 17 December. It is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -442,7 +442,7 @@ ADR 0020 fixes the rest:
          the name compared. Built (below).
        - 2c-2b, signing in: **Sign in with Name**, the second step, the
          budget kept for installations with provider people, and turning
-         off, which ends the sessions the provider began.
+         off, which ends the sessions the provider began. Built (below).
    - 2d, the key: making it and its certificate, signed assertions, a new
      key beside the old one, and the warning before it ends.
 3. **Part 3, the pages:**
@@ -1196,16 +1196,113 @@ An invited provider person now accepts their invite at the provider.
   trip, passes when only one of the two is removed, and fails its test
   when both are.
 
+### Signing in (part 2c-2b)
+
+A linked provider person now signs in with **Sign in with Name**. The
+button and its sentences come with the pages, in part 3.
+
+- **Starting** (`POST /api/signin/provider`, with an empty body):
+  - Without a provider that is on, a team and a DNS name there is no such
+    route (404). `/api/setup` then names no provider, so the sign-in page
+    offers none.
+  - It counts against the address, as a password sign-in does: thirty a
+    minute.
+  - While nobody linked may sign in, it starts nothing and asks the
+    provider nothing: 409 with `nobody`. A person linked and not blocked
+    opens it. An invite waiting does not, since it is accepted through its
+    own route, with its code. Strangers cannot spend the helper's budget
+    of an installation without provider people.
+  - The trip is the invite's (part 2c-2a), with the scope `openid` alone
+    and no `prompt`: the provider may sign the person in without asking.
+- **Coming back** has every check of the invite's trip. Then:
+  - The issuer and the ID must name a person, and that person must not be
+    blocked. Both refusals get the same word on the page, `not-allowed`:
+    "Name signed you in, but this Keybash does not let that account in."
+  - It counts against the person as a password sign-in does: five a minute
+    from one address, thirty in all. Past either, and past the eight
+    sign-ins a person may have at once, the page says to try again in a
+    minute (`busy`).
+  - The person then gets the second step, as after a password, and the
+    page goes on with the word `continue`. A person linked who never set
+    up their phone sets it up, with their setup code: the provider alone
+    sets up nothing.
+- **The second step:**
+  - Their code or a recovery code, recorded as a sign-in through the
+    organisation with the factor used.
+  - Or a passkey. For a provider person a passkey finishes only the
+    sign-in the provider began in the same browser: waiting for its
+    second step, the person's own, within its five minutes. Anywhere else
+    it is still refused as "sign in with the provider first", and not
+    spent.
+  - With Passkeys only, a passkey alone: the store accepts no code then,
+    so a recovery code refused stays unused.
+- **Every session of a provider person began at the provider**, since
+  they have no password and a passkey alone does not sign them in. The
+  gateway marks each one when it is issued, however often it is issued
+  again (a new phone, new recovery codes, Passkeys only).
+- **Turning off** ends every such session, at any step. Its record says
+  how many it ended, and each ended sign-in that was ready records that
+  its person was signed out. Trips waiting at the provider end too.
+- **Activity:**
+  - A sign-in records `"way": "provider"` beside its factor.
+  - Refusals are grouped with other refused sign-ins, with one word:
+    `provider-no`, `token`, `not-linked` (an ID linked to nobody, so
+    recorded for nobody) or `not-allowed` (a person who may not sign in
+    now).
+  - `provider-off` records `sessions`, the number of sign-ins it ended.
+
+### Choices made while building signing in
+
+- **Only a linked person opens Sign in with Name,** not an invite waiting
+  as the decision above first said. An invite is accepted through its own
+  route, which its code guards, so nothing is lost, and the budget stays
+  closed until someone can use it.
+- **The address is counted when the trip starts, the person when it comes
+  back.** Each start leads to at most one exchange, so the trip's start
+  bounds the helper's use per address. The person is known only once the
+  ID token is checked.
+- **A code's sign-in keeps what its entry said.** Recording the factor
+  used no longer replaces the entry's details, so a sign-in through the
+  organisation keeps its way.
+- **No team check on coming back.** Just me is refused while anyone else
+  has an account, so a sign-in that finds its person always comes back to
+  a team.
+- **Checks for races no test reaches:** the person, read once by the ID and
+  once by name, must be the same account at the same revision; and the
+  settings' generation, the gateway's stopping and the request's end are
+  checked again under the lock, as when an invite is accepted. Sabotage
+  removing either of the first two passes the tests, as expected.
+
+### Tests of signing in
+
+- **Signing in:** the trip's cookie and every parameter sent, nothing
+  asked of the provider when starting, the second step with a code, the
+  session's stage and what it says, Activity, the same answer again, and a
+  person who never set up their phone.
+- **Starting only for someone:** an invite waiting, a blocked person, an
+  empty body, thirty starts a minute from one address, off, outside a
+  team and under an address.
+- **Refusals:** an ID linked to nobody, the same ID from another issuer, a
+  blocked person, the provider's no and another nonce, each with its word
+  and record; five sign-ins a minute per person and address, and the
+  ninth sign-in of a person at once.
+- **The second step:** a recovery code; a passkey alone, from a ready
+  session, from another person's sign-in and from one past its five
+  minutes, all refused and not spent; a passkey after the provider in the
+  same browser; Passkeys only, with codes refused and left unused.
+- **Turning off:** two people's sign-ins at different steps, one issued
+  again since, ended and counted, the administrator's kept, a trip
+  waiting ended, turning off twice, the links back when it is on again,
+  and a count of none.
+- **Sabotage, both directions:** 38 one-line cases, each
+  failing its test, and the two races above, which pass as expected.
+
 ## Tests, when built
 
-- **Sabotage, both directions,** for every check of a sign-in (those of
-  the ID token, and of the invite's round trip, are built, above):
-  - a missing cookie, a state used twice, a missing or mismatched `iss`
-    parameter;
-  - a sign-in begun under old settings.
+- **Sabotage, both directions,** for every check of a sign-in: built in
+  parts 2a, 2c-2a and 2c-2b (above).
 - **Linking:** built in parts 2c-1 and 2c-2a (above).
-- **Turning off and changing:** turning off stops sign-in and ends the
-  sessions it began, and a new issuer or client ID drops the links.
+- **Turning off and changing:** built in parts 2b, 2c-1 and 2c-2b (above).
 - **The helper:** it refuses private addresses and every redirect, and the
   budget holds under the socket's limit.
 - **The key:** the assertion verifies with the certificate, the helper

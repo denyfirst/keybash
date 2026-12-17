@@ -2850,8 +2850,11 @@ function sentence(e, oneServer = false) {
       if (d.step === 'passkeys-only') return ['The right password for ', who, ` was refused, since they use Passkeys only (${times}): someone knows it`];
       if (d.step === 'passkey') return e.actor ? ['A passkey sign-in for ', who, ` was refused (${times})`] : [`A sign-in with a passkey that is nobody’s (${times})`];
       if (d.step === 'provider-first') return ['A passkey alone did not sign in ', who, `, who signs in through the organisation first (${times})`];
-      if (d.step === 'provider-no') return ['The organisation did not sign in ', who, ` (${times})`];
-      if (d.step === 'token') return ['The organisation’s answer for ', who, ` was refused (${times})`];
+      // A sign-in through the organisation names nobody until its ID does.
+      if (d.step === 'provider-no') return e.actor ? ['The organisation did not sign in ', who, ` (${times})`] : [`The organisation did not sign someone in (${times})`];
+      if (d.step === 'token') return e.actor ? ['The organisation’s answer for ', who, ` was refused (${times})`] : [`The organisation’s answer to a sign-in was refused (${times})`];
+      if (d.step === 'not-linked') return [`The organisation signed in an account that is nobody’s here (${times})`];
+      if (d.step === 'not-allowed') return ['The organisation signed in ', who, `, who may not sign in now (${times})`];
       if (d.step === 'other-account') return ['Another organisation account came back for ', who, `’s invitation, which still waits (${times})`];
       if (d.step === 'taken') return ['The organisation account that came back for ', who, ` is already another person’s (${times})`];
       return e.actor ? ['A wrong password for ', who, ` (${times})`] : [`A sign-in with a name that is no account (${times})`];
@@ -2990,7 +2993,10 @@ function sentence(e, oneServer = false) {
     // The sign-in provider (ADR 0025): which one, never its secret.
     case 'provider-set': return [who, ' saved the sign-in provider ', { b: d.name ?? '' }, ' (', { code: d.issuer ?? '' }, ', client ', { code: d.client ?? '' }, ')',
       d.secret === 'new' ? ' with a new client secret' : ', keeping its client secret', d.ends ? `, which ends on ${d.ends}` : ''];
-    case 'provider-off': return [who, ' turned off the sign-in provider, and its client secret was forgotten'];
+    case 'provider-off': {
+      const n = Number(d.sessions) || 0, ended = n ? `; ${n === 1 ? 'one sign-in' : `${n} sign-ins`} through it ended` : '';
+      return [who, ` turned off the sign-in provider, and its client secret was forgotten${ended}`];
+    }
     case 'provider-secret-ending': return ['The sign-in provider’s client secret ends on ', { b: d.ends ?? '' }, ': save a new one before then'];
   }
   return [e.kind];

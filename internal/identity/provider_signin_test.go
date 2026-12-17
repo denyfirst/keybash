@@ -72,6 +72,7 @@ type browser struct {
 	l       *Lab
 	from    string
 	cookies map[string]*http.Cookie
+	csrf    string // the session's, once read (session)
 }
 
 func newBrowser(t *testing.T, l *Lab, from string) *browser {
@@ -90,6 +91,9 @@ func (b *browser) send(method, target, body string) *httptest.ResponseRecorder {
 		r.Header.Set("Origin", b.l.origin)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Keybash-Request", "1")
+		if b.csrf != "" {
+			r.Header.Set("X-Keybash-CSRF", b.csrf)
+		}
 	}
 	for _, c := range b.cookies {
 		if !crossSite || c.SameSite != http.SameSiteStrictMode {
@@ -708,6 +712,9 @@ func TestNoTripBeginsUnderAnAddress(t *testing.T) {
 	f.l.mu.Unlock()
 	if w := newBrowser(t, f.l, "127.0.0.5").send("POST", "/api/invite/provider", inputJSON(map[string]string{"username": "aysel", "code": strings.Repeat("A", 43)})); w.Code != 404 {
 		t.Fatalf("got %d", w.Code)
+	}
+	if w := newBrowser(t, f.l, "127.0.0.5").send("POST", "/api/signin/provider", "{}"); w.Code != 404 {
+		t.Fatalf("Sign in with Name got %d", w.Code)
 	}
 }
 

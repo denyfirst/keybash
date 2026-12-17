@@ -212,10 +212,11 @@ var activityKinds = map[string][]string{
 	"alerts-test":        {"channel"},
 	// The sign-in provider (ADR 0025): set up or changed (its name, issuer
 	// and client ID, the way the client is proved, whether the secret is new
-	// or kept, and its end date if any), turned off (the secret forgotten),
-	// and its secret ending within thirty days. Never the secret.
+	// or kept, and its end date if any), turned off (the secret forgotten,
+	// and how many sign-ins it ended), and its secret ending within thirty
+	// days. Never the secret.
 	"provider-set":           {"name", "issuer", "client", "way", "secret", "ends"},
-	"provider-off":           nil,
+	"provider-off":           {"sessions"},
 	"provider-secret-ending": {"ends"},
 }
 

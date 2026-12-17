@@ -78,7 +78,8 @@ type session struct {
 	// Passkey challenges given to this session (ADR 0022): to add one, and
 	// to confirm a change with one.
 	passkeyAdd, passkeyConfirm passkeyWaiting
-	// provider: the provider signed this person in (ADR 0025).
+	// provider: the provider signed this person in (ADR 0025), set for
+	// every session of a provider person (issueLocked).
 	provider bool
 }
 
@@ -505,7 +506,10 @@ func (l *Lab) issueLocked(username, previous string) (string, error) {
 		l.forgetLocked(oldID)
 	}
 	c, cancel := context.WithCancelCause(context.Background())
-	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision}
+	// A provider person's every sign-in began at the provider: they have no
+	// password, and a passkey alone does not sign them in (ADR 0025).
+	// Turning the provider off ends them all.
+	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision, provider: a.provider}
 	if l.store != nil {
 		s.stage = "enroll"
 		if a.mfa {
