@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"time"
 
@@ -269,7 +270,8 @@ func (s *Store) regenerateRecovery(id string, revision uint64, notes ...activity
 
 // factorNotes picks the entry for a code that was taken (notes[0]) or refused
 // (notes[1]), for account id, and says whether the phone or a recovery code
-// was used: a recovery code is the only one of 22 characters.
+// was used: a recovery code is the only one of 22 characters. What the entry
+// said already, such as a sign-in through the provider, stays.
 func factorNotes(notes []activityEntry, accepted bool, code, id string) []activityEntry {
 	at := 1
 	if accepted {
@@ -285,7 +287,12 @@ func factorNotes(notes []activityEntry, accepted bool, code, id string) []activi
 		if len(code) == 22 {
 			factor = "recovery"
 		}
-		n.Detail = map[string]string{"factor": factor}
+		detail := maps.Clone(n.Detail)
+		if detail == nil {
+			detail = map[string]string{}
+		}
+		detail["factor"] = factor
+		n.Detail = detail
 	}
 	return []activityEntry{n}
 }

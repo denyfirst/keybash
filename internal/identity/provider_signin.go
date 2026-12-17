@@ -21,6 +21,7 @@ import (
 //	                             invite, checked but not used, sends the
 //	                             browser to the provider to confirm the
 //	                             account the administrator named
+//	POST /api/signin/provider    {}: Sign in with Name, for people linked
 //	GET  /signin/provider/back   where the provider sends the browser back
 //
 // A start keeps a state, a nonce and a PKCE verifier in memory for five
@@ -72,6 +73,8 @@ type providerStart struct {
 	// name and invite are the person whose invite it accepts.
 	name   string
 	invite providerInvite
+	// signIn: Sign in with Name, which asks the provider for the ID alone.
+	signIn bool
 }
 
 // providerKeyCache is the provider's keys, kept in memory so that a
@@ -98,6 +101,8 @@ const (
 	backOtherAccount = "other-account" // another account came back: the invite still waits
 	backTaken        = "taken"         // that account is another person's already
 	backInviteGone   = "invite-gone"   // the invite changed or ended meanwhile
+	backContinue     = "continue"      // signed in at the provider: the second step, or the phone's setup
+	backNotAllowed   = "not-allowed"   // signed in at the provider, as nobody this Keybash lets in
 )
 
 func providerCookieOf(value string, age int) *http.Cookie {
@@ -123,7 +128,7 @@ func (l *Lab) providerInviteHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clear(fields)
-	if !l.providerOpen() {
+	if _, open := l.providerOpen(); !open {
 		refuse(w, 404)
 		return
 	}
@@ -144,15 +149,52 @@ func (l *Lab) providerInviteHTTP(w http.ResponseWriter, r *http.Request) {
 	l.startProvider(w, providerStart{source: source, name: name, invite: invite}, r)
 }
 
-// providerOpen: people may go to the provider: it is on, this is a team,
-// and browsers reach Keybash by a DNS name.
-func (l *Lab) providerOpen() bool {
+// providerSignInHTTP sends a browser to the provider to sign in: Sign in
+// with Name. Only the ID is asked for. Without a provider that is on, a
+// team and a DNS name there is no such route (404). While nobody linked
+// may sign in it starts nothing (409 "nobody"), so strangers cannot spend
+// the helper's budget. Attempts count per address, as password sign-ins
+// do, and per person when the browser comes back.
+func (l *Lab) providerSignInHTTP(w http.ResponseWriter, r *http.Request) {
+	if _, ok := readFields(w, r, 64); !ok {
+		refuse(w, 400)
+		return
+	}
+	if _, open := l.providerOpen(); !open {
+		refuse(w, 404)
+		return
+	}
+	source := l.source(r)
+	l.mu.Lock()
+	allowed := !l.closed && (source == "" || l.attemptLocked("source:"+source, sourceAttempts))
+	l.mu.Unlock()
+	if !allowed {
+		identityError(w, errLimited)
+		return
+	}
+	if !l.store.providerSignsIn() {
+		reasonReply(w, 409, "nobody")
+		return
+	}
+	l.startProvider(w, providerStart{source: source, signIn: true}, r)
+}
+
+// providerOpen is the provider's name, and whether people may go to it: it
+// is on, this is a team, and browsers reach Keybash by a DNS name.
+func (l *Lab) providerOpen() (string, bool) {
 	l.mu.Lock()
 	p := l.provider.settings
 	on := p != nil && p.On && !l.closed
+	name := ""
+	if on {
+		name = p.Name
+	}
 	l.mu.Unlock()
 	_, named := l.providerBack()
-	return on && named && l.store.currentMode() == modeTeam
+	if !on || !named || l.store.currentMode() != modeTeam {
+		return "", false
+	}
+	return name, true
 }
 
 // startProvider keeps start under a new cookie and answers with the
@@ -206,10 +248,10 @@ func (l *Lab) startProvider(w http.ResponseWriter, start providerStart, r *http.
 
 // providerAuthorization is the provider's address the browser is sent to:
 // the authorization code flow with PKCE (S256), the state and the nonce,
-// and the answer in the query. An invite, the only trip so far, also asks
-// for the account's name, this once, and asks the person to sign in again
-// there, so that they see which account they use. Parameters already in the
-// endpoint's address are kept.
+// and the answer in the query. A sign-in asks for the ID alone. An invite
+// also asks for the account's name, this once, and asks the person to sign
+// in again there, so that they see which account they use. Parameters
+// already in the endpoint's address are kept.
 func providerAuthorization(p *providerSettings, back string, start providerStart) string {
 	u, e := url.Parse(p.Found.Authorization)
 	if e != nil {
@@ -225,8 +267,12 @@ func providerAuthorization(p *providerSettings, back string, start providerStart
 	q.Set("nonce", start.nonce)
 	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:]))
 	q.Set("code_challenge_method", "S256")
-	q.Set("scope", "openid profile email")
-	q.Set("prompt", "login")
+	if start.signIn {
+		q.Set("scope", "openid")
+	} else {
+		q.Set("scope", "openid profile email")
+		q.Set("prompt", "login")
+	}
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -259,9 +305,11 @@ func providerAnswer(raw string) (map[string]string, bool) {
 // is this browser's, from the same address and under the same settings,
 // and its state matches; each is used once, whatever follows. The answer
 // must name the issuer when the provider said it would (RFC 9207), the code
-// is exchanged through the helper, and the ID token is checked here. The
-// account that came back must be the one the invite names; then the invite
-// is accepted, and the person sets up their phone.
+// is exchanged through the helper, and the ID token is checked here. Then a
+// sign-in goes on in providerSignedIn. For an invite, the account that came
+// back must be the one the invite names; then the invite is accepted, and
+// the person sets up their phone. Until a sign-in names its person,
+// refusals are recorded for nobody.
 func (l *Lab) providerBackHTTP(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, providerCookieOf("", -1))
 	answer, ok := providerAnswer(r.URL.RawQuery)
@@ -321,6 +369,10 @@ func (l *Lab) providerBackHTTP(w http.ResponseWriter, r *http.Request) {
 		backTo(w, r, word)
 		return
 	}
+	if start.signIn {
+		l.providerSignedIn(w, r, start, p, generation, claims.Subject)
+		return
+	}
 	if !sameAccount(start.invite.account, claims, p.Issuer) {
 		refused("other-account", backOtherAccount)
 		return
@@ -354,9 +406,60 @@ func (l *Lab) providerBackHTTP(w http.ResponseWriter, r *http.Request) {
 	// began.
 	id, _ := tokenID(raw)
 	s := l.sessions[id]
-	s.setupProved, s.source, s.provider = true, source, true
+	s.setupProved, s.source = true, source
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
 	backTo(w, r, backLinked)
+}
+
+// providerSignedIn signs in the person the provider's ID is linked to, when
+// they are not blocked, within the limits of password sign-ins per address
+// and per person. The second step follows, as after a password: their
+// code, a recovery code or a passkey; with Passkeys only, a passkey alone.
+// A person linked who never set up their phone sets it up, with their
+// setup code. An ID linked to nobody, and a person who may not sign in,
+// get the same answer. Just me is refused while anyone else has an
+// account, so a person found is always in a team.
+func (l *Lab) providerSignedIn(w http.ResponseWriter, r *http.Request, start providerStart, p *providerSettings, generation uint64, subject string) {
+	person, found := l.store.providerPerson(p.Issuer, subject)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	source := start.source
+	if l.provider.generation != generation || l.closed || r.Context().Err() != nil {
+		backTo(w, r, backStartAgain)
+		return
+	}
+	if found != nil {
+		l.refusedLocked("", source, "not-linked")
+		backTo(w, r, backNotAllowed)
+		return
+	}
+	name := person.Username
+	allowed := l.attemptLocked("login:"+name, loginAttempts)
+	if source != "" {
+		allowed = l.attemptLocked("login:"+name+"@"+source, loginAttempts) && l.attemptLocked("login:"+name, loginNameAttempts)
+	}
+	if !allowed {
+		backTo(w, r, backBusy)
+		return
+	}
+	// The person as read, still linked and so a provider person who is no
+	// longer invited (validWay), and not blocked.
+	l.refreshLocked(name)
+	a := l.accounts[name]
+	if a == nil || a.id != person.ID || a.revision != person.Revision || a.disabled {
+		l.refusedLocked(person.ID, source, "not-allowed")
+		backTo(w, r, backNotAllowed)
+		return
+	}
+	raw, e := l.issueLocked(name, requestToken(r))
+	if e != nil {
+		backTo(w, r, backBusy)
+		return
+	}
+	id, _ := tokenID(raw)
+	l.sessions[id].source = source
+	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
+	backTo(w, r, backContinue)
 }
 
 // exchangeProvider exchanges code through the helper for an ID token, with

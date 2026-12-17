@@ -331,10 +331,14 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			}
 			// Passkeys are offered only under a name (ADR 0022).
 			_, passkeys := passkeyRP(l.origin)
+			// The provider's name, for Sign in with Name and an invite
+			// through it (ADR 0025), only while people may go to it.
+			provider, _ := l.providerOpen()
 			jsonReply(w, struct {
-				Initialized bool `json:"initialized"`
-				Passkeys    bool `json:"passkeys"`
-			}{ready, passkeys})
+				Initialized bool   `json:"initialized"`
+				Passkeys    bool   `json:"passkeys"`
+				Provider    string `json:"provider,omitempty"`
+			}{ready, passkeys, provider})
 			return
 		}
 	}
@@ -348,6 +352,10 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/invite/provider" && r.Method == "POST" {
 		l.providerInviteHTTP(w, r)
+		return
+	}
+	if r.URL.Path == "/api/signin/provider" && r.Method == "POST" {
+		l.providerSignInHTTP(w, r)
 		return
 	}
 	if r.URL.Path == providerBackPath && r.Method == "GET" {
@@ -451,7 +459,10 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			// The person signs in with passkeys only (ADR 0022), so the
 			// pages ask them for no code.
 			PasskeysOnly bool `json:"passkeysOnly"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, false, "", false, false}
+			// The provider signed the person in (ADR 0025): their second
+			// step's passkey is used in this session.
+			Provider bool `json:"provider"`
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, false, "", false, false, s.provider}
 		_, data.Passkeys = passkeyRP(l.origin)
 		data.PasskeysOnly = data.Passkeys && l.accounts[s.username] != nil && l.accounts[s.username].passkeysOnly
 		admin := s.stage == "ready" && l.roleLocked(s) == roleAdmin

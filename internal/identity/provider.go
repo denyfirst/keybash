@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -261,12 +262,24 @@ func providerEndsOK(s string, now time.Time) bool {
 // saveProviderLocked runs one change of the setting for the administrator
 // of session s and answers: 204 when saved or already so, 400 when it would
 // not be written, 409 outside a team, 428 without fresh proof, 503 when it
-// cannot be saved. It is called with l.mu held and releases it.
+// cannot be saved. Saved off, it ends every sign-in begun through the
+// provider, and the record of turning it off says how many. It is called
+// with l.mu held and releases it.
 func (l *Lab) saveProviderLocked(w http.ResponseWriter, id [32]byte, s *session, note activityEntry, change func(*providerConfig) error) {
 	if l.readyLocked(id, true) != s {
 		l.mu.Unlock()
 		refuse(w, http.StatusPreconditionRequired)
 		return
+	}
+	// Swept just now (readyLocked), and l.mu is held until they end.
+	var ending [][32]byte
+	for other, signedIn := range l.sessions {
+		if signedIn.provider {
+			ending = append(ending, other)
+		}
+	}
+	if note.Kind == "provider-off" {
+		note.Detail = map[string]string{"sessions": strconv.Itoa(len(ending))}
 	}
 	saved, e := l.store.setProvider(s.owner, note, change)
 	switch {
@@ -275,6 +288,11 @@ func (l *Lab) saveProviderLocked(w http.ResponseWriter, id [32]byte, s *session,
 		l.provider.settings = saved
 		l.provider.generation++
 		clear(l.provider.starts)
+		if saved == nil || !saved.On {
+			for _, other := range ending {
+				l.forgetLocked(other)
+			}
+		}
 	case errors.Is(e, errUnchanged):
 	case errors.Is(e, errProviderInvalid), errors.Is(e, errProviderSecret):
 		l.mu.Unlock()

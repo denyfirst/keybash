@@ -3,6 +3,7 @@ package identity
 import (
 	"crypto/subtle"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -251,4 +252,54 @@ func (s *Store) linkProvider(invite providerInvite, issuer, subject string, now 
 		a.Revision++
 		return s.saveAccount(tx, a)
 	})
+}
+
+// providerPerson is the person the provider's issuer and ID are linked to,
+// as the store holds them now. Nobody linked is errRefused.
+func (s *Store) providerPerson(issuer, subject string) (durableAccount, error) {
+	if !providerIssuer(issuer) || !providerSubject(subject) {
+		return durableAccount{}, errRefused
+	}
+	var found durableAccount
+	e := s.view(func(tx *bolt.Tx) error {
+		if _, e := s.meta(tx); e != nil {
+			return e
+		}
+		all, e := s.accounts(tx)
+		if e != nil {
+			return e
+		}
+		for _, a := range all {
+			if a.Issuer == issuer && a.Subject == subject {
+				found = a
+				return nil
+			}
+		}
+		return errRefused
+	})
+	if e != nil {
+		return durableAccount{}, errRefused
+	}
+	return found, nil
+}
+
+// providerSignsIn: someone signs in through the provider, a linked person
+// (only a provider person is linked, validWay) who is not blocked. Until
+// someone does, Sign in with Name starts nothing, so strangers cannot spend
+// the helper's budget (ADR 0025). An invite waiting is accepted through its
+// own route, with its code.
+func (s *Store) providerSignsIn() bool {
+	signs := false
+	_ = s.view(func(tx *bolt.Tx) error {
+		if _, e := s.meta(tx); e != nil {
+			return e
+		}
+		all, e := s.accounts(tx)
+		if e != nil {
+			return e
+		}
+		signs = slices.ContainsFunc(all, func(a durableAccount) bool { return a.Subject != "" && !a.Disabled })
+		return nil
+	})
+	return signs
 }
