@@ -27,6 +27,11 @@ import (
 // private key never leaves the store and the gateway, which signs each
 // assertion and hands the helper only that. The provider is given the
 // certificate, or the same public key as a JWK set.
+//
+// A key made while the provider signs people in with one waits beside it
+// (part 2d-2): each exchange tries the new key first, and the one in use
+// when the provider refuses it. The first exchange the new key passes makes
+// it the key in use, and the one before goes.
 
 const (
 	// providerWayKey proves the client with the key.
@@ -44,16 +49,20 @@ const (
 	providerKeySubject = "Keybash sign-in"
 	// providerKeyRecordMax bounds the key's record.
 	providerKeyRecordMax = 16 * 1024
+	// providerNextHold is how long a new key the provider refused is not
+	// tried again, so that each sign-in does not ask twice.
+	providerNextHold = 10 * time.Minute
 )
 
 var (
-	providerClientKey     = []byte("provider-key")
-	providerClientKeySeal = "provider-key"
+	// providerClientKey is the key in use, or the only key;
+	// providerClientKeyNext a new key waiting beside it.
+	providerClientKey         = []byte("provider-key")
+	providerClientKeySeal     = "provider-key"
+	providerClientKeyNext     = []byte("provider-key-next")
+	providerClientKeyNextSeal = "provider-key-next"
 	// errProviderOtherKey: the key named is not the key saved, or none is.
 	errProviderOtherKey = errors.New("not the provider's key")
-	// errProviderKeyInUse: the provider signs people in with the key, which
-	// a new one would replace before the provider has its certificate.
-	errProviderKeyInUse = errors.New("the provider uses the key")
 )
 
 // providerKeyRecord is the key's record: the private key and its
@@ -85,6 +94,12 @@ func readClientKey(r providerKeyRecord) (*clientKey, bool) {
 		return nil, false
 	}
 	return &clientKey{private: private, cert: cert}, true
+}
+
+// record is the key's record again, to seal under another name.
+func (k *clientKey) record() (providerKeyRecord, error) {
+	key, e := x509.MarshalPKCS8PrivateKey(k.private)
+	return providerKeyRecord{Key: key, Cert: k.cert.Raw}, e
 }
 
 // makeClientKey makes a key and a certificate for it, valid for

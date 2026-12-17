@@ -345,7 +345,7 @@ func (l *Lab) providerBackHTTP(w http.ResponseWriter, r *http.Request) {
 		refused("provider-no", backProviderNo)
 		return
 	}
-	token, word := l.exchangeProvider(r.Context(), p, start, answer["code"])
+	token, word := l.exchangeProvider(r.Context(), p, generation, start, answer["code"])
 	switch word {
 	case "":
 	case backRefused, backProviderNo:
@@ -463,45 +463,124 @@ func (l *Lab) providerSignedIn(w http.ResponseWriter, r *http.Request, start pro
 }
 
 // exchangeProvider exchanges code through the helper for an ID token,
-// proving the client the way these settings were saved with: the secret, or
-// an assertion signed with the key, for the token endpoint alone. It returns
-// the token, or the word the trip ends with.
-func (l *Lab) exchangeProvider(ctx context.Context, p *providerSettings, start providerStart, code string) (string, string) {
+// proving the client the way these settings, of generation, were saved
+// with: the secret, or an assertion signed with the key, for the token
+// endpoint alone. A new key waiting beside the key in use is tried first,
+// unless the provider refused it within providerNextHold; and when the
+// provider refuses the client, the other key is tried, since a provider
+// proves the client before it reads the code (RFC 6749 3.2.1, 4.1.3). It
+// returns the token, or the word the trip ends with, once what the answer
+// says of Keybash's own client is settled.
+func (l *Lab) exchangeProvider(ctx context.Context, p *providerSettings, generation uint64, start providerStart, code string) (string, string) {
 	back, named := l.providerBack()
 	c, e := l.store.providerConfigNow()
 	if e != nil || !named || c.settings == nil || !c.settings.On || c.settings.Issuer != p.Issuer || c.settings.ClientID != p.ClientID {
 		return "", backStartAgain
 	}
 	request := provider.Request{Op: provider.Exchange, URL: p.Found.Token, ClientID: p.ClientID, Code: code, Verifier: start.verifier, Redirect: back}
+	var answer provider.Answer
+	var used *clientKey
 	switch c.settings.Way {
 	case providerWayKey:
-		// Read with the settings, so the key they were saved with.
+		// Read with the settings, so the keys they were saved with.
 		l.mu.Lock()
 		now := l.now()
+		held := c.next != nil && l.provider.held == c.next.id() && now.Before(l.provider.heldUntil)
 		l.mu.Unlock()
-		assertion, e := c.key.assertion(p.ClientID, p.Found.Token, now)
-		if e != nil {
-			return "", backUnreachable
+		keys := []*clientKey{c.key}
+		switch {
+		case c.next != nil && held:
+			keys = append(keys, c.next)
+		case c.next != nil:
+			keys = []*clientKey{c.next, c.key}
 		}
-		request.Auth, request.Secret = provider.Assertion, assertion
+		for _, key := range keys {
+			assertion, e := key.assertion(p.ClientID, p.Found.Token, now)
+			if e != nil {
+				return "", backUnreachable
+			}
+			request.Auth, request.Secret, used = provider.Assertion, assertion, key
+			if answer, e = l.askChecked(ctx, request); e != nil || answer.Status != provider.ClientRefused {
+				if e != nil {
+					return "", providerWordOf(e)
+				}
+				break
+			}
+			if key == c.next {
+				l.mu.Lock()
+				l.provider.held, l.provider.heldUntil = key.id(), l.now().Add(providerNextHold)
+				l.mu.Unlock()
+			}
+		}
 	default:
 		request.Auth, request.Secret = secretWay(p.Found.AuthMethods), c.secret
+		if answer, e = l.askChecked(ctx, request); e != nil {
+			return "", providerWordOf(e)
+		}
 	}
-	if request.Check() != nil {
-		return "", backRefused
-	}
-	answer, e := l.askProvider(ctx, request)
-	switch {
-	case errors.Is(e, errProviderBusy):
-		return "", backBusy
-	case e != nil:
-		return "", backUnreachable
-	case answer.Status == provider.OK:
+	switch answer.Status {
+	case provider.OK:
+		l.providerSettle(generation, c, used, true)
 		return string(answer.Body), ""
-	case answer.Status == provider.GrantRefused, answer.Status == provider.ClientRefused:
+	case provider.ClientRefused:
+		l.providerSettle(generation, c, used, false)
+		return "", backProviderNo
+	case provider.GrantRefused:
 		return "", backProviderNo
 	}
 	return "", backUnreachable
+}
+
+// errRequestRefused: a request the helper would refuse was not sent.
+var errRequestRefused = errors.New("the request would be refused")
+
+// askChecked asks the helper once the request passes its own check.
+func (l *Lab) askChecked(ctx context.Context, request provider.Request) (provider.Answer, error) {
+	if request.Check() != nil {
+		return provider.Answer{}, errRequestRefused
+	}
+	return l.askProvider(ctx, request)
+}
+
+// providerWordOf is the word a trip ends with when its exchange was not
+// answered.
+func providerWordOf(e error) string {
+	switch {
+	case errors.Is(e, errRequestRefused):
+		return backRefused
+	case errors.Is(e, errProviderBusy):
+		return backBusy
+	}
+	return backUnreachable
+}
+
+// providerSettle settles what an exchange answered of Keybash's own client
+// for the settings of generation, read as c, proving the client with used
+// when it was a key. Passed with a new key that waited, that key becomes the
+// key in use, and Activity records it; passed otherwise, a refusal's mark
+// goes. Refused, it is recorded once, for a Health alert. Nothing is
+// settled for settings changed since.
+func (l *Lab) providerSettle(generation uint64, c providerConfig, used *clientKey, passed bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.provider.generation != generation || l.closed {
+		return
+	}
+	var saved *providerSettings
+	var e error
+	switch {
+	case passed && used != nil && used == c.next:
+		saved, e = l.store.takeProviderKey(used.id(), activityEntry{Time: l.now().Unix(), Kind: "provider-key-used"})
+	case passed && c.settings.Refused != 0:
+		saved, e = l.store.providerPassed()
+	case !passed:
+		saved, e = l.store.providerRefused(c.settings.Key, l.now().Unix(), activityEntry{Time: l.now().Unix(), Kind: "provider-client-refused"})
+	default:
+		return
+	}
+	if e == nil {
+		l.provider.settings = saved
+	}
 }
 
 // checkProviderToken checks an ID token with the provider's keys, fetched

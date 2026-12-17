@@ -66,6 +66,9 @@ type fakeHelper struct {
 	err       error
 	asked     []provider.Request
 	release   chan struct{} // when set, an ask waits for it
+	// refuses, when set, says which exchanges the provider refuses the
+	// client for.
+	refuses func(provider.Request) bool
 }
 
 func newFakeHelper(t *testing.T) *fakeHelper {
@@ -80,6 +83,9 @@ func (h *fakeHelper) ask(ctx context.Context, r provider.Request) (provider.Answ
 	h.asked = append(h.asked, r)
 	release, err := h.release, h.err
 	document, status := h.documents[r.URL], h.statuses[r.URL]
+	if h.refuses != nil && r.Op == provider.Exchange && h.refuses(r) {
+		status = provider.ClientRefused
+	}
 	h.mu.Unlock()
 	if release != nil {
 		select {
@@ -174,7 +180,8 @@ func providerConfigOf(t *testing.T, s *Store) providerConfig {
 
 func providerEntries(t *testing.T, s *Store) []activityEntry {
 	t.Helper()
-	return entries(t, s, activityFilter{Kinds: map[string]bool{"provider-set": true, "provider-off": true, "provider-secret-ending": true}})
+	return entries(t, s, activityFilter{Kinds: map[string]bool{"provider-set": true, "provider-off": true, "provider-secret-ending": true,
+		"provider-key-ending": true, "provider-key-used": true, "provider-client-refused": true}})
 }
 
 // Only an administrator sees or changes the provider: an approver, an
@@ -838,7 +845,7 @@ func TestTheSecretsEndIsWarnedOfOnce(t *testing.T) {
 	if warned != ends {
 		t.Fatalf("the gateway holds the warning of %q", warned)
 	}
-	if word, _ := alertOf(found[0]); word != "provider-secret" {
+	if word, _ := alertOf(found[0]); word != "provider-ending" {
 		t.Fatalf("alerts %q", word)
 	}
 	if p := card(); !p.Ending || p.Ended {
@@ -921,21 +928,21 @@ func TestTheStoreWarnsOfTheEndDateItHolds(t *testing.T) {
 	note := func(day string) activityEntry {
 		return activityEntry{Time: f.now.Unix(), Kind: "provider-secret-ending", Detail: map[string]string{"ends": day}}
 	}
-	if _, e := f.store.warnProviderSecret(ends, note(ends)); !errors.Is(e, errUnchanged) {
+	if _, e := f.store.warnProvider(ends, note(ends)); !errors.Is(e, errUnchanged) {
 		t.Fatalf("no provider: %v", e)
 	}
 	f.alice.expect("POST", "/api/provider", providerBody(map[string]string{"secret_ends": ends}), 204)
-	if _, e := f.store.warnProviderSecret(other, note(other)); !errors.Is(e, errUnchanged) {
+	if _, e := f.store.warnProvider(other, note(other)); !errors.Is(e, errUnchanged) {
 		t.Fatalf("another end date: %v", e)
 	}
-	if saved, e := f.store.warnProviderSecret(ends, note(ends)); e != nil || saved.Warned != ends {
+	if saved, e := f.store.warnProvider(ends, note(ends)); e != nil || saved.Warned != ends {
 		t.Fatalf("the end date: %v", e)
 	}
-	if _, e := f.store.warnProviderSecret(ends, note(ends)); !errors.Is(e, errUnchanged) {
+	if _, e := f.store.warnProvider(ends, note(ends)); !errors.Is(e, errUnchanged) {
 		t.Fatalf("again: %v", e)
 	}
 	f.alice.expect("POST", "/api/provider/off", "{}", 204)
-	if _, e := f.store.warnProviderSecret(ends, note(ends)); !errors.Is(e, errUnchanged) {
+	if _, e := f.store.warnProvider(ends, note(ends)); !errors.Is(e, errUnchanged) {
 		t.Fatalf("off: %v", e)
 	}
 	if found := providerEntries(t, f.store); len(found) != 3 || found[1].Kind != "provider-secret-ending" {

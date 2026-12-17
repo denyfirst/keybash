@@ -586,7 +586,9 @@ on once a channel is set up:
 - **Health:** a backup failed; a release list did not verify with the release
   key ("Do not update"); a newer signed release is out, found by the daily
   check on [Installation](#installation) when it is on; the sign-in
-  provider's client secret ends within thirty days.
+  provider's client secret, or the certificate of its key, ends within
+  thirty days; the sign-in provider refused Keybash's own client, so nobody
+  signed in through it.
 
 Nothing else is sent: not ordinary sign-ins, sessions, commands or files.
 
