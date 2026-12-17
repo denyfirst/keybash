@@ -74,6 +74,25 @@ func TestADiscoveryDocumentIsReadOnlyForItsIssuer(t *testing.T) {
 		!slices.Equal(p.AuthMethods, []string{"private_key_jwt", "client_secret_post"}) || !p.SendsIss {
 		t.Fatalf("what is kept: %+v %v", p, err)
 	}
+	// A key is a way only when the provider takes the assertions Keybash
+	// signs, or lists no algorithm for them.
+	for _, c := range []struct {
+		listed []string
+		want   []string
+	}{
+		{[]string{"ES256", "RS256"}, []string{"private_key_jwt", "client_secret_post"}},
+		{[]string{"ES256", "PS256", "HS256"}, []string{"client_secret_post"}},
+		{[]string{"rs256"}, []string{"client_secret_post"}},
+		{[]string{}, []string{"client_secret_post"}},
+	} {
+		p, err = ReadDiscovery(changed(func(d map[string]any) {
+			d["token_endpoint_auth_methods_supported"] = []string{"client_secret_post", "private_key_jwt"}
+			d["token_endpoint_auth_signing_alg_values_supported"] = c.listed
+		}), issuer)
+		if err != nil || !slices.Equal(p.AuthMethods, c.want) {
+			t.Errorf("assertions signed with %v: %v %v, want %v", c.listed, p.AuthMethods, err, c.want)
+		}
+	}
 	for _, c := range []struct {
 		name   string
 		doc    []byte
@@ -93,6 +112,18 @@ func TestADiscoveryDocumentIsReadOnlyForItsIssuer(t *testing.T) {
 		{"no algorithms", changed(func(d map[string]any) { delete(d, "id_token_signing_alg_values_supported") }), issuer, ErrNoAlgorithm},
 		{"no client proof Keybash has", changed(func(d map[string]any) { d["token_endpoint_auth_methods_supported"] = []string{"tls_client_auth"} }), issuer, ErrNoClientAuth},
 		{"an empty list of client proofs", changed(func(d map[string]any) { d["token_endpoint_auth_methods_supported"] = []string{} }), issuer, ErrNoClientAuth},
+		{"a key only, for assertions Keybash does not sign", changed(func(d map[string]any) {
+			d["token_endpoint_auth_methods_supported"] = []string{"private_key_jwt"}
+			d["token_endpoint_auth_signing_alg_values_supported"] = []string{"ES256", "PS256"}
+		}), issuer, ErrNoClientAuth},
+		{"a key only, with an empty list for assertions", changed(func(d map[string]any) {
+			d["token_endpoint_auth_methods_supported"] = []string{"private_key_jwt"}
+			d["token_endpoint_auth_signing_alg_values_supported"] = []string{}
+		}), issuer, ErrNoClientAuth},
+		{"assertion algorithms not a list", changed(func(d map[string]any) { d["token_endpoint_auth_signing_alg_values_supported"] = "RS256" }), issuer, ErrUnreadable},
+		{"assertion algorithms too many", changed(func(d map[string]any) {
+			d["token_endpoint_auth_signing_alg_values_supported"] = slices.Repeat([]string{"RS256"}, 33)
+		}), issuer, ErrUnreadable},
 		{"an issuer not text", changed(func(d map[string]any) { d["issuer"] = 7 }), issuer, ErrUnreadable},
 		{"a list too long", changed(func(d map[string]any) {
 			d["id_token_signing_alg_values_supported"] = slices.Repeat([]string{"RS256"}, 33)
@@ -131,6 +162,7 @@ func TestRealProvidersDocumentsAreRead(t *testing.T) {
 "token_endpoint":"https://id.example.com/realms/main/protocol/openid-connect/token","jwks_uri":"https://id.example.com/realms/main/protocol/openid-connect/certs",
 "id_token_signing_alg_values_supported":["PS384","RS384","EdDSA","ES384","HS256","HS512","ES256","RS256","HS384","ES512","PS256","PS512","RS512"],
 "token_endpoint_auth_methods_supported":["private_key_jwt","client_secret_basic","client_secret_post","tls_client_auth","client_secret_jwt"],
+"token_endpoint_auth_signing_alg_values_supported":["PS384","RS384","EdDSA","ES384","HS256","HS512","ES256","RS256","HS384","ES512","PS256","PS512","RS512"],
 "authorization_response_iss_parameter_supported":true,"backchannel_authentication_endpoint":"https://id.example.com/realms/main/protocol/openid-connect/ext/ciba/auth",
 "mtls_endpoint_aliases":{"token_endpoint":"https://id.example.com/realms/main/protocol/openid-connect/token"}}`
 	for _, c := range []struct {

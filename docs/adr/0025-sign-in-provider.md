@@ -4,7 +4,7 @@ Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
 part 2a, the checks, built on 15 December, and part 2b, the settings,
 part 2c-1, the people, and part 2c-2a, the invite's round trip, on 16
 December, when the checks were also compared with go-oidc (below), and
-part 2c-2b, signing in, on 17 December. It is the
+part 2c-2b, signing in, and part 2d-1, the key, on 17 December. It is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -443,8 +443,12 @@ ADR 0020 fixes the rest:
        - 2c-2b, signing in: **Sign in with Name**, the second step, the
          budget kept for installations with provider people, and turning
          off, which ends the sessions the provider began. Built (below).
-   - 2d, the key: making it and its certificate, signed assertions, a new
-     key beside the old one, and the warning before it ends.
+   - 2d, the key, split on 17 December in two:
+     - 2d-1, the key itself: making it and its certificate, saving the
+       provider with it, and the assertions it signs. Built (below).
+     - 2d-2, a new key beside the old one, the warning before the
+       certificate ends, and a client the provider refuses recorded, as
+       "Setting it up" says.
 3. **Part 3, the pages:**
    - People's card and its sheet, the choice and account name in Invite,
      the button on the sign-in page, Your account and the person's page;
@@ -1297,6 +1301,142 @@ button and its sentences come with the pages, in part 3.
 - **Sabotage, both directions:** 38 one-line cases, each
   failing its test, and the two races above, which pass as expected.
 
+### The key (part 2d-1)
+
+Keybash can now prove its client with a key of its own (`private_key_jwt`,
+RFC 7523) instead of a secret. A new key beside the old one, and the
+warnings, come in 2d-2; the card's buttons in part 3.
+
+- **Making it** (`POST /api/provider/key`, with an empty body):
+  - Administrators only (403), with a factor proved within ten minutes
+    (428), checked again before it is saved, and within their twenty
+    changes a minute.
+  - A DNS name (409), and in the store a team (409).
+  - An RSA key of 3072 bits, exponent 65537, and a certificate for it,
+    signed by itself: `CN=Keybash sign-in`, a random serial number of 127
+    bits, SHA-256 with RSA, valid from an hour before it was made for two
+    years, for digital signatures only, and not a certificate authority.
+  - The answer is the key as the card shows it. Nothing is asked of the
+    provider.
+  - While the provider signs people in with the key, no other is made
+    (409 `key-in-use`): the provider has only that key's certificate.
+    Otherwise a new key replaces the one before.
+- **The record:** `provider-key`, sealed under a name of its own in
+  `installation-v1`, holds the private key (PKCS #8) and the certificate.
+  - It reads only as a key Keybash makes: RSA of 3072 bits, exponent
+    65537, with a certificate signed SHA-256 with RSA for that very key.
+  - Any other record is refused, and the provider's settings with it, so
+    nobody signs in on a guess.
+  - The private key never leaves the store and the gateway: no answer, log
+    or Activity entry holds it.
+- **The card** (`GET /api/provider`) is told `key`:
+  - the certificate in PEM, to give the provider;
+  - the same public key as a JWK set (`kty`, `use`, `alg`, `kid`, `n`,
+    `e`), for a provider that takes one instead;
+  - the key's ID, the base64url SHA-256 of the public key as the
+    certificate holds it, which is also the ID Keycloak gives a
+    certificate it is handed;
+  - the certificate's SHA-1 thumbprint in hexadecimal, as Entra ID shows
+    it;
+  - the day the certificate ends.
+
+  The provider's part names the key it was saved with.
+- **Saving with the key** (`POST /api/provider` now takes `way` and `key`
+  as well):
+  - `"way": "key"` with the ID of the key whose certificate the provider
+    was given, and an empty secret and end date (400 otherwise).
+  - Another key, or none, is 409 `other-key`: before the provider is asked,
+    and again in the transaction that saves. A key made again while the
+    provider is checked is never saved in its place.
+  - A provider that does not list `private_key_jwt`, or lists the
+    algorithms it takes for assertions without RS256, is named
+    `no-key-way` (422).
+  - `"way": "secret"` saves as before, with an empty `key`.
+  - Changing to the key forgets the secret and its end date.
+  - Turning the provider off keeps the key and the ID it was saved with,
+    so turning it on again needs no new certificate.
+  - Going back to a secret needs one typed; the key stays.
+- **Each exchange** carries an assertion signed for it, PKCS #1 v1.5 with
+  SHA-256:
+  - its header: `alg` RS256, `typ` JWT, `kid`, and the certificate's
+    thumbprints `x5t` (SHA-1) and `x5t#S256`;
+  - its claims: the client ID as `iss` and `sub`, the token endpoint as
+    `aud`, a random GUID as `jti`, `iat` and `nbf` now, and `exp` a minute
+    later;
+  - the helper gets only the assertion, sent with `client_id` in the body,
+    and only to the token endpoint it names.
+- **The discovery document** (`internal/oidc`):
+  `token_endpoint_auth_signing_alg_values_supported` is read by its exact
+  name. When it is listed without RS256, a key is not among the ways
+  Keybash has.
+- **Activity:**
+  - `provider-key-made` records the key's ID and the day its certificate
+    ends, in the People group, with the provider's Security alert.
+  - `provider-set` records `"key"`, the ID, in place of the secret's
+    details.
+  - `provider-off` records the way, since a secret is forgotten and a key
+    stays.
+
+### Choices made while building the key
+
+- **The audience is the token endpoint, and the assertion goes only
+  there.** Entra ID, Okta and Keycloak all ask for it. Attacks on
+  `private_key_jwt` published in 2025 ("audience injection") need an
+  assertion sent somewhere other than its audience. Keybash sends each
+  assertion only to the address it names as audience, once.
+- **RS256, with the key named three ways.** Every provider that takes a
+  key takes RS256. Entra ID's page now shows PS256 with `x5t#S256`, so
+  Keybash sends `x5t#S256` as well as `x5t` and `kid`. The live check in
+  part 4 is to confirm it with Keycloak and one public provider.
+- **The key stays when the provider is turned off,** unlike the secret.
+  Its private part never left Keybash, so a provider broken into holds
+  nothing of it, and the provider keeps the certificate, so turning on
+  again needs nothing new. To retire the key, the administrator removes
+  its certificate at the provider.
+- **The save names the key.** The provider must have the certificate of
+  the key in use, so the save names the key it was given, and the store
+  checks it. A key made meanwhile, in another tab or by another
+  administrator, never becomes the key in use unseen.
+- **The settings name the key too,** and while on they read only with
+  that key: a record of another key under them refuses them.
+- **The store alone checks the team and the key in use.** A key refused
+  there cost only the time to make it, within twenty changes a minute.
+  Checking them first as well made no difference any test could see, so
+  that was left out.
+- **The serial number** has 127 random bits: positive, never zero, and the
+  same length every time.
+- **A check no test reaches:** the proof is checked again after the key is
+  made, which takes a moment. Sabotage removing it passes, as expected.
+
+### Tests of the key
+
+- **Making it:** every field of the certificate, the ID and thumbprints
+  computed again, the JWK set member by member, the card, the private
+  key's parts in no answer, the record sealed apart, nothing asked of the
+  provider, Activity and its alert, and a key made again.
+- **Refusals:** an approver, an auditor and a user, no session, a GET,
+  four bodies, stale proof, Just me and a mode not chosen, an address, a
+  key in use (on the page and in the store), a key made again after
+  turning off, and in the store a record it would not read, outside a
+  team, and someone no longer an administrator.
+- **Saving with the key:** no key made, eight fields that do not go with
+  the way, another key's ID, a provider without a key or without RS256
+  assertions (its keys not asked for), a secret changed to the key, the
+  same again, turning off and on, back to a secret, and a key made again
+  while the provider is checked.
+- **Each exchange:** two sign-ins, each with the request's fields, the
+  header, the signature checked with the certificate, every claim, and a
+  GUID not sent before.
+- **Records:** seven settings the store will not write; on without its
+  key, with another key, or with the settings in its place; off, another
+  key read; and nine records of keys Keybash does not make.
+- **The discovery document:** the list read by name, with RS256 among
+  others, without it, in lower case, empty, not a list, too long, and
+  Keycloak's own.
+- **Sabotage, both directions:** 61 one-line cases (57 in the gateway, 4
+  in `internal/oidc`), each failing its test, and the check above that no
+  test reaches, which passes as expected.
+
 ## Tests, when built
 
 - **Sabotage, both directions,** for every check of a sign-in: built in
@@ -1305,8 +1445,9 @@ button and its sentences come with the pages, in part 3.
 - **Turning off and changing:** built in parts 2b, 2c-1 and 2c-2b (above).
 - **The helper:** it refuses private addresses and every redirect, and the
   budget holds under the socket's limit.
-- **The key:** the assertion verifies with the certificate, the helper
-  never receives the key, and a new key keeps the old one until it works.
+- **The key:** the assertion verifies with the certificate and the helper
+  never receives the key, built in part 2d-1 (above); a new key keeps the
+  old one until it works, in 2d-2.
 - **No leaks:** the secret and the key never appear in Activity, a log or
   a page.
 - **In a browser,** against a fake provider; and **on a real systemd,** in

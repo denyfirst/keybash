@@ -48,6 +48,10 @@ var (
 // the header, then a secret in the body.
 var ClientAuth = []string{"private_key_jwt", "client_secret_basic", "client_secret_post"}
 
+// AssertionAlgorithm is the one algorithm Keybash signs a client assertion
+// with: every provider that takes a key takes it.
+const AssertionAlgorithm = "RS256"
+
 // ValidIssuer reports whether s is an issuer as Keybash takes one: an
 // address the helper reaches (HTTPS, a lower-case DNS name, the port it names
 // or 443), with no query and no fragment. It is compared exactly, so a
@@ -75,7 +79,9 @@ type Provider struct {
 	Algorithms []string
 	// AuthMethods are the ways of proving the client that the provider takes
 	// and Keybash has, in Keybash's order; client_secret_basic alone when it
-	// lists none, as OpenID Connect Discovery says.
+	// lists none, as OpenID Connect Discovery says. A key is among them only
+	// when the provider takes AssertionAlgorithm, or lists no algorithm for
+	// assertions.
 	AuthMethods []string
 	// SendsIss: the provider says it names itself in the answer it sends the
 	// browser back with (RFC 9207), so an answer without it is refused.
@@ -98,14 +104,17 @@ func ReadDiscovery(document []byte, issuer string) (Provider, error) {
 	var d struct {
 		Issuer, Authorization, Token, Keys string
 		Algorithms, AuthMethods            []string
-		SendsIss                           bool
+		// AssertionAlgorithms is nil when the document lists none.
+		AssertionAlgorithms []string
+		SendsIss            bool
 	}
 	if !ok || !read(fields, "issuer", &d.Issuer) || !read(fields, "authorization_endpoint", &d.Authorization) ||
 		!read(fields, "token_endpoint", &d.Token) || !read(fields, "jwks_uri", &d.Keys) ||
 		!read(fields, "id_token_signing_alg_values_supported", &d.Algorithms) ||
 		!read(fields, "token_endpoint_auth_methods_supported", &d.AuthMethods) ||
+		!read(fields, "token_endpoint_auth_signing_alg_values_supported", &d.AssertionAlgorithms) ||
 		!read(fields, "authorization_response_iss_parameter_supported", &d.SendsIss) ||
-		len(d.Algorithms) > maxListed || len(d.AuthMethods) > maxListed {
+		len(d.Algorithms) > maxListed || len(d.AuthMethods) > maxListed || len(d.AssertionAlgorithms) > maxListed {
 		return Provider{}, ErrUnreadable
 	}
 	if d.Issuer != issuer {
@@ -142,6 +151,10 @@ func ReadDiscovery(document []byte, issuer string) (Provider, error) {
 		listed = []string{"client_secret_basic"}
 	}
 	for _, m := range ClientAuth {
+		if m == "private_key_jwt" && d.AssertionAlgorithms != nil && !slices.Contains(d.AssertionAlgorithms, AssertionAlgorithm) {
+			// The provider would refuse every assertion Keybash signs.
+			continue
+		}
 		if slices.Contains(listed, m) {
 			p.AuthMethods = append(p.AuthMethods, m)
 		}

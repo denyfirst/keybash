@@ -15,11 +15,13 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// The sign-in provider (ADR 0025): two records in the installation
+// The sign-in provider (ADR 0025): three records in the installation
 // namespace, each sealed under a name of its own, like the alerts' records.
 // The settings say which provider, and what saving found there; the secret,
-// the client secret, is opened only to exchange a code. Turning the provider
-// off keeps its settings, off, and forgets the secret.
+// the client secret, and the client key (provider_key.go) are opened only to
+// exchange a code. Turning the provider off keeps its settings, off, and
+// forgets the secret; the key stays, since its private part never left
+// Keybash.
 var (
 	providerKey       = []byte("provider")
 	providerSecretKey = []byte("provider-secret")
@@ -37,8 +39,8 @@ const (
 	providerSecretWarn = 30 * 24 * time.Hour
 	// providerEndsYears is how far ahead an end date may be.
 	providerEndsYears = 10
-	// providerWaySecret is the one way of proving the client so far; a key
-	// comes with part 2d.
+	// providerWaySecret proves the client with the secret; providerWayKey
+	// with the key.
 	providerWaySecret = "secret"
 	// providerBackPath is where the provider sends a browser back.
 	providerBackPath = "/signin/provider/back"
@@ -75,8 +77,11 @@ type providerSettings struct {
 	Name     string `json:"name"`
 	Issuer   string `json:"issuer"`
 	ClientID string `json:"client_id"`
-	// Way is how Keybash proves its client: providerWaySecret.
+	// Way is how Keybash proves its client: providerWaySecret or
+	// providerWayKey.
 	Way string `json:"way"`
+	// Key is the ID of the key the provider was given, with providerWayKey.
+	Key string `json:"key,omitempty"`
 	// On: people may sign in through it. Off keeps the rest, and the
 	// secret is forgotten.
 	On bool `json:"on,omitempty"`
@@ -97,14 +102,15 @@ type providerSecret struct {
 	Secret string `json:"secret"`
 }
 
-// providerConfig is both records read together.
+// providerConfig is the three records read together.
 type providerConfig struct {
 	settings *providerSettings // nil: never set up
 	secret   string
+	key      *clientKey // nil: none was made
 }
 
-// providerRevisions are the two records' revisions, zero for one absent.
-type providerRevisions struct{ settings, secret uint64 }
+// providerRevisions are the records' revisions, zero for one absent.
+type providerRevisions struct{ settings, secret, key uint64 }
 
 // copy is the settings with no slice shared.
 func (p *providerSettings) copy() *providerSettings {
@@ -183,29 +189,48 @@ func secretWay(methods []string) provider.Auth {
 }
 
 // valid reports whether what saving found is what oidc.ReadDiscovery
-// gives, for a provider that takes a secret.
-func (f providerFound) valid() bool {
+// gives, for a provider that takes way.
+func (f providerFound) valid(way string) bool {
 	for _, address := range []string{f.Authorization, f.Token, f.Keys} {
 		if _, _, ok := provider.Target(address); !ok {
 			return false
 		}
 	}
-	return inOrder(f.Algorithms, oidc.Algorithms) && inOrder(f.AuthMethods, oidc.ClientAuth) && secretWay(f.AuthMethods) != 0
+	return inOrder(f.Algorithms, oidc.Algorithms) && inOrder(f.AuthMethods, oidc.ClientAuth) && takesWay(f.AuthMethods, way)
+}
+
+// takesWay reports whether a provider that takes methods takes way.
+func takesWay(methods []string, way string) bool {
+	switch way {
+	case providerWaySecret:
+		return secretWay(methods) != 0
+	case providerWayKey:
+		return slices.Contains(methods, "private_key_jwt")
+	}
+	return false
 }
 
 // valid reports whether the setting is one this version writes: settings
-// whose every field passes its check, a secret exactly while the provider
-// is on, and the end date warned of, if any, the one saved.
+// whose every field passes its check; with a secret, the secret exactly
+// while the provider is on, and the end date warned of, if any, the one
+// saved; with the key, no secret and no end date, and while it is on the key
+// it was given.
 func (c providerConfig) valid() bool {
 	p := c.settings
 	if p == nil {
 		return c.secret == ""
 	}
-	if !providerName(p.Name) || !providerIssuer(p.Issuer) || !provider.ValidClientID(p.ClientID) || p.Way != providerWaySecret ||
-		!p.Found.valid() || p.Checked <= 0 {
+	if !providerName(p.Name) || !providerIssuer(p.Issuer) || !provider.ValidClientID(p.ClientID) || !p.Found.valid(p.Way) || p.Checked <= 0 {
 		return false
 	}
 	if _, _, ok := provider.Target(p.Back); !ok || !strings.HasSuffix(p.Back, providerBackPath) {
+		return false
+	}
+	if p.Way == providerWayKey {
+		// Off, the key may have been made again since.
+		return p.Key != "" && c.secret == "" && p.SecretEnds == "" && p.Warned == "" && (!p.On || c.key != nil && c.key.id() == p.Key)
+	}
+	if p.Key != "" {
 		return false
 	}
 	// The end date and its warning belong to the secret, so only to a
@@ -253,6 +278,21 @@ func (s *Store) providerConfig(tx *bolt.Tx) (providerConfig, providerRevisions, 
 			}
 			c.secret, r.secret = secret.Secret, revision
 		}
+		if data := b.Get(providerClientKey); data != nil {
+			plain, revision, e := s.unseal(providerClientKeySeal, s.instance, s.instance, data)
+			if e != nil {
+				return providerConfig{}, providerRevisions{}, errRefused
+			}
+			var record providerKeyRecord
+			e = decodeRecord(plain, &record, providerKeyRecordMax)
+			clear(plain)
+			key, ok := readClientKey(record)
+			clear(record.Key)
+			if e != nil || !ok {
+				return providerConfig{}, providerRevisions{}, errRefused
+			}
+			c.key, r.key = key, revision
+		}
 	}
 	if !c.valid() {
 		return providerConfig{}, providerRevisions{}, errRefused
@@ -260,8 +300,8 @@ func (s *Store) providerConfig(tx *bolt.Tx) (providerConfig, providerRevisions, 
 	return c, r, nil
 }
 
-// providerConfigNow reads both records, secret included, in a transaction
-// of their own.
+// providerConfigNow reads the records, secret and key included, in a
+// transaction of their own.
 func (s *Store) providerConfigNow() (providerConfig, error) {
 	var c providerConfig
 	e := s.view(func(tx *bolt.Tx) error { var e error; c, _, e = s.providerConfig(tx); return e })
@@ -351,8 +391,50 @@ func (s *Store) warnProviderSecret(ends string, note activityEntry) (*providerSe
 	return saved, e
 }
 
-// putProvider reseals the records at their next revisions. With no secret
-// there is no secret record: turning the provider off forgets it.
+// setProviderKey saves record, a key just made, as the client key in the
+// transaction that records who made it. actor must still be an active
+// administrator of a team (errNotTeam). A provider that is on with the key
+// keeps it (errProviderKeyInUse): the provider has only the old key's
+// certificate.
+func (s *Store) setProviderKey(actor string, note activityEntry, record providerKeyRecord) error {
+	if _, ok := readClientKey(record); !ok {
+		return errProviderInvalid
+	}
+	return s.updateWhyRecorded([]activityEntry{note}, func(tx *bolt.Tx) error {
+		by, e := s.readAccount(tx, actor)
+		if e != nil || !activeAdmin(by) {
+			return errNotAdmin
+		}
+		if mode, _, e := s.mode(tx); e != nil || mode != modeTeam {
+			return errNotTeam
+		}
+		c, revisions, e := s.providerConfig(tx)
+		if e != nil {
+			return errRefused
+		}
+		if p := c.settings; p != nil && p.On && p.Way == providerWayKey {
+			return errProviderKeyInUse
+		}
+		b, e := tx.CreateBucketIfNotExists(installationBucket)
+		if e != nil {
+			return errRefused
+		}
+		plain, e := json.Marshal(record) // #nosec G117 -- intentional serialization of the private key solely into the sealed record below; never logged or answered.
+		if e != nil {
+			return errRefused
+		}
+		sealed, e := s.seal(tx, providerClientKeySeal, s.instance, s.instance, revisions.key+1, plain)
+		clear(plain)
+		if e != nil || b.Put(providerClientKey, sealed) != nil {
+			return errRefused
+		}
+		return nil
+	})
+}
+
+// putProvider reseals the settings and the secret at their next revisions.
+// With no secret there is no secret record: turning the provider off
+// forgets it. The key is written only by setProviderKey.
 func (s *Store) putProvider(tx *bolt.Tx, c providerConfig, revisions providerRevisions) error {
 	b, e := tx.CreateBucketIfNotExists(installationBucket)
 	if e != nil {

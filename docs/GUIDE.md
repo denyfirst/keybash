@@ -579,7 +579,8 @@ on once a channel is set up:
   address; a session ended because a server showed another identity;
   someone became an administrator (invited as one, made one, or added on the
   server's console); an account recovered on the console; a backup restored;
-  the sign-in provider set up, changed or turned off.
+  the sign-in provider set up, changed or turned off, or a new key made for
+  it.
 - **Requests:** a request for access waits for an answer. In Just me nobody
   asks, so the page leaves this group out.
 - **Health:** a backup failed; a release list did not verify with the release
