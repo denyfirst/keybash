@@ -125,6 +125,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		{"release-newer", map[string]string{"release": "v1.2.3"}, "release-newer", 1},
 		{"provider-set", map[string]string{"name": "Example", "issuer": "https://login.example.com", "client": "keybash", "way": "secret", "secret": "new"}, "provider", 1},
 		{"provider-off", nil, "provider", 1},
+		{"provider-key-made", map[string]string{"key": "k1", "ends": "2028-12-17"}, "provider", 1},
 		{"provider-secret-ending", map[string]string{"ends": "2027-01-31"}, "provider-secret", 1},
 		// No channel can exist yet; a console account is a user.
 		{"first-admin", nil, "", 0},
@@ -137,7 +138,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 	// Every other kind, whatever its details, makes none.
 	alerting := map[string]bool{"sign-in-refused": true, "passkey-counter": true, "session-ended": true, "person-invited": true, "role-changed": true,
 		"console-account-recovered": true, "restored": true, "access-requested": true, "backup-failed": true, "release-unverified": true, "release-newer": true,
-		"provider-set": true, "provider-off": true, "provider-secret-ending": true}
+		"provider-set": true, "provider-off": true, "provider-secret-ending": true, "provider-key-made": true}
 	for kind, keys := range activityKinds {
 		if alerting[kind] {
 			continue

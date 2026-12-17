@@ -462,17 +462,31 @@ func (l *Lab) providerSignedIn(w http.ResponseWriter, r *http.Request, start pro
 	backTo(w, r, backContinue)
 }
 
-// exchangeProvider exchanges code through the helper for an ID token, with
-// the secret saved for these settings. It returns the token, or the word
-// the trip ends with.
+// exchangeProvider exchanges code through the helper for an ID token,
+// proving the client the way these settings were saved with: the secret, or
+// an assertion signed with the key, for the token endpoint alone. It returns
+// the token, or the word the trip ends with.
 func (l *Lab) exchangeProvider(ctx context.Context, p *providerSettings, start providerStart, code string) (string, string) {
 	back, named := l.providerBack()
 	c, e := l.store.providerConfigNow()
-	if e != nil || !named || c.settings == nil || !c.settings.On || c.settings.Issuer != p.Issuer || c.settings.ClientID != p.ClientID || c.secret == "" {
+	if e != nil || !named || c.settings == nil || !c.settings.On || c.settings.Issuer != p.Issuer || c.settings.ClientID != p.ClientID {
 		return "", backStartAgain
 	}
-	request := provider.Request{Op: provider.Exchange, URL: p.Found.Token, Auth: secretWay(p.Found.AuthMethods), ClientID: p.ClientID,
-		Secret: c.secret, Code: code, Verifier: start.verifier, Redirect: back}
+	request := provider.Request{Op: provider.Exchange, URL: p.Found.Token, ClientID: p.ClientID, Code: code, Verifier: start.verifier, Redirect: back}
+	switch c.settings.Way {
+	case providerWayKey:
+		// Read with the settings, so the key they were saved with.
+		l.mu.Lock()
+		now := l.now()
+		l.mu.Unlock()
+		assertion, e := c.key.assertion(p.ClientID, p.Found.Token, now)
+		if e != nil {
+			return "", backUnreachable
+		}
+		request.Auth, request.Secret = provider.Assertion, assertion
+	default:
+		request.Auth, request.Secret = secretWay(p.Found.AuthMethods), c.secret
+	}
 	if request.Check() != nil {
 		return "", backRefused
 	}

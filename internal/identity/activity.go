@@ -211,13 +211,16 @@ var activityKinds = map[string][]string{
 	"alerts-groups":      {"security", "requests", "health"},
 	"alerts-test":        {"channel"},
 	// The sign-in provider (ADR 0025): set up or changed (its name, issuer
-	// and client ID, the way the client is proved, whether the secret is new
-	// or kept, and its end date if any), turned off (the secret forgotten,
-	// and how many sign-ins it ended), and its secret ending within thirty
-	// days. Never the secret.
-	"provider-set":           {"name", "issuer", "client", "way", "secret", "ends"},
-	"provider-off":           {"sessions"},
+	// and client ID, the way the client is proved, and with a secret whether
+	// it is new or kept and its end date if any, with the key its ID),
+	// turned off (the way it proved the client, since a secret is forgotten
+	// and a key stays, and how many sign-ins it ended), its secret ending
+	// within thirty days, and a key made (its ID and the day its certificate
+	// ends). Never the secret or the private key.
+	"provider-set":           {"name", "issuer", "client", "way", "secret", "ends", "key"},
+	"provider-off":           {"sessions", "way"},
 	"provider-secret-ending": {"ends"},
+	"provider-key-made":      {"key", "ends"},
 }
 
 // valid checks an entry's shape before it is chained: a known kind, only its

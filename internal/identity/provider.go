@@ -165,9 +165,9 @@ func (l *Lab) fetchProvider(ctx context.Context, address string) ([]byte, string
 // checkProvider checks a provider before it is saved: its discovery document
 // names exactly the issuer, its endpoints are HTTPS and those Keybash uses
 // are addresses the helper reaches, it signs with an algorithm Keybash
-// accepts and takes a secret, and its keys hold a usable signing key. It
-// returns what it found, or the card's word for what failed.
-func (l *Lab) checkProvider(ctx context.Context, issuer string) (providerFound, string, error) {
+// accepts and takes way, and its keys hold a usable signing key. It returns
+// what it found, or the card's word for what failed.
+func (l *Lab) checkProvider(ctx context.Context, issuer, way string) (providerFound, string, error) {
 	document, reason, e := l.fetchProvider(ctx, oidc.DiscoveryURL(issuer))
 	if e != nil || reason != "" {
 		return providerFound{}, reason, e
@@ -176,9 +176,8 @@ func (l *Lab) checkProvider(ctx context.Context, issuer string) (providerFound, 
 	if e != nil {
 		return providerFound{}, documentReason(e), nil
 	}
-	if secretWay(p.AuthMethods) == 0 {
-		// A provider that takes only a key waits for part 2d.
-		return providerFound{}, "no-secret-way", nil
+	if !takesWay(p.AuthMethods, way) {
+		return providerFound{}, "no-" + way + "-way", nil
 	}
 	keys, reason, e := l.fetchProvider(ctx, p.Keys)
 	if e != nil || reason != "" {
@@ -203,10 +202,12 @@ func (l *Lab) providerBack() (string, bool) {
 // providerShown is the provider as the card shows it. A provider that is
 // on has its secret saved; the secret itself is never told.
 type providerShown struct {
-	Name       string   `json:"name"`
-	Issuer     string   `json:"issuer"`
-	ClientID   string   `json:"client_id"`
-	Way        string   `json:"way"`
+	Name     string `json:"name"`
+	Issuer   string `json:"issuer"`
+	ClientID string `json:"client_id"`
+	Way      string `json:"way"`
+	// Key is the ID of the key the provider was given, with the key.
+	Key        string   `json:"key"`
 	On         bool     `json:"on"`
 	SecretEnds string   `json:"secret_ends"`
 	Ending     bool     `json:"ending"` // the secret ends within thirty days
@@ -225,6 +226,8 @@ type providerView struct {
 	Named     bool           `json:"named"`     // reached by a DNS name, which a provider needs
 	Back      string         `json:"back"`      // the address to give the provider; "" without a name
 	Provider  *providerShown `json:"provider"`  // null when none was ever set up
+	// Key is the client key's public part; null when none was made.
+	Key *providerKeyShown `json:"key"`
 }
 
 // providerEnding reports whether p's secret ends within providerSecretWarn
@@ -241,7 +244,7 @@ func (l *Lab) providerViewLocked() providerView {
 	back, named := l.providerBack()
 	v := providerView{Available: l.provider.ask != nil, Named: named, Back: back}
 	if p := l.provider.settings; p != nil {
-		shown := providerShown{Name: p.Name, Issuer: p.Issuer, ClientID: p.ClientID, Way: p.Way, On: p.On, SecretEnds: p.SecretEnds,
+		shown := providerShown{Name: p.Name, Issuer: p.Issuer, ClientID: p.ClientID, Way: p.Way, Key: p.Key, On: p.On, SecretEnds: p.SecretEnds,
 			Moved: p.Back != back, Checked: time.Unix(p.Checked, 0).UTC().Format(time.RFC3339),
 			Algorithms: slices.Clone(p.Found.Algorithms), Ways: slices.Clone(p.Found.AuthMethods), SendsIss: p.Found.SendsIss}
 		shown.Ending, shown.Ended = providerEnding(p, l.now())
@@ -278,8 +281,8 @@ func (l *Lab) saveProviderLocked(w http.ResponseWriter, id [32]byte, s *session,
 			ending = append(ending, other)
 		}
 	}
-	if note.Kind == "provider-off" {
-		note.Detail = map[string]string{"sessions": strconv.Itoa(len(ending))}
+	if note.Kind == "provider-off" && l.provider.settings != nil {
+		note.Detail = map[string]string{"sessions": strconv.Itoa(len(ending)), "way": l.provider.settings.Way}
 	}
 	saved, e := l.store.setProvider(s.owner, note, change)
 	switch {
@@ -297,6 +300,10 @@ func (l *Lab) saveProviderLocked(w http.ResponseWriter, id [32]byte, s *session,
 	case errors.Is(e, errProviderInvalid), errors.Is(e, errProviderSecret):
 		l.mu.Unlock()
 		refuse(w, 400)
+		return
+	case errors.Is(e, errProviderOtherKey):
+		l.mu.Unlock()
+		reasonReply(w, 409, "other-key")
 		return
 	case errors.Is(e, errNotTeam):
 		l.mu.Unlock()
@@ -317,19 +324,29 @@ func (l *Lab) saveProviderLocked(w http.ResponseWriter, id [32]byte, s *session,
 
 // providerHTTP serves the provider's settings to administrators only:
 //
-//	GET  /api/provider      the provider and what saving found; never the secret
-//	POST /api/provider      {"name", "issuer", "client_id", "secret", "secret_ends"}:
-//	                        sets the provider up, or changes it, and turns it on;
-//	                        an empty secret keeps the one saved for the same issuer
-//	                        and client ID; "secret_ends" is "" or a day ahead
-//	POST /api/provider/off  {}: nobody signs in through it, and the secret is forgotten
+//	GET  /api/provider      the provider, what saving found, and the client key's
+//	                        public part; never the secret or the private key
+//	POST /api/provider      {"name", "issuer", "client_id", "way", "secret",
+//	                        "secret_ends", "key"}: sets the provider up, or changes
+//	                        it, and turns it on. With "way": "secret", an empty
+//	                        secret keeps the one saved for the same issuer and
+//	                        client ID; "secret_ends" is "" or a day ahead; "key" is
+//	                        "". With "way": "key", "key" is the ID of the key whose
+//	                        certificate the provider was given (409 "other-key"
+//	                        when it is not the key saved), and "secret" and
+//	                        "secret_ends" are ""
+//	POST /api/provider/key  {}: makes the client key and its certificate, replacing
+//	                        any key not in use; 409 "key-in-use" while the provider
+//	                        is on with the key. It answers the key as GET shows it
+//	POST /api/provider/off  {}: nobody signs in through it, and the secret is
+//	                        forgotten; the key stays
 //
 // Saving first checks the provider through the helper: 422 {"reason"} names
 // what failed, and 429 says the budget is spent for a minute. Every change
 // needs a factor proved within freshProof (428), counts against the
 // administrator's limit, and needs a team (409) and a DNS name (409) to turn
-// the provider on. Without the helper, nothing is saved (503). It is called
-// with l.mu held and releases it.
+// the provider on or make a key. Without the helper, nothing is saved (503).
+// It is called with l.mu held and releases it.
 func (l *Lab) providerHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *session) {
 	if l.roleLocked(s) != roleAdmin || l.store == nil {
 		l.mu.Unlock()
@@ -341,7 +358,19 @@ func (l *Lab) providerHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 		view, store := l.providerViewLocked(), l.store
 		l.mu.Unlock()
 		view.Team = store.currentMode() == modeTeam
+		if c, e := store.providerConfigNow(); e == nil && c.key != nil {
+			shown := c.key.shown()
+			view.Key = &shown
+		}
 		jsonReply(w, view)
+	case r.URL.Path == "/api/provider/key" && r.Method == "POST":
+		if !l.freshChangeLocked(w, id, s) {
+			return
+		}
+		_, named := l.providerBack()
+		note, now := l.noteLocked(s, "provider-key-made"), l.now()
+		l.mu.Unlock()
+		l.makeProviderKey(w, r, id, s, named, now, note)
 	case r.URL.Path == "/api/provider" && r.Method == "POST":
 		if !l.freshChangeLocked(w, id, s) {
 			return
@@ -375,18 +404,76 @@ func (l *Lab) providerHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 	}
 }
 
+// makeProviderKey makes the client key and its certificate, then saves them
+// when the provider is not on with the key. The store checks the team and
+// the key in use when it saves: a key refused there cost only the time to
+// make it, within the administrator's changes a minute. It is called
+// without l.mu.
+func (l *Lab) makeProviderKey(w http.ResponseWriter, r *http.Request, id [32]byte, s *session, named bool, now time.Time, note activityEntry) {
+	if _, ok := readFields(w, r, 1024); !ok {
+		refuse(w, 400)
+		return
+	}
+	if !named {
+		refuse(w, 409)
+		return
+	}
+	record, e := makeClientKey(now)
+	key, ok := readClientKey(record)
+	if e != nil || !ok {
+		refuse(w, 503)
+		return
+	}
+	note.Detail = map[string]string{"key": key.id(), "ends": key.ends()}
+	l.mu.Lock()
+	// Making the key took time: the proof must still be fresh when it saves.
+	if l.readyLocked(id, true) != s {
+		l.mu.Unlock()
+		refuse(w, http.StatusPreconditionRequired)
+		return
+	}
+	e = l.store.setProviderKey(s.owner, note, record)
+	l.mu.Unlock()
+	clear(record.Key)
+	switch {
+	case e == nil:
+		jsonReply(w, key.shown())
+	case errors.Is(e, errProviderKeyInUse):
+		reasonReply(w, 409, "key-in-use")
+	case errors.Is(e, errNotTeam):
+		refuse(w, 409)
+	case errors.Is(e, errNotAdmin):
+		refuse(w, 403)
+	default:
+		refuse(w, 503)
+	}
+}
+
 // setUpProvider reads the fields, checks the provider through the helper,
-// then saves. The fields, the team and the secret are checked before the
-// helper is asked, so a request that cannot be saved spends none of the
-// budget; the store checks them again when it saves. The end date is
+// then saves. The fields, the team, and the secret or the key are checked
+// before the helper is asked, so a request that cannot be saved spends none
+// of the budget; the store checks them again when it saves. The end date is
 // checked against note's time, read under l.mu when the request came. It is
 // called without l.mu.
 func (l *Lab) setUpProvider(w http.ResponseWriter, r *http.Request, id [32]byte, s *session, store *Store, back string, named bool, note activityEntry) {
-	fields, ok := readFields(w, r, 4*1024, "name", "issuer", "client_id", "secret", "secret_ends")
+	fields, ok := readFields(w, r, 4*1024, "name", "issuer", "client_id", "way", "secret", "secret_ends", "key")
 	name, issuer, client := strings.TrimSpace(fields["name"]), strings.TrimSpace(fields["issuer"]), strings.TrimSpace(fields["client_id"])
-	secret, ends := fields["secret"], strings.TrimSpace(fields["secret_ends"])
+	way, secret, ends, keyID := fields["way"], fields["secret"], strings.TrimSpace(fields["secret_ends"]), fields["key"]
 	if !ok || !providerName(name) || !providerIssuer(issuer) || !provider.ValidClientID(client) || secret != "" && !provider.ValidSecret(secret) ||
 		ends != "" && !providerEndsOK(ends, time.Unix(note.Time, 0)) {
+		refuse(w, 400)
+		return
+	}
+	// A secret and its end date go with a secret, a key's ID with a key.
+	switch way {
+	case providerWaySecret:
+		ok = keyID == ""
+	case providerWayKey:
+		ok = keyID != "" && secret == "" && ends == ""
+	default:
+		ok = false
+	}
+	if !ok {
 		refuse(w, 400)
 		return
 	}
@@ -394,15 +481,19 @@ func (l *Lab) setUpProvider(w http.ResponseWriter, r *http.Request, id [32]byte,
 		refuse(w, 409)
 		return
 	}
-	if secret == "" {
-		// Records that do not read read as none: there is no secret to keep.
-		current, _ := store.providerConfigNow()
-		if current.settings == nil || current.settings.Issuer != issuer || current.settings.ClientID != client || current.secret == "" {
-			refuse(w, 400)
-			return
-		}
+	// Records that do not read read as none: there is no secret to keep,
+	// and no key.
+	current, _ := store.providerConfigNow()
+	switch {
+	case way == providerWayKey && (current.key == nil || current.key.id() != keyID):
+		reasonReply(w, 409, "other-key")
+		return
+	case way == providerWaySecret && secret == "" &&
+		(current.settings == nil || current.settings.Issuer != issuer || current.settings.ClientID != client || current.secret == ""):
+		refuse(w, 400)
+		return
 	}
-	found, reason, e := l.checkProvider(r.Context(), issuer)
+	found, reason, e := l.checkProvider(r.Context(), issuer, way)
 	switch {
 	case errors.Is(e, errProviderBusy):
 		w.Header().Set("Retry-After", "60")
@@ -415,17 +506,34 @@ func (l *Lab) setUpProvider(w http.ResponseWriter, r *http.Request, id [32]byte,
 		reasonReply(w, http.StatusUnprocessableEntity, reason)
 		return
 	}
-	note.Detail = map[string]string{"name": name, "issuer": issuer, "client": client, "way": providerWaySecret, "secret": "kept"}
-	if secret != "" {
+	note.Detail = map[string]string{"name": name, "issuer": issuer, "client": client, "way": way}
+	switch {
+	case way == providerWayKey:
+		note.Detail["key"] = keyID
+	case secret != "":
 		note.Detail["secret"] = "new"
+	default:
+		note.Detail["secret"] = "kept"
 	}
 	if ends != "" {
 		note.Detail["ends"] = ends
 	}
 	l.mu.Lock()
-	next := providerSettings{Name: name, Issuer: issuer, ClientID: client, Way: providerWaySecret, On: true, SecretEnds: ends, Back: back, Found: found, Checked: l.now().Unix()}
+	next := providerSettings{Name: name, Issuer: issuer, ClientID: client, Way: way, Key: keyID, On: true, SecretEnds: ends, Back: back, Found: found, Checked: l.now().Unix()}
 	// The check took time: the proof must still be fresh when it saves.
 	l.saveProviderLocked(w, id, s, note, func(c *providerConfig) error {
+		if way == providerWayKey {
+			// The key whose certificate the provider was given; the secret,
+			// if any, is forgotten.
+			if c.key == nil || c.key.id() != keyID {
+				return errProviderOtherKey
+			}
+			if c.settings.sameAs(&next) && c.secret == "" {
+				return errUnchanged
+			}
+			c.settings, c.secret = &next, ""
+			return nil
+		}
 		kept := secret
 		if kept == "" {
 			if c.settings == nil || c.settings.Issuer != issuer || c.settings.ClientID != client || c.secret == "" {

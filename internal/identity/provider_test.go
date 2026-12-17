@@ -140,7 +140,7 @@ func setMode(t *testing.T, s *Store, mode string) {
 }
 
 func providerBody(change map[string]string) string {
-	fields := map[string]string{"name": "Example & Co.", "issuer": testIssuer, "client_id": testClient, "secret": testClientSecret, "secret_ends": ""}
+	fields := map[string]string{"name": "Example & Co.", "issuer": testIssuer, "client_id": testClient, "way": "secret", "secret": testClientSecret, "secret_ends": "", "key": ""}
 	maps.Copy(fields, change)
 	for name, value := range fields {
 		if value == "\x00" {
