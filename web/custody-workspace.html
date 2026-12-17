@@ -79,10 +79,10 @@
 </section>
 <section id="server-panel" hidden>
 <div id="server-card"></div>
-<div class="section-head"><h2>Accounts on this server</h2><button id="add-account" type="button" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Add account</button></div>
+<div class="section-head"><h2>Accounts</h2><button id="add-account" type="button" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Add account</button></div>
 
 <div id="accounts" class="server-account-list"></div>
-<section id="server-settings" aria-labelledby="server-settings-title" hidden><div class="section-head"><h2 id="server-settings-title">This server</h2></div><div class="settings">
+<section id="server-settings" aria-labelledby="server-settings-title" hidden><div class="section-head"><h2 id="server-settings-title">Settings</h2></div><div class="settings">
 <article class="setting"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></span><div class="setting-text"><h3>Name and address</h3><p id="server-name-now" class="hint"></p></div><button id="server-edit" type="button" class="secondary">Edit</button></article>
 <article class="setting"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z"/><path d="M4 16l4.5-4.5 4 4 2.5-2.5L20 18"/><path d="M15.5 9.5h.01"/></svg></span><div class="setting-text"><h3>What runs on it</h3><p id="server-system-now" class="hint"></p></div><button id="server-system" type="button" class="secondary">Choose</button></article>
 <article class="setting"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></span><div class="setting-text"><h3>Folder</h3><p id="server-folder-now" class="hint"></p></div><button id="server-folder" type="button" class="secondary">Choose</button></article>
@@ -97,12 +97,11 @@
 </section>
 <section id="account-view-panel" hidden>
 <div id="account-view-card"></div>
-<div class="section-head"><h2>Servers it is on</h2><button id="account-add-servers" type="button" class="secondary" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Add servers</button></div>
+<div class="section-head"><h2>Servers</h2><button id="account-add-servers" type="button" class="secondary" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Add servers</button></div>
 <div id="account-places" class="record-list"></div>
-<div class="section-head"><h2>Who signs in with it</h2><button id="account-change-who" type="button" class="secondary" hidden>Change who</button></div>
+<div class="section-head"><h2>People</h2><button id="account-change-who" type="button" class="secondary" hidden>Change who</button></div>
 <div id="account-who" class="account-who"></div>
-<section id="account-request-part" aria-labelledby="account-request-title" hidden><div class="section-head"><h2 id="account-request-title">On request</h2><button id="account-make-rule" type="button" class="secondary" hidden>Make a rule</button></div><div id="account-request" class="record-list rule-list"></div></section>
-<section id="account-settings" aria-labelledby="account-settings-title" hidden><div class="section-head"><h2 id="account-settings-title">This account</h2></div><div class="settings">
+<section id="account-settings" aria-labelledby="account-settings-title" hidden><div class="section-head"><h2 id="account-settings-title">Settings</h2></div><div class="settings">
 <article class="setting setting-danger"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M5 7h14"/><path d="M10 7V5h4v2"/><path d="M7 7l1 12h8l1-12"/><path d="M10.5 11v5M13.5 11v5"/></svg></span><div class="setting-text"><h3>Remove this account</h3><p id="account-remove-hint" class="hint"></p></div><button id="account-remove" type="button" class="secondary destructive">Remove account</button></article>
 </div></section>
 </section>
@@ -112,20 +111,19 @@
 </section>
 <section id="person-panel" hidden>
 <div id="person-card"></div>
-<div class="section-head"><h2>Can sign in to</h2><button id="give-access" type="button" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Give access</button></div>
+<div class="section-head"><h2>Accounts</h2><button id="give-access" type="button" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>Give access</button></div>
 <div id="person-access" class="access-list"></div>
 </section>
 <section id="requests-panel" hidden>
 <div id="requests-waiting-head" class="section-head" hidden><h2>Waiting <span id="requests-waiting-count" class="section-count"></span></h2></div>
 <div id="requests-waiting" class="record-list request-list"></div>
-<div id="requests-running-head" class="section-head" hidden><h2>Access running now</h2><p class="hint section-note">Given by a request, until its time is up.</p></div>
+<div id="requests-running-head" class="section-head" hidden><h2>Active now</h2><p class="hint section-note">Approved by a request, until its time is up.</p></div>
 <div id="requests-running" class="record-list running-list"></div>
-<div id="requests-rules-head" class="section-head" hidden><h2>Who needs approval</h2><button id="new-rule" type="button" class="secondary" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>New rule</button><p class="hint section-note">One rule per account, for people on it. Administrators can answer every request too.</p></div>
+<div id="requests-rules-head" class="section-head" hidden><h2>Approval rules</h2><button id="new-rule" type="button" class="secondary" hidden><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>New rule</button><p class="hint section-note">One rule per account, for people on it. Administrators can answer every request too.</p></div>
 <div id="requests-rules" class="record-list rule-list"></div>
-<div id="requests-done-head" class="section-head" hidden><h2>Answered</h2><p class="hint section-note">Kept here for 30 days, and in Activity for good.</p></div>
-<div id="requests-done" class="record-list request-list"></div>
 <div id="requests-empty"></div>
 <p id="requests-more" class="hint requests-more" hidden></p>
+<aside id="requests-history" class="requests-history" hidden><span class="requests-history-mark" aria-hidden="true"><svg class="requests-history-glyph" viewBox="0 0 24 24" focusable="false"><path d="M4 6.5h4M4 12h4M4 17.5h4"/><path d="M11 6.5h9M11 12h9M11 17.5h6"/></svg></span><p id="requests-history-text" class="requests-history-text"></p><a id="requests-history-open" class="requests-history-open" href="/activity" data-page="activity" hidden>Open in Activity<svg class="requests-history-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg></a></aside>
 </section>
 <section id="sessions-panel" hidden>
 <p id="sessions-count" class="hint sessions-count" role="status" hidden></p>
@@ -134,10 +132,10 @@
 </section>
 <section id="activity-panel" hidden>
 <p id="activity-broken" class="activity-broken" role="alert" hidden></p>
+<div class="activity-tabs-wrap"><div id="activity-tabs" class="activity-tabs" role="tablist" aria-label="What"><span id="activity-tabs-ink" class="activity-tabs-ink" aria-hidden="true"></span></div><div id="activity-subtabs" class="activity-subtabs" role="group" hidden></div></div>
 <form id="activity-filters" class="activity-filters" aria-label="Show only">
 <label class="activity-filter"><span>Person</span><span class="select-box"><select id="activity-person"><option value="">Everyone</option></select></span></label>
 <label class="activity-filter"><span>Server</span><span class="select-box"><select id="activity-server"><option value="">Every server</option></select></span></label>
-<label class="activity-filter"><span>What</span><span class="select-box"><select id="activity-what"><option value="">Everything</option><option value="sign-ins">Signing in and out</option><option value="sessions">Sessions</option><option value="commands">Command lines</option><option value="files">Files</option><option value="servers">Servers and their accounts</option><option value="requests">Requests for access</option><option value="people">People</option><option value="accounts">Own account changes</option><option value="console">Server console and the record</option><option value="updates">Updates</option><option value="backups">Backups</option><option value="alerts">Alerts</option></select></span></label>
 <label class="activity-filter"><span>Day</span><input id="activity-day" type="date"></label>
 <button id="activity-clear" type="button" class="ghost" hidden>Show everything</button>
 </form>
@@ -295,8 +293,8 @@
 <dialog id="answer-dialog" class="sheet" aria-labelledby="answer-title"><form id="answer-form"><h2 id="answer-title">Approve this request?</h2><p id="answer-lead" class="hint"></p><p class="field-label">Their reason</p><p id="answer-reason" class="request-reason"></p><div id="answer-note-field" hidden><label for="answer-note">Your reason, shown to them (optional)</label><input id="answer-note" maxlength="200" autocomplete="off"><p class="hint">One line. Activity keeps it. Never type a password here.</p></div><div class="dialog-actions"><button id="answer-cancel" type="button" class="secondary">Cancel</button><button id="answer-submit" type="submit">Approve</button></div><p class="dialog-notice" role="status" aria-live="polite"></p></form></dialog>
 <dialog id="rule-dialog" class="sheet rule-sheet" aria-labelledby="rule-title"><form id="rule-form"><h2 id="rule-title">New rule</h2><div id="rule-preview" class="rule-preview" aria-live="polite"></div><p id="rule-effect" class="hint rule-effect"></p><div id="rule-account-field" class="rule-field"><label for="rule-account">Account</label><span class="select-box"><select id="rule-account"></select></span></div><fieldset id="rule-people" class="role-choice"><legend>Needs approval</legend></fieldset><p id="rule-people-hint" class="hint"></p><fieldset id="rule-times" class="time-choices"><legend>For up to</legend></fieldset><fieldset id="rule-approvers" class="role-choice"><legend>Approved by</legend></fieldset><p id="rule-approvers-hint" class="hint"></p><p id="rule-lift" class="lift-note" role="status" hidden></p><div class="dialog-actions"><button id="rule-cancel" type="button" class="secondary">Cancel</button><button id="rule-submit" type="submit">Save rule</button></div><p class="dialog-notice" role="status" aria-live="polite"></p></form></dialog>
 <dialog id="approval-dialog" class="sheet" aria-labelledby="approval-title"><h2 id="approval-title">Make them need approval?</h2><p id="approval-hint" class="hint"></p><div class="dialog-actions"><button id="approval-cancel" type="button" class="secondary">Cancel</button><button id="approval-confirm" type="button" class="danger">Yes, needs approval</button></div></dialog>
-<dialog id="lists-dialog" class="sheet" aria-labelledby="lists-title"><form id="lists-form"><h2 id="lists-title">Who answers requests?</h2><p id="lists-lead" class="hint"></p><fieldset id="lists-choices" class="role-choice"><legend>People</legend></fieldset><p id="lists-none" class="hint" hidden></p><div class="dialog-actions"><button id="lists-cancel" type="button" class="secondary">Cancel</button><button id="lists-submit" type="submit">Save</button></div><p class="dialog-notice" role="status" aria-live="polite"></p></form></dialog>
-<dialog id="longest-dialog" class="sheet" aria-labelledby="longest-title"><form id="longest-form"><h2 id="longest-title">Longest request</h2><p class="hint">The most one request for this account may ask for. Access approved already keeps its end.</p><fieldset id="longest-choices" class="time-choices"><legend class="visually-hidden">Longest time</legend></fieldset><div class="dialog-actions"><button id="longest-cancel" type="button" class="secondary">Cancel</button><button id="longest-submit" type="submit">Save</button></div><p class="dialog-notice" role="status" aria-live="polite"></p></form></dialog>
+<dialog id="lists-dialog" class="sheet" aria-labelledby="lists-title"><form id="lists-form"><h2 id="lists-title">Who approves requests?</h2><p id="lists-lead" class="hint"></p><fieldset id="lists-choices" class="role-choice"><legend>People</legend></fieldset><p id="lists-none" class="hint" hidden></p><div class="dialog-actions"><button id="lists-cancel" type="button" class="secondary">Cancel</button><button id="lists-submit" type="submit">Save</button></div><p class="dialog-notice" role="status" aria-live="polite"></p></form></dialog>
+<dialog id="longest-dialog" class="sheet" aria-labelledby="longest-title"><form id="longest-form"><h2 id="longest-title">Longest time</h2><p class="hint">The most one request for this account may ask for. Access approved already keeps its end.</p><fieldset id="longest-choices" class="time-choices"><legend class="visually-hidden">Longest time</legend></fieldset><div class="dialog-actions"><button id="longest-cancel" type="button" class="secondary">Cancel</button><button id="longest-submit" type="submit">Save</button></div><p class="dialog-notice" role="status" aria-live="polite"></p></form></dialog>
 <dialog id="term-dialog" class="sheet" aria-labelledby="term-title"><form id="term-form"><h2 id="term-title">Access</h2><p id="term-where" class="hint"></p>
 <section id="term-block-part" class="term-part"><div class="term-head"><span id="term-block-icon" class="term-icon" aria-hidden="true"></span><div class="term-says"><p class="field-label">Block</p><p id="term-block-state" class="term-state"></p></div><button id="term-block" type="button" class="secondary destructive">Block</button></div><p class="hint">Their sessions through this account end at once. They stay on it, marked blocked, until you unblock them.</p></section>
 <section id="term-approval-part" class="term-part"><div class="term-head"><span id="term-approval-icon" class="term-icon" aria-hidden="true"></span><div class="term-says"><p class="field-label">How they connect</p><p id="term-approval-state" class="term-state"></p></div><button id="term-approval" type="button" class="secondary">Require approval</button></div><p id="term-approval-hint" class="hint"></p></section>

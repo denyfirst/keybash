@@ -64,7 +64,7 @@ function showSeed(secret, rows) {
 }
 function clearAll() {
   clearInputs(); hideSeed(); csrf = ''; pendingPerson = null; pendingServer = null; scanned = null; pendingDelete = null;
-  for (const id of ['account', 'account-name', 'focus-account', 'access', 'people', 'person-code', 'servers', 'server-networks', 'server-card', 'accounts', 'person-card', 'person-access', 'key-command', 'server-name-now', 'server-system-now', 'requests-waiting', 'requests-done', 'account-request']) if ($(id)) $(id).textContent = '';
+  for (const id of ['account', 'account-name', 'focus-account', 'access', 'people', 'person-code', 'servers', 'server-networks', 'server-card', 'accounts', 'person-card', 'person-access', 'key-command', 'server-name-now', 'server-system-now', 'requests-waiting', 'account-who']) if ($(id)) $(id).textContent = '';
   document.querySelectorAll('.avatar').forEach(avatar => { avatar.textContent = ''; });
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   if ($('recovery-codes')) $('recovery-codes').value = '';
@@ -578,7 +578,7 @@ function askCard(row) {
   card.dataset.find = [row.name, row.username, row.folder ?? ''].join(' ').toLowerCase();
   const head = make('div', 'server-card-head'), titles = make('div', 'server-titles');
   titles.append(make('h3', 'server-name', row.name), make('p', 'server-kind', [kindWords(row.protocol), systems[row.system]?.title].filter(Boolean).join(' · ')));
-  const state = make('span', 'trust-state pill', row.ask === 'waiting' ? 'Waiting' : 'On request'); state.dataset.trust = row.ask;
+  const state = make('span', 'trust-state pill', row.ask === 'waiting' ? 'Waiting' : 'Needs approval'); state.dataset.trust = row.ask;
   head.append(serverTile(row), titles, state); card.append(head, serverScreen(row.username, row.name, row.protocol));
   const all = row.reaches > 1 ? ` It signs in on ${row.reaches} servers, and approval opens all of them.` : '';
   if (row.ask === 'waiting') card.append(make('p', 'server-help', `Your request waits for an approver. Connect shows here once it is approved.${all}`));
@@ -751,7 +751,7 @@ async function loadDrives() {
   if (!rows.length) {
     const admin = role === 'admin';
     $('drives').append(emptyState('No servers for files yet',
-      admin ? 'Turn on File transfer on a server’s page, under This server. It then appears here for everyone on its accounts.' : 'When your administrator turns on file transfer for one of your servers, it appears here, ready to open.',
+      admin ? 'Turn on File transfer on a server’s page, under Settings. It then appears here for everyone on its accounts.' : 'When your administrator turns on file transfer for one of your servers, it appears here, ready to open.',
       'folder', admin ? pageLink('/servers', 'Open Servers', 'button-link') : undefined));
   }
 }
@@ -1072,7 +1072,7 @@ function paintServerList(servers) {
       buttonIn(actions, 'Delete', 'ghost destructive', () => askConfirm('folder', { id: folder.id, name: folder.name }));
       const here = make('button', 'link-button', 'Add one here'); here.type = 'button'; here.setAttribute('aria-label', `Add one here, in ${folder.name}`);
       here.addEventListener('click', () => openAddServer(folder.id));
-      empty = adding ? ['No servers here yet. ', here, ', or move one in from its page, under This server.'] : 'No servers here yet. Move one in from its page, under This server.';
+      empty = adding ? ['No servers here yet. ', here, ', or move one in from its page, under Settings.'] : 'No servers here yet. Move one in from its page, under Settings.';
     }
     const inside = servers.filter(server => server.folder === folder.id);
     return folderSection(`s:${folder.id}`, folder.name, shown(inside), { actions, empty, count: inside.length });
@@ -1158,7 +1158,7 @@ bind('folder-form', async () => {
     throw error;
   }
   $('folder-dialog').close(); await loadServers();
-  notice(editing ? `Renamed to ${name}.` : `Made the folder ${name}. Move servers into it from their pages, under This server.`);
+  notice(editing ? `Renamed to ${name}.` : `Made the folder ${name}. Move servers into it from their pages, under Settings.`);
 });
 // A server's folder, from its own page: one of the folders, or none.
 let folderMove = null;
@@ -1283,10 +1283,12 @@ const peopleWords = account => account.people.length
   : 'Nobody signs in with it yet';
 // The people on an account as chips. On its own page an administrator opens
 // a name to block them there or set when their access ends (ADR 0016).
-function peopleChips(account, open) {
-  const who = make('div', 'people-chips'), label = make('span', 'chips-label', 'Signs in with it');
-  if (open && account.people.length) label.append(make('span', 'chips-hint', ' · choose a name to block them or set an end'));
-  who.append(label);
+// The people on an account as chips. Under a heading of its own the label
+// says only what a chip does; on a server's card it names them.
+function peopleChips(account, open, headed = false) {
+  const who = make('div', 'people-chips'), label = make('span', 'chips-label', headed ? '' : 'People');
+  if (open && account.people.length) label.append(make('span', 'chips-hint', headed ? 'Choose a name to block them or set an end date.' : ' · choose a name to block them or set an end'));
+  if (label.textContent) who.append(label);
   if (!account.people.length) who.append(make('span', 'chips-none', 'Nobody yet'));
   for (const id of [...account.people].sort((a, b) => nameOf(a).localeCompare(nameOf(b)))) {
     const term = termOf(account, id), gated = account.needs_approval.includes(id);
@@ -1386,9 +1388,9 @@ function accountRow(account) {
   row.append(kindTile(account), titles, keyPill(account), actions);
   return row;
 }
-// On request: someone on it needs approval (ADR 0019).
+// Needs approval: someone on it does (ADR 0019).
 function requestTag(account) {
-  const tag = make('span', 'chip-term request-tag'); tag.append(glyph('ask', 'chip-glyph'), make('span', '', 'On request'));
+  const tag = make('span', 'chip-term request-tag'); tag.append(glyph('ask', 'chip-glyph'), make('span', '', 'Needs approval'));
   tag.title = `${account.needs_approval.length === 1 ? '1 person needs' : `${account.needs_approval.length} people need`} approval for it`;
   return tag;
 }
@@ -1465,28 +1467,25 @@ function placeRow(account, server) {
 }
 function paintAccountPage(account) {
   shownAccount = account ?? null;
-  for (const id of ['account-view-card', 'account-places', 'account-who', 'account-request']) $(id).replaceChildren();
+  for (const id of ['account-view-card', 'account-places', 'account-who']) $(id).replaceChildren();
   const admin = role === 'admin';
-  $('account-add-servers').hidden = $('account-change-who').hidden = $('account-settings').hidden = $('account-make-rule').hidden = !account || !admin;
-  // Just me (ADR 0021) has nobody to approve: the rule shows only when one
-  // is still set, so it can be lifted.
-  $('account-request-part').hidden = !account || personal() && account.needs_approval.length === 0;
+  $('account-add-servers').hidden = $('account-change-who').hidden = $('account-settings').hidden = !account || !admin;
   if (!account) { $('heading').textContent = 'Account not found'; $('lead').textContent = 'It was removed, or the address is wrong.'; return; }
   const servers = placesOf(account), many = servers.length > 1;
   $('heading').textContent = account.username; document.title = `Keybash · ${account.username}`; $('topbar-page').textContent = account.username;
   $('lead').textContent = `${kindName(account)} kept by Keybash · on ${many ? `${servers.length} servers` : servers[0]?.name ?? 'no server'}`;
   $('account-view-card').append(signInCard(account));
   $('account-places').append(...servers.map(server => placeRow(account, server)));
-  const who = make('article', 'server-account who-card'); who.append(peopleChips(account, admin));
+  const who = make('article', 'server-account who-card'); who.append(peopleChips(account, admin, true));
   if (many) who.append(make('p', 'server-account-set', `Each person here reaches all ${servers.length} servers.`));
+  // Just me (ADR 0021) has nobody to approve: the rule shows only when one
+  // is still set, so it can be lifted.
+  if (account.needs_approval.length || !personal()) who.append(ruleStrip(account));
   $('account-who').append(who);
   $('account-change-who').textContent = account.people.length ? 'Change who' : 'Choose who';
-  $('account-request').replaceChildren(account.needs_approval.length ? ruleRow(account, true) : make('p', 'hint rule-none', admin ?
-    'Everyone on it connects directly. Make a rule when someone should connect only for a time, approved each time.' : 'Everyone on it connects directly.'));
-  $('account-make-rule').hidden = !admin || account.needs_approval.length > 0 || personal();
   $('account-remove-hint').textContent = `Ends its sessions${many ? ` on all ${servers.length} servers` : ''} and ${account.kind === 'password' ? 'forgets its password' : 'destroys its key'}.`;
 }
-// On request (ADR 0019): one rule per account, written as the sentence it
+// Needs approval (ADR 0019): one rule per account, written as the sentence it
 // means. Its words are the account's own settings: who on it needs approval,
 // the longest time and who approves. An administrator changes each by its
 // word; auditors read them.
@@ -1512,21 +1511,45 @@ function ruleSentence(rule, acts = {}) {
     ruleWord(rule.approvers.length ? orList(rule.approvers) : 'any approver', acts.approvers, `Change who approves requests for ${named}`), '.');
   return line;
 }
-// A rule as a row. On Requests its account's name opens the account's page;
-// on that page it does not. Delete rule lets everyone on it connect
-// directly, so its sheet names them first.
-function ruleRow(account, onItsPage = false) {
+// Delete rule lets everyone on it connect directly, so its sheet names them
+// first.
+const deleteRule = account => askConfirm('norule', { id: account.id, name: account.username, people: [...account.needs_approval], names: sortedNames(account.needs_approval) });
+// A rule as a row on Requests, its account's name opening the account's page.
+function ruleRow(account) {
   const row = make('article', 'record rule-row'); row.dataset.account = account.id;
   const mark = make('span', 'record-icon rule-icon'); mark.setAttribute('aria-hidden', 'true'); mark.append(glyph('ask', 'server-glyph'));
   const admin = role === 'admin', titles = make('div', 'record-titles'), actions = make('div', 'record-actions');
-  titles.append(ruleSentence(ruleOf(account), admin ? { link: !onItsPage, people: () => openRule(account), longest: () => openLongest(account), approvers: () => openLists(account) } : { link: !onItsPage }));
+  titles.append(ruleSentence(ruleOf(account), admin ? { link: true, people: () => openRule(account), longest: () => openLongest(account), approvers: () => openLists(account) } : { link: true }));
   row.append(mark, titles);
-  if (admin) {
-    buttonIn(actions, 'Delete rule', 'ghost destructive', () => askConfirm('norule', { id: account.id, name: account.username, people: [...account.needs_approval],
-      names: sortedNames(account.needs_approval) }));
-    row.append(actions);
-  }
+  if (admin) { buttonIn(actions, 'Delete rule', 'ghost destructive', () => deleteRule(account)); row.append(actions); }
   return row;
+}
+// On an account's page the rule is one line at the foot of its People card,
+// under the marks it explains: the mark, then its two settings, each a word
+// an administrator changes in place. With no rule, the line says everyone
+// connects directly, and offers one.
+function ruleStrip(account) {
+  const strip = make('div', 'rule-strip'), admin = role === 'admin', on = account.needs_approval.length > 0;
+  strip.dataset.rule = on ? 'on' : 'off';
+  const mark = make('span', 'rule-strip-mark'); mark.setAttribute('aria-hidden', 'true'); mark.append(glyph(on ? 'ask' : 'approve', 'rule-strip-glyph'));
+  const text = make('p', 'rule-strip-text'), actions = make('div', 'rule-strip-actions');
+  if (on) {
+    const term = make('span', 'chip-term rule-strip-term'); term.dataset.term = 'approval'; term.append(glyph('ask', 'chip-glyph'), make('span', '', 'Needs approval'));
+    const named = account.username, approvers = sortedNames(account.approvers);
+    text.append(term, ' Those marked ask each time, for up to ',
+      ruleWord(timeWords[account.longest], admin ? () => openLongest(account) : null, `Change the longest request for ${named}`), ', approved by ',
+      ruleWord(approvers.length ? orList(approvers) : 'any approver', admin ? () => openLists(account) : null, `Change who approves requests for ${named}`), '.');
+    if (admin) buttonIn(actions, 'Delete rule', 'ghost destructive', () => deleteRule(account));
+  } else {
+    text.append(make('strong', '', 'Everyone here connects directly.'));
+    if (admin) {
+      text.append(' Require approval when someone should connect only for a time, approved each time.');
+      buttonIn(actions, 'Require approval', 'secondary', () => openRule(account));
+    }
+  }
+  strip.append(mark, text);
+  if (actions.childElementCount) strip.append(actions);
+  return strip;
 }
 // A new rule, or the whole of one, on one sheet. The sentence at its top
 // says what it will mean as the choices change; choosing an account starts
@@ -1645,14 +1668,13 @@ bind('rule-form', async () => {
   notice(`Saved the rule for ${account.username}.`);
 });
 $('new-rule')?.addEventListener('click', () => openRule());
-$('account-make-rule')?.addEventListener('click', () => { if (shownAccount) openRule(shownAccount); });
 // Ticking who answers. Each change sent alone, as for the people on it: one
 // factor, then each is recorded.
 let listsAt = null;
 function openLists(account) {
   if (busy || role !== 'admin') return;
   listsAt = { account: account.id, had: [...account.approvers], name: account.username }; dialogNotice('');
-  $('lists-title').textContent = `Who answers requests for ${account.username}?`;
+  $('lists-title').textContent = `Who approves requests for ${account.username}?`;
   $('lists-lead').textContent = 'Only the approvers ticked, and administrators, answer its requests. With none ticked, every approver can. At most 16.';
   const choices = approverPeople();
   peopleChoices($('lists-choices'), 'Approvers', new Set(account.approvers), choices);
@@ -1677,7 +1699,7 @@ let longestAt = null;
 function openLongest(account) {
   if (busy || role !== 'admin') return;
   longestAt = { account: account.id, name: account.username, was: account.longest }; dialogNotice('');
-  $('longest-title').textContent = `Longest request for ${account.username}`;
+  $('longest-title').textContent = `Longest time for ${account.username}`;
   $('longest-choices').replaceChildren(make('legend', 'visually-hidden', 'Longest time'), ...requestTimes.map(t => timeOption('longest-time', t, t === account.longest)));
   $('longest-dialog').showModal();
 }
@@ -1863,7 +1885,7 @@ function openAccountForm(server = null, added = '') {
   // Someone alone here is ticked already: there is nobody else to choose.
   // Just me (ADR 0021) says so in a line in place of the list.
   const others = eligible(), alone = personal() && others.length === 1 && others[0].id === self;
-  peopleChoices($('account-people'), 'Who signs in with it', new Set(others.length === 1 ? [others[0].id] : []));
+  peopleChoices($('account-people'), 'People', new Set(others.length === 1 ? [others[0].id] : []));
   $('account-people').hidden = alone; $('account-just-me').hidden = !alone;
   chooseAccountKind(keys ? 'ssh-key' : 'password'); chooseDoor('new');
   $('account-dialog').showModal(); $('account-user').focus();
@@ -2387,7 +2409,7 @@ bind('server-form', async () => {
   // The folder it went into, by its name now, as the gateway keeps it.
   const added = serverById(made.id), into = folderOf(added ? added.folder : folder)?.name ?? '';
   const said = `${name} was added${into ? ` to ${into}` : ''}${unchecked ? ', not checked' : ''}.`;
-  const lost = marked ? '' : 'Its picture was not saved; choose it under This server.';
+  const lost = marked ? '' : 'Its picture was not saved; choose it under Settings.';
   // The sheet that opens says it in its first line; its notice holds only
   // what that line leaves out.
   if (added) { busy = false; openAccountForm(added, said); busy = true; notice(lost); }
@@ -3123,8 +3145,94 @@ function activityFields(before = '') {
     const start = new Date(`${day}T00:00:00`);
     from = String(Math.floor(start.getTime() / 1000)); to = String(Math.floor(start.getTime() / 1000) + 86399);
   }
-  return { before, person: $('activity-person').value, server: $('activity-server').value, what: $('activity-what').value, from, to };
+  return { before, person: $('activity-person').value, server: $('activity-server').value, what: activityWhat, from, to };
 }
+// What Activity shows (ADR 0019): a tab for each kind of work. Three hold
+// several of the record's groups, and offer each as a second row; the
+// server reads the tab's own name for all of them.
+const activityTabs = [
+  { id: '', label: 'Everything', icon: ['M4 6.5h4M4 12h4M4 17.5h4', 'M11 6.5h9M11 12h9M11 17.5h6'] },
+  { id: 'signing', label: 'Sign-ins', all: 'All sign-ins', icon: activityIcons.sign, subs: [['sign-ins', 'Signing in and out'], ['accounts', 'Passwords, codes and passkeys']] },
+  { id: 'connections', label: 'Connections', all: 'All connections', icon: activityIcons.session, subs: [['sessions', 'Sessions'], ['commands', 'Command lines'], ['files', 'Files']] },
+  { id: 'requests', label: 'Requests', icon: activityIcons.requests },
+  { id: 'people', label: 'People', icon: activityIcons.people },
+  { id: 'servers', label: 'Servers', icon: activityIcons.server },
+  { id: 'keybash', label: 'Keybash', all: 'All of Keybash', icon: ['M12 3.2l8 4.3v9L12 20.8l-8-4.3v-9z', 'M4 7.5l8 4.3 8-4.3M12 11.8v9'], subs: [['console', 'Console and the record'], ['updates', 'Updates'], ['backups', 'Backups'], ['alerts', 'Alerts']] },
+];
+// What is chosen: a tab's name, or one group of a tab's second row.
+let activityWhat = '';
+const tabOfWhat = what => activityTabs.find(tab => tab.id === what || tab.subs?.some(([id]) => id === what)) ?? activityTabs[0];
+function tabIcon(paths) {
+  const svg = document.createElementNS(svgNS, 'svg');
+  for (const [key, value] of [['viewBox', '0 0 24 24'], ['aria-hidden', 'true'], ['focusable', 'false'], ['class', 'activity-tab-glyph']]) svg.setAttribute(key, value);
+  for (const d of paths) { const path = document.createElementNS(svgNS, 'path'); path.setAttribute('d', d); svg.append(path); }
+  return svg;
+}
+// The line under the chosen tab, and the chosen tab in view. A row wider than
+// the page scrolls sideways, with the chosen tab in the middle, so a
+// neighbour cut by each edge shows there is more.
+function placeTabInk(centre = false) {
+  const bar = $('activity-tabs'), on = bar?.querySelector('[aria-selected="true"]'), ink = $('activity-tabs-ink');
+  if (!on || !ink || !bar.offsetWidth) return;
+  ink.style.width = `${on.offsetWidth}px`; ink.style.transform = `translateX(${on.offsetLeft}px)`;
+  if (centre && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+}
+function paintActivityTabs(centre = false) {
+  const bar = $('activity-tabs'), subs = $('activity-subtabs'), tab = tabOfWhat(activityWhat);
+  if (!bar) return;
+  if (!bar.querySelector('.activity-tab')) {
+    for (const each of activityTabs) {
+      const button = make('button', 'activity-tab'); button.type = 'button'; button.dataset.what = each.id;
+      button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', 'activity-list');
+      button.append(tabIcon(each.icon), make('span', 'activity-tab-label', each.label));
+      button.addEventListener('click', () => { void chooseActivity(each.id, bar); });
+      bar.insertBefore(button, $('activity-tabs-ink'));
+    }
+  }
+  for (const button of bar.querySelectorAll('.activity-tab')) {
+    const chosen = button.dataset.what === tab.id;
+    button.setAttribute('aria-selected', String(chosen)); button.tabIndex = chosen ? 0 : -1;
+  }
+  subs.hidden = !tab.subs; subs.replaceChildren();
+  if (tab.subs) {
+    subs.setAttribute('aria-label', `${tab.label}: which`);
+    for (const [id, words] of [[tab.id, tab.all], ...tab.subs]) {
+      const chip = make('button', 'activity-subtab', words); chip.type = 'button'; chip.setAttribute('aria-pressed', String(id === activityWhat));
+      chip.addEventListener('click', () => { void chooseActivity(id, subs); });
+      subs.append(chip);
+    }
+  }
+  placeTabInk(centre);
+}
+async function chooseActivity(what, row) {
+  if (what === activityWhat || busy) return;
+  const focused = row.contains(document.activeElement);
+  activityWhat = what;
+  paintActivityTabs(true);
+  await run(() => loadActivity());
+  // While it works, run turns the buttons off, which takes the focus from the
+  // one pressed: it goes back to the one now chosen in that row.
+  if (focused) row.querySelector('[aria-selected="true"], [aria-pressed="true"]')?.focus();
+}
+// Arrow keys move along the tabs, as in any tab row; Home and End go to the ends.
+$('activity-tabs')?.addEventListener('keydown', event => {
+  const tabs = [...$('activity-tabs').querySelectorAll('.activity-tab')], at = tabs.indexOf(document.activeElement);
+  if (at < 0) return;
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  const next = tabs[(to + tabs.length) % tabs.length];
+  next.focus(); next.click();
+});
+// A wheel turned over a row that scrolls sideways moves it sideways.
+for (const id of ['activity-tabs', 'activity-subtabs']) {
+  $(id)?.addEventListener('wheel', event => {
+    const row = $(id);
+    if (row.scrollWidth <= row.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    event.preventDefault(); row.scrollLeft += event.deltaY;
+  }, { passive: false });
+}
+if (typeof ResizeObserver === 'function' && $('activity-tabs')) new ResizeObserver(() => placeTabInk(true)).observe($('activity-tabs'));
 function fillChoice(select, list, everyone) {
   const chosen = select.value;
   select.replaceChildren(make('option', '', everyone));
@@ -3155,10 +3263,11 @@ async function loadActivity(older = false) {
   $('activity-broken').hidden = !data.broken;
   $('activity-broken').textContent = data.broken ? `This record was changed outside Keybash${data.at ? `: entries from number ${data.at} on do not follow the ones before them` : ''}. Keybash goes on recording; whoever administers this server should find out what happened.` : '';
 }
-for (const id of ['activity-person', 'activity-server', 'activity-what', 'activity-day']) $(id)?.addEventListener('change', () => { void run(() => loadActivity()); });
+for (const id of ['activity-person', 'activity-server', 'activity-day']) $(id)?.addEventListener('change', () => { void run(() => loadActivity()); });
 $('activity-filters')?.addEventListener('submit', event => event.preventDefault());
 $('activity-clear')?.addEventListener('click', () => {
-  for (const id of ['activity-person', 'activity-server', 'activity-what', 'activity-day']) $(id).value = '';
+  for (const id of ['activity-person', 'activity-server', 'activity-day']) $(id).value = '';
+  activityWhat = ''; paintActivityTabs(true);
   void run(() => loadActivity());
 });
 $('activity-older')?.addEventListener('click', () => { void run(() => loadActivity(true)); });
@@ -3223,15 +3332,16 @@ function pollSessions() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pollSessions(); });
 
 // ── Requests: access on request (ADR 0019) ─────────────────────────────────
-// Approvers and administrators answer here; auditors read. The list is asked
-// for again every 30 seconds while it is shown, as Your servers is.
-const requestStates = { waiting: 'Waiting', approved: 'Approved', denied: 'Denied', withdrawn: 'Withdrawn', expired: 'Expired', ended: 'Ended early' };
+// Approvers and administrators answer here; auditors read. Only what is open
+// comes: requests waiting for an answer, and the access approved ones give
+// now. Activity keeps the rest. The list is asked for again every 30 seconds
+// while it is shown, as Your servers is.
 const requestOK = q => typeof q === 'object' && q !== null && idOK(q.id) && idOK(q.account) && typeof q.username === 'string' && q.username.length <= 128 &&
   Array.isArray(q.servers) && q.servers.length <= 3 && q.servers.every(w => typeof w === 'object' && w !== null && typeof w.name === 'string' && w.name.length >= 1 && w.name.length <= 160 && ['ssh', 'rdp'].includes(w.protocol)) &&
   Number.isInteger(q.reaches) && q.reaches >= q.servers.length && q.reaches <= 256 && idOK(q.person) && textOK(q.person_name, 64) && requestTimes.includes(q.seconds) && reasonOK(q.reason) &&
-  Number.isSafeInteger(q.asked) && q.asked > 0 && Object.hasOwn(requestStates, q.state) && [q.expires, q.answered, q.until, q.ended].every(n => n === undefined || Number.isSafeInteger(n) && n > 0) &&
-  textOK(q.by_name, 64) && textOK(q.ended_name, 64) && (q.note === undefined || reasonOK(q.note)) && ['answer', 'end', 'own', 'lapsed', 'running'].every(key => q[key] === undefined || q[key] === true) &&
-  (q.lapsed === undefined || q.state === 'expired') && (q.running === undefined || q.state === 'approved' && q.answered !== undefined && q.until > q.answered) && (q.end === undefined || q.running === true) &&
+  Number.isSafeInteger(q.asked) && q.asked > 0 && ['waiting', 'approved'].includes(q.state) && [q.expires, q.answered, q.until].every(n => n === undefined || Number.isSafeInteger(n) && n > 0) &&
+  textOK(q.by_name, 64) && ['answer', 'end', 'own', 'running'].every(key => q[key] === undefined || q[key] === true) &&
+  (q.state === 'waiting' ? q.expires !== undefined && q.running === undefined : q.running === true && q.answered !== undefined && q.until > q.answered) && (q.end === undefined || q.running === true) &&
   (q.to === undefined || Array.isArray(q.to) && q.to.length >= 1 && q.to.length <= 16 && q.to.every(name => typeof name === 'string' && name.length >= 1 && name.length <= 64) && q.state === 'waiting') &&
   (q.any_approver === undefined || q.any_approver === true && q.to === undefined && q.state === 'waiting');
 const requestsOK = d => typeof d === 'object' && d !== null && Array.isArray(d.requests) && d.requests.length <= 60 && d.requests.every(requestOK) &&
@@ -3254,21 +3364,11 @@ function answerersWords(q) {
   const named = (q.to ?? []).map(name => name === myName ? 'you' : name).sort((a, b) => (b === 'you') - (a === 'you') || a.localeCompare(b));
   return named.length ? `${nameList(named)}, or an administrator` : q.any_approver ? 'any approver, or an administrator' : 'an administrator; no approver can answer it';
 }
-// What became of it, after the ask, in one line.
-function requestAfter(q) {
-  const by = q.by_name || 'someone since deleted', now = Math.floor(Date.now() / 1000);
-  switch (q.state) {
-    case 'waiting': return `${q.own ? 'Yours: it goes' : 'Goes'} to ${answerersWords(q)}. It expires ${momentWords(q.expires)} if nobody answers.`;
-    case 'approved': return q.until > now ? `Approved by ${by}, ${momentWords(q.answered)}. An administrator has changed that access since.` : `Approved by ${by}, ${momentWords(q.answered)}. Access ended ${momentWords(q.until)}.`;
-    case 'denied': return q.note ? [`Denied by ${by}, ${momentWords(q.answered)}: `, make('q', '', q.note)] : `Denied by ${by}, ${momentWords(q.answered)}, with no reason given.`;
-    case 'withdrawn': return `Withdrawn ${momentWords(q.answered)}.`;
-    case 'expired': return q.lapsed ? `It no longer applied when it was answered, so it closed ${momentWords(q.answered)}: the person or the account had changed.` : `Nobody answered it; it expired ${momentWords(q.answered ?? q.expires)}.`;
-    case 'ended': return `Approved by ${by}, then ended early by ${q.ended_name || 'someone since deleted'}, ${momentWords(q.ended)}.`;
-  }
-  return '';
-}
+// Who it goes to, and when it expires, in one line. Its section says it
+// waits, so the row carries no state of its own.
+const requestAfter = q => `${q.own ? 'Yours: it goes' : 'Goes'} to ${answerersWords(q)}. It expires ${momentWords(q.expires)} if nobody answers.`;
 function requestRow(q) {
-  const item = make('article', 'record request-row'); item.dataset.request = q.id; item.dataset.state = q.state;
+  const item = make('article', 'record request-row'); item.dataset.request = q.id;
   const who = q.person_name || 'Someone since deleted';
   const tile = make('span', 'record-icon', who[0]); tile.setAttribute('aria-hidden', 'true');
   const titles = make('div', 'record-titles'), name = make('h3', 'record-name');
@@ -3280,15 +3380,11 @@ function requestRow(q) {
   if (q.servers.length) meta.unshift(`On ${serverNames(q)}`);
   titles.append(make('p', 'record-meta', meta.join(' · ')));
   const reason = make('p', 'request-reason'); reason.append(make('q', '', q.reason)); titles.append(reason);
-  const after = requestAfter(q), line = make('p', 'server-access request-after');
-  if (Array.isArray(after)) line.append(...after); else line.textContent = after;
-  if (after) titles.append(line);
-  const pill = make('span', 'pill request-state', requestStates[q.state]); pill.dataset.state = q.state;
+  titles.append(make('p', 'server-access request-after', requestAfter(q)));
   const actions = make('div', 'record-actions');
   if (q.answer) { buttonIn(actions, 'Approve', '', () => openAnswer(q, true)); buttonIn(actions, 'Deny', 'ghost destructive', () => openAnswer(q, false)); }
-  if (q.end) buttonIn(actions, 'End now', 'ghost destructive', () => askConfirm('endrequest', { id: q.id, name: `${who} on ${q.username || 'the account'}` }));
-  if (q.own && q.state === 'waiting') buttonIn(actions, 'Withdraw', 'secondary', () => { void run(() => withdrawOwn(q)); });
-  item.append(tile, titles, pill, actions);
+  if (q.own) buttonIn(actions, 'Withdraw', 'secondary', () => { void run(() => withdrawOwn(q)); });
+  item.append(tile, titles, actions);
   return item;
 }
 async function loadRequests() {
@@ -3300,29 +3396,38 @@ async function loadRequests() {
   const reads = role === 'admin' || role === 'auditor';
   if (reads && route.name === 'requests') await loadServerList();
   if (route.name !== 'requests') return;
-  const waiting = data.requests.filter(q => q.state === 'waiting'), running = data.requests.filter(q => q.running), done = data.requests.filter(q => q.state !== 'waiting' && !q.running);
+  const waiting = data.requests.filter(q => q.state === 'waiting'), running = data.requests.filter(q => q.running);
   const rules = reads ? accountList.filter(a => a.needs_approval.length).sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id)) : [];
   const nothing = !data.requests.length && !rules.length;
   $('requests-waiting').replaceChildren(...waiting.map(requestRow)); $('requests-running').replaceChildren(...running.map(runningRow));
-  $('requests-rules').replaceChildren(...rules.map(account => ruleRow(account))); $('requests-done').replaceChildren(...done.map(requestRow));
+  $('requests-rules').replaceChildren(...rules.map(account => ruleRow(account)));
+  // With rules but nothing open, Waiting still says so, in its place.
+  if (!waiting.length && !nothing) $('requests-waiting').append(make('p', 'hint requests-none', role === 'approver' ? 'Nothing waits for your answer now.' : 'Nothing waits for an answer now.'));
   if (role === 'admin' && !rules.length && !nothing) $('requests-rules').append(make('p', 'hint rule-none', 'Nobody needs approval for any account now.'));
-  $('requests-waiting-head').hidden = !waiting.length; $('requests-running-head').hidden = !running.length; $('requests-done-head').hidden = !done.length;
+  $('requests-waiting-head').hidden = nothing; $('requests-running-head').hidden = !running.length;
   $('requests-rules-head').hidden = nothing || !rules.length && role !== 'admin';
   $('new-rule').hidden = role !== 'admin' || !accountList.length;
-  $('requests-waiting-count').textContent = String(waiting.length);
+  $('requests-waiting-count').textContent = String(waiting.length); $('requests-waiting-count').hidden = !waiting.length;
   $('requests-empty').replaceChildren();
   if (nothing) {
     let start;
     if (role === 'admin' && accountList.length) { start = make('button', '', 'New rule'); start.type = 'button'; start.addEventListener('click', () => openRule()); }
-    $('requests-empty').append(emptyState(role === 'approver' ? 'No requests yet' : 'No rules yet', role === 'approver' ? 'When someone asks for an account you approve for, their request waits here for your answer.' :
-      role === 'auditor' ? 'When an administrator makes people on an account need approval, the rule shows here, and every request and its answer too.' : accountList.length ?
+    $('requests-empty').append(emptyState(role === 'approver' ? 'Nothing waits for you' : 'No rules yet', role === 'approver' ? 'When someone asks for an account you approve for, their request waits here for your answer.' :
+      role === 'auditor' ? 'When an administrator makes people on an account need approval, the rule shows here, and each request while it waits or runs.' : accountList.length ?
       'Make a rule: who on an account needs approval, for how long each time, and who approves. They ask on Your servers, and their requests wait here.' :
       'Make an account first, on Accounts, and put people on it. Then a rule says who on it needs approval.', 'ask', start));
   }
   $('requests-more').hidden = !data.more;
-  $('requests-more').textContent = `${data.more} more ${data.more === 1 ? 'request is' : 'requests are'} not shown here. Activity keeps every one.`;
+  $('requests-more').textContent = `${data.more} more ${data.more === 1 ? 'request is' : 'requests are'} not shown here.`;
+  // Where answered requests went: Activity, for those who read it.
+  $('requests-history').hidden = nothing && role !== 'approver';
+  $('requests-history-open').hidden = !reads;
+  $('requests-history-text').replaceChildren(make('strong', '', reads ? 'Answered and ended requests leave this page.' : 'Answered requests leave this page.'),
+    reads ? ' Activity keeps each one for good: who asked, who answered, and why.' : ' What you approve shows above while it runs; administrators and auditors keep the whole record in Activity.');
   requestsTimer = setTimeout(pollRequests, 30000);
 }
+// The way to answered requests opens Activity on its Requests tab.
+$('requests-history-open')?.addEventListener('click', () => { activityWhat = 'requests'; });
 // Access a request gave, while it runs: who, where, and how much of its time
 // is left, on a bar that empties. Its approver may end it.
 function leftLong(until) {
@@ -3926,7 +4031,7 @@ async function loadPage() {
   else if (page === 'alerts') await loadAlerts();
   else if (page === 'sessions') await loadSessions();
   else if (page === 'requests') await loadRequests();
-  else if (page === 'activity') await loadActivity();
+  else if (page === 'activity') { paintActivityTabs(true); await loadActivity(); }
   else if (page === 'account') await loadPasskeys();
   if (!['servers', 'server'].includes(page) && role === 'admin' && remoteEnabled) void checkAttention();
   if (page !== 'requests' && ['admin', 'approver'].includes(role) && remoteEnabled && !personal()) void checkRequests();

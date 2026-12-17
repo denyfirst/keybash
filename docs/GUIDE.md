@@ -43,7 +43,7 @@ A card's state:
   on its own screen.
 - **Blocked:** an administrator blocked you on this account. It opens nothing
   until they unblock you.
-- **On request:** you are on this account but need approval for it: you
+- **Needs approval:** you are on this account but need approval for it: you
   reach it only for a time a request approved (below).
 - **Waiting:** your request for it waits for an answer.
 
@@ -117,7 +117,7 @@ compares the new one on the server's own screen and accepts it.
 - **Adding straight into one:** **Add server** on a folder's heading, or
   **Add one here** in an empty folder, opens Add a server with that folder
   chosen. The sheet's **Folder** field changes it, or chooses **No folder**.
-- **Putting a server in one:** from its page, under **This server**, **Folder**.
+- **Putting a server in one:** from its page, under **Settings**, **Folder**.
 - **Deleting a folder:** its servers move under **Other servers** and lose
   nothing.
 - **What they change:** only where servers show. Nobody's access changes, and
@@ -163,7 +163,7 @@ A server's state:
 **Server identity** is what Keybash compares each time it connects: it
 connects only while the server shows this identity.
 
-**Accounts on this server.** An account is one way in: its name on the
+**Accounts.** An account is one way in: its name on the
 server, and a key or password that Keybash keeps (see
 [Accounts](#accounts)). People sign in only as the accounts they are on, and
 never see the key or password. A server may have up to 16 accounts.
@@ -183,7 +183,7 @@ not on this server yet offers **Put the key on the server** here too.
 - **Remove** shows instead on an account on this server alone, and removes it
   with its key or password.
 
-**This server**
+**Settings**
 - **Name and address,** changed with **Edit** (also beside the identity's
   check at the top): the name everyone who signs in to it sees, and where it
   is. A server whose IP address or port changed moves here and keeps its
@@ -267,7 +267,7 @@ The name must already exist on each server.
     forgets the password. **Keep the password** destroys the key instead.
   - While the key waits, the account goes on no desktop.
 
-**Servers it is on**, each with its state there. **Key not set up** means its
+**Servers**: those it is on, each with its state there. **Key not set up** means its
 line is not on that server yet, or has not opened a session there.
 - **Add servers** puts it on more servers. A password account goes on only with
   its password typed again: Keybash compares it with the one it keeps and
@@ -276,7 +276,7 @@ line is not on that server yet, or has not opened a session there.
   out.
 - **Take off** takes it off one server, as on that server's page.
 
-**Who signs in with it.** **Change who** chooses the people. They reach every
+**People**: those who sign in with it. **Change who** chooses them. They reach every
 server it is on. Taking someone off ends their open sessions through it at
 once. Each person ticked who is not on it yet comes with how they connect:
 **Connects directly**, or **Needs approval** (ADR 0019). On an account with a
@@ -301,11 +301,14 @@ rule, the sheet starts at Needs approval.
 A person's name on the account says **needs approval**, or **approved until**
 a time while one runs.
 
-**On request.** The account's rule (ADR 0019), as one sentence, the same as on
-[Requests](#requests): *carol needs approval for kbtest on Desk and Side, for
-up to 1 day each time, approved by any approver.* Administrators change each
-part by clicking its word. With no rule, **Make a rule** makes one. On
-**Accounts**, a row with a rule says **On request**.
+**The rule** sits at the foot of People (ADR 0019), under the names it is
+about, and says what **Needs approval** means on this account: *Those marked
+ask each time, for up to 1 day, approved by any approver.* Administrators
+change the longest time or the approvers by clicking its word; **Delete rule**
+lets everyone on it connect directly. With no rule, the line says everyone
+here connects directly, and **Require approval** makes one. On **Accounts**, a
+row with a rule says **Needs approval**. [Requests](#requests) lists every
+rule as one sentence.
 
 **Remove account** removes it from every server it is on. Open sessions
 through it end at once, and a key is destroyed: take its line off those
@@ -364,13 +367,17 @@ own rights on the server still decide what can be read or changed.
 
 ## Requests
 
-Everything about access on request is on this one page, from the top:
+This page shows what is open now, from the top:
 - **Waiting:** requests for you to answer. The rail shows how many.
-- **Access running now:** who has which account through a request, with a bar
-  of the time left and when it ends.
-- **Who needs approval:** the rules, one per account, for administrators and
+- **Active now:** who has which account through a request, with a bar of the
+  time left and when it ends.
+- **Approval rules:** the rules, one per account, for administrators and
   auditors.
-- **Answered:** the rest, newest first.
+
+Once answered, withdrawn, expired or ended, a request leaves this page.
+[Activity](#activity) keeps each one for good, on its **Requests** tab: who
+asked, who answered, and why. The foot of this page says so, and for
+administrators and auditors, **Open in Activity** goes there.
 
 Approvers and administrators answer requests; auditors see everything and
 answer none. Approvers see the requests they may answer, and their own.
@@ -419,13 +426,13 @@ any approver.
   their sessions through it end, and they stay on the account: their card
   says Ask for access again.
 - **Deny** says no, with your reason if you give one. Their card shows it.
-- **End now**, under Access running now, closes the time at once and ends
+- **End now**, under Active now, closes the time at once and ends
   their sessions through it. They stay on the account and can ask again.
   Administrators also have Take off and Block, on the account's page; Block
   closes a running time too.
 
 Each answer needs your phone if you have not confirmed with it in the last ten
-minutes, and each is in [Activity](#activity), under **Requests for access**.
+minutes, and each is in [Activity](#activity), on its **Requests** tab.
 
 Nobody answers their own request: yours shows here with **Withdraw**, for the
 others to answer. An approver answers the accounts that name them as an
@@ -435,8 +442,8 @@ When something changed since the ask (the person was taken off the account,
 came to connect directly, was blocked or deleted, or the account was
 removed), answering is refused and the request closes: it no longer applies.
 
-A request nobody answers expires after 24 hours. Answered requests stay here
-for 30 days, and in Activity for good. The page shows the newest 60. The list
+A request nobody answers expires after 24 hours. The person who asked sees a
+denial, and its reason, on their card. The page shows the newest 60. The list
 follows by itself every 30 seconds while it is shown.
 
 An approver sees each request's account and servers, and no secret. Approving
@@ -512,8 +519,13 @@ person with a shell can run what it does not show: a script, a key bound to
 run a line, a program that reads its own input. Desktops have no command
 lines; their sessions are recorded with who, where and how long.
 
-**Show only** narrows it to one person, one server, one kind of entry or one
-day; **Show older** goes further back. With one server chosen, the page says
+**Tabs** at the top choose what it shows: **Everything**, **Sign-ins**
+(signing in and out; passwords, codes and passkeys), **Connections**
+(sessions, command lines, files), **Requests**, **People**, **Servers**, and
+**Keybash** (the console and the record, updates, backups, alerts). The three
+that hold several kinds offer each as a second row. **Show only** narrows it
+further to one person, one server or one day; **Show everything** clears every
+choice; **Show older** goes further back. With one server chosen, the page says
 which, and each line leaves its name out; a line about the server itself says
 "this server".
 
@@ -545,7 +557,7 @@ Copies are made while Keybash runs: nobody is disconnected.
   folder. Keybash always leaves 512 MB free on that disk, so it can go on
   recording: it makes no copy that would leave less.
 - **Recorded:** every copy made, failed, downloaded, and every schedule
-  change, in Activity under Backups. A copy that cannot be recorded is not
+  change, in Activity under Keybash, Backups. A copy that cannot be recorded is not
   kept.
 
 The card at the top says how the last copy went. When it failed, it says why,

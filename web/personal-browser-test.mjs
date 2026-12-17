@@ -84,7 +84,7 @@ try {
   assert.equal(reach.length, 1, 'the new account did not put its administrator on it');
   // Its page has no rule to make: nobody else to approve.
   await open('accounts'); await page.locator('#accounts-panel a', { hasText: 'deploy' }).first().click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
-  assert(!(await page.locator('#account-request-part').isVisible()) && !(await page.locator('#account-make-rule').isVisible()), 'an approval rule was offered in Personal mode');
+  assert.equal(await page.locator('#account-who .rule-strip').count(), 0, 'an approval rule was offered in Personal mode');
   // Activity says what was chosen.
   await open('activity'); await page.locator('#activity-panel').filter({ hasText: 'alice chose who uses Keybash: just me' }).waitFor();
 

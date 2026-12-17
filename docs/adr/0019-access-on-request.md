@@ -8,7 +8,8 @@ second administrator. Part 1 (the Approver role, the account's lists, asking
 and approving) is built and stays. Part 2 (Two administrators) was built and
 then removed on 9 December 2026, the maintainer's decision, before any
 release: see "Two administrators removed" at the end. Its sections stay as
-the record of what was built.
+the record of what was built. On 17 December 2026 the maintainer made
+Requests simpler: see "Requests made simpler" at the end.
 
 ## Context
 
@@ -483,3 +484,51 @@ ease of use right after it; this cost too much of the second.
 - **Data from before:** the setting and any change still waiting are erased
   when the database opens, and a restore drops them from an earlier backup.
   `keybash two-admins-off` is gone. Activity entries from before still read.
+
+## Requests made simpler (17 December 2026)
+
+The maintainer looked at approval in use and asked two questions. Why is the
+same rule shown in three places? Why does Requests keep answered requests
+for 30 days? The answer was that it should not. Requests is for what needs
+someone now, and Activity is the record. One rule had two words for it,
+"On request" and "needs approval", and a section of its own on the
+account's page that repeated the marks on that page's people.
+
+- **Requests shows only what is open:** the requests waiting for an answer,
+  the access approved requests are giving now, and, for administrators and
+  auditors, the rules. The Answered list is gone. An answered, withdrawn,
+  expired or ended request leaves the page, and `GET /api/requests` no
+  longer sends it, nor a denial's reason or who ended an access. Activity
+  keeps every request and its answer for good, in its Requests tab, and
+  Requests links there for those who read Activity.
+- **Approvers still do not read Activity.** It shows people, servers and
+  command lines, which approving does not need. An approver sees what waits
+  for them and the access they gave that is still running. What they
+  answered before is with the administrators and auditors.
+- **The asker's last answer stays** on their own card on Your servers, as
+  before. The store still keeps a settled request for 30 days for that card
+  and for the limits on asking, and never shows it on Requests.
+- **One word:** "Needs approval", on Accounts, on Your servers and on an
+  account's page. "On request" is gone from the pages.
+- **The rule joins the people it is about.** An account's page no longer has
+  an On request section. The rule's other two settings, the longest time
+  and who approves, are one line at the foot of the People card, under the
+  marks they explain. An administrator changes each in place, or deletes the
+  rule. With no rule, the line says everyone there connects directly and
+  offers Require approval.
+- **Activity's groups become tabs:** Everything, Sign-ins, Connections,
+  Requests, People, Servers and Keybash. Three of them hold several groups,
+  and offer each as a second row:
+  - Sign-ins: signing in and out, and passwords, codes and passkeys;
+  - Connections: sessions, command lines and files;
+  - Keybash: the console and the record, updates, backups and alerts.
+
+  The API takes the three as `signing`, `connections` and `keybash`, beside
+  the twelve groups it took before. Every kind of entry is still in exactly
+  one group, so no tab hides one.
+- **Plainer headings:** an account's page says Servers, People and Settings;
+  a server's page says Accounts and Settings; a person's page says Accounts.
+- **Tests,** with sabotage both ways: the list sends no settled request to
+  anyone, and still sends a waiting one and a running one to everyone who
+  saw them before; the three tabs read their groups and nothing else; an
+  unknown tab is refused.

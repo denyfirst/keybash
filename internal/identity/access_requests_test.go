@@ -324,7 +324,8 @@ func TestApprovingOpensTheTimeAsked(t *testing.T) {
 	if a, e := r.store.readServerAccount(r.target.ID, r.account); e != nil || !a.needsApproval(r.bobID) {
 		t.Fatal("the end took bob's mark")
 	}
-	if v, _ := viewOf(requestsOf(t, carol), id); v.Running || v.End || v.State != requestApproved {
+	// Its access over, it has left Requests; Activity keeps it.
+	if v, seen := viewOf(requestsOf(t, carol), id); seen {
 		t.Fatalf("after its end: %+v", v)
 	}
 	if got := entries(t, r.store, kinds("approved-time-ended", "access-expired")); len(got) != 1 || got[0].Kind != "approved-time-ended" || got[0].Actor != "" ||
@@ -865,7 +866,7 @@ func TestARequestThatNoLongerAppliesCloses(t *testing.T) {
 	if q.State != requestExpired || q.By != "" {
 		t.Fatalf("stored %+v", q)
 	}
-	if v, _ := viewOf(requestsOf(t, r.carol), id); !v.Lapsed || v.Answer {
+	if v, seen := viewOf(requestsOf(t, r.carol), id); seen {
 		t.Fatalf("shown %+v", v)
 	}
 	lapsed := entries(t, r.store, kinds("request-expired"))
@@ -1246,5 +1247,99 @@ func TestAStoredBadRequestIsRefused(t *testing.T) {
 	r.carol.expect("GET", "/api/requests", "", 503)
 	if verify() == nil {
 		t.Fatal("a bad request passed the backup's check")
+	}
+}
+
+// Requests shows only what is open (ADR 0019, 17 December 2026): a request
+// waiting for an answer, and the access an approved one gives now, to
+// everyone who saw them before. A denied, withdrawn, expired or ended one
+// leaves the page for everyone, its reason and who ended it with it, even
+// before the sweep records it; Activity keeps each.
+func TestRequestsShowOnlyWhatIsOpen(t *testing.T) {
+	r := requestFixture(t)
+	// Each look reads what the page is sent, for the administrator, both
+	// approvers and the auditor: the times below outlive a sign-in, so it is
+	// read from the store and encoded as the page's answer is.
+	shownTo := func(id string, want bool) {
+		t.Helper()
+		for name, viewer := range map[string]string{"alice": r.aliceID, "carol": r.carolID, "erin": r.erinID, "dave": r.daveID} {
+			list, e := r.store.requestsFor(viewer, r.now)
+			encoded, _ := json.Marshal(list)
+			body := string(encoded)
+			v, seen := viewOf(list, id)
+			if e != nil || seen != want || seen && v.State == requestApproved && (!v.Running || v.ByName != "carol" || v.Answered == 0 || v.Until == 0) {
+				t.Fatalf("to %s: shown %v, want %v: %s %v", name, seen, want, body, e)
+			}
+			for _, gone := range []string{`"note"`, `"ended_name"`, `"ended"`, `"lapsed"`, "Not this week", `"denied"`, `"withdrawn"`, `"expired"`} {
+				if strings.Contains(body, gone) {
+					t.Fatalf("%s was sent to %s: %s", gone, name, body)
+				}
+			}
+		}
+	}
+	bob, carol := r.bob, r.carol
+	ask := func(reason string) string {
+		t.Helper()
+		askFor(bob, r.account, 3600, reason, 204)
+		return waitingID(t, bob, r.account)
+	}
+	answer := func(id, how, body string) {
+		t.Helper()
+		carol.expect("POST", "/api/requests/"+id+"/"+how, body, 204)
+	}
+	// After a wait longer than a sign-in, they sign in again.
+	again := func() { bob, _ = r.signIn("bob"); carol, _ = r.signIn("carol") }
+
+	// Denied, with a reason: gone from the page's own answer too.
+	id := ask("Deploy release 4.2")
+	shownTo(id, true)
+	if v, seen := viewOf(requestsOf(t, r.dave), id); !seen || v.State != requestWaiting {
+		t.Fatalf("the auditor's page: %+v", v)
+	}
+	answer(id, "deny", `{"reason":"Not this week"}`)
+	shownTo(id, false)
+	if body := r.dave.expect("GET", "/api/requests", "", 200).Body.String(); strings.Contains(body, id) || strings.Contains(body, "Not this week") {
+		t.Fatalf("the page was sent the denial: %s", body)
+	}
+
+	// Withdrawn.
+	r.advance(time.Second)
+	id = ask("Deploy release 4.2, again")
+	bob.expect("POST", "/api/requests/"+id+"/withdraw", "{}", 204)
+	shownTo(id, false)
+
+	// Expired: gone at its end, before the sweep records it.
+	r.advance(time.Second)
+	id = ask("Deploy release 4.2, third")
+	r.advance(requestWait - time.Second)
+	shownTo(id, true)
+	r.advance(time.Second)
+	shownTo(id, false)
+	sweep(r.adminLab)
+	shownTo(id, false)
+
+	// Approved: shown while its access runs, then gone at its end, before
+	// the sweep closes it.
+	again()
+	id = ask("Deploy release 4.2, fourth")
+	answer(id, "approve", "{}")
+	shownTo(id, true)
+	r.advance(time.Hour)
+	shownTo(id, false)
+	expire(r.adminLab)
+
+	// Ended early by its approver.
+	again()
+	id = ask("Deploy release 4.2, fifth")
+	answer(id, "approve", "{}")
+	shownTo(id, true)
+	answer(id, "end", "{}")
+	shownTo(id, false)
+
+	if got := len(entries(t, r.store, kinds("access-requested"))); got != 5 {
+		t.Fatalf("Activity keeps %d requests", got)
+	}
+	if got := entries(t, r.store, kinds("request-denied", "request-withdrawn", "request-expired", "request-ended", "approved-time-ended")); len(got) != 5 {
+		t.Fatalf("Activity keeps %d answers and ends: %+v", len(got), got)
 	}
 }

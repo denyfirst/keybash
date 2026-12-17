@@ -180,7 +180,7 @@ try {
   await deployCard.getByRole('link', { name: 'Edit', exact: true }).click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
   const chip = page.locator('#account-who button.person-chip');
   assert.equal(await chip.count(), 1);
-  assert.match(await page.locator('#account-who .chips-label').textContent(), /choose a name to block them or set an end$/);
+  assert.equal(await page.locator('#account-who .chips-label').textContent(), 'Choose a name to block them or set an end date.');
   await chip.click(); await page.locator('#term-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#term-title').textContent(), 'alice (you) on deploy');
   assert.equal(await page.locator('#term-block-state').textContent(), 'Can connect');
