@@ -126,7 +126,10 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		{"provider-set", map[string]string{"name": "Example", "issuer": "https://login.example.com", "client": "keybash", "way": "secret", "secret": "new"}, "provider", 1},
 		{"provider-off", nil, "provider", 1},
 		{"provider-key-made", map[string]string{"key": "k1", "ends": "2028-12-17"}, "provider", 1},
-		{"provider-secret-ending", map[string]string{"ends": "2027-01-31"}, "provider-secret", 1},
+		{"provider-secret-ending", map[string]string{"ends": "2027-01-31"}, "provider-ending", 1},
+		{"provider-key-ending", map[string]string{"key": "k1", "ends": "2028-12-17"}, "provider-ending", 1},
+		{"provider-client-refused", map[string]string{"way": "secret"}, "provider-refused", 1},
+		{"provider-key-used", map[string]string{"key": "k2", "ends": "2028-12-17", "before": "k1"}, "", 0},
 		// No channel can exist yet; a console account is a user.
 		{"first-admin", nil, "", 0},
 		{"console-account-added", nil, "", 0},
@@ -138,7 +141,8 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 	// Every other kind, whatever its details, makes none.
 	alerting := map[string]bool{"sign-in-refused": true, "passkey-counter": true, "session-ended": true, "person-invited": true, "role-changed": true,
 		"console-account-recovered": true, "restored": true, "access-requested": true, "backup-failed": true, "release-unverified": true, "release-newer": true,
-		"provider-set": true, "provider-off": true, "provider-secret-ending": true, "provider-key-made": true}
+		"provider-set": true, "provider-off": true, "provider-secret-ending": true, "provider-key-made": true,
+		"provider-key-ending": true, "provider-client-refused": true}
 	for kind, keys := range activityKinds {
 		if alerting[kind] {
 			continue
@@ -162,7 +166,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		}
 		words[kind.word] = true
 	}
-	if len(words) != 13 {
+	if len(words) != 14 {
 		t.Fatalf("%d kinds", len(words))
 	}
 }
@@ -501,7 +505,7 @@ func TestTheLongestMessageFits(t *testing.T) {
 	}
 	telegram := alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Text: text}
 	mail := alerts.Request{Channel: alerts.Mail, Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", From: "a@example.com", To: []string{"b@example.com"}, Subject: subject, Text: text}
-	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 13 kinds of alert" {
+	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 14 kinds of alert" {
 		t.Fatalf("the longest message (%d bytes, subject %q) is refused", len(text), subject)
 	}
 	subject, text = l.alertMore()

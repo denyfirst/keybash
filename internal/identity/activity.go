@@ -215,12 +215,19 @@ var activityKinds = map[string][]string{
 	// it is new or kept and its end date if any, with the key its ID),
 	// turned off (the way it proved the client, since a secret is forgotten
 	// and a key stays, and how many sign-ins it ended), its secret ending
-	// within thirty days, and a key made (its ID and the day its certificate
-	// ends). Never the secret or the private key.
-	"provider-set":           {"name", "issuer", "client", "way", "secret", "ends", "key"},
-	"provider-off":           {"sessions", "way"},
-	"provider-secret-ending": {"ends"},
-	"provider-key-made":      {"key", "ends"},
+	// within thirty days, a key made (its ID, the day its certificate ends,
+	// and the key in use it waits beside, if any), the key in use's
+	// certificate ending within thirty days, a new key the provider took
+	// (its ID and end, and the key before it), and Keybash's own client
+	// refused by the provider (the way, and the key's ID). Never the secret
+	// or the private key.
+	"provider-set":            {"name", "issuer", "client", "way", "secret", "ends", "key"},
+	"provider-off":            {"sessions", "way"},
+	"provider-secret-ending":  {"ends"},
+	"provider-key-made":       {"key", "ends", "beside"},
+	"provider-key-ending":     {"key", "ends"},
+	"provider-key-used":       {"key", "ends", "before"},
+	"provider-client-refused": {"way", "key"},
 }
 
 // valid checks an entry's shape before it is chained: a known kind, only its

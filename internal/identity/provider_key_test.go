@@ -175,9 +175,7 @@ func TestAKeyIsMadeAndOnlyItsPublicPartIsShown(t *testing.T) {
 }
 
 // Only an administrator makes a key, with fresh proof, in a team reached by
-// a name, with an empty body; and never while the provider signs people in
-// with the key, since the provider has only that key's certificate. Nothing
-// refused is made, saved or recorded.
+// a name, with an empty body. Nothing refused is made, saved or recorded.
 func TestMakingAKeyIsRefusedAsTheADRSays(t *testing.T) {
 	f, helper := providerFixture(t)
 	approver, _ := f.person("carol", roleApprover)
@@ -210,22 +208,12 @@ func TestMakingAKeyIsRefusedAsTheADRSays(t *testing.T) {
 	f.alice.expect("POST", "/api/provider", providerBody(nil), 204)
 	k := keyMade(t, f)
 	f.alice.expect("POST", "/api/provider", keyBody(k.ID, nil), 204)
-	// In use, it stays: the provider has only its certificate.
-	if w := f.alice.expect("POST", "/api/provider/key", "{}", 409); reasonOf(t, w.Body.Bytes()) != "key-in-use" {
-		t.Fatal("not refused as in use")
-	}
 	other, e := makeClientKey(f.now)
 	if e != nil {
 		t.Fatal(e)
 	}
 	alice := mustLookup(t, f.store, "alice").ID
 	note := activityEntry{Time: f.now.Unix(), Kind: "provider-key-made", Detail: map[string]string{"key": "k", "ends": "2030-01-01"}}
-	if e := f.store.setProviderKey(alice, note, other); !errors.Is(e, errProviderKeyInUse) {
-		t.Fatalf("the store replaced a key in use: %v", e)
-	}
-	if providerConfigOf(t, f.store).key.id() != k.ID || len(kindOf(t, f.store, "provider-key-made")) != 1 {
-		t.Fatal("a key in use was replaced")
-	}
 	// Off, it may be made again; the old one's ID then names no key.
 	f.alice.expect("POST", "/api/provider/off", "{}", 204)
 	again := keyMade(t, f)

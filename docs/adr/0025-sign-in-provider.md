@@ -4,7 +4,8 @@ Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
 part 2a, the checks, built on 15 December, and part 2b, the settings,
 part 2c-1, the people, and part 2c-2a, the invite's round trip, on 16
 December, when the checks were also compared with go-oidc (below), and
-part 2c-2b, signing in, and part 2d-1, the key, on 17 December. It is the
+part 2c-2b, signing in, and parts 2d-1, the key, and 2d-2, a new key
+beside it, on 17 December. It is the
 last feature in the order approved on 10 December (passkeys, alerts, then
 OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
 maintainer asked for the safest choice in each case (7 December). On 15
@@ -448,7 +449,7 @@ ADR 0020 fixes the rest:
        provider with it, and the assertions it signs. Built (below).
      - 2d-2, a new key beside the old one, the warning before the
        certificate ends, and a client the provider refuses recorded, as
-       "Setting it up" says.
+       "Setting it up" says. Built (below).
 3. **Part 3, the pages:**
    - People's card and its sheet, the choice and account name in Invite,
      the button on the sign-in page, Your account and the person's page;
@@ -1305,7 +1306,7 @@ button and its sentences come with the pages, in part 3.
 
 Keybash can now prove its client with a key of its own (`private_key_jwt`,
 RFC 7523) instead of a secret. A new key beside the old one, and the
-warnings, come in 2d-2; the card's buttons in part 3.
+warnings, came in 2d-2 (below); the card's buttons come in part 3.
 
 - **Making it** (`POST /api/provider/key`, with an empty body):
   - Administrators only (403), with a factor proved within ten minutes
@@ -1320,7 +1321,8 @@ warnings, come in 2d-2; the card's buttons in part 3.
     provider.
   - While the provider signs people in with the key, no other is made
     (409 `key-in-use`): the provider has only that key's certificate.
-    Otherwise a new key replaces the one before.
+    Otherwise a new key replaces the one before. Part 2d-2 replaced this
+    refusal: such a key now waits beside the key in use.
 - **The record:** `provider-key`, sealed under a name of its own in
   `installation-v1`, holds the private key (PKCS #8) and the certificate.
   - It reads only as a key Keybash makes: RSA of 3072 bits, exponent
@@ -1437,6 +1439,106 @@ warnings, come in 2d-2; the card's buttons in part 3.
   in `internal/oidc`), each failing its test, and the check above that no
   test reaches, which passes as expected.
 
+### A new key, the warnings and a refused client (part 2d-2)
+
+A key can be changed while people sign in with it, and nothing ends
+unseen: a certificate about to end, or a provider that refuses Keybash
+itself, is told to the administrators.
+
+- **A new key beside the key in use:** while the provider signs people in
+  with the key, **Make a new key** (`POST /api/provider/key`) no longer
+  refuses.
+  - The new key waits beside the key in use, in a record of its own,
+    `provider-key-next`, sealed under that name. It reads only beside the
+    key in use, while the provider is on with the key, and as a key
+    Keybash makes.
+  - A key made again replaces the one waiting.
+  - The card is told both: `key`, the key in use, and `next`, the key
+    waiting, each as before, so the administrator gives the provider the
+    new certificate.
+  - Saving still names the key in use: the key waiting is `other-key`.
+  - Turning off, or changing to a secret, forgets a key waiting.
+  - Activity's `provider-key-made` adds `beside`, the key it waits beside.
+- **Each exchange tries the new key first.** When the provider refuses the
+  client, the other key is tried at once, in the same exchange: a provider
+  proves the client before it reads the code (RFC 6749 3.2.1, 4.1.3).
+  - A new key refused is not tried first again for ten minutes, so each
+    sign-in does not ask twice. When the key in use is refused, the new
+    key is still tried.
+  - The first exchange the new key passes, answered with a token, makes it
+    the key in use. The key before goes, its warning and any refusal with
+    it.
+  - Activity records `provider-key-used`, with the new key, its end, and
+    the key before, whose certificate can then be removed at the provider.
+    It is no alert.
+- **The certificate's end:** the settings keep the day the certificate of
+  the key in use ends (`key_ends`), checked against the key itself while
+  on.
+  - Thirty days before it, the card marks it, and Activity records
+    `provider-key-ending` once, with the key and the day, as for a secret's
+    end date.
+  - A key waiting is not warned of. Taking it warns of its own end in turn.
+- **A refused client:** an exchange the provider answers with Client
+  refused (`invalid_client`, `unauthorized_client` or a 401), after both
+  keys when two were tried, is recorded once as `provider-client-refused`,
+  with the way and, with the key, the key in use.
+  - The card is told `refused`, when it began.
+  - The mark stays until an exchange passes, the provider is saved again,
+    or it is turned off; then a new refusal is recorded again.
+  - A refusal for settings saved since it was asked says nothing of them,
+    and is not recorded.
+- **Alerts:** both ends, the secret's and the key's, are one Health alert,
+  `provider-ending`; a refused client is another, `provider-refused`.
+
+### Choices made while building the new key
+
+- **Tried in the same exchange, not on the next sign-in.** A person
+  signing in while the provider has only one of the two certificates is
+  never refused for it. This leans on the provider proving the client
+  before it reads the code, as RFC 6749 asks; the live check in part 4
+  is to confirm it with Keycloak and one public provider.
+- **Taken only on a token.** A provider that refuses a code it does not
+  know, `invalid_grant`, may not have proved the client first. So only an
+  answer with a token makes the new key the key in use: a key the provider
+  does not hold never replaces one it does.
+- **Ten minutes' hold, in memory.** Until the administrator gives the
+  provider the new certificate, each sign-in would otherwise ask twice,
+  from a budget of ten asks a minute. The hold is not saved: after a
+  restart, the new key is tried once more.
+- **No alert for a new key taken.** It follows an administrator's own
+  change, which was a Security alert when the key was made.
+- **The refusal mark is saved,** like the warning, so the card keeps it
+  after a restart, and a refusal is recorded once, not once per sign-in.
+  Saving the same settings again takes it off: that is what an
+  administrator does once the provider is fixed.
+- **One alert for both ends.** The secret's and the key's end date are one
+  kind of trouble, with one fix: give the provider a new secret or a new
+  certificate before the day.
+
+### Tests of the new key
+
+- **Beside the key in use:** the card, the record sealed apart, Activity
+  and its alert, the save naming the key in use and not the one waiting,
+  the same settings again, another new key, and a key waiting forgotten on
+  turning off and on changing to a secret.
+- **Each exchange:** the new key first then the key in use, the hold of
+  ten minutes, the new key taken on its first token with Activity and no
+  alert, the key before never used again, and a provider given only the new
+  key.
+- **A refused client:** recorded once with its alert, the card marked, the
+  person's refusal, a pass taking the mark off, recorded again, saving and
+  turning off, both keys refused, and settings saved while it was asked.
+- **The certificate's end:** warned of once at thirty days, ended, a key
+  waiting not warned of, a key taken dropping the warning, and nothing
+  while off.
+- **The store:** a key taken only when it waits, a refusal only for its
+  settings and key and only once, and a mark taken off only when there is
+  one.
+- **Records:** thirteen settings the store will not write, two it will,
+  and a key waiting that is sealed as the key, has no certificate, is the
+  key in use, or waits while off.
+- **Sabotage, both directions:** 59 one-line cases, each failing its test.
+
 ## Tests, when built
 
 - **Sabotage, both directions,** for every check of a sign-in: built in
@@ -1447,7 +1549,7 @@ warnings, come in 2d-2; the card's buttons in part 3.
   budget holds under the socket's limit.
 - **The key:** the assertion verifies with the certificate and the helper
   never receives the key, built in part 2d-1 (above); a new key keeps the
-  old one until it works, in 2d-2.
+  old one until it works, built in part 2d-2 (above).
 - **No leaks:** the secret and the key never appear in Activity, a log or
   a page.
 - **In a browser,** against a fake provider; and **on a real systemd,** in

@@ -2770,7 +2770,8 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
   'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off',
-  'alerts-channel-set', 'alerts-channel-off', 'alerts-groups', 'alerts-test', 'provider-set', 'provider-off', 'provider-secret-ending', 'provider-key-made']);
+  'alerts-channel-set', 'alerts-channel-off', 'alerts-groups', 'alerts-test', 'provider-set', 'provider-off', 'provider-secret-ending', 'provider-key-made',
+  'provider-key-ending', 'provider-key-used', 'provider-client-refused']);
 const textOK = (value, limit) => value === undefined || typeof value === 'string' && value.length <= limit;
 const activityOK = e => typeof e === 'object' && e !== null && Number.isSafeInteger(e.seq) && e.seq > 0 && Number.isSafeInteger(e.time) && e.time > 0 &&
   typeof e.kind === 'string' && e.kind.length <= 40 && ['actor', 'person', 'server', 'account'].every(key => e[key] === undefined || idOK(e[key])) &&
@@ -3000,7 +3001,13 @@ function sentence(e, oneServer = false) {
         : ` turned off the sign-in provider, and its client secret was forgotten${ended}`];
     }
     case 'provider-secret-ending': return ['The sign-in provider’s client secret ends on ', { b: d.ends ?? '' }, ': save a new one before then'];
-    case 'provider-key-made': return [who, ' made a new key for the sign-in provider, ', { code: d.key ?? '' }, ', whose certificate ends on ', { b: d.ends ?? '' }];
+    case 'provider-key-made': return [who, ' made a new key for the sign-in provider, ', { code: d.key ?? '' }, ', whose certificate ends on ', { b: d.ends ?? '' },
+      ...(d.beside ? ['. It waits beside the key in use, ', { code: d.beside }, ', until the provider takes it'] : [])];
+    case 'provider-key-ending': return ['The certificate of the sign-in provider’s key ', { code: d.key ?? '' }, ' ends on ', { b: d.ends ?? '' }, ': make a new key and give the provider its certificate before then'];
+    case 'provider-key-used': return ['The sign-in provider took the new key ', { code: d.key ?? '' }, ', whose certificate ends on ', { b: d.ends ?? '' },
+      '. The key before, ', { code: d.before ?? '' }, ', is no longer used: remove its certificate at the provider'];
+    case 'provider-client-refused': return ['The sign-in provider refused Keybash’s own client',
+      ...(d.way === 'key' ? [', proved with the key ', { code: d.key ?? '' }] : [', proved with its client secret']), ', so nobody signed in through it'];
   }
   return [e.kind];
 }

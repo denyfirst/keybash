@@ -48,6 +48,10 @@ type providerState struct {
 	started  []time.Time       // when each ask of the last minute started
 	// warnAfter is when the end date's warning may be tried again.
 	warnAfter time.Time
+	// held is a new key the provider refused, not tried first again until
+	// heldUntil.
+	held      string
+	heldUntil time.Time
 	// generation counts the settings saved: a trip to the provider begun
 	// under older ones is refused, and their keys are not kept.
 	generation uint64
@@ -206,13 +210,20 @@ type providerShown struct {
 	Issuer   string `json:"issuer"`
 	ClientID string `json:"client_id"`
 	Way      string `json:"way"`
-	// Key is the ID of the key the provider was given, with the key.
-	Key        string   `json:"key"`
-	On         bool     `json:"on"`
-	SecretEnds string   `json:"secret_ends"`
-	Ending     bool     `json:"ending"` // the secret ends within thirty days
-	Ended      bool     `json:"ended"`  // its end date has come
-	Moved      bool     `json:"moved"`  // the address back changed since saving
+	// Key is the ID of the key the provider was given, with the key, and
+	// KeyEnds the day its certificate ends.
+	Key        string `json:"key"`
+	KeyEnds    string `json:"key_ends"`
+	On         bool   `json:"on"`
+	SecretEnds string `json:"secret_ends"`
+	// Ending: the end date in use, the secret's or the key's certificate's,
+	// is within thirty days; Ended: it has come.
+	Ending bool `json:"ending"`
+	Ended  bool `json:"ended"`
+	// Refused is when the provider refused Keybash's own client, until an
+	// exchange passes; "" otherwise.
+	Refused    string   `json:"refused"`
+	Moved      bool     `json:"moved"` // the address back changed since saving
 	Checked    string   `json:"checked"`
 	Algorithms []string `json:"algorithms"`
 	Ways       []string `json:"ways"`
@@ -226,15 +237,19 @@ type providerView struct {
 	Named     bool           `json:"named"`     // reached by a DNS name, which a provider needs
 	Back      string         `json:"back"`      // the address to give the provider; "" without a name
 	Provider  *providerShown `json:"provider"`  // null when none was ever set up
-	// Key is the client key's public part; null when none was made.
-	Key *providerKeyShown `json:"key"`
+	// Key is the client key's public part; null when none was made. Next is
+	// a new key's, waiting beside the key in use for the provider to take
+	// it; null when none waits.
+	Key  *providerKeyShown `json:"key"`
+	Next *providerKeyShown `json:"next"`
 }
 
-// providerEnding reports whether p's secret ends within providerSecretWarn
-// of now, and whether its end date has come.
+// providerEnding reports whether the end date in use, the secret's or the
+// key's certificate's, is within providerSecretWarn of now, and whether it
+// has come.
 func providerEnding(p *providerSettings, now time.Time) (bool, bool) {
-	ends, ok := providerDay(p.SecretEnds)
-	if p.SecretEnds == "" || !ok {
+	ends, ok := providerDay(p.endsDay())
+	if p.endsDay() == "" || !ok {
 		return false, false
 	}
 	return !now.Before(ends.Add(-providerSecretWarn)), !now.Before(ends)
@@ -244,10 +259,13 @@ func (l *Lab) providerViewLocked() providerView {
 	back, named := l.providerBack()
 	v := providerView{Available: l.provider.ask != nil, Named: named, Back: back}
 	if p := l.provider.settings; p != nil {
-		shown := providerShown{Name: p.Name, Issuer: p.Issuer, ClientID: p.ClientID, Way: p.Way, Key: p.Key, On: p.On, SecretEnds: p.SecretEnds,
+		shown := providerShown{Name: p.Name, Issuer: p.Issuer, ClientID: p.ClientID, Way: p.Way, Key: p.Key, KeyEnds: p.KeyEnds, On: p.On, SecretEnds: p.SecretEnds,
 			Moved: p.Back != back, Checked: time.Unix(p.Checked, 0).UTC().Format(time.RFC3339),
 			Algorithms: slices.Clone(p.Found.Algorithms), Ways: slices.Clone(p.Found.AuthMethods), SendsIss: p.Found.SendsIss}
 		shown.Ending, shown.Ended = providerEnding(p, l.now())
+		if p.Refused != 0 {
+			shown.Refused = time.Unix(p.Refused, 0).UTC().Format(time.RFC3339)
+		}
 		v.Provider = &shown
 	}
 	return v
@@ -335,11 +353,13 @@ func (l *Lab) saveProviderLocked(w http.ResponseWriter, id [32]byte, s *session,
 //	                        certificate the provider was given (409 "other-key"
 //	                        when it is not the key saved), and "secret" and
 //	                        "secret_ends" are ""
-//	POST /api/provider/key  {}: makes the client key and its certificate, replacing
-//	                        any key not in use; 409 "key-in-use" while the provider
-//	                        is on with the key. It answers the key as GET shows it
-//	POST /api/provider/off  {}: nobody signs in through it, and the secret is
-//	                        forgotten; the key stays
+//	POST /api/provider/key  {}: makes a client key and its certificate. While the
+//	                        provider is on with the key, the new key waits beside
+//	                        it, replacing any key waiting, until the provider takes
+//	                        it; otherwise it replaces the key. It answers the new
+//	                        key as GET shows it
+//	POST /api/provider/off  {}: nobody signs in through it, and the secret and any
+//	                        key waiting are forgotten; the key in use stays
 //
 // Saving first checks the provider through the helper: 422 {"reason"} names
 // what failed, and 429 says the budget is spent for a minute. Every change
@@ -361,6 +381,10 @@ func (l *Lab) providerHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 		if c, e := store.providerConfigNow(); e == nil && c.key != nil {
 			shown := c.key.shown()
 			view.Key = &shown
+			if c.next != nil {
+				next := c.next.shown()
+				view.Next = &next
+			}
 		}
 		jsonReply(w, view)
 	case r.URL.Path == "/api/provider/key" && r.Method == "POST":
@@ -394,8 +418,10 @@ func (l *Lab) providerHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 			if c.settings == nil || !c.settings.On {
 				return errUnchanged
 			}
-			// The end date and its warning belong to the secret forgotten.
-			c.settings.On, c.settings.SecretEnds, c.settings.Warned, c.secret = false, "", "", ""
+			// The end date and its warning belong to the secret forgotten, or
+			// to a key no longer used; a key waiting goes, and so does a
+			// refusal.
+			c.settings.On, c.settings.SecretEnds, c.settings.Warned, c.settings.Refused, c.secret, c.next = false, "", "", 0, "", nil
 			return nil
 		})
 	default:
@@ -404,11 +430,11 @@ func (l *Lab) providerHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 	}
 }
 
-// makeProviderKey makes the client key and its certificate, then saves them
-// when the provider is not on with the key. The store checks the team and
-// the key in use when it saves: a key refused there cost only the time to
-// make it, within the administrator's changes a minute. It is called
-// without l.mu.
+// makeProviderKey makes a client key and its certificate, then saves them:
+// beside the key in use while the provider is on with the key, in place of
+// the key otherwise. The store checks the team when it saves: a key
+// refused there cost only the time to make it, within the administrator's
+// changes a minute. It is called without l.mu.
 func (l *Lab) makeProviderKey(w http.ResponseWriter, r *http.Request, id [32]byte, s *session, named bool, now time.Time, note activityEntry) {
 	if _, ok := readFields(w, r, 1024); !ok {
 		refuse(w, 400)
@@ -438,8 +464,6 @@ func (l *Lab) makeProviderKey(w http.ResponseWriter, r *http.Request, id [32]byt
 	switch {
 	case e == nil:
 		jsonReply(w, key.shown())
-	case errors.Is(e, errProviderKeyInUse):
-		reasonReply(w, 409, "key-in-use")
 	case errors.Is(e, errNotTeam):
 		refuse(w, 409)
 	case errors.Is(e, errNotAdmin):
@@ -524,10 +548,12 @@ func (l *Lab) setUpProvider(w http.ResponseWriter, r *http.Request, id [32]byte,
 	l.saveProviderLocked(w, id, s, note, func(c *providerConfig) error {
 		if way == providerWayKey {
 			// The key whose certificate the provider was given; the secret,
-			// if any, is forgotten.
+			// if any, is forgotten. A key waiting beside it keeps waiting.
 			if c.key == nil || c.key.id() != keyID {
 				return errProviderOtherKey
 			}
+			next.KeyEnds = c.key.ends()
+			next.Warned = warnedOf(c.settings, &next)
 			if c.settings.sameAs(&next) && c.secret == "" {
 				return errUnchanged
 			}
@@ -541,31 +567,45 @@ func (l *Lab) setUpProvider(w http.ResponseWriter, r *http.Request, id [32]byte,
 			}
 			kept = c.secret
 		}
-		if c.settings != nil && c.settings.SecretEnds == ends {
-			next.Warned = c.settings.Warned
-		}
+		next.Warned = warnedOf(c.settings, &next)
 		if c.settings.sameAs(&next) && kept == c.secret {
 			return errUnchanged
 		}
-		c.settings, c.secret = &next, kept
+		// A key waiting beside the key in use goes with it.
+		c.settings, c.secret, c.next = &next, kept, nil
 		return nil
 	})
 }
 
-// providerDueLocked records, once, that the secret ends within thirty days,
-// so a Health alert says so (ADR 0024). A record that cannot be written is
-// tried again a minute later. Every change of the settings is saved under
-// l.mu, as this runs, so the store never holds a newer warning.
+// warnedOf is the warning next keeps from the settings before it: the one
+// of the same end date, the way proving the client the same.
+func warnedOf(before, next *providerSettings) string {
+	if before == nil || before.Way != next.Way || before.endsDay() != next.endsDay() {
+		return ""
+	}
+	return before.Warned
+}
+
+// providerDueLocked records, once, that the end date in use, the secret's
+// or the key's certificate's, is within thirty days, so a Health alert says
+// so (ADR 0024). A record that cannot be written is tried again a minute
+// later. Every change of the settings is saved under l.mu, as this runs, so
+// the store never holds a newer warning.
 func (l *Lab) providerDueLocked() {
-	// Off, there is no end date: it went with the secret.
+	// Off, there is no end date: it went with the secret, or the key is not
+	// used.
 	p := l.provider.settings
-	if p == nil || p.SecretEnds == "" || p.Warned == p.SecretEnds || l.now().Before(l.provider.warnAfter) {
+	if p == nil || p.Warned == p.endsDay() || l.now().Before(l.provider.warnAfter) {
 		return
 	}
 	if ending, _ := providerEnding(p, l.now()); !ending {
 		return
 	}
-	saved, e := l.store.warnProviderSecret(p.SecretEnds, activityEntry{Time: l.now().Unix(), Kind: "provider-secret-ending", Detail: map[string]string{"ends": p.SecretEnds}})
+	note := activityEntry{Time: l.now().Unix(), Kind: "provider-secret-ending", Detail: map[string]string{"ends": p.endsDay()}}
+	if p.Way == providerWayKey {
+		note.Kind, note.Detail["key"] = "provider-key-ending", p.Key
+	}
+	saved, e := l.store.warnProvider(p.endsDay(), note)
 	if e != nil {
 		l.provider.warnAfter = l.now().Add(providerWarnRetry)
 		return
