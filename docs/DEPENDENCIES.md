@@ -111,10 +111,18 @@ uses the build from step 3.
   - On 17 November the lock had 18 vulnerabilities and 15 warnings: in
     hickory (DNS), zstd, libz-sys, rsa, and five unmaintained crates. Of these
     the browser build compiles only `rsa` 0.10.0-rc.18, whose RUSTSEC-2023-0071
-    (the Marvin timing attack, no fixed release) needs RSA decryption or
-    signing with a private key. The browser client holds no private key, and
-    Keybash's proxy does TLS and NLA itself, so the browser never uses RDP
-    standard security. It is reviewed in the script.
+    (the Marvin timing attack) needs RSA decryption or signing with a private
+    key. The browser client holds no private key, and Keybash's proxy does TLS
+    and NLA itself, so the browser never uses RDP standard security. It is
+    reviewed in the script.
+  - On 8 November the advisory named `rsa` 0.10.0 as the fix; every 0.10.0
+    release candidate, rc.18 included, stays affected. IronRDP moved to it on
+    10 December (with sspi 0.24 and picky rc.31) and released it in
+    `ironrdp-v0.18.0` on 13 December. The pinned commit, from 17 November,
+    still holds rc.18, and Keybash's graphics patch does not apply to
+    v0.18.0, so the review stands until the pin moves to v0.18.0 with the
+    patch made again for it; the rdp-proxy and rdp-testpeer locks move with
+    it.
   - On 17 November RUSTSEC-2026-0543 marked `chrono` unmaintained
     (informational, no known flaw). IronRDP's web crate links it only to
     switch on its `wasmbind` feature, and nothing in the lock depends on it

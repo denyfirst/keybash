@@ -1,7 +1,7 @@
 # Keybash — current status
 
-2 November 2026, with the desktop updated on 20 November. This page replaces
-the earlier Azerbaijani status and readiness notes. Keybash is in active development and has not been released:
+18 December 2026. This page replaces the earlier Azerbaijani status and
+readiness notes. Keybash is in active development and has not been released:
 keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 `ROADMAP.md`.
 
@@ -32,8 +32,14 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - Mandatory TOTP on a phone and one-time recovery codes. Showing or deleting a
   secret, or changing the account's protection, needs a code from the last ten
   minutes.
+- Passkeys (ADR 0022), once the phone is set up: a person adds their own, up
+  to ten, and signs in or confirms a change with one, unlocked by their PIN,
+  fingerprint or face. With two or more they may turn on Passkeys only, and
+  then nothing phishable signs them in. Keybash's own sign-in is the only one
+  in this edition: sign-in through an organisation's provider (OpenID
+  Connect) is a Business candidate (ADR 0020; ADR 0025, withdrawn).
 - Roles: user, approver, administrator and auditor. Administrators invite
-  people with a one-time code from the Users page, and change roles, block,
+  people with a one-time code from the People page, and change roles, block,
   reset access and delete accounts there. Every change ends that person's
   sessions at once, and the last administrator cannot be removed.
 - Resets from the web, for what a person lost:
@@ -147,8 +153,11 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   has its own page in the menu, each server a folder that says what it
   allows, and each Files tab a Disconnect.
 - Total and per-owner session limits (`SESSION-CAPACITY.md`).
-- The workspace in English, in light and dark schemes, laid out for phones
-  too.
+- The workspace in English, light or dark or following the system, laid out
+  for phones too.
+- Access with an end shows it: on a server's card, and on an open terminal,
+  desktop or Files bar, counted in Keybash's own time, with warnings ten
+  minutes and one minute before.
 - An Installation page with the running version and the upgrade commands,
   from a signed release or from the source checkout.
 - Knowing of a newer release (ADR 0013): Check now, and a daily check an
@@ -162,11 +171,23 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   sessions, file transfers and the command lines typed in terminals, as the
   screen showed them at Enter. Each entry is written with its change, or
   before its session or line goes ahead; entries are chained one to the next
-  and kept a year.
+  and kept a year. Tabs sort it: sign-ins, connections, requests, people,
+  servers and Keybash itself.
 - A Sessions page (ADR 0014): every terminal, desktop and Files session open
   now, for administrators and auditors. An administrator ends one with their
   phone confirmed in the last ten minutes; the ending is recorded first, and
   the person's page says an administrator ended it.
+
+**Alerts** (ADR 0024)
+- Short messages to administrators by e-mail or Telegram, read from Activity:
+  security events (such as many refused sign-ins, a new administrator, a
+  session ended by a changed server identity, a passkey that looks copied, a
+  console recovery or a restore), requests that wait, and health (a failed
+  backup, a newer signed release, a release list that does not verify).
+- A message names the kind of event, how many and when, never a person,
+  server, address or command; at most one a minute and thirty an hour. A
+  separate sender, handed one message and its channel's secret at a time,
+  sends it, keeps nothing and may reach only public addresses.
 
 **Backup**
 - Offline encrypted backups, the instance key's recovery code, and restore to
@@ -195,9 +216,11 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   from source still trusts the code GitHub serves over HTTPS (KB-10).
 - **An independent security audit of an exact release candidate.** CI and the
   maintainer's own review do not count as one.
-- **Mail or other notice outside Keybash:** an administrator learns of a renewed
-  certificate only at their next sign-in. A certificate renewed with the same key
-  is treated like any other: it has not been seen, and each one is checked.
+- **A renewed desktop certificate as an alert:** the hourly check that finds
+  one sends none, so an administrator learns of it at their next sign-in, or
+  by the alert when someone's session ends on it. A certificate renewed with
+  the same key is treated like any other: it has not been seen, and each one
+  is checked.
 - **Adding RDP to an installation built without it:** `upgrade.sh` keeps the mode
   it finds, so this needs a reinstall.
 - An SSH bastion or jump host, and an RDP domain field.
