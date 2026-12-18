@@ -99,11 +99,25 @@ pub(crate) mod tests {
     use super::*;
     use ironrdp_connector::{ClientConnector, Credentials, DesktopSize, Sequence as _};
     use ironrdp_core::WriteBuf;
+    use ironrdp_displaycontrol::pdu::DeviceScaleFactor;
     use ironrdp_pdu::gcc::{ChannelDef, ChannelName, ChannelOptions, ClientMonitorData, ClientNetworkData};
     use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
 
+    /// A side in millimetres as the browser measures it: 96 pixels an inch at
+    /// 100%, within the 10 to 10,000 mm a server honours.
+    fn millimetres(pixels: u16, scale: u32) -> u32 {
+        let per_100_inches = 96 * u64::from(scale.clamp(100, 500));
+        let rounded = (u64::from(pixels) * 2540 + per_100_inches / 2) / per_100_inches;
+        u32::try_from(rounded.clamp(10, 10_000)).unwrap_or(10_000)
+    }
+
     /// What IronRDP's browser client is configured with: TLS only, the proxy
-    /// does NLA.
+    /// does NLA. Since ironrdp-v0.18.0 its scale comes with the device scale
+    /// and the physical size (its `display_scale`).
+    #[expect(
+        deprecated,
+        reason = "a `Config` literal must name every field, including the deprecated one"
+    )]
     pub(crate) fn browser_config(width: u16, height: u16, scale: u32) -> ironrdp_connector::Config {
         ironrdp_connector::Config {
             credentials: Credentials::UsernamePassword {
@@ -133,6 +147,7 @@ pub(crate) mod tests {
             autologon: false,
             enable_audio_playback: false,
             enable_audio_capture: false,
+            audio_playback_mode: Some(ironrdp_connector::AudioPlaybackMode::Disabled),
             request_data: None,
             pointer_software_rendering: false,
             multitransport_flags: None,
@@ -140,9 +155,9 @@ pub(crate) mod tests {
             rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
             performance_flags: PerformanceFlags::default(),
             desktop_scale_factor: scale,
-            desktop_physical_size: None,
+            desktop_physical_size: Some((millimetres(width, scale), millimetres(height, scale))),
             desktop_orientation: None,
-            device_scale_factor: None,
+            device_scale_factor: Some(DeviceScaleFactor::from_desktop_scale_factor(scale).value()),
             monitor_extended_layout: None,
             relative_mouse_input: false,
             hardware_id: None,

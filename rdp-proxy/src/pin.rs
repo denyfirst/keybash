@@ -140,11 +140,20 @@ impl ServerCertVerifier for PinnedVerifier {
     }
 }
 
+/// rustls with ring, as before rustls 0.23.48 deprecated this provider for
+/// having no post-quantum key exchange. The key exchange stays X25519 or the
+/// NIST curves, which Windows offers; a post-quantum one would need
+/// aws-lc-rs, a C build, and is a decision of its own (docs/DEPENDENCIES.md).
+#[expect(deprecated, reason = "ring has no post-quantum key exchange; kept on purpose")]
+fn ring_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// TLS 1.2 or 1.3 with Windows, accepting only the pinned certificate. No
 /// resumption, no key log, no client certificate.
 pub fn client_config(pinned: &[u8]) -> Result<ClientConfig, PinError> {
     let (not_before, not_after) = validity(pinned)?;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     let verifier = PinnedVerifier {
         pinned: pinned.to_vec(),
         not_before,
@@ -211,7 +220,7 @@ HCs9vEgJ+TZgPvE1wx0wgA8tyf7Fs51m50IWpwQNf/B4Vo9ppxNLwAqwoKkK3eyO
             pinned: der.to_vec(),
             not_before,
             not_after,
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: Arc::new(ring_provider()),
         }
     }
 

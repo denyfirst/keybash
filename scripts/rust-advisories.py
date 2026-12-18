@@ -16,20 +16,13 @@ import sys
 
 # Advisory ID -> the crate it was reviewed for, with the reason beside it.
 REVIEWED = {
-    # rsa 0.10.0-rc.18 (the Marvin timing attack, fixed only from 0.10.0): it
-    # needs RSA decryption or signing with a private key. The browser client
-    # holds none, and never uses RDP standard security, since the proxy does
-    # TLS and NLA with Windows itself. The proxy holds none either: it signs in
-    # with NTLM, and Windows' TLS signature is checked with ring
-    # (rdp-proxy/src/pin.rs). IronRDP reached 0.10.0 in ironrdp-v0.18.0;
-    # drop this line when the pin moves there (docs/DEPENDENCIES.md).
-    "RUSTSEC-2023-0071": "rsa",
     # chrono (unmaintained, informational: no known flaw, no fixed release).
     # IronRDP's web crate links it only to switch on its wasmbind feature
-    # (`extern crate chrono as _`); nothing in IronRDP's lock depends on it or
-    # calls it, so none of its code is reachable in the browser module. Drop
-    # this line when IronRDP drops the crate (the freshness check watches its
-    # releases).
+    # (`extern crate chrono as _`); nothing else the browser module compiles
+    # depends on it, and nothing calls it, so none of its code is reachable
+    # there (IronRDP's native glutin client also uses it, but is not built).
+    # Drop this line when IronRDP drops the crate (the freshness check watches
+    # its releases).
     "RUSTSEC-2026-0543": "chrono",
     # heapless 0.7.17 (nine "unsound" advisories of 18 November 2026, fixed
     # only from 0.9.4). It comes only through iso7816 0.1.4, which winscard
@@ -51,27 +44,11 @@ REVIEWED = {
     "RUSTSEC-2026-0580": "heapless",
     "RUSTSEC-2026-0581": "heapless",
     "RUSTSEC-2026-0582": "heapless",
-    # url 2.5.8 (a stack overflow in Url::origin on nested blob: URLs, of 20
-    # November 2026, fixed in 2.5.9). The proxy's own lock takes 2.5.9; this
-    # line is for the browser module, which IronRDP's lock at the pinned
-    # commit builds with 2.5.8. Nothing compiled calls Url::origin or
-    # url::quirks::origin: the crates that use url (ironrdp-web,
-    # ironrdp-connector and sspi) only parse a Kerberos KDC address, and the
-    # page never gives one. Drop this line when IronRDP's lock moves to url
-    # 2.5.9 or later (the freshness check watches its releases).
-    "RUSTSEC-2026-0592": "url",
-    # curve25519-dalek 5.0.0 (wrong scalar multiplication in the AVX-512
-    # backend, of 29 November 2026, fixed in 5.1.0). The advisory covers only
-    # x86_64, and only a build that selects that backend: the
-    # curve25519_dalek_backend="avx512" cfg, or the avx512ifma and avx512vl
-    # target features. The proxy's own lock takes 5.1.0; this line is for the
-    # browser module, which IronRDP's lock at the pinned commit builds with
-    # 5.0.0. That module is wasm32 (scripts/build-ironrdp-web.sh sets RUSTFLAGS
-    # to simd128 and bulk-memory only), so the backend does not exist there.
-    # Drop this line when IronRDP's lock moves to 5.1.0 or later (the
-    # freshness check watches its releases).
-    "RUSTSEC-2026-0620": "curve25519-dalek",
 }
+# Reviews dropped when IronRDP's pin moved to ironrdp-v0.18.0, whose lock
+# holds the fixed releases: rsa 0.10.0 (RUSTSEC-2023-0071), url 2.5.9
+# (RUSTSEC-2026-0592) and curve25519-dalek 5.1.0 (RUSTSEC-2026-0620). Any of
+# them on a compiled crate fails again.
 
 
 def package_name_version(package_id):

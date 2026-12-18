@@ -2,9 +2,13 @@
 //! connector only runs X.224 and CredSSP; the browser's own connector sends
 //! everything after that, checked by `policy`.
 
-use ironrdp_connector::{Config, Credentials, DesktopSize};
+use ironrdp_connector::{AudioPlaybackMode, Config, Credentials, DesktopSize};
 use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
 
+#[expect(
+    deprecated,
+    reason = "a `Config` literal must name every field, including the deprecated one"
+)]
 pub fn connector_config() -> Config {
     Config {
         credentials: Credentials::UsernamePassword {
@@ -37,6 +41,8 @@ pub fn connector_config() -> Config {
         autologon: false,
         enable_audio_playback: false,
         enable_audio_capture: false,
+        // No audio anywhere, as before: the browser plays none.
+        audio_playback_mode: Some(AudioPlaybackMode::Disabled),
         request_data: None,
         pointer_software_rendering: false,
         multitransport_flags: None,

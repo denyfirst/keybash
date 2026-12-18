@@ -37,7 +37,7 @@ struct Input {
 
 impl RdpServerInputHandler for Input {
     fn keyboard(&mut self, event: KeyboardEvent) {
-        if let KeyboardEvent::Pressed { code, extended } = event {
+        if let KeyboardEvent::Pressed { code, extended, .. } = event {
             say(&format!("key {}{code:#04x}", if extended { "e0 " } else { "" }));
         }
     }
