@@ -73,6 +73,8 @@ type processStream struct {
 	stdout, stderr processOutput
 	// A Files session's replies, in order; closed when the worker ends.
 	replies chan terminalweb.FileReply
+	// Closing in tells a Files worker the link ended (Close).
+	closeIn sync.Once
 }
 type processOutput struct {
 	mu    sync.Mutex
@@ -138,9 +140,29 @@ func (s *processStream) Resize(columns, rows uint32) error {
 	binary.BigEndian.PutUint32(data[4:], rows)
 	return s.send(frameResize, data[:])
 }
+
+// filesGrace is how long a Files worker may run once its input is closed:
+// enough to finish the upload writes in flight and remove the hidden part
+// of an upload cut short.
+var filesGrace = 5 * time.Second
+
 func (s *processStream) Close() error {
 	if s == nil {
 		return nil
+	}
+	// A Files worker learns that the link ended from its input closing, and
+	// may remove what an upload cut short left before it exits, by itself or
+	// at filesGrace. A terminal, and a worker whose session was revoked or
+	// ended, is stopped at once.
+	if s.replies != nil && s.ctx.Err() == nil {
+		s.closeIn.Do(func() { _ = s.in.Close() })
+		grace := time.NewTimer(filesGrace)
+		select {
+		case <-s.done:
+		case <-s.ctx.Done():
+		case <-grace.C:
+		}
+		grace.Stop()
 	}
 	s.cancel()
 	select {

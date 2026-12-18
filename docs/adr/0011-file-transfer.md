@@ -209,9 +209,13 @@ Following `ENGINEERING.md`, with sabotage both ways:
   The account's rights on the server decide what can be read or written.
 - **Large downloads use the browser's memory**, up to the 2 GiB limit.
 - **A link lost mid-upload.** If the tab's connection breaks in the middle of
-  an upload, because the tab was closed or the network went, nothing tells the
-  worker to cancel, and the unfinished file can stay on the server under its
-  hidden `.keybash-upload-` name. Disconnect cancels first, so it leaves none.
+  an upload, because the tab was closed or the network went, the gateway
+  closes the worker's input and gives it up to five seconds to finish the
+  writes in flight and remove the hidden `.keybash-upload-` part (since 18
+  December 2026). The part can still stay if the SSH connection itself broke,
+  if the server did not answer within those seconds, or if the session was
+  ended or revoked at that moment: then the worker is stopped at once.
+  Disconnect cancels first, so it leaves none.
 - **One operation at a time.** While a file moves, opening another folder
   waits for it; a folder goes ahead of transfers still waiting.
 - **CPU.** The worker's limit on CPU time also ends a Files session. The page

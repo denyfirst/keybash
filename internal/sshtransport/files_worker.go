@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"time"
@@ -16,6 +17,11 @@ import (
 
 // errCancelled is a Files operation the gateway stopped.
 var errCancelled = errors.New("file operation cancelled")
+
+// errLinkGone is the gateway closing its end of the link, as it does when
+// the page's link ends: the session ends, after an upload cut short has
+// removed its hidden part.
+var errLinkGone = fmt.Errorf("%w: the link ended", ErrProcess)
 
 // At most this many links in one folder are followed to say whether they
 // point at a folder or a file; the rest are shown as links.
@@ -53,10 +59,15 @@ func serveFiles(ctx context.Context, cancel context.CancelFunc, terminal *Termin
 	frames := make(chan fileFrame, 2)
 	go func() {
 		defer close(frames)
-		defer cancel()
 		for {
 			kind, data, err := readWorkerFrame(input)
 			if err != nil {
+				// The gateway closing its end ends the session once the
+				// operation in hand stops (an upload cut short removes its
+				// hidden part first); anything else read wrong ends it now.
+				if !errors.Is(err, io.EOF) {
+					cancel()
+				}
 				return
 			}
 			select {
@@ -398,6 +409,8 @@ func (w *filesWorker) get(ctx context.Context, r terminalweb.FileRequest) error 
 // put uploads to a fresh hidden name in the same folder, then gives it its
 // name, so a cancelled or failed upload never leaves half a file under the
 // real name, and a replaced file stays whole until the new one is complete.
+// The hidden part is removed whenever the SFTP stream still works, the
+// link to the page ending in the middle included.
 func (w *filesWorker) put(ctx context.Context, r terminalweb.FileRequest) error {
 	attr, taken, err := w.exists(r.Path)
 	if err != nil {
@@ -430,7 +443,7 @@ func (w *filesWorker) put(ctx context.Context, r terminalweb.FileRequest) error 
 			return nil, ctx.Err()
 		case frame, open := <-w.frames:
 			if !open {
-				return nil, ErrProcess
+				return nil, errLinkGone
 			}
 			switch frame.kind {
 			case frameFileData:
@@ -453,7 +466,9 @@ func (w *filesWorker) put(ctx context.Context, r terminalweb.FileRequest) error 
 		if accepted && !errors.Is(err, errCancelled) && !fatal(err) {
 			w.discard = left
 		}
-		if !fatal(err) {
+		// The part goes unless the SFTP stream itself broke: after a
+		// refusal, a cancel, or the link ending in the middle.
+		if !fatal(err) || errors.Is(err, errLinkGone) {
 			_ = w.client.Remove(part)
 		}
 		return err

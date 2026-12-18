@@ -407,3 +407,91 @@ func TestWorkerKindsRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Closing a Files stream closes the worker's input first and gives the
+// worker filesGrace to end by itself, which it does once an upload cut short
+// has removed its hidden part. A worker that does not end is stopped at
+// filesGrace. A stream whose session was revoked, and a terminal's, is
+// stopped at once, its input left open.
+func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
+	saved := filesGrace
+	t.Cleanup(func() { filesGrace = saved })
+	// worker stands in for the worker process: it reports whether its input
+	// closed before it was stopped, and ends when ends says, or when stopped.
+	worker := func(files bool, ends bool) (*processStream, context.CancelFunc, <-chan bool) {
+		t.Helper()
+		parent, revoke := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(parent)
+		inR, inW, err := os.Pipe()
+		if err != nil {
+			t.Fatal("pipe failed")
+		}
+		t.Cleanup(func() { _ = inR.Close(); _ = inW.Close(); cancel(); revoke() })
+		done, eof := make(chan struct{}), make(chan bool, 1)
+		read := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(io.Discard, inR)
+			close(read)
+		}()
+		go func() {
+			defer close(done)
+			select {
+			case <-read:
+				eof <- ctx.Err() == nil
+				if ends {
+					return
+				}
+				<-ctx.Done()
+			case <-ctx.Done():
+				eof <- false
+			}
+		}()
+		s := &processStream{ctx: ctx, cancel: cancel, in: inW, done: done}
+		if files {
+			s.replies = make(chan terminalweb.FileReply, 1)
+		}
+		return s, revoke, eof
+	}
+	closed := func(s *processStream) time.Duration {
+		t.Helper()
+		start := time.Now()
+		if s.Close() != nil {
+			t.Fatal("the stream did not close")
+		}
+		if s.ctx.Err() == nil {
+			t.Fatal("a closed stream's worker was not stopped")
+		}
+		return time.Since(start)
+	}
+
+	filesGrace = 3 * time.Second
+	s, _, eof := worker(true, true)
+	if took := closed(s); took >= filesGrace || !<-eof {
+		t.Fatalf("a Files worker that ends by itself was not told first, or was waited for %v", took)
+	}
+	s, revoke, eof := worker(true, true)
+	revoke()
+	if took := closed(s); took >= filesGrace || <-eof {
+		t.Fatalf("a revoked Files worker waited %v, or had its input closed", took)
+	}
+	s, _, eof = worker(false, true)
+	if took := closed(s); took >= filesGrace || <-eof {
+		t.Fatalf("a terminal waited %v, or had its input closed", took)
+	}
+	filesGrace = 200 * time.Millisecond
+	s, _, eof = worker(true, false)
+	if took := closed(s); took < filesGrace || took >= 2*time.Second || !<-eof {
+		t.Fatalf("a Files worker that does not end was stopped after %v", took)
+	}
+	// Closing twice, as the relay does, waits once and stops once.
+	filesGrace = 3 * time.Second
+	s, _, eof = worker(true, true)
+	var both sync.WaitGroup
+	for range 2 {
+		both.Go(func() { _ = s.Close() })
+	}
+	both.Wait()
+	if !<-eof || s.ctx.Err() == nil {
+		t.Fatal("two closes did not end the worker the same way")
+	}
+}
