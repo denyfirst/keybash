@@ -4,7 +4,11 @@ Date: 2026-12-08. Status: accepted. This writes down the maintainer's
 decision of 6 December 2026 on an open core, with the details settled from
 7 to 9 December. Nothing in it is built yet except the leak guard. On 9
 December 2026, before any release, the maintainer removed Two administrators
-(ADR 0019) and put a superadmin in the Business edition instead (below).
+(ADR 0019) and put a superadmin in the Business edition instead (below). On
+18 December 2026, also before any release, they moved signing in through an
+organisation's provider (ADR 0025, withdrawn) from the free edition to
+Business. "Nothing leaves" below holds from the first release; both changes
+came before it.
 
 ## Context
 
@@ -22,14 +26,14 @@ to rule out both.
 - Everything in this repository today, and everything added to it later.
 - Among others: access on request and approvers (ADR 0019), blocked and
   time-limited access (ADR 0016), backups, updates, Activity, restricted
-  accounts (`restrict,command=…` keys), and simple OIDC sign-in (ADR 0025)
-  once built.
-- **Simple OIDC** means: an administrator invites the person and links their
-  identity at the provider; nobody gets an account by signing in; Keybash's
-  own second factor stays required; no groups and no provisioning.
+  accounts (`restrict,command=…` keys), passkeys (ADR 0022) and alerts
+  (ADR 0024).
+- **Signing in** is Keybash's own: a password with an authenticator app's
+  code, or passkeys. Signing in through an organisation's provider (OpenID
+  Connect) is Business (below).
 - **A security floor is never Business.** The second factor, Activity,
   Needs approval, ending access and sessions, backups and updates stay in
-  this repository. So do passkeys and alerts when they are built.
+  this repository, and so do passkeys and alerts.
 - **Nothing leaves.** From the first release on, no feature moves from this
   repository to the Business edition, and public code is never moved into the
   private repository to be taken out of this one.
@@ -38,9 +42,11 @@ to rule out both.
 
 - **New code only,** in a private repository that holds this one and adds
   Go files named `*_business.go`, built with the `business` build constraint.
-- **Candidates:** SAML, AD/LDAP, group mapping and automatic provisioning,
-  SCIM, SIEM export (outbound only), compliance reports, white-label, and
-  high availability. Screen recording, if ever built, comes last (see Limits).
+- **Candidates:** signing in through an organisation's provider (OpenID
+  Connect; ADR 0025 is its design, withdrawn from the free edition), SAML,
+  AD/LDAP, group mapping and automatic provisioning, SCIM, SIEM export
+  (outbound only), compliance reports, white-label, and high availability.
+  Screen recording, if ever built, comes last (see Limits).
 - **The superadmin** (the maintainer's decision of 9 December 2026; ADR
   0023 will say how): one person above the administrators, for an
   organisation with several. They sign in with a password and a phone code,

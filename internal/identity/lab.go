@@ -40,9 +40,6 @@ type account struct {
 	// Only a passkey signs this person in (ADR 0022): their password is
 	// refused at sign-in like a wrong one.
 	passkeysOnly bool
-	// They sign in through the organisation's provider (ADR 0025), and have
-	// no password that signs them in.
-	provider bool
 }
 type window struct {
 	start time.Time
@@ -78,9 +75,6 @@ type session struct {
 	// Passkey challenges given to this session (ADR 0022): to add one, and
 	// to confirm a change with one.
 	passkeyAdd, passkeyConfirm passkeyWaiting
-	// provider: the provider signed this person in (ADR 0025), set for
-	// every session of a provider person (issueLocked).
-	provider bool
 }
 
 // Lab is a single-process, loopback HTTPS identity boundary. NewLab is memory-
@@ -118,10 +112,7 @@ type Lab struct {
 	// Copies on this server (ADR 0015).
 	backup backupState
 	// Alerts by e-mail and Telegram (ADR 0024); see SendAlerts.
-	alert alertState
-	// Signing in through an organisation's provider (ADR 0025); see
-	// AskProvider.
-	provider   providerState
+	alert      alertState
 	background sync.WaitGroup
 	// Where a refused desktop's line goes; see Journal. nil: nowhere.
 	journal   io.Writer
@@ -244,8 +235,6 @@ func (l *Lab) expirer() {
 			// Requests nobody answered in time expire (ADR 0019).
 			l.requestsDueLocked()
 			l.scheduledBackupLocked()
-			// The provider's secret ending soon (ADR 0025).
-			l.providerDueLocked()
 			// Alerts from what Activity recorded (ADR 0024).
 			l.alertsDueLocked()
 			l.mu.Unlock()
@@ -440,7 +429,7 @@ func (l *Lab) loginFrom(ctx context.Context, source, username, password, previou
 	if l.store != nil {
 		l.refreshLocked(username)
 	}
-	if !valid || a == nil || a.disabled || a.invited || a.passkeysOnly || a.provider || a.revision != revision || l.closed || ctx.Err() != nil ||
+	if !valid || a == nil || a.disabled || a.invited || a.passkeysOnly || a.revision != revision || l.closed || ctx.Err() != nil ||
 		oldValid && oldSession != nil && l.sessions[oldID] != oldSession {
 		// A refusal for an account is counted for the activity record; a name
 		// that is no account is counted without it, since it may be a password.
@@ -506,10 +495,7 @@ func (l *Lab) issueLocked(username, previous string) (string, error) {
 		l.forgetLocked(oldID)
 	}
 	c, cancel := context.WithCancelCause(context.Background())
-	// A provider person's every sign-in began at the provider: they have no
-	// password, and a passkey alone does not sign them in (ADR 0025).
-	// Turning the provider off ends them all.
-	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision, provider: a.provider}
+	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision}
 	if l.store != nil {
 		s.stage = "enroll"
 		if a.mfa {

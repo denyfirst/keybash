@@ -17,11 +17,10 @@
 # --cpu-percent, --memory-mib and --tasks replace the aggregate limits the
 # same way; the new plan checks their range before anything changes.
 #
-# The update checker's socket and service (ADR 0013), the alert sender's
-# (ADR 0024) and the sign-in provider helper's (ADR 0025) are kept like
-# every unit; an install from before any of them gets it, and if that
-# upgrade fails it is left without it again. They add no account: systemd
-# makes one per run.
+# The update checker's socket and service (ADR 0013) and the alert sender's
+# (ADR 0024) are kept like every unit; an install from before either gets
+# it, and if that upgrade fails it is left without it again. They add no
+# account: systemd makes one per run.
 #
 # Before anything is replaced, the old programs, units, RDP runtime and
 # database are copied to /var/backups/keybash/<time>. If the new version does
@@ -83,12 +82,11 @@ if test "${rdp}" = yes; then
     test ! -e "${path}" && test ! -L "${path}" || refuse "${path} exists (left by an earlier upgrade?)"
   done
 fi
-# The update checker (ADR 0013), the alert sender (ADR 0024) and the
-# provider helper (ADR 0025) came after the first installs. An install with
-# one keeps it, checked like every unit; one without it gets it. Each is a
-# socket and a service, never one alone.
+# The update checker (ADR 0013) and the alert sender (ADR 0024) came after
+# the first installs. An install with one keeps it, checked like every unit;
+# one without it gets it. Each is a socket and a service, never one alone.
 added='' added_sockets=''
-for pair in keybash-updates:'the update checker' keybash-alerts:'the alert sender' keybash-provider:'the provider helper'; do
+for pair in keybash-updates:'the update checker' keybash-alerts:'the alert sender'; do
   found=''
   for unit in "${pair%%:*}.socket" "${pair%%:*}.service"; do
     if test -e "${systemd}/${unit}" || test -L "${systemd}/${unit}"; then found="${found}x"; fi
@@ -200,8 +198,7 @@ ready() {
 restore() {
   # shellcheck disable=SC2086
   systemctl stop ${enabled} 2>/dev/null
-  # An install that had no update checker, alert sender or provider helper
-  # has none again.
+  # An install that had no update checker or alert sender has none again.
   if test "${units_added}" = yes; then
     for socket in ${added_sockets}; do
       systemctl disable "${socket}" 2>/dev/null
@@ -315,8 +312,6 @@ grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/plan/keybash-updates.service" &
   grep -qx 'DynamicUser=yes' "${work}/plan/keybash-updates.service" || refuse 'the new service plan has no boundary for the update checker'
 grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/plan/keybash-alerts.service" &&
   grep -qx 'DynamicUser=yes' "${work}/plan/keybash-alerts.service" || refuse 'the new service plan has no boundary for the alert sender'
-grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/plan/keybash-provider.service" &&
-  grep -qx 'DynamicUser=yes' "${work}/plan/keybash-provider.service" || refuse 'the new service plan has no boundary for the provider helper'
 cmp -s "${work}/plan/keybash.conf" /etc/sysusers.d/keybash.conf || refuse 'the new plan changes the service accounts; reinstall instead'
 planned=''
 for unit in ${units} ${added}; do planned="${planned} ${work}/plan/${unit}"; done

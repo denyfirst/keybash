@@ -11,7 +11,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"time"
 
@@ -238,8 +237,7 @@ func (s *Store) enroll(id string, revision uint64, seed, code string, now time.T
 func (s *Store) replacePassword(id string, revision uint64, next PasswordHash, notes ...activityEntry) error {
 	return s.updateRecorded(notes, func(tx *bolt.Tx) error {
 		a, e := s.readAccount(tx, id)
-		// A provider person has no password to change (ADR 0025).
-		if e != nil || a.Revision != revision || !next.valid() || a.Way == wayProvider {
+		if e != nil || a.Revision != revision || !next.valid() {
 			return errRefused
 		}
 		a.Hash = storedPassword(next)
@@ -270,8 +268,7 @@ func (s *Store) regenerateRecovery(id string, revision uint64, notes ...activity
 
 // factorNotes picks the entry for a code that was taken (notes[0]) or refused
 // (notes[1]), for account id, and says whether the phone or a recovery code
-// was used: a recovery code is the only one of 22 characters. What the entry
-// said already, such as a sign-in through the provider, stays.
+// was used: a recovery code is the only one of 22 characters.
 func factorNotes(notes []activityEntry, accepted bool, code, id string) []activityEntry {
 	at := 1
 	if accepted {
@@ -287,12 +284,7 @@ func factorNotes(notes []activityEntry, accepted bool, code, id string) []activi
 		if len(code) == 22 {
 			factor = "recovery"
 		}
-		detail := maps.Clone(n.Detail)
-		if detail == nil {
-			detail = map[string]string{}
-		}
-		detail["factor"] = factor
-		n.Detail = detail
+		n.Detail = map[string]string{"factor": factor}
 	}
 	return []activityEntry{n}
 }

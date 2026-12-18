@@ -117,15 +117,6 @@ type durableAccount struct {
 	// and confirms their changes; their password, phone and recovery codes
 	// stay stored, unused. It needs at least two passkeys.
 	PasskeysOnly bool `json:",omitempty"`
-	// Way (ADR 0025) is wayProvider for a person who signs in through the
-	// organisation's provider instead of a Keybash password, and empty for
-	// a password. ProviderAccount is their account name at the provider, as
-	// the administrator typed it. Issuer and Subject are the link, made when
-	// the invite is accepted there. All omitted when empty, like Enrollment.
-	Way             string `json:",omitempty"`
-	ProviderAccount string `json:",omitempty"`
-	Issuer          string `json:",omitempty"`
-	Subject         string `json:",omitempty"`
 }
 
 // A password alone must not let whoever learns it first enroll their own
@@ -534,7 +525,7 @@ func validAccount(a durableAccount) bool {
 	if a.PasswordResetEnd < 0 || len(a.PasswordReset) != 0 && len(a.PasswordReset) != 32 || (len(a.PasswordReset) == 0) != (a.PasswordResetEnd == 0) || a.Invited && len(a.PasswordReset) != 0 {
 		return false
 	}
-	return validPasskeys(a) && validWay(a)
+	return validPasskeys(a)
 }
 
 func (s *Store) saveAccount(tx *bolt.Tx, a durableAccount) error {
@@ -600,8 +591,6 @@ func (s *Store) bootstrapValid(code string, now time.Time) bool {
 type newAccount struct {
 	role           string
 	setup, invited bool
-	// way and providerAccount: how the person signs in (ADR 0025).
-	way, providerAccount string
 }
 
 func (s *Store) createAccount(tx *bolt.Tx, name string, hash PasswordHash, now time.Time, kind newAccount) (durableAccount, string, error) {
@@ -616,8 +605,7 @@ func (s *Store) createAccount(tx *bolt.Tx, name string, hash PasswordHash, now t
 	if tx.Bucket(accountBucket).Get([]byte(id)) != nil {
 		return a, "", errRefused
 	}
-	a = durableAccount{ID: id, Username: name, Hash: storedPassword(hash), Revision: 1, LastCounter: -1, Role: kind.role, Invited: kind.invited,
-		Way: kind.way, ProviderAccount: kind.providerAccount}
+	a = durableAccount{ID: id, Username: name, Hash: storedPassword(hash), Revision: 1, LastCounter: -1, Role: kind.role, Invited: kind.invited}
 	setup := ""
 	if kind.setup {
 		if setup, e = issueEnrollment(&a, now); e != nil {
@@ -770,10 +758,6 @@ func (s *Store) RecoverAccount(name, password string, lostFactor, admin bool) (s
 		a.PasswordReset, a.PasswordResetEnd = nil, 0
 		a.Revision++
 		a.Invited = false // the operator chose the password
-		// So a provider person now signs in with it (ADR 0025), and their
-		// link to the provider goes.
-		fromProvider := a.Way == wayProvider
-		dropWay(&a)
 		if admin {
 			a.Role, a.Disabled = roleAdmin, false
 		}
@@ -794,9 +778,6 @@ func (s *Store) RecoverAccount(name, password string, lostFactor, admin bool) (s
 		}
 		if admin {
 			what += "-admin"
-		}
-		if fromProvider {
-			what += "-provider"
 		}
 		return s.appendActivity(tx, time.Now(), activityEntry{Kind: "console-account-recovered", Person: a.ID, Detail: map[string]string{"what": what}})
 	})

@@ -83,10 +83,9 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 	var reply any
 	switch {
 	case target == "":
-		fields, ok := readFieldsOr(w, r, 1024, []string{"username", "role"}, []string{"way", "account"})
+		fields, ok := readFields(w, r, 1024, "username", "role")
 		role, known := wordRole(fields["role"])
-		way, account, chosen := chosenWay(fields)
-		if !ok || !known || !chosen || !usernameInput(fields["username"]) {
+		if !ok || !known || !usernameInput(fields["username"]) {
 			refuse(w, 400)
 			return
 		}
@@ -102,9 +101,8 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 		}
 		var made, code string
 		note := l.noteLocked(s, "person-invited")
-		note.Detail = wayDetail(way, account)
-		note.Detail["role"] = fields["role"]
-		if made, code, e = l.store.inviteAccount(actor, fields["username"], role, way, account, hash, now, note); e == nil {
+		note.Detail = map[string]string{"role": fields["role"]}
+		if made, code, e = l.store.inviteAccount(actor, fields["username"], role, hash, now, note); e == nil {
 			reply = struct {
 				ID   string `json:"id"`
 				Code string `json:"code"`
@@ -119,15 +117,7 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 		}
 		note := l.personNoteLocked(s, "role-changed", target)
 		note.Detail = map[string]string{"role": fields["role"]}
-		e = l.store.changeAccount(actor, target, func(a *durableAccount) error {
-			// Administrators sign in with a password (ADR 0025): a provider
-			// person moves to one first, through Reset access → Both.
-			if role == roleAdmin && a.Way == wayProvider {
-				return errProviderAdmin
-			}
-			a.Role = role
-			return nil
-		}, note)
+		e = l.store.changeAccount(actor, target, func(a *durableAccount) error { a.Role = role; return nil }, note)
 	case (action == "block" || action == "unblock") && r.Method == "POST":
 		if _, ok := readFields(w, r, 1024); !ok {
 			refuse(w, 400)
@@ -162,9 +152,7 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 			}{*code}
 		}
 	case action == "restart" && r.Method == "POST":
-		fields, ok := readFieldsOr(w, r, 1024, nil, []string{"way", "account"})
-		way, account, chosen := chosenWay(fields)
-		if !ok || !chosen {
+		if _, ok := readFields(w, r, 1024); !ok {
 			refuse(w, 400)
 			return
 		}
@@ -179,9 +167,7 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 			return
 		}
 		var code string
-		note := l.personNoteLocked(s, "person-restarted", target)
-		note.Detail = wayDetail(way, account)
-		if code, e = l.store.startOverAccount(actor, target, way, account, hash, now, note); e == nil {
+		if code, e = l.store.startOverAccount(actor, target, hash, now, l.personNoteLocked(s, "person-restarted", target)); e == nil {
 			reply = struct {
 				Code string `json:"code"`
 			}{code}
@@ -213,8 +199,6 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 	switch {
 	case e == errTaken || e == errLastAdmin || e == errNoPhone || e == errUsesPasskeysOnly:
 		refuse(w, 409)
-	case e == errProviderAdmin || e == errNoProvider || e == errUsesProvider:
-		reasonReply(w, 409, providerRefusals[e]) // what the page says
 	case e == errLimited:
 		identityError(w, errLimited)
 	case e == errMissing:

@@ -260,21 +260,8 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p, now := owner.Passkeys[i], l.now()
 	count, e := checkAssertion(l.origin, challenge, owner.Handle, p, a)
-	// A provider person's passkey is their second step, after the provider
-	// (ADR 0025): alone it would leave the provider no say. It signs them in
-	// only in a browser the provider signed them in just now, waiting for
-	// that step. Elsewhere only whoever holds the passkey learns why, and it
-	// is not spent.
-	if e == nil && account.provider && !l.providerStepLocked(r, owner, now) {
-		l.refusedLocked(owner.ID, source, "provider-first")
-		reasonReply(w, 409, "provider-first")
-		return
-	}
 	if e == nil || errors.Is(e, errPasskeyCounter) {
 		used := activityEntry{Time: now.Unix(), Kind: "signed-in", Actor: owner.ID, Source: source, Detail: map[string]string{"factor": "passkey"}}
-		if account.provider {
-			used.Detail["way"] = wayProvider
-		}
 		back := activityEntry{Time: now.Unix(), Kind: "passkey-counter", Actor: owner.ID, Source: source}
 		e = l.store.usePasskey(owner.ID, p, count, now, used, back)
 	}
@@ -298,17 +285,6 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	signedIn.reauthUntil = now.Add(freshProof)
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
 	w.WriteHeader(204)
-}
-
-// providerStepLocked: r comes from a browser the provider signed owner in,
-// waiting for the second step, in its time. Every session of a provider
-// person began at the provider (issueLocked), and owner's account was
-// refreshed just now, which ends every session of theirs from an older
-// revision.
-func (l *Lab) providerStepLocked(r *http.Request, owner durableAccount, now time.Time) bool {
-	id, ok := tokenID(requestToken(r))
-	s := l.sessions[id]
-	return ok && s != nil && s.stage == "challenge" && s.owner == owner.ID && now.Before(s.challengeEnd)
 }
 
 // passkeysHTTP is a ready person's own passkeys: listing them, confirming a

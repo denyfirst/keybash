@@ -27,7 +27,6 @@ import (
 	"github.com/denyfirst/keybash/internal/identity"
 	"github.com/denyfirst/keybash/internal/ingress"
 	"github.com/denyfirst/keybash/internal/operatorconfig"
-	"github.com/denyfirst/keybash/internal/provider"
 	"github.com/denyfirst/keybash/internal/rdplab"
 	"github.com/denyfirst/keybash/internal/sessionlimits"
 	"github.com/denyfirst/keybash/internal/sshtransport"
@@ -92,26 +91,6 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return alerts.Serve(ctx, listener)
-	}
-	// The sign-in provider's helper (ADR 0025), started by
-	// keybash-provider.socket only: it asks the provider the one thing the
-	// gateway hands it, answers with what came back, and exits. Like the
-	// alert sender, it takes no options, reads no Keybash file, and stays
-	// inside its unit's 16 tasks and 64 MiB.
-	if command == "ask-provider" {
-		if len(args) != 1 {
-			return refused
-		}
-		listener, e := provider.Activated()
-		if e != nil {
-			return refused
-		}
-		defer listener.Close()
-		runtime.GOMAXPROCS(2)
-		debug.SetMemoryLimit(48 << 20)
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return provider.Serve(ctx, listener)
 	}
 	switch command {
 	case "init", "bootstrap-renew", "account-add", "account-recover", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls":
@@ -328,12 +307,10 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		if sources != nil && !covers(pair, origin, time.Now()) {
 			return refused
 		}
-		// Administrators may ask the update checker install.sh set up,
-		// alerts go out through the sender it set up (ADR 0024), and the
-		// sign-in provider is asked through its helper (ADR 0025); on a host
-		// without them, a check, a test or a save says so and nothing else
-		// changes.
-		options := []identity.Option{identity.CheckReleases(updates.Socket), identity.SendAlerts(alerts.Socket), identity.AskProvider(provider.Socket)}
+		// Administrators may ask the update checker install.sh set up, and
+		// alerts go out through the sender it set up (ADR 0024); on a host
+		// without them, a check or a test says so and nothing else changes.
+		options := []identity.Option{identity.CheckReleases(updates.Socket), identity.SendAlerts(alerts.Socket)}
 		if sources != nil {
 			options = append(options, identity.FromSources(sources))
 		}

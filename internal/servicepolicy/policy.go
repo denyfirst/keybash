@@ -185,7 +185,6 @@ TasksMax=%d
 	}
 	files["keybash-updates.socket"], files["keybash-updates.service"] = checkerUnits(c.GatewayGID)
 	files["keybash-alerts.socket"], files["keybash-alerts.service"] = senderUnits(c.GatewayGID)
-	files["keybash-provider.socket"], files["keybash-provider.service"] = providerUnits(c.GatewayGID)
 	if c.HasRDP() {
 		for _, key := range []string{"BindsTo=", "After=", "PartOf="} {
 			gateway = strings.ReplaceAll(gateway, key+"keybash-ssh-manager.service", key+"keybash-ssh-manager.service keybash-rdp-manager.service")
@@ -211,8 +210,7 @@ TasksMax=%d
 // ranges that carry such an address. CheckerAllow is the one address let
 // through, systemd-resolved's stub resolver. The checker's code refuses the
 // same before it dials (updates.Public), so neither stands alone. The alert
-// sender (ADR 0024) and the sign-in provider's helper (ADR 0025) have the
-// same two lines and the same rule in their code.
+// sender (ADR 0024) has the same two lines and the same rule in its code.
 const (
 	CheckerDeny  = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/3 ::/127 ::ffff:0:0/96 64:ff9b:1::/48 100::/64 2001::/32 2001:db8::/32 2002::/16 fc00::/7 fe80::/10 fec0::/10 ff00::/8"
 	CheckerAllow = "127.0.0.53/32"
@@ -372,93 +370,6 @@ TasksMax=16
 MemoryMax=64M
 MemorySwapMax=0
 RuntimeMaxSec=30s
-TimeoutStopSec=5s
-KillMode=control-group
-Restart=no
-StandardInput=null
-StandardOutput=null
-StandardError=journal
-`
-	return socket, service
-}
-
-// providerUnits are the sign-in provider's helper's socket and service (ADR
-// 0025), built like the alert sender's: the gateway's group may connect;
-// each connection starts the helper, which asks the provider one question,
-// answers and exits. Its sandbox is the sender's line for line but for its
-// command and its 15 seconds (TestTheProviderHelperIsBoundedLikeTheSender).
-// The gateway asks at most 2 at a time and 10 a minute, half the socket's
-// 20 starts a minute. The service may start as often as its socket lets it:
-// by systemd's default, a sixth start within 10 seconds fails, and the
-// socket stops listening until root starts it again, so a burst of
-// sign-ins would turn sign-in off.
-func providerUnits(gatewayGID uint32) (string, string) {
-	socket := fmt.Sprintf(`[Unit]
-Description=Keybash sign-in provider socket
-
-[Socket]
-ListenStream=/run/keybash-provider/ask.sock
-SocketUser=root
-SocketGroup=%d
-SocketMode=0660
-DirectoryMode=0755
-RemoveOnStop=yes
-Accept=no
-Backlog=4
-TriggerLimitIntervalSec=60s
-TriggerLimitBurst=20
-
-[Install]
-WantedBy=sockets.target
-`, gatewayGID)
-	service := `[Unit]
-Description=Keybash sign-in provider helper: asks an organisation's sign-in provider for the gateway
-Requires=keybash-provider.socket
-After=keybash-provider.socket
-StartLimitIntervalSec=60s
-StartLimitBurst=20
-
-[Service]
-Type=exec
-ExecStart=/usr/local/libexec/keybash/keybash ask-provider
-Slice=keybash.slice
-DynamicUser=yes
-UMask=0077
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-PrivateIPC=yes
-PrivateUsers=yes
-ProtectControlGroups=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectClock=yes
-ProtectHostname=yes
-ProtectProc=invisible
-ProcSubset=pid
-RestrictNamespaces=yes
-RestrictRealtime=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-MemoryDenyWriteExecute=yes
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-SystemCallErrorNumber=EPERM
-CapabilityBoundingSet=
-AmbientCapabilities=
-RestrictAddressFamilies=AF_INET AF_INET6
-IPAddressDeny=` + CheckerDeny + `
-IPAddressAllow=` + CheckerAllow + `
-InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager
-LimitCORE=0
-LimitNOFILE=64
-TasksMax=16
-MemoryMax=64M
-MemorySwapMax=0
-RuntimeMaxSec=15s
 TimeoutStopSec=5s
 KillMode=control-group
 Restart=no

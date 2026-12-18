@@ -22,7 +22,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,7 +29,6 @@ import (
 	"time"
 
 	"github.com/denyfirst/keybash/internal/alerts"
-	"github.com/denyfirst/keybash/internal/provider"
 	"github.com/denyfirst/keybash/internal/servicepolicy"
 	"github.com/denyfirst/keybash/internal/updates"
 	"golang.org/x/crypto/ssh"
@@ -60,10 +58,7 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		}
 		return raw
 	}
-	units := []string{"keybash-gateway.service", "keybash-ssh-manager.service", "keybash.slice", "keybash-updates.socket", "keybash-updates.service", "keybash-alerts.socket", "keybash-alerts.service", "keybash-provider.socket", "keybash-provider.service"}
-	// The control below gives the helper systemd's default start limit
-	// for a while, in a drop-in of its own.
-	const providerDropIn = "/run/systemd/system/keybash-provider.service.d"
+	units := []string{"keybash-gateway.service", "keybash-ssh-manager.service", "keybash.slice", "keybash-updates.socket", "keybash-updates.service", "keybash-alerts.socket", "keybash-alerts.service"}
 	dirs := []string{"/usr/local/libexec/keybash", "/etc/keybash", "/var/lib/keybash"}
 	for _, dir := range dirs {
 		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
@@ -94,9 +89,6 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	if _, err := os.Lstat("/run/systemd/system.control/keybash.slice.d"); !os.IsNotExist(err) {
 		t.Fatal("refuse existing runtime slice overrides")
 	}
-	if _, err := os.Lstat(providerDropIn); !os.IsNotExist(err) {
-		t.Fatal("refuse existing runtime helper overrides")
-	}
 	for _, account := range []string{"keybash-gateway", "keybash-worker"} {
 		if _, err := command("/usr/bin/getent", "passwd", account); err == nil {
 			t.Fatal("refuse existing service account")
@@ -124,16 +116,14 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		t.Cleanup(func() { _ = os.RemoveAll(path) })
 	}
 	t.Cleanup(func() {
-		_, _ = command("/usr/bin/systemctl", "stop", "keybash-provider.socket", "keybash-provider.service", "keybash-alerts.socket", "keybash-alerts.service", "keybash-updates.socket", "keybash-updates.service", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash.slice")
-		_, _ = command("/usr/bin/systemctl", "reset-failed", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-updates.service", "keybash-updates.socket", "keybash-alerts.service", "keybash-alerts.socket", "keybash-provider.service", "keybash-provider.socket")
+		_, _ = command("/usr/bin/systemctl", "stop", "keybash-alerts.socket", "keybash-alerts.service", "keybash-updates.socket", "keybash-updates.service", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash.slice")
+		_, _ = command("/usr/bin/systemctl", "reset-failed", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-updates.service", "keybash-updates.socket", "keybash-alerts.service", "keybash-alerts.socket")
 		for _, unit := range units {
 			_ = os.Remove("/etc/systemd/system/" + unit)
 		}
 		_ = os.RemoveAll("/run/systemd/system.control/keybash.slice.d")
-		_ = os.RemoveAll(providerDropIn)
 		_ = os.RemoveAll("/run/keybash-updates")
 		_ = os.RemoveAll("/run/keybash-alerts")
-		_ = os.RemoveAll("/run/keybash-provider")
 		_, _ = command("/usr/bin/systemctl", "daemon-reload")
 		for _, account := range []string{"keybash-gateway", "keybash-worker"} {
 			_, _ = command("/usr/sbin/userdel", account)
@@ -178,7 +168,7 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		}
 	} // #nosec G306 -- public fixed synthetic unit files.
 	run("/usr/bin/systemd-sysusers", filepath.Join(plan, "keybash.conf"))
-	run("/usr/bin/systemd-analyze", "verify", "/etc/systemd/system/keybash-gateway.service", "/etc/systemd/system/keybash-ssh-manager.service", "/etc/systemd/system/keybash.slice", "/etc/systemd/system/keybash-updates.socket", "/etc/systemd/system/keybash-updates.service", "/etc/systemd/system/keybash-alerts.socket", "/etc/systemd/system/keybash-alerts.service", "/etc/systemd/system/keybash-provider.socket", "/etc/systemd/system/keybash-provider.service")
+	run("/usr/bin/systemd-analyze", "verify", "/etc/systemd/system/keybash-gateway.service", "/etc/systemd/system/keybash-ssh-manager.service", "/etc/systemd/system/keybash.slice", "/etc/systemd/system/keybash-updates.socket", "/etc/systemd/system/keybash-updates.service", "/etc/systemd/system/keybash-alerts.socket", "/etc/systemd/system/keybash-alerts.service")
 	for _, dir := range []string{"/etc/keybash/keys", "/etc/keybash/tls", "/var/lib/keybash"} {
 		if dir != "/var/lib/keybash" {
 			if os.Mkdir(dir, 0700) != nil {
@@ -344,70 +334,6 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	if raw := checkerProbe("checker-denied", gatewayFixtureUID, senderBoundary...); !bytes.Contains(raw, []byte("checker-denied")) {
 		t.Fatalf("the sender's kernel boundary is missing: %s", raw)
 	}
-	// The sign-in provider's helper (ADR 0025). Its socket admits root and
-	// the gateway's group only. As the gateway, a probe asks it for Google's
-	// discovery document ten times, two at a time: the gateway's budget for
-	// a minute, in a few seconds. Each ask starts the helper, which reaches
-	// accounts.google.com over the runner's network and the stub resolver,
-	// verifies TLS, and hands back the document; the socket still listens
-	// after. Under systemd's default start limit, the same burst stops the
-	// socket. Another account is refused the socket, and the helper's two
-	// network lines refuse a probe what the checker's refuse it.
-	run("/usr/bin/systemctl", "start", "keybash-provider.socket")
-	if info, e := os.Stat(provider.Socket); e != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0660 ||
-		info.Sys().(*syscall.Stat_t).Uid != 0 || info.Sys().(*syscall.Stat_t).Gid != gatewayFixtureUID {
-		t.Fatalf("the helper's socket is not root:gateway 0660: %v %v", info, e)
-	}
-	socketState := func() string {
-		shown, _ := command("/usr/bin/systemctl", "show", "--property=ActiveState", "--property=Result", "keybash-provider.socket")
-		fields := strings.Fields(string(shown))
-		slices.Sort(fields)
-		return strings.Join(fields, " ")
-	}
-	if raw := checkerProbe("provider", gatewayFixtureUID); !bytes.Contains(raw, []byte("provider-answered 10 of 10")) {
-		journal, _ := command("/usr/bin/journalctl", "--no-pager", "-n", "40", "-u", "keybash-provider.service", "-u", "keybash-provider.socket")
-		t.Fatalf("the helper did not answer the gateway's burst: %s\n%s\n%s", raw, socketState(), journal)
-	}
-	if state := socketState(); state != "ActiveState=active Result=success" {
-		t.Fatalf("the gateway's burst stopped the helper's socket: %s", state)
-	}
-	if raw := checkerProbe("provider-refused", 65531); !bytes.Contains(raw, []byte("provider-refused")) {
-		t.Fatalf("another account reached the helper: %s", raw)
-	}
-	// The control: systemd's default limit, five starts in ten seconds,
-	// set in a drop-in. The same burst now fails the socket; without the
-	// drop-in, the helper is back as installed.
-	if err := os.MkdirAll(providerDropIn, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(providerDropIn, "limit.conf"), []byte("[Unit]\nStartLimitIntervalSec=10s\nStartLimitBurst=5\n"), 0644); err != nil { // #nosec G306 -- public fixed synthetic drop-in.
-		t.Fatal(err)
-	}
-	run("/usr/bin/systemctl", "daemon-reload")
-	run("/usr/bin/systemctl", "reset-failed", "keybash-provider.service", "keybash-provider.socket")
-	_ = checkerProbe("provider-control", gatewayFixtureUID)
-	if state := socketState(); state != "ActiveState=failed Result=service-start-limit-hit" {
-		t.Fatalf("under systemd's default start limit the burst left the socket %s", state)
-	}
-	if err := os.RemoveAll(providerDropIn); err != nil {
-		t.Fatal(err)
-	}
-	run("/usr/bin/systemctl", "daemon-reload")
-	run("/usr/bin/systemctl", "reset-failed", "keybash-provider.service", "keybash-provider.socket")
-	run("/usr/bin/systemctl", "start", "keybash-provider.socket")
-	var providerBoundary []string
-	for _, line := range strings.Split(files["keybash-provider.service"], "\n") {
-		if strings.HasPrefix(line, "IPAddressDeny=") || strings.HasPrefix(line, "IPAddressAllow=") {
-			providerBoundary = append(providerBoundary, "--property="+line)
-		}
-	}
-	if shown, e := command("/usr/bin/systemctl", "show", "--property=IPAddressDeny", "--property=DynamicUser", "--property=StartLimitBurst", "keybash-provider.service"); len(providerBoundary) != 2 || e != nil ||
-		!bytes.Contains(shown, []byte("192.168.0.0/16")) || !bytes.Contains(shown, []byte("DynamicUser=yes")) || !bytes.Contains(shown, []byte("StartLimitBurst=20")) {
-		t.Fatalf("the helper unit's boundary is not loaded: %s", shown)
-	}
-	if raw := checkerProbe("checker-denied", gatewayFixtureUID, providerBoundary...); !bytes.Contains(raw, []byte("checker-denied")) {
-		t.Fatalf("the helper's kernel boundary is missing: %s", raw)
-	}
 	serviceSSH := func() {
 		t.Helper()
 		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestKeybashServiceSSHChild$", "-test.timeout=15s") // #nosec G204 -- fixed synthetic test executable.
@@ -557,7 +483,7 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 	if mode == "" {
 		t.Skip("fixed disposable kernel probe")
 	}
-	if os.Geteuid() != gatewayFixtureUID && !((mode == "updates-refused" || mode == "alerts-refused" || mode == "provider-refused") && os.Geteuid() == 65531) {
+	if os.Geteuid() != gatewayFixtureUID && !((mode == "updates-refused" || mode == "alerts-refused") && os.Geteuid() == 65531) {
 		t.Fatal("probe must be unprivileged")
 	}
 	switch mode {
@@ -598,48 +524,6 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 			t.Fatalf("the sender's answer: %c %v", status, err)
 		}
 		fmt.Printf("alerts-answered %c\n", status)
-	case "provider", "provider-control", "provider-refused":
-		// As the gateway, ten asks for Google's discovery document, two at a
-		// time, each end in OK with a document whose issuer is Google's: the
-		// helper started, resolved the name, connected over verified TLS and
-		// read the answer. Under the control's start limit, asks past the
-		// fifth find no helper; the parent judges the socket. As the worker,
-		// the socket is refused.
-		ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
-		defer cancel()
-		discovery := provider.Request{Op: provider.Fetch, URL: "https://accounts.google.com/.well-known/openid-configuration"}
-		if mode == "provider-refused" {
-			answer, err := provider.Ask(ctx, provider.Socket, discovery)
-			if !errors.Is(err, provider.ErrUnavailable) {
-				t.Fatalf("the worker reached the helper: %c %v", answer.Status, err)
-			}
-			fmt.Println("provider-refused")
-			return
-		}
-		answered, failed := 0, ""
-		for range 5 {
-			results := make(chan error, 2)
-			for range 2 {
-				go func() {
-					answer, err := provider.Ask(ctx, provider.Socket, discovery)
-					var document struct {
-						Issuer string `json:"issuer"`
-					}
-					if err == nil && (answer.Status != provider.OK || json.Unmarshal(answer.Body, &document) != nil || document.Issuer != "https://accounts.google.com") {
-						err = fmt.Errorf("status %c, issuer %q", answer.Status, document.Issuer)
-					}
-					results <- err
-				}()
-			}
-			for range 2 {
-				if err := <-results; err != nil {
-					failed = err.Error()
-				} else {
-					answered++
-				}
-			}
-		}
-		fmt.Printf("provider-answered %d of 10 %s\n", answered, failed)
 	case "checker-denied", "checker-open":
 		// Datagrams to private, loopback, link-local and shared addresses are
 		// refused at once with EPERM by the checker's lines; one to the stub

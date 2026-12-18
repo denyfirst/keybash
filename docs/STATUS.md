@@ -200,8 +200,6 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   is treated like any other: it has not been seen, and each one is checked.
 - **Adding RDP to an installation built without it:** `upgrade.sh` keeps the mode
   it finds, so this needs a reinstall.
-- **Signing in through an organisation's provider** (OpenID Connect,
-  ADR 0025): designed, not built.
 - An SSH bastion or jump host, and an RDP domain field.
 - **Copying backups off the server by itself**, restoring from the web pages,
   a passphrase on the backup file, and instance key rotation.

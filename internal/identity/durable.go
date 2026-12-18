@@ -49,7 +49,6 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	l.startReleasesLocked()
 	l.startBackupsLocked(newest)
 	l.startAlertsLocked()
-	l.startProviderLocked()
 	l.mu.Unlock()
 	return l, nil
 }
@@ -77,7 +76,7 @@ func (l *Lab) refreshLocked(name string) bool {
 		l.accounts[name] = a
 	}
 	a.id, a.password, a.revision, a.mfa = d.ID, d.password(), d.Revision, d.Seed != ""
-	a.role, a.disabled, a.invited, a.passkeysOnly, a.provider = d.Role, d.Disabled, d.Invited, d.PasskeysOnly, d.Way == wayProvider
+	a.role, a.disabled, a.invited, a.passkeysOnly = d.Role, d.Disabled, d.Invited, d.PasskeysOnly
 	return true
 }
 
@@ -99,12 +98,6 @@ func (l *Lab) readyLocked(id [32]byte, fresh bool) *session {
 	}
 	return s
 }
-
-// finishFactorLocked ends a sign-in's second step with a code: the
-// person's authenticator code or a recovery code. With Passkeys only (ADR
-// 0022), only a provider person reaches a second step, and the store
-// accepts no code then (spendFactor): a passkey alone finishes it (ADR
-// 0025).
 func (l *Lab) finishFactorLocked(id [32]byte, code string) (string, error) {
 	s := l.liveLocked(id, false)
 	if s == nil || s.stage != "challenge" || !l.attemptLocked("mfa:"+s.username, factorAttempts) {
@@ -112,11 +105,7 @@ func (l *Lab) finishFactorLocked(id [32]byte, code string) (string, error) {
 	}
 	refused := l.noteLocked(s, "sign-in-refused")
 	refused.Detail = map[string]string{"count": "1", "step": "code"}
-	signedIn := l.noteLocked(s, "signed-in")
-	if s.provider {
-		signedIn.Detail = map[string]string{"way": wayProvider}
-	}
-	if l.store.consumeFactor(s.owner, s.revision, code, l.now(), signedIn, refused) != nil {
+	if l.store.consumeFactor(s.owner, s.revision, code, l.now(), l.noteLocked(s, "signed-in"), refused) != nil {
 		return "", errRefused
 	}
 	name, passwordProof, source := s.username, s.created, s.source
@@ -151,9 +140,6 @@ func (l *Lab) confirmEnrollmentLocked(id [32]byte, code string) (string, recover
 	if !s.replacing {
 		signedIn := l.noteLocked(s, "signed-in")
 		signedIn.Detail = map[string]string{"factor": "phone"}
-		if s.provider {
-			signedIn.Detail["way"] = wayProvider
-		}
 		notes = []activityEntry{l.noteLocked(s, "phone-set"), signedIn}
 	}
 	codes, e := l.store.enroll(s.owner, s.revision, s.pendingSeed, code, l.now(), s.replacing, notes...)
