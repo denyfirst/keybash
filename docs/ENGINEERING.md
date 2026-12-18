@@ -66,8 +66,8 @@ Git config. Untrusted PR code receives no signing or production secrets.
 The target guard uses the Go standard library. SSH adopts the pinned dependency
 reviewed in `DEPENDENCIES.md`. The browser lab also adopts the reviewed local
 xterm and WebSocket packages, with PTY tooling confined to tests. Desktops run
-IronRDP (pinned commit plus Keybash's patch) in the browser and Keybash's RDP
-proxy on the server; `DEPENDENCIES.md` records their review and
+IronRDP (pinned commit plus the patches in `ironrdp/`) in the browser and
+Keybash's RDP proxy on the server; `DEPENDENCIES.md` records their review and
 `NATIVE-RDP-LAB.md` the native lab. The native success/refusal/mutation gate
 is required on every CI run. The password
 identity lab uses the reviewed Argon2id package from the existing pinned crypto

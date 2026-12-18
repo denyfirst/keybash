@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds IronRDP's browser client (WebAssembly) from its pinned commit with
-# Keybash's patch, for the desktop page of ADR 0008. It installs nothing and
+# the patches below, for the desktop page of ADR 0008. It installs nothing and
 # never writes into an existing path. The same inputs give the same bytes:
 # CI builds it twice in different directories and compares the results.
 #   build-ironrdp-web.sh NEW_ABSOLUTE_OUTPUT [--with-tests]
@@ -15,6 +15,9 @@ commit=e174c2749df6abe00ff75e0b88e5e8f4a8ce3207
 # the wasm-bindgen its Cargo.lock holds: the CLI must match the library.
 rust=1.94.1
 bindgen=0.2.129
+# Applied in this order: IronRDP's own fixes merged after the release, then
+# Keybash's change. The manifest of the vendored module records each digest.
+patches='ironrdp/upstream-fixes.diff ironrdp/graphics-pipeline.diff'
 usage() { echo 'usage: build-ironrdp-web.sh NEW_ABSOLUTE_OUTPUT [--with-tests]' >&2; exit 1; }
 test "$#" -ge 1 && test "$#" -le 2 || usage
 out="$1"
@@ -25,7 +28,9 @@ case "${out}" in /*) ;; *) usage ;; esac
 test "${out}" = "$(realpath -m -- "${out}")" || usage
 test ! -e "${out}" && test ! -L "${out}" || { echo 'output exists; choose a new directory' >&2; exit 1; }
 repo="$(pwd)"
-test -f "${repo}/ironrdp/graphics-pipeline.diff" || { echo 'run from the keybash repository root' >&2; exit 1; }
+for patch in ${patches}; do
+  test -f "${repo}/${patch}" || { echo 'run from the keybash repository root' >&2; exit 1; }
+done
 
 work="$(mktemp -d /tmp/keybash-ironrdp.XXXXXX)"
 trap 'rm -rf "${work}"' EXIT
@@ -35,8 +40,10 @@ git -C "${src}" fetch -q --depth 1 https://github.com/Devolutions/IronRDP.git "$
 git -C "${src}" -c advice.detachedHead=false checkout -q FETCH_HEAD
 test "$(git -C "${src}" rev-parse HEAD)" = "${commit}" || { echo "IronRDP did not check out at ${commit}" >&2; exit 1; }
 grep -qx "channel = \"${rust}\"" "${src}/rust-toolchain.toml" || { echo "IronRDP at this commit does not name Rust ${rust}" >&2; exit 1; }
-git -C "${src}" apply --check "${repo}/ironrdp/graphics-pipeline.diff"
-git -C "${src}" apply "${repo}/ironrdp/graphics-pipeline.diff"
+for patch in ${patches}; do
+  git -C "${src}" apply --check "${repo}/${patch}"
+  git -C "${src}" apply "${repo}/${patch}"
+done
 locked="$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/version = |"/, ""); print; exit }' "${src}/Cargo.lock")"
 test "${locked}" = "${bindgen}" || { echo "IronRDP's Cargo.lock holds wasm-bindgen ${locked}, not ${bindgen}" >&2; exit 1; }
 test "$(wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen ${bindgen}" || { echo "wasm-bindgen ${bindgen} is needed on PATH" >&2; exit 1; }
@@ -59,7 +66,9 @@ python3 "${repo}/scripts/rust-licences.py" --manifest "${src}/Cargo.toml" --pack
   --target wasm32-unknown-unknown > "${work}/crates.txt"
 if test "${tests}" = yes; then
   # Keybash's patch changes the pipeline client, whose own tests run natively.
-  env -u RUSTFLAGS cargo test --locked --offline -p ironrdp-egfx
+  # The upstream fixes bring tests in the graphics crate and in IronRDP's core
+  # suite, which also runs the pipeline client's tests with both patches.
+  env -u RUSTFLAGS cargo test --locked --offline -p ironrdp-egfx -p ironrdp-graphics -p ironrdp-testsuite-core
 fi
 # cargo's own record of every crate it compiled, for the advisory check.
 cargo build --locked --offline --release --target wasm32-unknown-unknown -p ironrdp-web \

@@ -42,14 +42,17 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
 ## The module
 
 - `scripts/build-ironrdp-web.sh` builds it from IronRDP's pinned commit with
-  Keybash's patch (Rust 1.94.1, wasm-bindgen 0.2.129): `ironrdp_web.js` and
-  `ironrdp_web_bg.wasm`. CI already builds it twice and compares the bytes,
-  and checks licences and advisories on what it compiles.
+  the patches in `ironrdp/`, in order: IronRDP's own fixes merged after the
+  release (`upstream-fixes.diff`), then Keybash's change
+  (`graphics-pipeline.diff`). It uses Rust 1.94.1 and wasm-bindgen 0.2.129,
+  and makes `ironrdp_web.js` and `ironrdp_web_bg.wasm`. CI already builds it
+  twice and compares the bytes, and checks licences and advisories on what it
+  compiles.
 - `scripts/vendor-ironrdp-web.py` vendors the two files into
   `web/vendor/ironrdp/`, with IronRDP's licences, the build's crate list
   (`CRATES.txt`) and a manifest:
   - IronRDP's commit;
-  - the patch's SHA-256;
+  - each patch, in the order applied, with its SHA-256;
   - the toolchain;
   - each file's SHA-256.
   The gateway embeds them like every other asset, and serves only the two
@@ -58,7 +61,7 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
 - **The vendored bytes must equal the build.** CI rebuilds the module and
   fails unless the result is byte for byte what is vendored
   (`vendor-ironrdp-web.py --check`). A changed module can only arrive through
-  the pinned source and the patch. A Go test checks the embedded files
+  the pinned source and the patches. A Go test checks the embedded files
   against the manifest.
 - Before the module is vendored, the pin moves to IronRDP's newest commit,
   if its changes pass the same checks. The freshness check keeps watching

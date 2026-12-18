@@ -98,6 +98,44 @@ uses the build from step 3.
       provider by itself; the peer names `aws-lc-rs`, which it had from
       tokio-rustls' defaults before. Without one it stops at its first
       connection, and the proxy's end-to-end tests fail.
+- IronRDP's own fixes merged after the release, `ironrdp/upstream-fixes.diff`,
+  are applied before Keybash's patch (since 18 December). Each is upstream's
+  commit as merged, its tests included. All four apply to the release without
+  a conflict, and Keybash's patch applies after them unchanged:
+  - `da1b96a` (#2705): Progressive's inverse wavelet runs on 12.4 fixed-point
+    samples, as Microsoft's RDP 8.1 does, instead of whole numbers that lose
+    a little detail at each step. Progressive is Windows' default picture
+    when H.264 is off.
+  - `41c3dd0` (#2760): ClearCodec's column cache follows the server's order
+    even where a column is cut off at the picture's edge, and a cached column
+    taller than its band no longer writes below the band. Before, text could
+    be drawn from the wrong columns until the next full picture.
+  - `2128e27` (#2761): Planar is decoded straight into the four-byte pixels
+    the page draws, with no three-byte copy in between.
+  - `786a333` (#2758): ZGFX, which unpacks every graphics update, finds each
+    token in a nine-bit table instead of searching for it, and copies
+    without a temporary buffer.
+  - With both patches, `ironrdp-egfx`'s 76 tests, `ironrdp-graphics`' 265
+    and IronRDP's core suite of 4,020 pass; the build's `--with-tests`, which
+    CI runs, now runs all three. One `ironrdp-egfx` test went with #2761,
+    together with the three-byte conversion it tested.
+  - Measured on 18 December against the release alone, with the test VM's
+    Windows Server 2025 on its defaults (H.264 off) and Edge 159:
+    - Picture: two test pictures drawn on the Windows desktop, scored
+      against the same pixels made locally, come out at 45.38 dB PSNR
+      instead of 43.13 (a smooth one) and 32.32 dB instead of 32.12 (a
+      noisy one), the same in every run.
+    - Speed, the same bytes into both modules: one recorded session (1,770
+      messages: the first picture, scrolling, a line typed in PowerShell,
+      the two pictures and a resize) fed to each module with no Windows
+      behind it. The module spends 29% less time (ZGFX 89% less; Progressive
+      and ClearCodec the same, with everything they call), main-thread
+      script time is 9% lower, the scrolling part is handled 13% faster, and
+      both draw the same 1,719 frames. Windows sent no Planar there.
+    - Speed, live: while scrolling, the same pictures per second (11.0) and
+      browser CPU (0.46 cores).
+  - When the pin moves to a release that holds them, the file goes: it no
+    longer applies there, so the build stops until it is removed.
 - Keybash's patch, `ironrdp/graphics-pipeline.diff`, is the change measured in
   ADR 0008's step 2:
   - `ironrdp-egfx` gains a handler-rendering mode. Its CPU compositor keeps no
@@ -123,12 +161,14 @@ uses the build from step 3.
 - The built module is vendored in `web/vendor/ironrdp/`
   (`scripts/vendor-ironrdp-web.py`), with IronRDP's licences, the crate list
   and a manifest of the pin. CI rebuilds it and fails unless the vendored
-  bytes are that build's. On 18 December, on `ironrdp-v0.18.0`,
-  `ironrdp_web_bg.wasm` is 7,388,262 bytes (SHA-256 `97b6c93b…`, built on the
-  test VM as CI builds it) and `ironrdp_web.js` 76,314 bytes. The release adds
-  about 737 KB of code, spread over the web crate (its own H.264 path, held
-  layouts), the session, RemoteApp and newer ASN.1 and allocation code, and
-  207 KB of function names. On 10 December, on `abfc97b`, the wasm was
+  bytes are that build's. On 18 December, on `ironrdp-v0.18.0` with the four
+  upstream fixes, `ironrdp_web_bg.wasm` is 7,388,289 bytes (SHA-256
+  `db339782…`, built twice on the test VM as CI builds it, byte for byte the
+  same) and `ironrdp_web.js` 76,314 bytes. On the release alone the wasm was
+  7,388,262 bytes (`97b6c93b…`). The release adds about 737 KB of code, spread
+  over the web crate (its own H.264 path, held layouts), the session, RemoteApp
+  and newer ASN.1 and allocation code, and 207 KB of function names. On 10
+  December, on `abfc97b`, the wasm was
   6,358,740 bytes (`f2acf4eb…`) and the glue 71,831 bytes. Before `p521`
   moved, the wasm was 6,360,695 bytes (`fa821c46…`); before `ecdsa` moved,
   6,358,652 bytes (`664147fe…`); before `serde` moved, 6,358,557 bytes
