@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 
-use ironrdp_connector::credssp::CredsspSequence;
+use ironrdp_connector::credssp::{CredsspAuth, CredsspSequence};
 use ironrdp_connector::sspi::generator::NetworkRequest;
 use ironrdp_connector::{ClientConnector, ConnectorResult, Credentials, Sequence as _, ServerName};
 use ironrdp_core::{WriteBuf, decode, encode_vec};
@@ -388,9 +388,13 @@ where
         return Err(internal());
     }
     let mut framed = ironrdp_tokio::TokioFramed::new(tls);
-    let (sequence, ts_request) =
-        CredsspSequence::init_for_connector(&connector, ServerName::from(trust.name.host()), server_public_key, None)
-            .map_err(|_| internal())?;
+    let (sequence, ts_request) = CredsspSequence::init_for_connector(
+        &connector,
+        ServerName::from(trust.name.host()),
+        server_public_key,
+        CredsspAuth::Ntlm,
+    )
+    .map_err(|_| internal())?;
     let sequence =
         ironrdp_tokio::perform_credssp_with_context(&mut framed, &mut NoNetwork, &mut buf, sequence, ts_request)
             .await

@@ -47,40 +47,94 @@ test peer ("RDP test peer").
 Step 1 of ADR 0008's order of work. Nothing here ships yet: the desktop page
 uses the build from step 3.
 
-- Source: IronRDP (Devolutions, MIT OR Apache-2.0) at commit
-  `abfc97b299f04622cb7860f344a35bbea9bd4361` on master (17 November 2026),
-  733 commits after its newest release `ironrdp-v0.17.0` (July 2026). The
-  browser build's graphics pipeline client exists only on master. The script
-  fetches that commit by its full hash and checks the result.
+- Source: IronRDP (Devolutions, MIT OR Apache-2.0) at its release
+  `ironrdp-v0.18.0`, commit `e174c2749df6abe00ff75e0b88e5e8f4a8ce3207`
+  (13 December 2026). The script fetches that commit by its full hash and
+  checks the result. Until 18 December the pin was
+  `abfc97b299f04622cb7860f344a35bbea9bd4361` on master (17 November), 733
+  commits after `ironrdp-v0.17.0` (July 2026), because the browser build's
+  graphics pipeline client existed only on master then.
   - 18 November: moved from `fe9608b2ab` (15 November) to master's head, 15
     commits later: fixes to the graphics pipeline's acknowledgements across a
     reset, a clean end after a shutdown request, and the web client's client
     name and keyboard layout. Keybash's patch was replayed on it, with one
     conflict in the web session's dynamic channels resolved by keeping both
     sides.
+  - 18 December: moved to the release. Its lock holds `rsa` 0.10.0, `url`
+    2.5.9 and `curve25519-dalek` 5.1.0, so the three advisory reviews below
+    for the module end. Among the release's changes the desktop takes are
+    RemoteFX Progressive clipped by row and a vectorised wavelet step (the
+    lossless default), Progressive state kept for a refused surface, a
+    resize held until Display Control is ready, leftover bytes kept after
+    connecting, and dynamic channels' early data kept. The release also
+    brings its own H.264 path for the browser, which turns each WebCodecs
+    picture into RGB in WebAssembly; the page keeps its own, which draws the
+    picture on the GPU (ADR 0008), and the release's path is not used.
+  - Measured before the move, against `abfc97b`, on Windows Server 2025 with
+    its defaults (H.264 off), in one Windows session, the two modules served
+    alike and run in turn: the same picture, the same pictures per second and
+    browser CPU while scrolling, the same time to the first picture, and
+    scroll to picture 57.8 ms against 61.8 ms. Windows' own reply, 50 to 60
+    ms, is most of that time and moves by up to 10 ms between sets of runs;
+    the part the module does was the same or faster in every set. The
+    numbers and the method are in the pull request that made the move.
+  - The proxy and the test peer move with it, with no change in what they
+    do:
+    - The proxy's lock takes `rustls` 0.23.49: `sspi` 0.24, which IronRDP's
+      CredSSP uses, requires 0.23.48 or later.
+      Since 0.23.48 rustls deprecates its ring provider, because ring has
+      no post-quantum key exchange. The proxy keeps ring, from one named
+      function in `rdp-proxy/src/pin.rs`, with X25519 and the NIST curves as
+      before. A post-quantum key exchange with Windows would need
+      `aws-lc-rs`, a C library built from source, and is a decision of its
+      own.
+    - IronRDP's CredSSP now names its package. The proxy asks for NTLM,
+      which `None` meant before. Its connector names no audio playback
+      (`AudioPlaybackMode::Disabled`), which the old flag meant.
+    - The proxy's tests send the scale as the browser now does, with the
+      device scale and the physical size.
+    - The test peer's key events carry one more field, the Pause key's
+      prefix, which it ignores. IronRDP's server no longer takes a TLS
+      provider by itself; the peer names `aws-lc-rs`, which it had from
+      tokio-rustls' defaults before. Without one it stops at its first
+      connection, and the proxy's end-to-end tests fail.
 - Keybash's patch, `ironrdp/graphics-pipeline.diff`, is the change measured in
   ADR 0008's step 2:
   - `ironrdp-egfx` gains a handler-rendering mode. Its CPU compositor keeps no
     pixels, and H.264 and alpha updates go to the handler undecoded;
   - `ironrdp-web` gains a renderer that hands each frame's surface commands to
     the page in one batch;
-  - 621 lines added, 28 removed (597 and 7 before the move to `abfc97b`,
-    where the web session's dynamic channels also take upstream's camera
-    channels; in the lock, two of each move `pin-project-lite` since
-    3 December, two `serde_json` since 8 December, six `serde`,
-    `serde_core` and `serde_derive` since 9 December, and two `ecdsa` and
-    two `p521` since 10 December). IronRDP's clippy lints pass for the
-    browser target, and `ironrdp-egfx`'s 68 tests pass.
+  - On `ironrdp-v0.18.0`, 676 lines added and 6 removed. The release's lock
+    already holds every crate the patch used to move (below), so the patch
+    no longer touches the lock. The release checks that a surface has
+    pixels before it decodes Progressive into it; the compositor keeps none
+    in handler-rendering mode, so the patch counts every surface as having
+    them. Without that, Windows' default lossless picture would never reach
+    the page. Two new tests cover the mode: Progressive is still decoded,
+    and H.264 and alpha reach the handler undecoded. Each fails when its
+    part of the patch is undone. IronRDP's clippy lints pass for the
+    browser target, and `ironrdp-egfx`'s 77 tests pass.
+  - On `abfc97b`, 621 lines added, 28 removed (597 and 7 before the move to
+    `abfc97b`, where the web session's dynamic channels also take
+    upstream's camera channels; in the lock, two of each move
+    `pin-project-lite` since 3 December, two `serde_json` since 8 December,
+    six `serde`, `serde_core` and `serde_derive` since 9 December, and two
+    `ecdsa` and two `p521` since 10 December).
 - The built module is vendored in `web/vendor/ironrdp/`
   (`scripts/vendor-ironrdp-web.py`), with IronRDP's licences, the crate list
   and a manifest of the pin. CI rebuilds it and fails unless the vendored
-  bytes are that build's. On 10 December `ironrdp_web_bg.wasm` is 6,358,740
-  bytes (SHA-256 `f2acf4eb…`, as CI builds it) and `ironrdp_web.js` 71,831
-  bytes. Before `p521` moved, the wasm was 6,360,695 bytes (`fa821c46…`);
-  before `ecdsa` moved, 6,358,652 bytes (`664147fe…`);
-  before `serde` moved, 6,358,557 bytes (`a071aad2…`); before
-  `serde_json` moved, 6,358,085 bytes (`49dda193…`). On 19 November,
-  before `pin-project-lite` moved, it was 6,355,712 bytes (`ee732622…`).
+  bytes are that build's. On 18 December, on `ironrdp-v0.18.0`,
+  `ironrdp_web_bg.wasm` is 7,388,262 bytes (SHA-256 `97b6c93b…`, built on the
+  test VM as CI builds it) and `ironrdp_web.js` 76,314 bytes. The release adds
+  about 737 KB of code, spread over the web crate (its own H.264 path, held
+  layouts), the session, RemoteApp and newer ASN.1 and allocation code, and
+  207 KB of function names. On 10 December, on `abfc97b`, the wasm was
+  6,358,740 bytes (`f2acf4eb…`) and the glue 71,831 bytes. Before `p521`
+  moved, the wasm was 6,360,695 bytes (`fa821c46…`); before `ecdsa` moved,
+  6,358,652 bytes (`664147fe…`); before `serde` moved, 6,358,557 bytes
+  (`a071aad2…`); before `serde_json` moved, 6,358,085 bytes (`49dda193…`).
+  On 19 November, before `pin-project-lite` moved, it was 6,355,712 bytes
+  (`ee732622…`).
 - Toolchain: Rust 1.94.1, which IronRDP's `rust-toolchain.toml` names, and
   wasm-bindgen 0.2.129, which its `Cargo.lock` holds. The script refuses any
   other version of either. Its flags are IronRDP's own release flags for the
@@ -95,11 +149,12 @@ uses the build from step 3.
 - Crates come from crates.io into a private, empty Cargo home and are checked
   against the lock's checksums. The build then runs offline.
 - `scripts/rust-licences.py` walks the browser crate's dependency graph for
-  its target: normal and build dependencies, not dev ones. That is 388 crates,
-  a superset of the 261 compiled, because `cargo metadata` unifies features
-  across IronRDP's workspace. Each SPDX expression must be satisfiable from
-  licences that combine into AGPL-3.0. A crate without one stops the build
-  until reviewed, and the list goes beside the output (`CRATES.txt`).
+  its target: normal and build dependencies, not dev ones. That is 403 crates
+  (388 on `abfc97b`), a superset of the 266 compiled (261), because `cargo
+  metadata` unifies features across IronRDP's workspace. Each SPDX
+  expression must be satisfiable from licences that combine into AGPL-3.0.
+  A crate without one stops the build until reviewed, and the list goes
+  beside the output (`CRATES.txt`).
 - CI builds twice in different directories and compares every byte, and runs
   `ironrdp-egfx`'s tests once.
 - Advisories:
@@ -118,17 +173,24 @@ uses the build from step 3.
   - On 8 November the advisory named `rsa` 0.10.0 as the fix; every 0.10.0
     release candidate, rc.18 included, stays affected. IronRDP moved to it on
     10 December (with sspi 0.24 and picky rc.31) and released it in
-    `ironrdp-v0.18.0` on 13 December. The pinned commit, from 17 November,
-    still holds rc.18, and Keybash's graphics patch does not apply to
-    v0.18.0, so the review stands until the pin moves to v0.18.0 with the
-    patch made again for it; the rdp-proxy and rdp-testpeer locks move with
-    it.
+    `ironrdp-v0.18.0` on 13 December. On 18 December the pin moved there,
+    with the graphics patch made again for it, and the module, the proxy
+    and the test peer all compile `rsa` 0.10.0. The review is gone from the
+    script, so the advisory on any compiled `rsa` fails the build again.
+  - On 20 November RUSTSEC-2026-0592 reported a stack overflow in
+    `Url::origin` on nested `blob:` URLs, fixed in `url` 2.5.9. The proxy's
+    lock took 2.5.9 at once; the module kept 2.5.8 from IronRDP's lock,
+    reviewed in the script (nothing compiled calls `Url::origin`), until the
+    move to `ironrdp-v0.18.0`, whose lock holds 2.5.9. The test peer takes
+    2.5.9 with the same move.
   - On 17 November RUSTSEC-2026-0543 marked `chrono` unmaintained
     (informational, no known flaw). IronRDP's web crate links it only to
     switch on its `wasmbind` feature, and nothing in the lock depends on it
     or calls it, so none of its code is reachable in the module. It is
     reviewed in the script until IronRDP drops it; upstream master still had
-    it that day.
+    it that day. `ironrdp-v0.18.0` still has it (0.4.46), and its native
+    glutin client now uses it too, but that client is not built: in the
+    module, still nothing but the web crate depends on it.
   - On 18 November nine "unsound" advisories (RUSTSEC-2026-0574 to 0582)
     covered `heapless` before 0.9.4. The proxy compiles 0.7.17, only through
     `iso7816` 0.1.4, which `sspi`'s smart-card emulation (`winscard`) uses.
@@ -145,9 +207,11 @@ uses the build from step 3.
     x86_64, and only a build that selects that backend, by its cfg or the
     `avx512ifma` and `avx512vl` target features. Keybash sets neither.
     - The proxy's lock takes 5.1.0, which changes nothing else in the lock.
-    - The browser module is built from IronRDP's lock at the pinned commit,
-      which holds 5.0.0. The module is wasm32, where the backend does not
-      exist. It is reviewed in the script until IronRDP's lock moves on.
+    - The browser module was built from IronRDP's lock at the pinned commit,
+      which held 5.0.0. The module is wasm32, where the backend does not
+      exist, and it was reviewed in the script until the move to
+      `ironrdp-v0.18.0` on 18 December, whose lock holds 5.1.0. The test
+      peer takes 5.1.0 with the same move.
   - On 2 December `pin-project-lite` 0.2.16 to 0.2.18 were yanked. 0.2.19
     makes its macro reject declarations that `pin-project` rejects; one of
     them could break the drop guarantee of pinned data. Code that was valid

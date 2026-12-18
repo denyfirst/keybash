@@ -8,9 +8,9 @@
 # wasm-bindgen-cli at the version below, built by `cargo install --locked` as
 # CI builds it (a prebuilt binary is refused, see below), and python3.
 set -eu
-# IronRDP's master after its newest release, ironrdp-v0.17.0. The browser
-# build's graphics pipeline exists only on master.
-commit=abfc97b299f04622cb7860f344a35bbea9bd4361
+# IronRDP at its newest release, ironrdp-v0.18.0 (13 December 2026), which
+# has the graphics pipeline the browser build needs.
+commit=e174c2749df6abe00ff75e0b88e5e8f4a8ce3207
 # The toolchain IronRDP's own rust-toolchain.toml names at that commit, and
 # the wasm-bindgen its Cargo.lock holds: the CLI must match the library.
 rust=1.94.1

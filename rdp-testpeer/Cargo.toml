@@ -8,9 +8,11 @@ publish = false
 description = "A synthetic RDP server for Keybash's tests only, never shipped (docs/BROWSER-RDP-PAGE.md, 3e)"
 
 # IronRDP's own server at the commit scripts/build-ironrdp-web.sh pins, so the
-# browser, the proxy and this peer speak the same IronRDP.
+# browser, the proxy and this peer speak the same IronRDP. Its TLS uses
+# aws-lc-rs, as it did through tokio-rustls' defaults before ironrdp-v0.18.0
+# made the provider a choice.
 [dependencies]
-ironrdp-server = { git = "https://github.com/Devolutions/IronRDP.git", rev = "abfc97b299f04622cb7860f344a35bbea9bd4361", default-features = false, features = ["helper"] }
+ironrdp-server = { git = "https://github.com/Devolutions/IronRDP.git", rev = "e174c2749df6abe00ff75e0b88e5e8f4a8ce3207", default-features = false, features = ["helper", "rustls-aws-lc-rs"] }
 tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
 async-trait = "0.1"
 
