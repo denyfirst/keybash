@@ -224,7 +224,7 @@ func TestEverythingThatResetsAPhoneRemovesPasskeys(t *testing.T) {
 	}
 	kept("carol", "a password reset")
 	// Both: start over.
-	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, "", "", accounts(t)[1].Password, now); e != nil {
+	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, accounts(t)[1].Password, now); e != nil {
 		t.Fatal("start over refused")
 	}
 	gone("carol", "Starting over")
@@ -311,7 +311,7 @@ func TestPasskeysOnlyGoesWithThePhone(t *testing.T) {
 	}
 	on("carol", true, "a refused password reset")
 	// Both: start over.
-	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, "", "", accounts(t)[1].Password, now); e != nil {
+	if _, e := s.startOverAccount(alice.ID, mustLookup(t, s, "carol").ID, accounts(t)[1].Password, now); e != nil {
 		t.Fatal("start over refused")
 	}
 	on("carol", false, "starting over")

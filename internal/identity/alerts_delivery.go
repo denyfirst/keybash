@@ -54,13 +54,10 @@ var alertKinds = []alertKind{
 	{"new-admin", "security", "someone became an administrator", "/activity"},
 	{"console", "security", "an account was recovered on the server's console", "/activity"},
 	{"restored", "security", "a backup was restored", "/activity"},
-	{"provider", "security", "the sign-in provider was set up, changed or turned off, or a new key was made for it", "/activity"},
 	{"request", "requests", "a request for access waits for an answer", "/requests"},
 	{"backup-failed", "health", "a backup failed", "/backups"},
 	{"release-unverified", "health", "a release list did not verify with the release key: do not update", "/installation"},
 	{"release-newer", "health", "a newer signed release is out", "/installation"},
-	{"provider-ending", "health", "the sign-in provider's client secret or key certificate ends within thirty days", "/users"},
-	{"provider-refused", "health", "the sign-in provider refused Keybash's own client, so nobody signed in through it", "/users"},
 }
 
 // alertGroupOf is each kind's group, by its word.
@@ -103,12 +100,6 @@ func alertOf(e activityEntry) (string, int) {
 		return "console", 1
 	case "restored":
 		return "restored", 1
-	case "provider-set", "provider-off", "provider-key-made":
-		return "provider", 1
-	case "provider-secret-ending", "provider-key-ending":
-		return "provider-ending", 1
-	case "provider-client-refused":
-		return "provider-refused", 1
 	case "access-requested":
 		return "request", 1
 	case "backup-failed", "release-unverified", "release-newer":

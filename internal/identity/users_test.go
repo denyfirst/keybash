@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -29,13 +30,13 @@ type adminLab struct {
 }
 
 func adminFixture(t *testing.T) *adminLab { return adminFixtureAt(t, "https://127.0.0.1:8443") }
-func adminFixtureAt(t *testing.T, origin string, options ...Option) *adminLab {
+func adminFixtureAt(t *testing.T, origin string) *adminLab {
 	t.Helper()
 	store, _, _ := bootstrapped(t)
 	f := &adminLab{t: t, store: store, now: time.Now(), target: remoteTargetFixture(t)}
 	_, _, codes := enrollFixture(t, store, "alice", f.now)
 	worker := &fixtureRDPWorker{expected: "Synthetic remote password", closed: make(chan struct{})}
-	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{f.target}, nil, worker, sessionlimits.Default(), options...)
+	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{f.target}, nil, worker, sessionlimits.Default())
 	if e != nil {
 		t.Fatal("remote constructor refused")
 	}
@@ -198,7 +199,7 @@ func TestInviteLetsItsHolderChooseThePasswordOnce(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture hash failed")
 	}
-	if _, _, e = f.store.inviteAccount(mustLookup(t, f.store, "alice").ID, "ghost", roleUser, "", "", known, f.now); e != nil {
+	if _, _, e = f.store.inviteAccount(mustLookup(t, f.store, "alice").ID, "ghost", roleUser, known, f.now); e != nil {
 		t.Fatal("fixture invite failed")
 	}
 	(&custodyClient{t: t, l: f.l}).expect("POST", "/api/session", inputJSON(map[string]string{"username": "ghost", "password": bobPassword}), 401)
@@ -343,10 +344,10 @@ func TestAdministratorChangesTakeEffectAtOnce(t *testing.T) {
 	if e := f.store.changeAccount(self, c.ID, func(a *durableAccount) error { a.Role = roleUser; return nil }); e == nil {
 		t.Fatal("a demoted administrator still changed accounts")
 	}
-	if _, _, e := f.store.inviteAccount(self, "late", roleAdmin, "", "", mustLookup(t, f.store, "alice").password(), f.now); e == nil {
+	if _, _, e := f.store.inviteAccount(self, "late", roleAdmin, mustLookup(t, f.store, "alice").password(), f.now); e == nil {
 		t.Fatal("a demoted administrator still invited someone")
 	}
-	if _, _, e := f.store.inviteAccount(c.ID, "late", roleUser, "", "", mustLookup(t, f.store, "alice").password(), f.now); e != nil {
+	if _, _, e := f.store.inviteAccount(c.ID, "late", roleUser, mustLookup(t, f.store, "alice").password(), f.now); e != nil {
 		t.Fatal("an administrator could not invite")
 	}
 }
@@ -453,19 +454,7 @@ func TestCopiesFromBeforeRolesGetAnAdministrator(t *testing.T) {
 	if a, _ := store.lookup("alice"); a.Role != roleAdmin {
 		t.Fatal("the sole account was not named administrator")
 	}
-	// Nor is a provider person, who has no password (ADR 0025): the start
-	// goes on, writing nothing, and the operator's recovery names one.
 	setRole(t, store, "alice", roleUser)
-	setAccount(t, store, "alice", func(a *durableAccount) { a.Way, a.ProviderAccount = wayProvider, "alice@example.com" })
-	before = commits()
-	if l, e = NewPersistent("https://127.0.0.1:8443", store); e != nil {
-		t.Fatal("a start with a sole provider person refused")
-	}
-	_ = l.Close()
-	if a, _ := store.lookup("alice"); a.Role != roleUser || a.Way != wayProvider || commits() != before {
-		t.Fatal("a provider person was named administrator")
-	}
-	setAccount(t, store, "alice", func(a *durableAccount) { dropWay(a) })
 	if _, e = store.CreateAccount("bob", bobPassword); e != nil {
 		t.Fatal("second account failed")
 	}
@@ -516,5 +505,51 @@ func TestAccountRecordsRefuseUnknownRoles(t *testing.T) {
 		if _, ok := wordRole(word); ok {
 			t.Fatalf("role word %q accepted", word)
 		}
+	}
+}
+
+// A change that would leave a record nobody can read is refused before it
+// is written: the record before it stays, and still reads. A record that
+// agrees with itself is written.
+func TestAnAccountRecordNobodyCouldReadIsNotWritten(t *testing.T) {
+	store, _, _ := bootstrapped(t)
+	a, _ := store.lookup("alice")
+	stored := func() []byte {
+		var raw []byte
+		if store.view(func(tx *bolt.Tx) error { raw = bytes.Clone(tx.Bucket(accountBucket).Get([]byte(a.ID))); return nil }) != nil || raw == nil {
+			t.Fatal("record not read")
+		}
+		return raw
+	}
+	for name, bad := range map[string]func(*durableAccount){
+		"an unknown role":         func(a *durableAccount) { a.Role = "root" },
+		"an invite with no code":  func(a *durableAccount) { a.Invited = true },
+		"eleven recovery codes":   func(a *durableAccount) { a.Recovery = make([][32]byte, 11) },
+		"a name nobody may type":  func(a *durableAccount) { a.Username = "a b" },
+		"a reset code cut short":  func(a *durableAccount) { a.PasswordReset, a.PasswordResetEnd = []byte("short"), 1 },
+		"an ID that is not one":   func(a *durableAccount) { a.ID = "x" },
+		"too many failed factors": func(a *durableAccount) { a.FactorCount = 6 },
+	} {
+		before := stored()
+		changed := a
+		bad(&changed)
+		changed.Revision++
+		if store.update(func(tx *bolt.Tx) error { return store.saveAccount(tx, changed) }) == nil {
+			t.Fatalf("a record with %s was written", name)
+		}
+		if !bytes.Equal(stored(), before) {
+			t.Fatalf("a refused record with %s changed the one stored", name)
+		}
+		if got, e := store.lookup("alice"); e != nil || got.Revision != a.Revision {
+			t.Fatalf("after a refused record with %s, the stored one does not read", name)
+		}
+	}
+	changed := a
+	changed.Revision++
+	if store.update(func(tx *bolt.Tx) error { return store.saveAccount(tx, changed) }) != nil {
+		t.Fatal("a record that agrees with itself was refused")
+	}
+	if got, e := store.lookup("alice"); e != nil || got.Revision != changed.Revision {
+		t.Fatal("a written record does not read")
 	}
 }

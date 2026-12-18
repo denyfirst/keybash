@@ -1,15 +1,16 @@
 # 0025 — Signing in through an organisation's provider (OpenID Connect)
 
-Date: 2026-12-15. Status: accepted; part 1, the helper and its units, and
-part 2a, the checks, built on 15 December, and part 2b, the settings,
-part 2c-1, the people, and part 2c-2a, the invite's round trip, on 16
-December, when the checks were also compared with go-oidc (below), and
-part 2c-2b, signing in, and parts 2d-1, the key, and 2d-2, a new key
-beside it, on 17 December. It is the
-last feature in the order approved on 10 December (passkeys, alerts, then
-OIDC), and it is the "simple OIDC sign-in" that ADR 0020 keeps free. The
-maintainer asked for the safest choice in each case (7 December). On 15
-December they agreed to build it on these conditions:
+Date: 2026-12-15. Status: **withdrawn from the free edition on 18 December
+2026**, before any release; see "Withdrawn" below. It was accepted, and
+part 1, the helper and its units, and part 2a, the checks, were built on
+15 December; part 2b, the settings, part 2c-1, the people, and part 2c-2a,
+the invite's round trip, on 16 December, when the checks were also compared
+with go-oidc (below); and part 2c-2b, signing in, and parts 2d-1, the key,
+and 2d-2, a new key beside it, on 17 December. It was the last feature in
+the order approved on 10 December (passkeys, alerts, then OIDC), and it was
+the "simple OIDC sign-in" that ADR 0020 kept free. The maintainer asked for
+the safest choice in each case (7 December). On 15 December they agreed to
+build it on these conditions:
 
 - off until an administrator sets it up;
 - only the person's ID kept from the provider;
@@ -20,6 +21,47 @@ A review of the first draft found that an ID alone cannot show that the
 right person was linked. So the one round trip that makes a link also asks
 for the account's name, compares it with the name the administrator typed,
 and keeps nothing of it (below). Every other sign-in asks for the ID alone.
+
+## Withdrawn
+
+On 18 December 2026, after seeing the pages drawn for part 3, the maintainer
+decided that the free edition signs people in only with Keybash's own ways:
+a password with an authenticator app's code, and passkeys (ADR 0022). Signing
+in through an organisation's provider moves to the Business edition (ADR
+0020), beside directory sign-in, SAML and SIEM export. The reasons:
+
+- **Little gain for a small team.** Keybash asks its own second factor after
+  the provider, so the provider replaces only the password, and a passkey is
+  already stronger than one.
+- **Less to trust and to audit.** A provider is outside trust: whoever takes
+  over the provider account or the provider passes the first step. The free
+  edition also loses a helper that reaches the internet, its units, and
+  about 11,000 lines of code and tests.
+- **The real gain is an organisation's.** Turning one account off at the
+  provider ends access everywhere. That is what an organisation with an IT
+  department and a directory needs, which is who Business is for.
+- **Plain pages.** The words a provider needs (client, secret, key,
+  issuer) confused the maintainer on the mock-up; the free edition's pages
+  stay without them.
+
+Nothing was released with it, so no promise in ADR 0020 is broken, and no
+installation has a provider set up: one needs a DNS name and a team, and the
+only installation that ran this code, the maintainer's test machine, is
+reached by address. The code, merged in pull requests 176 to 185, was
+removed in one change; Git history keeps it, with this record, as the
+starting point for Business.
+
+An install upgraded from that code keeps the helper's two units: the
+gateway no longer asks the helper, and the program they start no longer
+answers. Root removes them with
+
+```sh
+systemctl disable --now keybash-provider.socket keybash-provider.service
+rm -f /etc/systemd/system/keybash-provider.socket /etc/systemd/system/keybash-provider.service
+systemctl daemon-reload
+```
+
+The rest of this record is kept as it was written.
 
 ## Context
 

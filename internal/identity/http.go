@@ -27,9 +27,7 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'")
 	// Browsers ignore HSTS for an address origin; a named one stays HTTPS-only.
 	w.Header().Set("Strict-Transport-Security", "max-age=31536000")
-	// Only the provider's way back carries a query (ADR 0025).
-	back := r.Method == http.MethodGet && r.URL.Path == providerBackPath && l != nil && l.store != nil
-	if l == nil || !l.admitted(r) || r.Host != l.host || r.TLS == nil || r.TLS.Version < tls.VersionTLS13 || r.URL.RawQuery != "" && !back || r.URL.Path != r.URL.EscapedPath() {
+	if l == nil || !l.admitted(r) || r.Host != l.host || r.TLS == nil || r.TLS.Version < tls.VersionTLS13 || r.URL.RawQuery != "" || r.URL.Path != r.URL.EscapedPath() {
 		refuse(w, http.StatusForbidden)
 		return
 	}

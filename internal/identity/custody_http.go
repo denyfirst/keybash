@@ -212,14 +212,6 @@ func jsonReply(w http.ResponseWriter, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-// reasonReply refuses with status and {"reason": reason}: one word the page
-// turns into its sentence.
-func reasonReply(w http.ResponseWriter, status int, reason string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"reason": reason})
-}
-
 func (l *Lab) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	fields, ok := readFields(w, r, 16*1024, "code", "username", "password")
 	if !ok || !usernameInput(fields["username"]) || !passwordInput(fields["password"]) {
@@ -331,14 +323,10 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			}
 			// Passkeys are offered only under a name (ADR 0022).
 			_, passkeys := passkeyRP(l.origin)
-			// The provider's name, for Sign in with Name and an invite
-			// through it (ADR 0025), only while people may go to it.
-			provider, _ := l.providerOpen()
 			jsonReply(w, struct {
-				Initialized bool   `json:"initialized"`
-				Passkeys    bool   `json:"passkeys"`
-				Provider    string `json:"provider,omitempty"`
-			}{ready, passkeys, provider})
+				Initialized bool `json:"initialized"`
+				Passkeys    bool `json:"passkeys"`
+			}{ready, passkeys})
 			return
 		}
 	}
@@ -348,18 +336,6 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/invite" && r.Method == "POST" {
 		l.inviteHTTP(w, r)
-		return
-	}
-	if r.URL.Path == "/api/invite/provider" && r.Method == "POST" {
-		l.providerInviteHTTP(w, r)
-		return
-	}
-	if r.URL.Path == "/api/signin/provider" && r.Method == "POST" {
-		l.providerSignInHTTP(w, r)
-		return
-	}
-	if r.URL.Path == providerBackPath && r.Method == "GET" {
-		l.providerBackHTTP(w, r)
 		return
 	}
 	if r.URL.Path == "/api/password-reset" && r.Method == "POST" {
@@ -459,10 +435,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			// The person signs in with passkeys only (ADR 0022), so the
 			// pages ask them for no code.
 			PasskeysOnly bool `json:"passkeysOnly"`
-			// The provider signed the person in (ADR 0025): their second
-			// step's passkey is used in this session.
-			Provider bool `json:"provider"`
-		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, false, "", false, false, s.provider}
+		}{s.username, l.csrf(id), s.stage, l.remote != nil, s.stage == "enroll" && !s.replacing && !s.setupProved, roleWord(l.roleLocked(s)), "", false, false, "", false, false}
 		_, data.Passkeys = passkeyRP(l.origin)
 		data.PasskeysOnly = data.Passkeys && l.accounts[s.username] != nil && l.accounts[s.username].passkeysOnly
 		admin := s.stage == "ready" && l.roleLocked(s) == roleAdmin
@@ -732,11 +705,6 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	// Alerts by e-mail and Telegram (ADR 0024): administrators only.
 	if r.URL.Path == "/api/alerts" || strings.HasPrefix(r.URL.Path, "/api/alerts/") {
 		l.alertsHTTP(w, r, id, s)
-		return
-	}
-	// The sign-in provider (ADR 0025): administrators only.
-	if r.URL.Path == "/api/provider" || strings.HasPrefix(r.URL.Path, "/api/provider/") {
-		l.providerHTTP(w, r, id, s)
 		return
 	}
 	// Just me or a team (ADR 0021): administrators only.

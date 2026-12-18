@@ -160,13 +160,11 @@ sudo systemctl start keybash-gateway
    gateway-owned 0700, the TLS pair 0600.
 3. **Initializes as the gateway**, through `setpriv` with a clean environment
    and no supplementary groups: `init`, then `key-export`.
-4. **Starts** the managers, the sockets of the update checker, the alert
-   sender and the provider helper, and the gateway after `systemd-analyze
-   verify`, and waits until the gateway is active and listening. The
-   checker itself starts only when an administrator checks for a release
-   (see "Checking for a newer release"), the sender only to send an alert
-   (see "Sending alerts"), and the helper only to ask a sign-in provider
-   (see "Signing in through a provider").
+4. **Starts** the managers, the update checker's and the alert sender's
+   sockets and the gateway after `systemd-analyze verify`, and waits until
+   the gateway is active and listening. The checker itself starts only when
+   an administrator checks for a release (see "Checking for a newer
+   release"), the sender only to send an alert (see "Sending alerts").
 5. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
    the instance key's recovery code (`BACKUP-RESTORE.md`).
 
@@ -487,9 +485,9 @@ An upgrade from a source checkout trusts the code GitHub serves over HTTPS;
 signed commits are checked in CI, not on the server. A signed release is
 checked on the server, against the release key.
 
-An install from before the update checker, the alert sender or the provider
-helper gets its two units at the next upgrade, and loses them again if that
-upgrade fails. An upgrade refuses an install that has only one of any pair.
+An install from before the update checker or the alert sender gets its two
+units at the next upgrade, and loses them again if that upgrade fails. An
+upgrade refuses an install that has only one of either pair.
 
 An upgrade from a version without alerts leaves them off: nothing is sent
 until an administrator sets up a channel on the Alerts page, and nothing
@@ -557,47 +555,12 @@ It needs DNS as the checker does, and direct connections to the mail
 server or to Telegram; it uses no proxy. A mail server at a private address,
 such as one on the host's own network, is refused.
 
-### Signing in through a provider
-
-People will be able to sign in through an organisation's sign-in provider,
-such as Google or Microsoft Entra ID (ADR 0025). The gateway does not reach
-the internet, so a separate helper asks the provider, bounded like the
-sender:
-
-- `keybash-provider.socket` listens on `/run/keybash-provider/ask.sock`,
-  owned by root, group `keybash-gateway`, mode 0660.
-- Each connection starts `keybash-provider.service`: `keybash
-  ask-provider`, as a user systemd makes for the run, within 64 MiB, 16
-  tasks and 15 seconds. It cannot read Keybash's data, keys, settings or
-  backups, and the kernel refuses it the same addresses as the checker. It
-  asks the provider the one question the gateway hands it, answers, and
-  exits.
-- It asks only three things: the provider's discovery document, its keys,
-  and the exchange of one sign-in code for an ID token. Only over HTTPS,
-  with TLS that verifies for the provider's name, and never following a
-  redirect. Of the exchange's answer it hands back the ID token alone.
-- The socket starts the helper at most 20 times a minute, and the helper
-  may start as often; the gateway asks at most 10 times a minute.
-
-This version installs the helper but does not use it yet: the gateway's
-side and the page to set up a provider come in the next versions. To see
-what the helper did:
-
-```sh
-journalctl -u keybash-provider.service -u keybash-provider.socket
-```
-
-It needs DNS as the checker does, and direct HTTPS to the provider; it
-uses no proxy. A provider at a private address, such as one on the host's
-own network, is refused.
-
 ## Uninstall
 
-`uninstall.sh` stops and disables the units (the update checker's, the
-alert sender's and the provider helper's too), removes unit files, the
-sysusers file, `/usr/local/libexec/keybash`, `/usr/local/lib/keybash`,
-`/run/keybash-updates`, `/run/keybash-alerts` and `/run/keybash-provider`,
-and reloads systemd. It keeps `/var/lib/keybash`, `/etc/keybash` and both accounts; a fresh
+`uninstall.sh` stops and disables the units (the update checker's and the
+alert sender's too), removes unit files, the sysusers file,
+`/usr/local/libexec/keybash`, `/usr/local/lib/keybash`,
+`/run/keybash-updates` and `/run/keybash-alerts`, and reloads systemd. It keeps `/var/lib/keybash`, `/etc/keybash` and both accounts; a fresh
 install needs them removed deliberately, after a backup if the data matters:
 
 ```sh
