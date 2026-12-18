@@ -42,9 +42,12 @@ The usual path: sign in with MFA → find or choose the server → Connect → w
 in the terminal or on the desktop. Where security needs a server identity
 check or extra authentication, the page says so in plain words.
 
-Since 1 November 2026 an instance has three roles, all managed from the web:
+An instance has four roles, all managed from the web (the Approver since 6
+December 2026, ADR 0019):
 
 - **User:** reaches the servers an administrator puts them on.
+- **Approver:** connects like a user, and answers other people's requests
+  for access where an account's rule lets them; never their own.
 - **Administrator:** also adds servers and their accounts, invites, blocks,
   resets and deletes people and changes roles. An administrator never sees
   another person's password.
@@ -57,8 +60,9 @@ anyone, with the people who sign in as it. Nobody reaches a server until an
 account lists them, administrators included, and nobody brings their own key
 or password (`adr/0010-server-accounts.md`).
 After the install, servers are managed only there: the server file of
-earlier versions moves into the page once. Planned next: shared keys a user can
-connect with without seeing them. These need their own design and review.
+earlier versions moves into the page once. One account can serve several
+servers with one key or password and one list of people
+(`adr/0018-accounts-across-servers.md`).
 
 ## 3. Third-party components and local operation
 
@@ -288,10 +292,11 @@ show secret content.
 - The record is encrypted, hash-chained, size-capped and kept for a set time.
   It is not claimed to be immutable against the host administrator.
 
-Later candidates: per-user server access and shared keys, SSH bastion or jump
-host, an SFTP file panel, import from existing vaults, passkeys and wider
-device support. None of them may delay the first version's security and
-comfort checks.
+Built since this list was written: server accounts that people use without
+seeing them (ADR 0010, 0018), the Files page over SFTP (ADR 0011) and
+passkeys (ADR 0022). Later candidates: an SSH bastion or jump host, import
+from existing vaults and wider device support. None of them may delay the
+first version's security and comfort checks.
 
 ## 8. Installation, upgrades and recovery
 
@@ -374,9 +379,7 @@ secure" are never made without evidence.
 ## 11. Open decisions
 
 - Trademark clearance of the Keybash name.
-- Per-user server access and shared keys: their design.
-- Asking for a key's passphrase on every connection, as an option.
-- SSH bastion and SFTP.
+- An SSH bastion or jump host.
 - Server sizes and the official browser matrix.
 - KB-05: whether to keep a monotonic counter outside the gateway owner's
   reach, so a rolled-back database record can be detected.

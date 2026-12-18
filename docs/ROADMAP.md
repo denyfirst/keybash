@@ -65,7 +65,8 @@ the real Windows/browser matrix, production installer, restore or release gates.
    findings resolution, protected signed tags, separated build/sign/reproduce
    path, and a separately authorized public release.
 
-Sharing, SFTP, jump hosts and mobile parity remain later decisions. We do not
+Shared server accounts (ADR 0010, 0018) and SFTP (ADR 0011) have since been
+built; jump hosts and mobile parity remain later decisions. We do not
 copy application code from Porch or Rootwell to accelerate these stages.
 
 ## Desktop picture and staying current (11 November 2026)

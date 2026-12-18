@@ -16,11 +16,13 @@ import sys
 
 # Advisory ID -> the crate it was reviewed for, with the reason beside it.
 REVIEWED = {
-    # rsa (the Marvin timing attack, no fixed release): it needs RSA
-    # decryption or signing with a private key. The browser client holds none,
-    # and never uses RDP standard security, since the proxy does TLS and NLA
-    # with Windows itself. The proxy holds none either: it signs in with NTLM,
-    # and Windows' TLS signature is checked with ring (rdp-proxy/src/pin.rs).
+    # rsa 0.10.0-rc.18 (the Marvin timing attack, fixed only from 0.10.0): it
+    # needs RSA decryption or signing with a private key. The browser client
+    # holds none, and never uses RDP standard security, since the proxy does
+    # TLS and NLA with Windows itself. The proxy holds none either: it signs in
+    # with NTLM, and Windows' TLS signature is checked with ring
+    # (rdp-proxy/src/pin.rs). IronRDP reached 0.10.0 in ironrdp-v0.18.0;
+    # drop this line when the pin moves there (docs/DEPENDENCIES.md).
     "RUSTSEC-2023-0071": "rsa",
     # chrono (unmaintained, informational: no known flaw, no fixed release).
     # IronRDP's web crate links it only to switch on its wasmbind feature
