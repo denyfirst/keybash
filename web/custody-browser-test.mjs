@@ -189,7 +189,8 @@ try {
   assert.equal(statSync(await file.path()).size, listed[0].size, 'the download is not the whole copy'); assert(savedBytes.includes('keybash-custody-backup-v1'), 'the download is not a backup file');
   await page.locator('#notice').filter({ hasText: `Downloaded ${copyName}` }).waitFor(); await settled();
   await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await page.locator('#activity-panel').waitFor({ state: 'visible' }); await settled();
-  await page.locator('#activity-what').selectOption('backups'); await page.locator('.activity-entry').nth(2).waitFor(); await settled();
+  await page.locator('#activity-tabs').getByRole('tab', { name: 'Keybash', exact: true }).click(); await settled();
+  await page.locator('#activity-subtabs').getByRole('button', { name: 'Backups', exact: true }).click(); await page.locator('.activity-entry').nth(2).waitFor(); await settled();
   assert.deepEqual(await page.locator('.activity-sentence').allTextContents(), [`${config.Username} downloaded the backup ${copyName}`, `${config.Username} set backups to every week, keeping the newest 30`, `${config.Username} made a backup, ${copyName}`]);
   await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await page.locator('#installation-panel').waitFor({ state: 'visible' }); await settled();
   // A phone: one bar naming the page, the content within the first 120 px, no

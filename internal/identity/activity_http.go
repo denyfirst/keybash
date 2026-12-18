@@ -34,6 +34,15 @@ var activityGroups = map[string][]string{
 	"alerts":   {"alerts-channel-set", "alerts-channel-off", "alerts-groups", "alerts-test"},
 }
 
+// activityTabs are the Activity page's three wider tabs, each several of
+// the groups above, which it offers as a second row (ADR 0019). The other
+// tabs are a group each.
+var activityTabs = map[string][]string{
+	"signing":     {"sign-ins", "accounts"},
+	"connections": {"sessions", "commands", "files"},
+	"keybash":     {"console", "updates", "backups", "alerts"},
+}
+
 // The whole chain is checked when Keybash starts and, when the Activity page
 // asks, at most this often: walking it reads every block.
 const activityRecheck = 10 * time.Minute
@@ -104,14 +113,18 @@ func (l *Lab) activityHTTP(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	filter.Person, filter.Server = fields["person"], fields["server"]
 	if what := fields["what"]; what != "" {
-		kinds, known := activityGroups[what]
-		if !known {
+		groups, tab := activityTabs[what]
+		if _, known := activityGroups[what]; !tab && !known {
 			refuse(w, 400)
 			return
+		} else if !tab {
+			groups = []string{what}
 		}
 		filter.Kinds = map[string]bool{}
-		for _, kind := range kinds {
-			filter.Kinds[kind] = true
+		for _, group := range groups {
+			for _, kind := range activityGroups[group] {
+				filter.Kinds[kind] = true
+			}
 		}
 	}
 	entries, more, e := l.store.readActivity(before, 50, filter)

@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +132,30 @@ func TestActivityRecordsWhoDidWhat(t *testing.T) {
 	if files := readActivityPage(t, f.alice, "files"); len(files.Entries) != 1 || files.Entries[0].Kind != "folder-made" {
 		t.Errorf("the files filter shows %v", kindsOf(files))
 	}
+	// The three wider tabs read their groups, and nothing else (ADR 0019).
+	if f.store.record(f.now, activityEntry{Kind: "alerts-test", Actor: mustLookup(t, f.store, "alice").ID, Detail: map[string]string{"channel": "mail"}}) != nil {
+		t.Fatal("the alert entry was not written")
+	}
+	for tab, has := range map[string]string{"signing": "signed-in", "connections": "folder-made", "keybash": "alerts-test"} {
+		want := map[string]bool{}
+		for _, group := range activityTabs[tab] {
+			for _, kind := range activityGroups[group] {
+				want[kind] = true
+			}
+		}
+		page := readActivityPage(t, f.alice, tab)
+		if _, found := findKind(page, has); !found {
+			t.Errorf("the %s tab shows %v, without %s", tab, kindsOf(page), has)
+		}
+		for _, e := range page.Entries {
+			if !want[e.Kind] {
+				t.Errorf("the %s tab shows %s", tab, e.Kind)
+			}
+		}
+	}
+	if people := readActivityPage(t, f.alice, "people"); slices.Contains(kindsOf(people), "signed-in") || slices.Contains(kindsOf(people), "alerts-test") {
+		t.Errorf("the people tab shows %v", kindsOf(people))
+	}
 	// Administrators and auditors read it; a user does not, and nobody
 	// changes it.
 	readActivityPage(t, dave, "")
@@ -142,6 +167,8 @@ func TestActivityRecordsWhoDidWhat(t *testing.T) {
 	}
 	for _, body := range []string{
 		inputJSON(map[string]string{"before": "", "person": "", "server": "", "what": "everything", "from": "", "to": ""}),
+		inputJSON(map[string]string{"before": "", "person": "", "server": "", "what": "Signing", "from": "", "to": ""}),
+		inputJSON(map[string]string{"before": "", "person": "", "server": "", "what": "signing,people", "from": "", "to": ""}),
 		inputJSON(map[string]string{"before": "x", "person": "", "server": "", "what": "", "from": "", "to": ""}),
 		inputJSON(map[string]string{"before": "", "person": "../x", "server": "", "what": "", "from": "", "to": ""}),
 		`{"before":""}`,
@@ -196,5 +223,37 @@ func TestActivityGoesOnPastADamagedBlock(t *testing.T) {
 	}
 	if page := readActivityPage(t, f.alice, ""); !page.Broken {
 		t.Fatal("the page does not say the record broke")
+	}
+}
+
+// The wider tabs hold groups that are, each in one tab, under names no group
+// has; with the tabs that are a group each, every group is on a tab, so no
+// entry is out of reach (ADR 0019).
+func TestTheWiderTabsHoldEveryGroupOnce(t *testing.T) {
+	seen := map[string]string{}
+	for tab, groups := range activityTabs {
+		if _, clash := activityGroups[tab]; clash {
+			t.Errorf("the tab %s has a group's name", tab)
+		}
+		for _, group := range groups {
+			if _, known := activityGroups[group]; !known {
+				t.Errorf("the tab %s names the unknown group %s", tab, group)
+			}
+			if other, twice := seen[group]; twice {
+				t.Errorf("%s is in %s and %s", group, other, tab)
+			}
+			seen[group] = tab
+		}
+	}
+	for _, group := range []string{"requests", "people", "servers"} {
+		if seen[group] != "" {
+			t.Errorf("%s is a tab of its own and in %s", group, seen[group])
+		}
+		seen[group] = group
+	}
+	for group := range activityGroups {
+		if seen[group] == "" {
+			t.Errorf("%s is on no tab", group)
+		}
 	}
 }

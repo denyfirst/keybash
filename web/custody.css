@@ -222,6 +222,8 @@ dialog.sheet .hint { margin-bottom: 0; }
 .avatar-large { width: 3rem; height: 3rem; font-size: 1.2rem; }
 .pill-good { color: var(--strong); }
 .settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+/* An account has one setting: a tile, not a band across the page. */
+#account-settings .settings { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
 .setting {
   display: flex;
   flex-direction: column;
@@ -1381,6 +1383,40 @@ dialog .server-pick input { width: auto; margin: 0; accent-color: var(--tool); }
 .activity-filter :is(select, input) { padding: 0.5rem 0.7rem; font-size: 0.92rem; }
 .activity-filter select { padding-right: 2.3rem; }
 .activity-filters button { margin: 0; }
+/* What the record shows, as tabs (ADR 0019): a line slides under the chosen
+   one, and the three wider tabs offer their parts as a second row of chips. */
+.activity-tabs-wrap { margin: 0 0 1.15rem; }
+.activity-tabs { position: relative; display: flex; gap: 0.15rem; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rule); }
+.activity-tabs::-webkit-scrollbar { display: none; }
+.activity-tab {
+  flex: none; display: inline-flex; align-items: center; gap: 0.45rem; margin: 0; padding: 0.7rem 0.9rem 0.8rem;
+  font: inherit; font-size: 0.92rem; font-weight: 600; color: var(--ink-soft);
+  background: transparent; border: 0; border-radius: 10px 10px 0 0; box-shadow: none; cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+.activity-tab:hover:not(:disabled) { color: var(--ink); background: var(--paper-sunk); }
+.activity-tab[aria-selected=true]:hover:not(:disabled) { color: var(--tool); }
+.activity-tab[aria-selected=true] { color: var(--tool); }
+.activity-tab:focus-visible { outline: 2px solid var(--tool); outline-offset: -2px; }
+.activity-tab-glyph { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.activity-tabs-ink { position: absolute; left: 0; bottom: 0; width: 0; height: 3px; background: var(--tool); border-radius: 3px 3px 0 0; pointer-events: none;
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.activity-subtabs { display: flex; gap: 0.4rem; margin-top: 0.8rem; overflow-x: auto; scrollbar-width: none; }
+.activity-subtabs[hidden] { display: none; }
+.activity-subtabs::-webkit-scrollbar { display: none; }
+.activity-subtab {
+  flex: none; margin: 0; padding: 0.34rem 0.85rem; font: inherit; font-size: 0.84rem; font-weight: 600; color: var(--ink-soft);
+  background: var(--card); border: 1px solid var(--rule); border-radius: 999px; box-shadow: none; cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.activity-subtab:hover:not(:disabled) { color: var(--ink); background: var(--card); border-color: color-mix(in srgb, var(--tool) 35%, var(--rule)); }
+.activity-subtab[aria-pressed=true], .activity-subtab[aria-pressed=true]:hover:not(:disabled) { color: var(--tool); background: color-mix(in srgb, var(--tool) 10%, var(--card)); border-color: color-mix(in srgb, var(--tool) 45%, var(--rule)); }
+.activity-subtab:focus-visible { outline: 2px solid var(--tool); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .activity-tabs-ink, .activity-tab, .activity-subtab { transition: none; } }
+@media (max-width: 760px) {
+  .activity-tabs, .activity-subtabs { margin-inline: -1rem; padding-inline: 1rem; }
+  .activity-tab { padding: 0.65rem 0.75rem 0.75rem; font-size: 0.9rem; }
+}
 /* With one server chosen, which one, since the lines leave its name out. */
 .activity-scope { margin: -0.6rem 0 0.9rem; }
 .activity-scope strong { color: var(--ink); }
@@ -1420,8 +1456,12 @@ dialog .server-pick input { width: auto; margin: 0; accent-color: var(--tool); }
 .activity-empty { margin: 1rem 0; }
 .activity-more { display: flex; justify-content: center; margin-top: 1rem; }
 .activity-more button { margin: 0; }
+/* On a phone, Person and Server side by side, the day under them. */
 @media (max-width: 40rem) {
-  .activity-filter { flex: 1 1 100%; min-width: 0; }
+  .activity-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.6rem 0.75rem; }
+  .activity-filter { min-width: 0; }
+  .activity-filter:nth-child(3), .activity-filters button { grid-column: 1 / -1; }
+  .activity-filters button { justify-self: start; margin-inline-start: calc(-1.1rem - 1px); }
 }
 
 /* ── Files: a folder for each server whose files a person may move ─────── */
@@ -1767,39 +1807,90 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
 .time-option input:focus-visible + span { outline: 2px solid var(--tool); outline-offset: 2px; }
 #ask-dialog label[for=ask-reason] { margin-top: 1rem; }
 /* Requests: one row per request, laid out like Sessions. The reason is the
-   asker's own words, quoted under the name. */
-.request-list { display: grid; gap: 0.6rem; grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.request-row { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: start; }
+   asker's own words, quoted under the name. Its section says it waits, so
+   the row has no state of its own. */
+.request-list { display: grid; gap: 0.6rem; grid-template-columns: auto minmax(0, 1fr) auto; }
+.request-row { grid-column: 1 / -1; grid-template-columns: subgrid; }
 .request-row .record-icon { font-weight: 700; text-transform: uppercase; }
 .request-row .record-meta, .request-row .request-after { flex-basis: 100%; }
-.request-row .pill { justify-self: start; margin-top: 0.15rem; }
-.request-row .record-actions { align-self: center; }
+/* A row of several lines keeps its tile, its name and its buttons on one
+   line at the top: the tile is 2.5rem, so the name and the buttons are
+   centred on that height, and what follows the name reads down from it. */
+:is(.request-row, .running-row, .rule-row) { align-items: start; }
+:is(.request-row, .running-row) .record-titles { padding-top: 0.5rem; }
+.rule-row .record-titles { padding-top: 0.2rem; }
+:is(.request-row, .running-row, .rule-row) .record-actions { min-height: 2.5rem; }
+.requests-none { margin: 0; }
 .request-account { font-weight: 650; }
 .request-reason { flex-basis: 100%; margin: 0.45rem 0 0.1rem; padding: 0.45rem 0.75rem; font-size: 0.9rem; color: var(--ink); overflow-wrap: anywhere; background: var(--paper-sunk); border-left: 3px solid color-mix(in srgb, var(--tool) 55%, var(--rule)); border-radius: 0 8px 8px 0; }
 #answer-reason { margin: 0 0 0.4rem; }
 .request-after { margin: 0.35rem 0 0; font-size: 0.84rem; color: var(--ink-soft); overflow-wrap: anywhere; }
-.request-state[data-state=waiting] { color: var(--weak); }
-.request-state[data-state=waiting]::before { animation: breathe 2.6s ease-in-out infinite; }
-.request-state[data-state=approved] { color: var(--strong); }
-.request-state[data-state=denied] { color: var(--insecure); }
-.request-state:is([data-state=withdrawn], [data-state=expired], [data-state=ended]) { color: var(--ink-faint); }
-.request-row:is([data-state=withdrawn], [data-state=expired], [data-state=ended], [data-state=denied]) .request-reason { color: var(--ink-soft); border-left-color: var(--rule); }
+.section-count[hidden] { display: none; }
 .section-count { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; margin-left: 0.35rem; padding: 0 0.4rem; font-size: 0.78rem; font-weight: 700; vertical-align: 0.12em; color: var(--weak); background: color-mix(in srgb, var(--weak) 12%, var(--card)); border-radius: 999px; }
 /* A heading's note goes under it: its measure would otherwise let it sit
    beside the heading. */
 .section-note { flex-basis: 100%; max-width: none; margin: -0.3rem 0 0; }
 #requests-waiting-head { margin-top: 0; }
-#requests-waiting-head[hidden] + #requests-waiting + #requests-done-head { margin-top: 0; }
 .requests-more { margin: 1rem 0 0; }
 @media (max-width: 760px) {
   .request-list { grid-template-columns: auto minmax(0, 1fr); }
-  .request-row .pill { grid-column: 1 / -1; }
-  .request-row .record-actions { grid-column: 1 / -1; }
+  .request-row .record-actions { grid-column: 1 / -1; min-height: 0; }
+  :is(.running-row, .rule-row) .record-actions { min-height: 0; }
 }
-@media (prefers-reduced-motion: reduce) { :is(.trust-state[data-trust=waiting], .request-state[data-state=waiting])::before { animation: none; } }
-/* On an account's page: its rule, the same row as on Requests. */
-#account-request-part { margin-top: 2.2rem; }
-#account-request-part .section-head { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .trust-state[data-trust=waiting]::before { animation: none; } }
+/* Where answered requests went: a quiet, dashed foot under the page, with
+   the way to Activity for those who read it. */
+.requests-history {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem 0.9rem;
+  margin: 1.8rem 0 0; padding: 0.85rem 1.1rem; color: var(--ink-soft);
+  border: 1px dashed color-mix(in srgb, var(--ink-faint) 45%, var(--rule)); border-radius: var(--radius-lg);
+}
+.requests-history[hidden] { display: none; }
+.requests-history-mark { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; color: var(--ink-faint); background: var(--paper-sunk); border-radius: 50%; }
+.requests-history-glyph { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
+.requests-history-text { margin: 0; font-size: 0.88rem; line-height: 1.5; }
+.requests-history-text strong { font-weight: 600; color: var(--ink); }
+.requests-history-open { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.88rem; font-weight: 600; color: var(--link); white-space: nowrap; text-decoration: none; }
+.requests-history-open[hidden] { display: none; }
+.requests-history-open:hover { text-decoration: underline; text-underline-offset: 0.18em; }
+.requests-history-open:focus-visible { outline: 2px solid var(--tool); outline-offset: 3px; border-radius: 4px; }
+.requests-history-arrow { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
+.requests-history-open:hover .requests-history-arrow { transform: translateX(2px); }
+@media (max-width: 760px) {
+  .requests-history { grid-template-columns: auto minmax(0, 1fr); padding: 0.85rem 0.95rem; }
+  .requests-history-open { grid-column: 2; }
+}
+@media (prefers-reduced-motion: reduce) { .requests-history-arrow { transition: none; } }
+/* An account's page: the rule at the foot of its People card, under the
+   marks it explains. With a rule it is tinted and dashed, as the mark is;
+   without one it is a plain line that says everyone connects directly. */
+.rule-strip {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.55rem 0.85rem;
+  margin: 0.15rem -1.1rem -1rem; padding: 0.8rem 1.1rem;
+  background: color-mix(in srgb, var(--tool) 5%, var(--card));
+  border-top: 1px dashed color-mix(in srgb, var(--tool) 40%, var(--rule));
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.rule-strip[data-rule=off] { background: transparent; border-top: 1px solid var(--rule); }
+.rule-strip-mark { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; color: var(--tool); background: color-mix(in srgb, var(--tool) 13%, var(--card)); border-radius: 50%; }
+.rule-strip[data-rule=off] .rule-strip-mark { color: var(--strong); background: color-mix(in srgb, var(--strong) 11%, var(--card)); }
+.rule-strip-glyph { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.rule-strip-glyph .g-dot { fill: currentColor; stroke: none; }
+.rule-strip-text { margin: 0; font-size: 0.92rem; line-height: 2.05; color: var(--ink-soft); overflow-wrap: anywhere; }
+.rule-strip-text > strong { font-weight: 600; color: var(--ink); }
+.rule-strip[data-rule=off] .rule-strip-text { line-height: 1.5; }
+.rule-strip-text .rule-word { font-size: 0.9rem; }
+/* The mark on the chips above, repeated as the line's subject. */
+.rule-strip-term.chip-term { margin: 0 0.3rem 0 0; padding: 0.12rem 0.55rem; font-size: 0.8rem; vertical-align: 0.05em; background: var(--card);
+  border: 1px dashed color-mix(in srgb, var(--tool) 50%, var(--rule)); border-radius: 999px; }
+.rule-strip-actions { display: flex; gap: 0.4rem; }
+.rule-strip-actions button { margin: 0; padding: 0.42rem 0.8rem; font-size: 0.84rem; white-space: nowrap; }
+@media (max-width: 760px) {
+  .rule-strip { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .rule-strip-mark { margin-top: 0.2rem; }
+  .rule-strip-actions { grid-column: 2; }
+  .rule-strip-actions button.ghost { margin-left: -0.8rem; }
+}
 /* Rules (ADR 0019): who may ask for an account, as one sentence. A word that
    changes the rule is a button drawn as a soft pill; the rest reads as plain
    text, so the sentence stays a sentence on any width. */

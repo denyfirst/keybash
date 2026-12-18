@@ -564,8 +564,11 @@ func (s *Store) sweepRequests(now time.Time) (time.Time, error) {
 }
 
 // requestView is one request as the Requests page shows it: who asked, for
-// which account and its servers, for how long and why, and what became of
-// it. Never a secret. Names of people or an account removed since are empty.
+// which account and its servers, for how long and why, and, once approved,
+// by whom and until when. The page shows only what is open, so a settled
+// request, a denial's reason and who ended an access are never sent: Activity
+// keeps them (ADR 0019). Never a secret. Names of people or an account
+// removed since are empty.
 type requestView struct {
 	ID       string `json:"id"`
 	Account  string `json:"account"`
@@ -583,12 +586,7 @@ type requestView struct {
 	State      string          `json:"state"`
 	ByName     string          `json:"by_name,omitempty"`
 	Answered   int64           `json:"answered,omitempty"`
-	Note       string          `json:"note,omitempty"`
 	Until      int64           `json:"until,omitempty"`
-	EndedName  string          `json:"ended_name,omitempty"`
-	Ended      int64           `json:"ended,omitempty"`
-	// Lapsed: it expired before its time, when it no longer applied.
-	Lapsed bool `json:"lapsed,omitempty"`
 	// Running: the access it gave is still the person's, until its end.
 	// Answer: the viewer may approve or deny it now. End: the viewer may end
 	// that access now. Own: the viewer sent it.
@@ -628,10 +626,11 @@ type requestList struct {
 	Waiting  int           `json:"waiting"`
 }
 
-// requestsFor is the requests viewer may see, in one transaction:
-// administrators and auditors see all; an approver sees those they may
-// answer and their own. Waiting ones come first, oldest first; then the
-// rest, latest first.
+// requestsFor is the open requests viewer may see, in one transaction: the
+// ones waiting for an answer, and the approved ones whose access runs now.
+// Administrators and auditors see all of them; an approver sees those they
+// may answer and their own. Waiting ones come first, oldest first; then the
+// running ones, latest first.
 func (s *Store) requestsFor(viewer string, now time.Time) (requestList, error) {
 	list := make([]requestView, 0)
 	e := s.view(func(tx *bolt.Tx) error {
@@ -679,9 +678,7 @@ func (s *Store) requestsFor(viewer string, now time.Time) (requestList, error) {
 				continue
 			}
 			v := requestView{ID: q.ID, Account: q.Account, Servers: make([]requestServer, 0), Person: q.Person, PersonName: names[q.Person], Seconds: q.Seconds,
-				Reason: q.Reason, Asked: q.Asked, State: q.State, ByName: names[q.By], Answered: q.Answered, Note: q.Note, Until: q.Until,
-				EndedName: names[q.EndedBy], Ended: q.Ended, Own: own}
-			v.Lapsed = q.State == requestExpired && q.Answered < q.Asked+int64(requestWait/time.Second)
+				Reason: q.Reason, Asked: q.Asked, State: q.State, ByName: names[q.By], Answered: q.Answered, Until: q.Until, Own: own}
 			if q.State == requestWaiting {
 				v.Expires = q.Asked + int64(requestWait/time.Second)
 				if !q.open(now) {
@@ -707,6 +704,10 @@ func (s *Store) requestsFor(viewer string, now time.Time) (requestList, error) {
 					v.To, v.AnyApprover = answerersOf(*a, q.Person, byID, approvers)
 				}
 			}
+			// Settled, or approved and over: it has left the page.
+			if v.State != requestWaiting && !v.Running {
+				continue
+			}
 			list = append(list, v)
 		}
 		return nil
@@ -726,7 +727,7 @@ func (s *Store) requestsFor(viewer string, now time.Time) (requestList, error) {
 				return int(x.Asked - y.Asked)
 			}
 		default:
-			xs, ys := max(x.Asked, x.Answered, x.Ended), max(y.Asked, y.Answered, y.Ended)
+			xs, ys := max(x.Asked, x.Answered), max(y.Asked, y.Answered)
 			if xs != ys {
 				return int(ys - xs)
 			}
