@@ -70,6 +70,14 @@ uses the build from step 3.
     brings its own H.264 path for the browser, which turns each WebCodecs
     picture into RGB in WebAssembly; the page keeps its own, which draws the
     picture on the GPU (ADR 0008), and the release's path is not used.
+  - Measured before the move, against `abfc97b`, on Windows Server 2025 with
+    its defaults (H.264 off), in one Windows session, the two modules served
+    alike and run in turn: the same picture, the same pictures per second and
+    browser CPU while scrolling, the same time to the first picture, and
+    scroll to picture 57.8 ms against 61.8 ms. Windows' own reply, 50 to 60
+    ms, is most of that time and moves by up to 10 ms between sets of runs;
+    the part the module does was the same or faster in every set. The
+    numbers and the method are in the pull request that made the move.
   - The proxy and the test peer move with it, with no change in what they
     do:
     - The proxy's lock takes `rustls` 0.23.49: `sspi` 0.24, which IronRDP's
