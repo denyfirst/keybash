@@ -342,7 +342,8 @@ server with its picture and colour, the account, and what it allows.
 - **Upload:** the **Upload** button, or drop files from your computer onto
   the folder. A name already there asks before it is replaced. An upload goes
   to a hidden name first and takes its real name only when complete, so a
-  cancelled one leaves nothing behind.
+  cancelled one leaves nothing behind. Neither does one cut short by a
+  closed tab or a lost network, as long as the server still answers.
 - **New folder**, **Rename** (F2) and **Delete** (only files and empty
   folders).
 - **Transfers** shows each file's progress, speed and a cancel. One thing moves

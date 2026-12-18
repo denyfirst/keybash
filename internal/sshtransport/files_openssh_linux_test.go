@@ -290,3 +290,53 @@ func TestFilesWorkerAgainstOpenSSH(t *testing.T) {
 	_ = parent.Close()
 	endsWithin(t, done)
 }
+
+// The link to the page ending in the middle of an upload, as when its tab
+// is closed: the worker removes the hidden part over the SFTP stream that
+// still works, and ends. Nothing is left under the real name either.
+func TestFilesWorkerRemovesThePartWhenTheLinkEnds(t *testing.T) {
+	server := sftpServer(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve := func(channel ssh.Channel) {
+		command := exec.Command(server)
+		command.Dir, command.Stdin, command.Stdout, command.Stderr = home, channel, channel, io.Discard
+		_ = command.Run()
+		_ = channel.Close()
+	}
+	parent, _, done := filesWorkerFixture(t, kindFiles, "both", serve)
+	if kind, _ := readFrameWithin(t, parent); kind != frameReady {
+		t.Fatal("not ready")
+	}
+	w := &workerFiles{t: t, conn: parent}
+	body := make([]byte, 40*terminalweb.FileChunk)
+	id := w.send(terminalweb.FileRequest{Op: terminalweb.OpPut, Path: home + "/cut.bin", Size: uint64(len(body))})
+	kind, frame := readFrameWithin(t, parent)
+	if got, _, ok := decodeAccept(frame); kind != frameFileAccept || !ok || got != id {
+		t.Fatalf("no go-ahead: %d", kind)
+	}
+	for sent := 0; sent < 4*terminalweb.FileChunk; sent += terminalweb.FileChunk {
+		if writeWorkerFrame(parent, frameFileData, body[sent:sent+terminalweb.FileChunk]) != nil {
+			t.Fatal("data write failed")
+		}
+	}
+	// The part is there while the upload runs.
+	parts := 0
+	list, _ := os.ReadDir(home)
+	for _, entry := range list {
+		if strings.HasPrefix(entry.Name(), ".keybash-upload-") {
+			parts++
+		}
+	}
+	if parts != 1 {
+		t.Fatalf("%d hidden parts while uploading", parts)
+	}
+	_ = parent.Close()
+	endsWithin(t, done)
+	noParts(t, home)
+	if _, err := os.Stat(home + "/cut.bin"); !os.IsNotExist(err) {
+		t.Fatal("an upload cut short left a file under its name")
+	}
+}
