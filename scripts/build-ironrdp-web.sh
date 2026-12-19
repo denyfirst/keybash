@@ -74,6 +74,13 @@ fi
 cargo build --locked --offline --release --target wasm32-unknown-unknown -p ironrdp-web \
   --message-format=json-render-diagnostics > "${work}/build.json"
 python3 "${repo}/scripts/rust-advisories.py" built < "${work}/build.json" > "${work}/built.txt"
+# Every licence text of those crates, and Rust's own list for its standard
+# library, which is compiled in too.
+python3 "${repo}/scripts/rust-licences.py" --manifest "${src}/Cargo.toml" --package ironrdp-web \
+  --target wasm32-unknown-unknown --built "${work}/built.txt" > "${work}/licences.txt"
+library="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
+grep -q '<h1>Copyright notices for The Rust Standard Library</h1>' "${library}" ||
+  { echo "Rust ${rust} has no licence list for its standard library" >&2; exit 1; }
 mkdir -m 0755 -- "${out}"
 wasm-bindgen --target web --no-typescript --out-dir "${out}" \
   "${CARGO_TARGET_DIR}/wasm32-unknown-unknown/release/ironrdp_web.wasm"
@@ -92,6 +99,8 @@ PY
 cp "${src}/LICENSE-MIT" "${out}/IRONRDP-LICENSE-MIT"
 cp "${src}/LICENSE-APACHE" "${out}/IRONRDP-LICENSE-APACHE"
 cp "${work}/crates.txt" "${out}/CRATES.txt"
+cp "${work}/licences.txt" "${out}/IRONRDP-CRATES-LICENSES.txt"
+cp "${library}" "${out}/RUST-LIBRARY-LICENSES.html"
 cp "${work}/built.txt" "${out}/BUILT.txt"
 cp "${src}/Cargo.lock" "${out}/Cargo.lock"
 cd "${out}"

@@ -93,7 +93,8 @@ to rule out both.
 
 - Every Rust crate the browser module and the RDP proxy build with is already
   checked against an allowlist that combines into AGPL-3.0
-  (`scripts/rust-licences.py`).
+  (`scripts/rust-licences.py`). Since 20 December 2026 their licence texts
+  ship too.
 - **Before the first release,** the same check covers every shipped Go module
   and browser dependency, in both repositories. It is its own change. In this
   repository it is `internal/publication/licences_test.go` since

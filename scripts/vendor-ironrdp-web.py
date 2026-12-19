@@ -21,6 +21,8 @@ FILES = [
     "IRONRDP-LICENSE-MIT",
     "IRONRDP-LICENSE-APACHE",
     "CRATES.txt",
+    "IRONRDP-CRATES-LICENSES.txt",
+    "RUST-LIBRARY-LICENSES.html",
 ]
 MOST = {"ironrdp_web_bg.wasm": 16 * 1024 * 1024}
 DEFAULT_MOST = 1024 * 1024
