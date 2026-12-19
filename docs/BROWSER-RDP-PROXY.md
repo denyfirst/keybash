@@ -111,6 +111,17 @@ The proxy relays both ways and checks what it passes on
     ends the session as "refused". Today's guacd path never asks for them.
 - `drdynvc` chunks must come in order, uncompressed, and a message is at most
   16 MiB.
+- Neither side may have the other gather more than 64 MiB of a message that
+  comes in parts (`MAX_GATHERED`, since 19 December). IronRDP in the page has
+  no such bound at the pinned commit, so a hostile Windows server could fill
+  the page's memory by never finishing one. The largest desktop's picture,
+  full HD at 200%, is 32 MiB with no compression.
+  - A dynamic channel message counts as the whole its first part declares.
+  - A fast-path update from Windows counts as its fragments so far.
+  - The proxy checks this because every byte from Windows passes it, and the
+    browser's module stays as it is. After the pin, IronRDP bounds dynamic
+    channel messages itself, also at 64 MiB (#2593); its fast-path fragments
+    still have no bound there.
 - Anything malformed, oversized or out of order ends the session as
   "refused".
 - On `drdynvc`, Windows may ask for any dynamic channel, but the browser may

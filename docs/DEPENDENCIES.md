@@ -124,7 +124,7 @@ uses the build from step 3.
     - Picture: two test pictures drawn on the Windows desktop, scored
       against the same pixels made locally, come out at 45.38 dB PSNR
       instead of 43.13 (a smooth one) and 32.32 dB instead of 32.12 (a
-      noisy one), the same in every run.
+      noisy one). The runs agree to 0.01 dB.
     - Speed, the same bytes into both modules: one recorded session (1,770
       messages: the first picture, scrolling, a line typed in PowerShell,
       the two pictures and a resize) fed to each module with no Windows
@@ -133,7 +133,10 @@ uses the build from step 3.
       script time is 9% lower, the scrolling part is handled 13% faster, and
       both draw the same 1,719 frames. Windows sent no Planar there.
     - Speed, live: while scrolling, the same pictures per second (11.0) and
-      browser CPU (0.46 cores).
+      browser CPU (0.46 cores). Two small parts of the 70 ms from a turn of
+      the wheel to its picture went up: the module's own, 0.6 to 0.9 ms, and
+      from Windows' answer to the picture, 2.0 to 2.7 ms. The same bytes fed
+      to both modules do not show that, and its cause is not established.
   - When the pin moves to a release that holds them, the file goes: it no
     longer applies there, so the build stops until it is removed.
 - Keybash's patch, `ironrdp/graphics-pipeline.diff`, is the change measured in

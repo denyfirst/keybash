@@ -106,6 +106,8 @@ refusals! {
     Setup = 60 => "setup",
     TrustFiles = 61 => "trust files",
     Internal = 62 => "proxy internal",
+    DynamicChannelTooLarge = 63 => "dynamic channel message too large",
+    FastPathTooLarge = 64 => "fast-path update too large",
 }
 
 #[cfg(test)]
