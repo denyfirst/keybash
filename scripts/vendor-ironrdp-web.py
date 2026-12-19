@@ -4,9 +4,10 @@
     vendor-ironrdp-web.py --check OUT    fail unless what is vendored is OUT
 
 OUT is the build script's output directory. Its SHA256SUMS must match the
-files, and the manifest records the pin they came from: IronRDP's commit,
-Keybash's patch, Rust and wasm-bindgen. CI runs --check on a fresh build, so
-a vendored module can only change through the pinned source and the patch.
+files, and the manifest records the pin they came from: IronRDP's commit, the
+patches in the order the build applies them, Rust and wasm-bindgen. CI runs
+--check on a fresh build, so a vendored module can only change through the
+pinned source and the patches.
 """
 from pathlib import Path
 import argparse
@@ -41,11 +42,19 @@ def pin(repo):
         values[key] = found[0]
     if not re.fullmatch(r"[0-9a-f]{40}", values["commit"]):
         raise SystemExit("build-ironrdp-web.sh does not pin a full commit")
-    patch = (repo / "ironrdp/graphics-pipeline.diff").read_bytes()
+    found = re.findall(r"^patches='([^']*)'$", script, re.MULTILINE)
+    names = found[0].split() if len(found) == 1 else []
+    if not names or len(set(names)) != len(names):
+        raise SystemExit("build-ironrdp-web.sh does not name its patches once each")
+    patches = []
+    for name in names:
+        if not re.fullmatch(r"ironrdp/[a-z0-9-]+\.diff", name):
+            raise SystemExit(f"build-ironrdp-web.sh names a patch outside ironrdp/: {name}")
+        patches.append({"file": name, "sha256": sha256((repo / name).read_bytes())})
     return {
-        "project": "IronRDP browser client (ironrdp-web), with Keybash's patch",
+        "project": "IronRDP browser client (ironrdp-web), with the patches in ironrdp/",
         "commit": values["commit"],
-        "patch_sha256": sha256(patch),
+        "patches": patches,
         "rust": values["rust"],
         "wasm_bindgen": values["bindgen"],
     }

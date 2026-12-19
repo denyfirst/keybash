@@ -262,7 +262,7 @@ jobs:
   ironrdp-web:
     name: IronRDP browser build
     runs-on: ubuntu-24.04
-    # Two release builds plus the tools: about 25 minutes.
+    # Two release builds, IronRDP's core tests and the tools: about 25 minutes.
     timeout-minutes: 60
     permissions:
       contents: read
