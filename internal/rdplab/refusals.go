@@ -73,6 +73,8 @@ var proxyRefusals = map[byte]string{
 	60: "setup",
 	61: "trust files",
 	62: "proxy internal",
+	63: "dynamic channel message too large",
+	64: "fast-path update too large",
 }
 
 // proxyFrameRefused is the gateway's own refusal of what the proxy sent: a
