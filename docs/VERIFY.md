@@ -68,7 +68,8 @@ older release cannot stand in for it.
 
 Both archives unpack into one directory, `keybash_${V}_linux_amd64`. That
 directory is a stage that `install.sh` and `upgrade.sh` take as they are. It
-holds their scripts too, so the server needs no checkout:
+holds their scripts too, so the server needs no checkout. Keybash's licence is
+there as `LICENSE`, and those of the work it contains are in `licences/`:
 
 ```sh
 tar -xzf "keybash_${V}_linux_amd64.tar.gz"

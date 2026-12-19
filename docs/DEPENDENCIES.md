@@ -7,16 +7,30 @@ Keybash is licensed under the GNU Affero General Public License v3.0
 modified Keybash for others must offer those users its source.
 
 Every licence of code Keybash ships or vendors can be combined into AGPL-3.0
-code. Each notice ships beside its code in `docs/third-party/` or `web/vendor/`.
+code. `third-party/README.md` lists each component, its licence and its text.
 
-| Licence | Components |
-|---|---|
-| MIT OR Apache-2.0 | IronRDP: the vendored browser client and Keybash's RDP proxy, whose other crates `scripts/rust-licences.py` checks against a fixed list |
-| BSD-3-Clause | `golang.org/x/crypto`, `x/sys`, `x/term` |
-| MIT | bbolt, xterm and its WebGL addon, the SecLists password list; creack/pty in tests only |
-| ISC | coder/websocket |
-| OFL-1.1 | the Schibsted Grotesk font, a separate file |
-| CC0-1.0 | Simple Icons |
+Since 19 December 2026 the list is checked and goes out with every release:
+
+- **Go modules and browser files:** `internal/publication/licences_test.go`
+  asks Go which modules the released programs contain. Each must be on the
+  list with its own licence file, byte for byte, and so must Go itself and
+  every package in `web/vendor/`. Each text must be exactly the licence the
+  list names; one added sentence stops the test until a person reads it.
+- **Releases:** `scripts/build-release.sh` puts `LICENSE`, the list and every
+  text it names into the programs' archive, and refuses to build without one.
+  Until this change the archives carried none. No release had been published.
+- **Rust crates:** `scripts/rust-licences.py` checks each crate's declared
+  licence against a fixed list. Their texts do not ship yet.
+- **Ubuntu's files in the RDP runtime** (`setpriv`, the C library, `libcap-ng`
+  and `libgcc`) are GPL and LGPL. Their texts and their source must be
+  offered with the runtime.
+
+The last two must be done before the first release.
+
+xterm's two packages contain helpers from Visual Studio Code, which xterm's own
+licence file does not mention. Microsoft's MIT notice is on the list for them.
+`creack/pty` is used by tests only, and no program contains `x/term`, so
+neither is on the list.
 
 Apache-2.0 code can be combined into GPLv3-family works, but not the other
 way round. FreeRDP and guacamole-server (Apache-2.0) left with guacd on
@@ -555,9 +569,9 @@ extended crypto module, maintained through the Go project. It requires Go
 `golang.org/x/crypto/ssh`. Use `go mod verify` and the checksum database; no
 vendored protocol fork, custom crypto or external SSH executable is introduced.
 
-License: BSD-3-Clause. Original license texts for crypto, sys and term are in
-`third-party/`; ship applicable notices with future artifacts. Keybash's own
-licence is AGPL-3.0 since 2026-11-13 (see Licence above).
+License: BSD-3-Clause. The original license texts for crypto and sys are in
+`third-party/` and ship with each release. Keybash's own licence is AGPL-3.0
+since 2026-11-13 (see Licence above).
 
 The graph now selects `x/sys v0.50.0`, `x/term v0.48.0`, `x/net v0.62.0` and
 `x/text v0.44.0` (x/crypto is v0.59.0 since 2026-11-13). `x/sys` supplies architecture-dependent CPU support. `x/term`

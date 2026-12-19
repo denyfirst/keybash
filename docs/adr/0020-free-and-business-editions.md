@@ -95,7 +95,9 @@ to rule out both.
   checked against an allowlist that combines into AGPL-3.0
   (`scripts/rust-licences.py`).
 - **Before the first release,** the same check covers every shipped Go module
-  and browser dependency, in both repositories. It is its own change.
+  and browser dependency, in both repositories. It is its own change. In this
+  repository it is `internal/publication/licences_test.go` since
+  19 December 2026, and a release carries the texts.
 
 ### Contributions
 
