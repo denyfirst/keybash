@@ -49,6 +49,16 @@ done
 for script in install.sh upgrade.sh uninstall.sh; do
   cp "scripts/${script}" "${stage}/scripts/${script}"
 done
+# Keybash's licence, and the list of the work its programs contain with every
+# licence text it names; a release never goes out without one of them.
+cp LICENSE "${stage}/LICENSE"
+mkdir "${stage}/licences"
+cp docs/third-party/* web/vendor/*-LICENSE.txt web/vendor/ironrdp/IRONRDP-LICENSE-* "${stage}/licences/"
+texts="$(sed -n 's/^| .* | .* | \(`.*`\) |$/\1/p' docs/third-party/README.md | tr -d '`,')"
+test -n "${texts}" || refuse 'the list of licences names no text'
+for text in ${texts}; do
+  test -s "${stage}/licences/${text}" || refuse "the licence text ${text} is missing"
+done
 printf '%s\n' "${commit}" > "${stage}/source-revision"
 go run ./cmd/keybash-release-pack -root "${work}/programs" -top "${name}" -time "${when}" -out "${out}/${name}.tar.gz"
 
