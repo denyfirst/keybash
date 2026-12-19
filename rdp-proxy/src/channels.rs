@@ -7,7 +7,8 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use ironrdp_core::decode;
+use ironrdp_core::{ReadCursor, decode, decode_cursor};
+use ironrdp_pdu::fast_path::{FastPathHeader, FastPathUpdatePdu, Fragmentation};
 use ironrdp_pdu::x224::{X224, X224Data};
 use ironrdp_pdu::{Action, find_size, mcs};
 
@@ -33,6 +34,15 @@ const DISPLAY: &str = "Microsoft::Windows::RDS::DisplayControl";
 
 /// The largest whole message on `drdynvc`, chunks together.
 const MAX_SVC_MESSAGE: u32 = 16 * 1024 * 1024;
+
+/// The most a side may have the other gather for one message that comes in
+/// parts: the whole a dynamic channel message declares in its first part, or
+/// the fast-path fragments sent so far. The browser's IronRDP bounds neither
+/// at the pinned commit, so without this a hostile Windows server could fill
+/// the page's memory by never finishing one. The largest desktop's picture,
+/// full HD at 200%, is 32 MiB with no compression at all; 64 MiB is also what
+/// IronRDP takes for a dynamic channel message after the pin (its #2593).
+pub const MAX_GATHERED: usize = 64 * 1024 * 1024;
 
 // Static virtual channel chunk flags (MS-RDPBCGR 2.2.6.1.1).
 const CHANNEL_FLAG_FIRST: u32 = 0x01;
@@ -103,6 +113,8 @@ pub struct Channels {
     dvc: HashMap<u32, Dvc>,
     from_server: Chunks,
     from_browser: Chunks,
+    /// The bytes of Windows' unfinished fast-path update, fragments together.
+    fast_path: usize,
     /// The account the proxy signed in with: user name and domain.
     account: Option<(String, Option<String>)>,
     /// Whether the browser's Client Info has passed, written again.
@@ -122,6 +134,7 @@ impl Channels {
             dvc: HashMap::new(),
             from_server: Chunks::default(),
             from_browser: Chunks::default(),
+            fast_path: 0,
             account: None,
             client_info: false,
         }
@@ -138,7 +151,8 @@ impl Channels {
     /// Checks one PDU from Windows before it goes to the browser.
     pub fn server_pdu(&mut self, action: Action, pdu: &[u8]) -> Result<Pass, Refusal> {
         if action == Action::FastPath {
-            return Ok(Pass::Unchanged); // output updates; they carry no channel data
+            // Output updates; they carry no channel data.
+            return self.fast_path_output(pdu).map(|()| Pass::Unchanged);
         }
         if self.io.is_none() {
             return self.connect_response(pdu).map(|()| Pass::Unchanged);
@@ -275,6 +289,31 @@ impl Channels {
         Ok(())
     }
 
+    /// Windows' fast-path updates (MS-RDPBCGR 2.2.9.1.2). One may come in
+    /// fragments, which the browser keeps until the last; the page asks for no
+    /// compression, so it keeps the bytes counted here. What does not decode
+    /// is left to the browser, whose decoder this is: it keeps none of it.
+    fn fast_path_output(&mut self, pdu: &[u8]) -> Result<(), Refusal> {
+        let mut src = ReadCursor::new(pdu);
+        if decode_cursor::<FastPathHeader>(&mut src).is_err() {
+            return Ok(());
+        }
+        while !src.is_empty() {
+            let Ok(update) = decode_cursor::<FastPathUpdatePdu<'_>>(&mut src) else {
+                break;
+            };
+            self.fast_path = match update.fragmentation {
+                Fragmentation::Single | Fragmentation::Last => 0,
+                Fragmentation::First => update.data.len(),
+                Fragmentation::Next => self.fast_path.saturating_add(update.data.len()),
+            };
+            if self.fast_path > MAX_GATHERED {
+                return Err(Refusal::FastPathTooLarge);
+            }
+        }
+        Ok(())
+    }
+
     /// One chunk of a `drdynvc` message. Its dynamic channel PDU starts in the
     /// first chunk, so that is where it is checked; the rest follow it.
     fn svc(&mut self, from_server: bool, data: &[u8]) -> Result<(), Refusal> {
@@ -307,18 +346,13 @@ impl Channels {
     fn dynamic(&mut self, from_server: bool, pdu: &[u8]) -> Result<(), Refusal> {
         let (&header, rest) = pdu.split_first().ok_or(Refusal::DynamicChannelPdu)?;
         let cmd = header >> 4;
-        let id_size = match header & 0x03 {
-            0 => 1,
-            1 => 2,
-            2 => 4,
-            _ => return Err(Refusal::DynamicChannelPdu),
-        };
+        if header & 0x03 == 0x03 {
+            return Err(Refusal::DynamicChannelPdu);
+        }
         if cmd == 0x05 {
             return Ok(()); // capabilities, both ways
         }
-        let id_bytes = rest.get(..id_size).ok_or(Refusal::DynamicChannelPdu)?;
-        let id = id_bytes.iter().rev().fold(0u32, |n, &b| n << 8 | u32::from(b));
-        let body = &rest[id_size..];
+        let (id, body) = sized_number(header, rest).ok_or(Refusal::DynamicChannelPdu)?;
         match (cmd, from_server) {
             // Create: Windows names the channel; the browser answers.
             (0x01, true) => {
@@ -357,6 +391,15 @@ impl Channels {
                     }
                     display_layout(body)
                 }
+                // The first part of a message says how long the whole is, and
+                // the other side gathers that much, compressed or not.
+                Some(Dvc::Open { .. }) if cmd == 0x02 || cmd == 0x06 => {
+                    let (whole, _) = sized_number(header >> 2, body).ok_or(Refusal::DynamicChannelPdu)?;
+                    if usize::try_from(whole).unwrap_or(usize::MAX) > MAX_GATHERED {
+                        return Err(Refusal::DynamicChannelTooLarge);
+                    }
+                    Ok(())
+                }
                 Some(Dvc::Open { .. }) => Ok(()),
                 _ => Err(Refusal::DynamicChannelNotOpen),
             },
@@ -368,6 +411,19 @@ impl Channels {
             _ => Err(Refusal::DynamicChannelCommand),
         }
     }
+}
+
+/// A number at the start of `bytes`, little-endian, of the size the low two
+/// bits of `size` give (MS-RDPEDYC 2.2: one, two or four bytes), and the rest.
+fn sized_number(size: u8, bytes: &[u8]) -> Option<(u32, &[u8])> {
+    let size = match size & 0x03 {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        _ => return None,
+    };
+    let (number, rest) = bytes.split_at_checked(size)?;
+    Some((number.iter().rev().fold(0, |n, &b| n << 8 | u32::from(b)), rest))
 }
 
 /// The Client Info's optional fields, in their fixed order, up to and without
@@ -640,6 +696,131 @@ pub(crate) mod tests {
         server(&mut c, create_request(5, GRAPHICS)).expect("ask");
         assert!(server(&mut c, create_request(5, GRAPHICS)).is_err());
         assert!(browser(&mut c, create_response(6, 0)).is_err());
+    }
+
+    /// A desktop whose browser opened the graphics channel as number 3.
+    fn graphics_open() -> Channels {
+        let mut c = connected();
+        server(&mut c, create_request(3, GRAPHICS)).expect("create graphics");
+        browser(&mut c, create_response(3, 0)).expect("open graphics");
+        c
+    }
+
+    /// The first part of a message on channel 3, `whole` bytes in all, as
+    /// IronRDP writes it.
+    fn data_first(whole: u32, compressed: bool) -> Vec<u8> {
+        use ironrdp_dvc::pdu::{DataFirstCompressedPdu, DataFirstPdu, DrdynvcDataPdu};
+        let part = vec![0xE0, 0x06, 1, 2];
+        let pdu = if compressed {
+            DrdynvcDataPdu::DataFirstCompressed(DataFirstCompressedPdu::new(3, whole, part))
+        } else {
+            DrdynvcDataPdu::DataFirst(DataFirstPdu::new(3, whole, part))
+        };
+        encode_vec(&pdu).expect("data first")
+    }
+
+    /// The whole a message declares in its first part is bounded, in each size
+    /// its number comes in, compressed or not, both ways.
+    #[test]
+    fn a_declared_message_is_never_larger_than_a_side_may_gather() {
+        let most = u32::try_from(MAX_GATHERED).expect("small");
+        assert_eq!(most, 67_108_864);
+        for compressed in [false, true] {
+            for whole in [64, 255, 256, 65_535, 65_536, 33_177_600, most] {
+                let first = data_first(whole, compressed);
+                assert_eq!(first[0] >> 4, if compressed { 0x06 } else { 0x02 });
+                server(&mut graphics_open(), first.clone()).expect("within the bound");
+                browser(&mut graphics_open(), first).expect("within the bound");
+            }
+            for whole in [most + 1, u32::MAX] {
+                let first = data_first(whole, compressed);
+                let refused = Err(Refusal::DynamicChannelTooLarge);
+                assert_eq!(server(&mut graphics_open(), first.clone()), refused, "{whole}");
+                assert_eq!(browser(&mut graphics_open(), first), refused, "{whole}");
+            }
+        }
+        // A message goes on after its first part, and another follows it.
+        let mut c = graphics_open();
+        for _ in 0..3 {
+            server(&mut c, data_first(most, false)).expect("first");
+            server(&mut c, data(3, &[9; 1500])).expect("the next part");
+        }
+        // The number cut short, and the size that stands for none.
+        for cut in [
+            vec![0x20, 3],
+            vec![0x24, 3, 1],
+            vec![0x28, 3, 1, 2, 3],
+            vec![0x2C, 3, 1, 2, 3, 4],
+        ] {
+            assert_eq!(server(&mut graphics_open(), cut), Err(Refusal::DynamicChannelPdu));
+        }
+        // On a channel not open it is that which ends the session, as before.
+        assert_eq!(
+            server(&mut connected(), data_first(u32::MAX, false)),
+            Err(Refusal::DynamicChannelNotOpen)
+        );
+    }
+
+    /// One fast-path output PDU holding these updates: (fragmentation, size).
+    fn fast_path(updates: &[(Fragmentation, usize)]) -> Vec<u8> {
+        use ironrdp_pdu::fast_path::{EncryptionFlags, UpdateCode};
+        let data = vec![0; updates.iter().map(|(_, size)| *size).max().unwrap_or(0)];
+        let body: Vec<u8> = updates
+            .iter()
+            .flat_map(|(fragmentation, size)| {
+                encode_vec(&FastPathUpdatePdu {
+                    fragmentation: *fragmentation,
+                    update_code: UpdateCode::SurfaceCommands,
+                    compression_flags: None,
+                    compression_type: None,
+                    data: &data[..*size],
+                })
+                .expect("update")
+            })
+            .collect();
+        let header = FastPathHeader::new(EncryptionFlags::empty(), body.len());
+        [encode_vec(&header).expect("header"), body].concat()
+    }
+
+    /// Fragments of one fast-path update are bounded together, and only those:
+    /// a whole update, a last fragment or a new first one starts the count over.
+    #[test]
+    fn fast_path_fragments_are_never_more_than_a_side_may_gather() {
+        use Fragmentation::{First, Last, Next, Single};
+        const PART: usize = 16 * 1024;
+        let send =
+            |c: &mut Channels, updates: &[(Fragmentation, usize)]| c.server_pdu(Action::FastPath, &fast_path(updates));
+        let next = fast_path(&[(Next, PART)]);
+        // Up to the bound exactly, in as many fragments as that takes.
+        let filled = || {
+            let mut c = connected();
+            send(&mut c, &[(First, PART)]).expect("first");
+            for _ in 1..MAX_GATHERED / PART {
+                c.server_pdu(Action::FastPath, &next).expect("within the bound");
+            }
+            assert_eq!(c.fast_path, MAX_GATHERED);
+            c
+        };
+        assert_eq!(send(&mut filled(), &[(Next, 1)]), Err(Refusal::FastPathTooLarge));
+        // The same with the fragment behind another update in its PDU.
+        assert_eq!(
+            send(&mut filled(), &[(Next, 0), (Next, 1)]),
+            Err(Refusal::FastPathTooLarge)
+        );
+        for (end, kept) in [(Last, 0), (Single, 0), (First, 10)] {
+            let mut c = filled();
+            send(&mut c, &[(end, 10)]).expect("the update ends or another starts");
+            assert_eq!(c.fast_path, kept, "{end:?}");
+            send(&mut c, &[(First, PART)]).expect("first");
+            c.server_pdu(Action::FastPath, &next).expect("a new count");
+            assert_eq!(c.fast_path, 2 * PART);
+        }
+        // What does not decode passes as before and forgets nothing.
+        let mut c = filled();
+        for broken in [&[][..], &[0x00], &[0x00, 0x03, 0x00], &[0x00, 0x04, 0x24, 0xFF]] {
+            assert_eq!(c.server_pdu(Action::FastPath, broken), Ok(Pass::Unchanged));
+        }
+        assert_eq!(send(&mut c, &[(Next, 1)]), Err(Refusal::FastPathTooLarge));
     }
 
     #[test]

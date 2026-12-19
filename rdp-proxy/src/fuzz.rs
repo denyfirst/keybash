@@ -14,7 +14,7 @@ use ironrdp_core::{decode, encode_vec};
 use ironrdp_pdu::x224::{X224, X224Data};
 use ironrdp_pdu::{Action, mcs, nego};
 
-use crate::channels::{Channels, MAX_PDU, Pass, Splitter};
+use crate::channels::{Channels, MAX_GATHERED, MAX_PDU, Pass, Splitter};
 use crate::clipboard::{Clipboard, MAX_TEXT};
 
 /// xorshift64*: small, fixed seeds, the same run every time.
@@ -243,6 +243,13 @@ fn corpus() -> Vec<(bool, u16, Vec<u8>)> {
         (false, DRDYNVC, vec![0x10, 9, 0xFF, 0xFF, 0xFF, 0xFF]),
         (true, DRDYNVC, vec![0x30, 3, 1, 2, 3, 4, 5, 6, 7, 8]),
         (false, DRDYNVC, vec![0x30, 3, 1, 2]),
+        // A message in two parts, its whole in one, two and four bytes.
+        (true, DRDYNVC, vec![0x20, 3, 5, 1, 2, 3]),
+        (true, DRDYNVC, vec![0x30, 3, 4, 5]),
+        (true, DRDYNVC, vec![0x24, 3, 5, 0, 1, 2, 3]),
+        (true, DRDYNVC, vec![0x30, 3, 4, 5]),
+        (true, DRDYNVC, vec![0x28, 3, 5, 0, 0, 0, 1, 2, 3]),
+        (true, DRDYNVC, vec![0x30, 3, 4, 5]),
         (false, DRDYNVC, display_layout(1280, 720, 100)),
         (true, DRDYNVC, vec![0x40, 9]),
         (true, CLIPRDR, clip_caps()),
@@ -286,6 +293,28 @@ fn check_instead(pdus: &[Vec<u8>]) {
             "a message over the limit"
         );
     }
+}
+
+/// A `drdynvc` message that passed, read by IronRDP as the browser reads it,
+/// declares no more than the browser may be made to gather.
+fn check_gathered(pdu: &[u8]) {
+    use ironrdp_dvc::pdu::{DrdynvcDataPdu, DrdynvcServerPdu};
+    let Ok(X224(mcs::McsMessage::SendDataIndication(d))) = decode::<X224<mcs::McsMessage<'_>>>(pdu) else {
+        return;
+    };
+    // Only a first chunk starts a message.
+    if d.channel_id != DRDYNVC || d.user_data.get(4).is_none_or(|flags| flags & 1 == 0) {
+        return;
+    }
+    let whole = match decode::<DrdynvcServerPdu>(&d.user_data[8..]) {
+        Ok(DrdynvcServerPdu::Data(DrdynvcDataPdu::DataFirst(first))) => first.length(),
+        Ok(DrdynvcServerPdu::Data(DrdynvcDataPdu::DataFirstCompressed(first))) => first.length(),
+        _ => return,
+    };
+    assert!(
+        usize::try_from(whole).expect("small") <= MAX_GATHERED,
+        "a message over the bound passed"
+    );
 }
 
 /// Windows and the browser in turn: a valid start, then mutated messages,
@@ -337,7 +366,12 @@ fn channel_checks_survive_mutated_desktops() {
                     check_instead(&pdus);
                     passed += 1;
                 }
-                Ok(Pass::Unchanged) => passed += 1,
+                Ok(Pass::Unchanged) => {
+                    if from_server && action == Action::X224 {
+                        check_gathered(&pdu);
+                    }
+                    passed += 1;
+                }
                 Err(_) => {
                     refused += 1;
                     break;
@@ -346,6 +380,35 @@ fn channel_checks_survive_mutated_desktops() {
         }
     }
     assert!(passed > 0 && refused > 0, "{passed} passed, {refused} refused");
+}
+
+/// Windows' fast-path output, mutated: the browser's decoder judges it, so
+/// the proxy passes whatever it cannot read, and a few PDUs never reach the
+/// bound on fragments.
+#[test]
+fn fast_path_output_passes_however_broken() {
+    let mut rng = Rng(0x6B65_7962_6173_6806);
+    // Update headers: the code in the low four bits, then the fragmentation
+    // (whole, last, first, next) and the compression, two bits each.
+    let seeds: [&[u8]; 5] = [
+        &[0x00, 0x08, 0x05, 0x00, 0x00, 0x04, 0x00, 0x00],
+        &[0x00, 0x08, 0x24, 0x03, 0x00, 1, 2, 3],
+        &[0x00, 0x08, 0x34, 0x03, 0x00, 4, 5, 6],
+        &[0x00, 0x80, 0x0D, 0x14, 0x01, 0x00, 7, 0x24, 0x02, 0x00, 8, 9, 0x00],
+        &[0x00, 0x09, 0xB4, 0x23, 0x03, 0x00, 1, 2, 3],
+    ];
+    for _ in 0..rounds() {
+        let mut c = Channels::new(vec!["drdynvc".into()], false);
+        for _ in 0..8 {
+            let pdu = if rng.chance(8) {
+                noise(&mut rng, MAX_PDU)
+            } else {
+                let seed = seeds[rng.below(seeds.len())];
+                mutate(&mut rng, seed)
+            };
+            assert_eq!(c.server_pdu(Action::FastPath, &pdu), Ok(Pass::Unchanged));
+        }
+    }
 }
 
 /// The clipboard alone, with messages split into chunks at random, both

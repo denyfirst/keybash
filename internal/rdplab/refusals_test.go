@@ -37,6 +37,8 @@ func TestProxyStreamNamesTheProxysRefusal(t *testing.T) {
 		{[]byte{5, 1, 58}, terminalweb.Refusal{Side: "browser", What: "handshake too slow"}},
 		{[]byte{5, 2, 55}, terminalweb.Refusal{Side: "windows", What: "certificate or TLS"}},
 		{[]byte{5, 3, 62}, terminalweb.Refusal{Side: "keybash", What: "proxy internal"}},
+		{[]byte{5, 2, 63}, terminalweb.Refusal{Side: "windows", What: "dynamic channel message too large"}},
+		{[]byte{5, 2, 64}, terminalweb.Refusal{Side: "windows", What: "fast-path update too large"}},
 	} {
 		reason, refusal, refused := proxyEndOf(t, c.payload)
 		if reason != terminalweb.ReasonRefused || !refused || refusal != c.want {
@@ -99,7 +101,7 @@ func TestProxyStreamNamesUnknownCodesUnknownAndNeverEchoes(t *testing.T) {
 		{[]byte{5, 0, 31}, "unknown", "clipboard format list"},
 		{[]byte{5, 4, 31}, "unknown", "clipboard format list"},
 		{[]byte{5, 2, 0}, "windows", "unknown"},
-		{[]byte{5, 2, 63}, "windows", "unknown"},
+		{[]byte{5, 2, byte(len(proxyRefusals) + 1)}, "windows", "unknown"},
 		{[]byte{5, 255, 255}, "unknown", "unknown"},
 	} {
 		_, refusal, refused := proxyEndOf(t, c.payload)
