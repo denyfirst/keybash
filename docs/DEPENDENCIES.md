@@ -229,8 +229,10 @@ uses the build from step 3.
   - The build records every crate cargo really compiled (`BUILT.txt`).
   - `cargo audit` reads IronRDP's whole lock, which also holds its native
     tools and tests. `scripts/rust-advisories.py` fails on any advisory of any
-    kind on a compiled crate, unless the script names it with the reason it
-    does not apply.
+    kind on a compiled crate, unless it is reviewed, with the reason it does
+    not apply. Since 20 December the reviews are in
+    `scripts/pin-decisions.json`, each with a day to look again
+    (`STAYING-CURRENT.md`); "the script" below means that list.
   - On 17 November the lock had 18 vulnerabilities and 15 warnings: in
     hickory (DNS), zstd, libz-sys, rsa, and five unmaintained crates. Of these
     the browser build compiles only `rsa` 0.10.0-rc.18, whose RUSTSEC-2023-0071
@@ -269,7 +271,10 @@ uses the build from step 3.
     `iso7816` uses only `heapless::Vec<u8, N>`, and a `u8` has no drop. Nor
     does anything sign in with a smart card: the proxy uses NTLM with the
     stored password, and the page uses no CredSSP. They are reviewed in the
-    script until `sspi` or `iso7816` moves on.
+    script until `winscard` moves on: `iso7816` 0.2 already takes the fixed
+    `heapless`, but `winscard` 0.5.0 of 10 December still asks for
+    `iso7816` 0.1. Until 20 December the review named the wrong crate to
+    wait for.
   - On 29 November RUSTSEC-2026-0620 reported wrong scalar multiplication in
     `curve25519-dalek`'s AVX-512 backend, fixed in 5.1.0. It covers only
     x86_64, and only a build that selects that backend, by its cfg or the

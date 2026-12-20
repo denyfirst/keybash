@@ -6,49 +6,35 @@
   rust-advisories.py check --built BUILT.txt AUDIT.json
       Reads `cargo audit --json` for a whole lock. An advisory of any kind
       (vulnerability, unsound, unmaintained, yanked) on a compiled crate fails,
-      unless REVIEWED names it with the reason it does not apply. Advisories on
-      crates the build never compiled are listed, not fatal: IronRDP's lock also
-      holds its native tools and tests.
+      unless scripts/pin-decisions.json names it with the reason it does not
+      apply. Advisories on crates the build never compiled are listed, not
+      fatal: IronRDP's lock also holds its native tools and tests. It exits 3
+      when one fails, and 1 when a file cannot be read.
 """
 import argparse
 import json
+import re
 import sys
+from pathlib import Path
 
-# Advisory ID -> the crate it was reviewed for, with the reason beside it.
-REVIEWED = {
-    # chrono (unmaintained, informational: no known flaw, no fixed release).
-    # IronRDP's web crate links it only to switch on its wasmbind feature
-    # (`extern crate chrono as _`); nothing else the browser module compiles
-    # depends on it, and nothing calls it, so none of its code is reachable
-    # there (IronRDP's native glutin client also uses it, but is not built).
-    # Drop this line when IronRDP drops the crate (the freshness check watches
-    # its releases).
-    "RUSTSEC-2026-0543": "chrono",
-    # heapless 0.7.17 (nine "unsound" advisories of 18 November 2026, fixed
-    # only from 0.9.4). It comes only through iso7816 0.1.4, which winscard
-    # (sspi's smart-card emulation) uses, and iso7816 requires heapless 0.7, so
-    # no update can reach a fixed release. Each advisory names the functions
-    # affected: spsc, index_map, deque, history_buf, sorted_linked_list and the
-    # pools, and Vec's IntoIter drop when an element's own drop panics.
-    # iso7816 uses only heapless::Vec<u8, N> (new, try_from, writing bytes); a
-    # u8 has no drop, so none of these is reached. And neither the proxy nor
-    # the page signs in with a smart card: the proxy uses NTLM with the stored
-    # password, the page no CredSSP at all. Drop these lines when sspi or
-    # iso7816 moves to heapless 0.9.4 or later.
-    "RUSTSEC-2026-0574": "heapless",
-    "RUSTSEC-2026-0575": "heapless",
-    "RUSTSEC-2026-0576": "heapless",
-    "RUSTSEC-2026-0577": "heapless",
-    "RUSTSEC-2026-0578": "heapless",
-    "RUSTSEC-2026-0579": "heapless",
-    "RUSTSEC-2026-0580": "heapless",
-    "RUSTSEC-2026-0581": "heapless",
-    "RUSTSEC-2026-0582": "heapless",
-}
-# Reviews dropped when IronRDP's pin moved to ironrdp-v0.18.0, whose lock
-# holds the fixed releases: rsa 0.10.0 (RUSTSEC-2023-0071), url 2.5.9
-# (RUSTSEC-2026-0592) and curve25519-dalek 5.1.0 (RUSTSEC-2026-0620). Any of
-# them on a compiled crate fails again.
+DECISIONS = Path(__file__).with_name("pin-decisions.json")
+
+
+def reviewed(text):
+    """Advisory ID -> the crate it was reviewed for, from pin-decisions.json,
+    which holds the reason and the day to look again."""
+    out = {}
+    for decision in json.loads(text)["decisions"]:
+        ids = decision.get("advisories", [])
+        if not isinstance(ids, list):
+            raise ValueError("advisories must be a list")
+        for id in ids:
+            if not re.fullmatch(r"RUSTSEC-[0-9]{4}-[0-9]{4}", id) or id in out:
+                raise ValueError(f"not one RustSec advisory: {id!r}")
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", decision["crate"]) or not decision["reason"].strip():
+                raise ValueError(f"{id} needs its crate and a reason")
+            out[id] = decision["crate"]
+    return out
 
 
 def package_name_version(package_id):
@@ -97,13 +83,13 @@ def findings(audit):
     return out
 
 
-def check(built_rows, audit):
+def check(built_rows, audit, exceptions):
     compiled = set(built_rows)
     fatal = 0
     for id, kind, name, version, title in sorted(findings(audit)):
         if (name, version) not in compiled:
             state = "not built"
-        elif REVIEWED.get(id) == name:
+        elif exceptions.get(id) == name:
             state = "built, reviewed"
         else:
             state = "BUILT"
@@ -130,9 +116,10 @@ def main():
         raise SystemExit("unreadable list of compiled crates")
     with open(args.audit, encoding="utf-8") as f:
         audit = json.load(f)
-    fatal = check(rows, audit)
+    fatal = check(rows, audit, reviewed(DECISIONS.read_text(encoding="utf-8")))
     if fatal:
-        raise SystemExit(f"{fatal} advisories reach crates the build compiled")
+        print(f"{fatal} advisories reach crates the build compiled", file=sys.stderr)
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":

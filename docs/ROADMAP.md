@@ -113,6 +113,8 @@ In order:
    Done in PR 74 without Dependabot, whose unsigned commits cannot pass the
    signature gate: one weekly check covers Go, modules, native sources, Node,
    pnpm, browser packages and analysis tools (`STAYING-CURRENT.md`).
+   ADR 0027 (20 December) adds the Rust programs, time limits and an end to
+   every exception.
 4. **A sharp desktop on high-DPI screens:** the page asks for the screen's
    device pixels and the matching remote DPI, within raised size bounds that
    keep their tests and budgets.

@@ -9,6 +9,7 @@
 package freshness
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,7 @@ const (
 	GitHubTag     Source = "GitHub tags"
 	NodeLTS       Source = "Node.js LTS"
 	NPM           Source = "npm registry"
+	CratesIO      Source = "crates.io"
 )
 
 // Pin is one version the repository fixes.
@@ -92,6 +94,8 @@ const (
 	ciWorkflow     = ".github/workflows/ci.yml"
 	freshWorkflow  = ".github/workflows/freshness.yml"
 	webPackageFile = "web/package.json"
+	crateManifest  = "rdp-proxy/Cargo.toml"
+	crateLock      = "rdp-proxy/Cargo.lock"
 )
 
 var (
@@ -105,6 +109,13 @@ var (
 	// version in IronRDP's Cargo.lock, which the build script checks.
 	ironrdpRelease = regexp.MustCompile(`newest release, ironrdp-v([0-9][0-9.]*[0-9])`)
 	cargoAudit     = regexp.MustCompile(`cargo install --locked cargo-audit --version (\S+)`)
+	rustToolchain  = regexp.MustCompile(`(?m)^rust=(\S+)$`)
+	// One line of a manifest's [dependencies]: a plain requirement, or a table
+	// that starts with one. IronRDP's own crates name its repository instead;
+	// the IronRDP pin above watches them.
+	crateLine   = regexp.MustCompile(`^([a-z0-9_-]+) = (?:"([0-9.]+)"|\{ version = "([0-9.]+)"[^}]*\})$`)
+	ironrdpLine = regexp.MustCompile(`^ironrdp-[a-z0-9-]+ = \{ git = "https://github\.com/Devolutions/IronRDP\.git", rev = "[0-9a-f]{40}"[^}]*\}$`)
+	lockedCrate = regexp.MustCompile(`(?m)^name = "([a-z0-9_-]+)"\nversion = "([^"\n]+)"$`)
 )
 
 // Pins reads every pinned version from the repository at root. A pin that
@@ -161,6 +172,23 @@ func Pins(root fs.FS) ([]Pin, error) {
 		return nil, err
 	}
 	pins[len(pins)-1].Prefix = "ironrdp-v"
+	if err := agreed(ironrdpFile, ironrdp, rustToolchain, "Rust", GitHubRelease, "rust-lang/rust"); err != nil {
+		return nil, err
+	}
+
+	manifest, err := read(crateManifest)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := read(crateLock)
+	if err != nil {
+		return nil, err
+	}
+	crates, err := directCrates(manifest, lock)
+	if err != nil {
+		return nil, err
+	}
+	pins = append(pins, crates...)
 
 	ci, err := read(ciWorkflow)
 	if err != nil {
@@ -228,6 +256,53 @@ func Pins(root fs.FS) ([]Pin, error) {
 	return pins, nil
 }
 
+// directCrates lists the crates.io crates the RDP proxy's manifest asks for, at
+// the versions its lock holds. A line it cannot read is an error: a crate
+// written another way must not drop out of the watch.
+func directCrates(manifest, lock string) ([]Pin, error) {
+	_, section, ok := strings.Cut(manifest, "\n[dependencies]\n")
+	if !ok {
+		return nil, fmt.Errorf("%s: no [dependencies] section", crateManifest)
+	}
+	locked := map[string][]string{}
+	for _, m := range lockedCrate.FindAllStringSubmatch(lock, -1) {
+		locked[m[1]] = append(locked[m[1]], m[2])
+	}
+	var pins []Pin
+	for line := range strings.Lines(section) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			break
+		}
+		if line == "" || strings.HasPrefix(line, "#") || ironrdpLine.MatchString(line) {
+			continue
+		}
+		m := crateLine.FindStringSubmatch(line)
+		if m == nil {
+			return nil, fmt.Errorf("%s: a dependency the freshness check cannot read", crateManifest)
+		}
+		name, want := m[1], m[2]+m[3]
+		var version string
+		for _, v := range locked[name] {
+			if v == want || strings.HasPrefix(v, want+".") {
+				if version != "" {
+					return nil, fmt.Errorf("%s: %s is locked twice", crateLock, name)
+				}
+				version = v
+			}
+		}
+		v, err := plainVersion(version)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", crateLock, name, err)
+		}
+		pins = append(pins, Pin{Name: name, File: crateLock, Version: v, Source: CratesIO, Key: name})
+	}
+	if len(pins) == 0 {
+		return nil, fmt.Errorf("%s: no crate found", crateManifest)
+	}
+	return pins, nil
+}
+
 // Upstream holds the endpoints the check asks. DefaultUpstream gives the real
 // ones; tests point them at a local server.
 type Upstream struct {
@@ -237,6 +312,7 @@ type Upstream struct {
 	GitHub string // GitHub REST API
 	Node   string // Node.js release index
 	NPM    string // npm registry
+	Crates string // crates.io's sparse index
 	Token  string // optional GitHub token; sent to the GitHub API only
 }
 
@@ -248,6 +324,7 @@ func DefaultUpstream(token string) Upstream {
 		GitHub: "https://api.github.com",
 		Node:   "https://nodejs.org/dist/index.json",
 		NPM:    "https://registry.npmjs.org",
+		Crates: "https://index.crates.io",
 		Token:  token,
 	}
 }
@@ -256,9 +333,17 @@ func DefaultUpstream(token string) Upstream {
 const maxAnswer = 8 << 20
 
 func (u Upstream) getJSON(ctx context.Context, address string, github bool, into any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	body, err := u.get(ctx, address, github)
 	if err != nil {
 		return err
+	}
+	return json.Unmarshal(body, into)
+}
+
+func (u Upstream) get(ctx context.Context, address string, github bool) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if github {
@@ -269,20 +354,32 @@ func (u Upstream) getJSON(ctx context.Context, address string, github bool, into
 	}
 	resp, err := u.Client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s answered %d", req.URL.Host, resp.StatusCode)
+		return nil, fmt.Errorf("%s answered %d", req.URL.Host, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(body) > maxAnswer {
-		return fmt.Errorf("%s answered more than %d bytes", req.URL.Host, maxAnswer)
+		return nil, fmt.Errorf("%s answered more than %d bytes", req.URL.Host, maxAnswer)
 	}
-	return json.Unmarshal(body, into)
+	return body, nil
+}
+
+// cratePath is a crate's place in crates.io's index.
+func cratePath(name string) string {
+	name = strings.ToLower(name)
+	switch len(name) {
+	case 1, 2:
+		return strconv.Itoa(len(name)) + "/" + name
+	case 3:
+		return "3/" + name[:1] + "/" + name
+	}
+	return name[:2] + "/" + name[2:4] + "/" + name
 }
 
 // escapeModule applies the module proxy's case encoding: an upper-case
@@ -411,6 +508,29 @@ func (u Upstream) Newest(ctx context.Context, pin Pin) (string, error) {
 			return "", err
 		}
 		return plainVersion(latest.Version)
+	case CratesIO:
+		if !crateName.MatchString(pin.Key) {
+			return "", errors.New("not a crate's name")
+		}
+		// One JSON object a line, one line a version.
+		body, err := u.get(ctx, u.Crates+"/"+cratePath(pin.Key), false)
+		if err != nil {
+			return "", err
+		}
+		var versions []string
+		for line := range bytes.Lines(body) {
+			var entry struct {
+				Version string `json:"vers"`
+				Yanked  bool   `json:"yanked"`
+			}
+			if err := json.Unmarshal(line, &entry); err != nil {
+				return "", err
+			}
+			if !entry.Yanked {
+				versions = append(versions, entry.Version)
+			}
+		}
+		return highest(versions)
 	}
 	return "", fmt.Errorf("unknown source %q", pin.Source)
 }
@@ -420,10 +540,14 @@ type Result struct {
 	Pin
 	Newest string
 	Err    error
+	Held   Date // until when a written decision keeps the pin where it is
 }
 
-// Behind reports whether a newer upstream release exists.
-func (r Result) Behind() bool { return r.Err == nil && Older(r.Version, r.Newest) }
+// Behind reports whether a newer upstream release exists and nothing written
+// down says why the pin stays.
+func (r Result) Behind() bool { return r.older() && r.Held == "" }
+
+func (r Result) older() bool { return r.Err == nil && Older(r.Version, r.Newest) }
 
 // Check looks up every pin in turn.
 func Check(ctx context.Context, u Upstream, pins []Pin) []Result {
@@ -448,6 +572,8 @@ func Report(w io.Writer, results []Result) error {
 			newest, state = "?", "lookup failed"
 		case r.Behind():
 			state = "**behind**"
+		case r.older():
+			state = "held until " + string(r.Held)
 		case Older(r.Newest, r.Version):
 			state = "newer than upstream"
 		}

@@ -202,6 +202,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 
 **Engineering**
 - Signed commits checked in CI, CodeQL, staticcheck, gosec and govulncheck.
+- Every night the Go module and the crates of both Rust programs are scanned for
+  advisories; every week every pin is compared with its newest release. A
+  finding has a time limit, and an exception a reason and an end (ADR 0027).
 - Linux CI that installs, upgrades, rolls back and uninstalls on a real
   systemd runner.
 - Browser tests in Chromium.

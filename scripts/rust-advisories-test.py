@@ -2,6 +2,9 @@
 import importlib.util
 import io
 import json
+import subprocess
+import sys
+import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -46,6 +49,9 @@ def audit(vulnerabilities=(), **warnings):
     return {"vulnerabilities": {"list": list(vulnerabilities)}, "warnings": {k: list(v) for k, v in warnings.items()}}
 
 
+# The exceptions as the repository records them.
+recorded = advisories.DECISIONS.read_text(encoding="utf-8")
+exceptions = advisories.reviewed(recorded)
 compiled = [("rsa", "0.10.0-rc.18"), ("paste", "1.0.15"), ("chrono", "0.4.45"), ("heapless", "0.7.17"), ("url", "2.5.8")]
 cases = {
     "a vulnerability on a crate never built": (audit([entry("RUSTSEC-2026-0512", "hickory-proto", "0.25.2")]), 0),
@@ -64,14 +70,42 @@ cases = {
 }
 for name, (report, want) in cases.items():
     with redirect_stdout(io.StringIO()):
-        got = advisories.check(compiled, report)
+        got = advisories.check(compiled, report, exceptions)
     assert got == want, f"{name}: {got}, want {want}"
 for broken in [{}, {"vulnerabilities": {}}, {"vulnerabilities": {"list": "x"}}, {"vulnerabilities": {"list": []}, "warnings": {"unsound": "x"}},
                {"vulnerabilities": {"list": [{"advisory": {"id": "X"}}]}}]:
     try:
         with redirect_stdout(io.StringIO()):
-            advisories.check(compiled, broken)
+            advisories.check(compiled, broken, exceptions)
     except (KeyError, ValueError, TypeError):
         continue
     raise SystemExit(f"broken report {broken!r} accepted")
-print(f"advisories: {len(ids)} ids, {len(cases)} reports and 5 broken ones as expected")
+
+# A decision that excuses an advisory without saying what or why is refused.
+def decided(**change):
+    return json.dumps({"decisions": [{"advisories": ["RUSTSEC-2026-0543"], "crate": "chrono", "reason": "unused", **change}]})
+
+
+assert advisories.reviewed(decided()) == {"RUSTSEC-2026-0543": "chrono"}
+assert advisories.reviewed('{"decisions": [{"reason": "a pin"}]}') == {}
+for broken in [decided(crate=""), decided(crate="a b"), decided(reason=" "), decided(advisories="RUSTSEC-2026-0543"), decided(advisories=""),
+               decided(advisories=["CVE-2026-1"]), decided(advisories=["RUSTSEC-2026-0543"] * 2), '{"decisions": [{"advisories": ["RUSTSEC-2026-0543"]}]}',
+               "{}", "[]", ""]:
+    try:
+        advisories.reviewed(broken)
+    except (KeyError, ValueError, TypeError):
+        continue
+    raise SystemExit(f"broken decisions {broken!r} accepted")
+
+# The whole program: 0 when nothing reaches the build, 3 when something does,
+# and another code when a file is broken, so a broken scan is never a finding.
+with tempfile.TemporaryDirectory() as work:
+    built_file, audit_file = Path(work, "BUILT.txt"), Path(work, "audit.json")
+    built_file.write_text("chrono 0.4.45\npaste 1.0.15\n", encoding="utf-8")
+    for text, want in [(json.dumps(audit(unmaintained=[entry("RUSTSEC-2026-0543", "chrono", "0.4.45")])), 0),
+                       (json.dumps(audit([entry("RUSTSEC-2027-0005", "paste", "1.0.15")])), 3), ("{}", 1), ("", 1)]:
+        audit_file.write_text(text, encoding="utf-8")
+        got = subprocess.run([sys.executable, advisories.__file__, "check", "--built", built_file, audit_file],
+                             capture_output=True, check=False).returncode
+        assert got == want, f"{text!r}: exit {got}, want {want}"
+print(f"advisories: {len(ids)} ids, {len(cases)} reports, broken files and exit codes as expected")
