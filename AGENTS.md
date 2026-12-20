@@ -16,6 +16,10 @@ sign every commit with the configured Denyfirst commit identity. Follow the
 PR, self-review, and release gates in `docs/ENGINEERING.md`. Never use
 `git add -A`, squash, rebase, auto-merge, or an administrative bypass.
 
+Look at the open issues of the scheduled checks before starting other work, and
+act within their limits (`docs/STAYING-CURRENT.md`). An exception to an advisory
+or a pin goes in `scripts/pin-decisions.json`, never in a comment.
+
 Porch and Rootwell are read-only references. Do not edit their files, worktrees,
 Git configuration, index, branches, tags, remotes, or releases. Do not run
 their build, formatting, dependency, or release scripts. Make Keybash changes

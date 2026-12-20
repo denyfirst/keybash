@@ -61,6 +61,14 @@ git pull
 # but by then the tag exists for ever and the cure is the next number.
 gh pr list --state open
 
+# Scan what this will ship. An open "Nightly ..." or "A project Keybash ships
+# ..." issue is a stop until it is fixed or decided (STAYING-CURRENT.md). So is
+# a run that failed. "Pinned versions behind upstream" is not.
+gh workflow run freshness.yml
+do { Start-Sleep 5; $id = gh run list --workflow=freshness.yml --event workflow_dispatch --status in_progress --limit 1 --json databaseId --jq '.[].databaseId' } until ($id)
+gh run watch $id
+gh issue list --state open
+
 git log --oneline -1              # the commit this will release
 
 git tag -s v0.1.0 -m "keybash v0.1.0"

@@ -555,6 +555,28 @@ It needs DNS as the checker does, and direct connections to the mail
 server or to Telegram; it uses no proxy. A mail server at a private address,
 such as one on the host's own network, is refused.
 
+## Keeping the server itself current
+
+Keybash's programs carry everything they need, so an Ubuntu update does not
+change them, and a Keybash upgrade does not update Ubuntu. Sessions also run on
+the server's own kernel, systemd, Bubblewrap, `setpriv` and C library. Those
+are Ubuntu's to keep current.
+
+Ubuntu Server installs security updates by itself every day. To check that it
+does, this must say `enabled`, and both settings must be `"1"`:
+
+```sh
+systemctl is-enabled unattended-upgrades
+cat /etc/apt/apt.conf.d/20auto-upgrades
+```
+
+- **A new library** serves the next session. An open one keeps the files it
+  started with.
+- **A new kernel** needs a restart. `/var/run/reboot-required` exists when
+  Ubuntu waits for one. A restart closes every session, and Keybash starts again
+  by itself.
+- **Other updates** wait for you: `sudo apt update && sudo apt upgrade`.
+
 ## Uninstall
 
 `uninstall.sh` stops and disables the units (the update checker's and the

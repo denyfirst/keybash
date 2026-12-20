@@ -243,6 +243,9 @@ jobs:
           python3 scripts/edition-guard-test.py
           python3 scripts/edition-guard.py
 
+      - name: Test how a scheduled run keeps its issue
+        run: sh scripts/freshness-issue-test.sh
+
       - name: Install pinned analysis tools outside the repository
         run: |
           set -eu

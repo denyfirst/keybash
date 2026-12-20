@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +28,8 @@ func TestPinsFromTheRepository(t *testing.T) {
 	}
 	for _, name := range []string{"Go", "golang.org/x/crypto", "golang.org/x/sys", "go.etcd.io/bbolt",
 		"Node.js", "pnpm", "staticcheck", "gosec", "govulncheck",
-		"actionlint", "playwright", "@xterm/xterm", "@xterm/addon-webgl", "IronRDP", "cargo-audit"} {
+		"actionlint", "playwright", "@xterm/xterm", "@xterm/addon-webgl", "IronRDP", "cargo-audit",
+		"Rust", "tokio", "tokio-rustls", "x509-cert", "zeroize"} {
 		if _, ok := found[name]; !ok {
 			t.Errorf("the check no longer watches %s", name)
 		}
@@ -43,12 +46,56 @@ func TestPinsFromTheRepository(t *testing.T) {
 	if _, ok := found["wasm-bindgen-cli"]; ok {
 		t.Error("wasm-bindgen-cli is watched on its own, but it must follow IronRDP's Cargo.lock")
 	}
+	if p := found["tokio"]; p.Source != CratesIO || p.File != crateLock {
+		t.Errorf("tokio is looked up as %+v", p)
+	}
+}
+
+// A tool pinned in several workflows is watched in one of them, so the others
+// must name the same version; the Rust toolchain and wasm-bindgen also follow
+// the build script, which checks them against IronRDP.
+func TestEveryPlaceNamesTheSamePin(t *testing.T) {
+	files, err := filepath.Glob("../../.github/workflows/*.yml")
+	if err != nil || len(files) < 4 {
+		t.Fatalf("workflows %v, %v", files, err)
+	}
+	files = append(files, "../../scripts/build-ironrdp-web.sh", "../../scripts/build-rdp-proxy.sh", "../../scripts/build-rdp-testpeer.sh")
+	for tool, pattern := range map[string]string{
+		"Rust":         `(?m)(?:rustup toolchain install |RUSTUP_TOOLCHAIN=|^rust=)([0-9]\S*)`,
+		"wasm-bindgen": `(?m)(?:wasm-bindgen-cli --version |^bindgen=)(\S+)`,
+		"cargo-audit":  `cargo-audit --version (\S+)`,
+		"govulncheck":  `cmd/govulncheck@(\S+)`,
+	} {
+		places, first := 0, ""
+		for _, file := range files {
+			text, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(string(text), -1) {
+				if places++; first == "" {
+					first = m[1]
+				}
+				if m[1] != first {
+					t.Errorf("%s names %s %s, another file %s", file, tool, m[1], first)
+				}
+			}
+		}
+		if places < 3 {
+			t.Errorf("%s is named in %d places, want at least 3; has the pattern gone stale?", tool, places)
+		}
+	}
 }
 
 func repo() fstest.MapFS {
 	return fstest.MapFS{
 		"go.mod":                       {Data: []byte("module example\n\ngo 1.27.4\n\nrequire (\n\tgolang.org/x/crypto v0.59.0\n\tgolang.org/x/text v0.44.0 // indirect\n)\n")},
-		"scripts/build-ironrdp-web.sh": {Data: []byte("# IronRDP's master after its newest release, ironrdp-v0.17.0. The browser\n")},
+		"scripts/build-ironrdp-web.sh": {Data: []byte("# IronRDP's master after its newest release, ironrdp-v0.17.0. The browser\nrust=1.94.1\n")},
+		"rdp-proxy/Cargo.toml": {Data: []byte("[package]\nname = \"p\"\n\n# Why.\n[dependencies]\n" +
+			"ironrdp-core = { git = \"https://github.com/Devolutions/IronRDP.git\", rev = \"e174c2749df6abe00ff75e0b88e5e8f4a8ce3207\", features = [\"std\"] }\n" +
+			"# TLS\ntokio-rustls = { version = \"0.26\", default-features = false, features = [\"ring\"] }\nzeroize = \"1\"\n\n[profile.release]\ncodegen-units = 1\n")},
+		"rdp-proxy/Cargo.lock": {Data: []byte("version = 4\n\n[[package]]\nname = \"tokio-rustls\"\nversion = \"0.26.6\"\n\n" +
+			"[[package]]\nname = \"zeroize\"\nversion = \"1.9.1\"\n\n[[package]]\nname = \"zeroize\"\nversion = \"0.9.2\"\n")},
 		".github/workflows/ci.yml": {Data: []byte("https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.xz\n" +
 			"https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-12.18.0.tgz\n" +
 			"          cargo install --locked wasm-bindgen-cli --version 0.2.129 --root x\n" +
@@ -61,12 +108,27 @@ func repo() fstest.MapFS {
 
 func TestPinsRefuseAFileWhoseFormatChanged(t *testing.T) {
 	pins, err := Pins(repo())
-	if err != nil || len(pins) != 8 {
+	if err != nil || len(pins) != 11 {
 		t.Fatalf("pins %+v, %v", pins, err)
 	}
+	versions := map[string]string{}
 	for _, p := range pins {
-		if p.Name == "golang.org/x/text" {
-			t.Fatal("an indirect requirement is watched")
+		versions[p.Name] = p.Version
+	}
+	if _, ok := versions["golang.org/x/text"]; ok {
+		t.Fatal("an indirect requirement is watched")
+	}
+	if versions["Rust"] != "1.94.1" || versions["tokio-rustls"] != "0.26.6" || versions["zeroize"] != "1.9.1" {
+		t.Fatalf("pins read as %v", versions)
+	}
+	manifest := func(old, new string) func(fstest.MapFS) {
+		return func(f fstest.MapFS) {
+			f["rdp-proxy/Cargo.toml"].Data = bytes.Replace(f["rdp-proxy/Cargo.toml"].Data, []byte(old), []byte(new), 1)
+		}
+	}
+	lock := func(old, new string) func(fstest.MapFS) {
+		return func(f fstest.MapFS) {
+			f["rdp-proxy/Cargo.lock"].Data = bytes.Replace(f["rdp-proxy/Cargo.lock"].Data, []byte(old), []byte(new), 1)
 		}
 	}
 	for name, change := range map[string]func(fstest.MapFS){
@@ -92,6 +154,21 @@ func TestPinsRefuseAFileWhoseFormatChanged(t *testing.T) {
 		"no go line": func(f fstest.MapFS) {
 			f["go.mod"].Data = bytes.Replace(f["go.mod"].Data, []byte("go 1.27.4"), nil, 1)
 		},
+		"Rust toolchain gone": func(f fstest.MapFS) {
+			f["scripts/build-ironrdp-web.sh"].Data = bytes.Replace(f["scripts/build-ironrdp-web.sh"].Data, []byte("rust="), []byte("channel="), 1)
+		},
+		"no proxy manifest":                 func(f fstest.MapFS) { delete(f, "rdp-proxy/Cargo.toml") },
+		"no proxy lock":                     func(f fstest.MapFS) { delete(f, "rdp-proxy/Cargo.lock") },
+		"no dependencies section":           manifest("[dependencies]", "[deps]"),
+		"no crate but IronRDP's":            manifest("[dependencies]\n", "[dependencies]\n[features]\n"),
+		"a crate from another repository":   manifest("zeroize = \"1\"", "zeroize = { git = \"https://example.com/z.git\" }"),
+		"IronRDP from another repository":   manifest("github.com/Devolutions/", "github.com/example/"),
+		"IronRDP without a commit":          manifest("rev = \"e174c2749df6abe00ff75e0b88e5e8f4a8ce3207\"", "branch = \"master\""),
+		"a requirement with an operator":    manifest("\"1\"", "\">=1\""),
+		"a crate the lock does not hold":    lock("name = \"tokio-rustls\"", "name = \"tokio\""),
+		"a crate locked outside its range":  lock("\"0.26.6\"", "\"0.27.0\""),
+		"a crate locked twice in its range": lock("\"0.9.2\"", "\"1.8.0\""),
+		"a crate locked at a pre-release":   lock("\"1.9.1\"", "\"1.9.1-rc.1\""),
 	} {
 		f := repo()
 		change(f)
@@ -155,7 +232,7 @@ func fakeUpstream(t *testing.T, answers map[string]string) (Upstream, map[string
 	}))
 	t.Cleanup(srv.Close)
 	return Upstream{Client: srv.Client(), GoDL: srv.URL + "/dl", Proxy: srv.URL + "/proxy",
-		GitHub: srv.URL + "/gh", Node: srv.URL + "/node/index.json", NPM: srv.URL + "/npm", Token: "t"}, tokens
+		GitHub: srv.URL + "/gh", Node: srv.URL + "/node/index.json", NPM: srv.URL + "/npm", Crates: srv.URL + "/crates", Token: "t"}, tokens
 }
 
 func TestCheckAgainstAFakeUpstream(t *testing.T) {
@@ -166,6 +243,7 @@ func TestCheckAgainstAFakeUpstream(t *testing.T) {
 		"/gh/repos/example/tagged/tags":               `[{"name":"1.7.0-RC1"},{"name":"1.5.5"},{"name":"1.6.0"}]`,
 		"/node/index.json":                            `[{"version":"v27.1.0","lts":false},{"version":"v24.22.3","lts":"Krypton"},{"version":"v26.13.2","lts":"Lithium"}]`,
 		"/npm/@xterm%2Fxterm/latest":                  `{"version":"6.0.0"}`,
+		"/crates/to/ki/tokio":                         "{\"vers\":\"1.54.2\",\"yanked\":false}\n{\"vers\":\"1.9.9\"}\n{\"vers\":\"1.55.0\",\"yanked\":true}\n{\"vers\":\"2.0.0-rc.1\",\"yanked\":false}\n",
 		// Other products' tags and releases in the same repository are not this pin's.
 		"/gh/repos/Devolutions/IronRDP/git/matching-refs/tags/ironrdp-v": `[{"ref":"refs/tags/ironrdp-v0.9.1"},{"ref":"refs/tags/ironrdp-v0.17.0"},{"ref":"refs/tags/ironrdp-v0.18.0-rc.1"},{"ref":"refs/tags/ironrdp-vmconnect-v0.1.0"}]`,
 		"/gh/repos/rustsec/rustsec/releases":                             `[{"tag_name":"rustsec/v0.99.0"},{"tag_name":"0.99.0"},{"tag_name":"cargo-audit/v0.24.0","prerelease":true},{"tag_name":"cargo-audit/v0.23.0"},{"tag_name":"cargo-lock/v11.0.0"}]`,
@@ -178,6 +256,7 @@ func TestCheckAgainstAFakeUpstream(t *testing.T) {
 		{Name: "Node.js", Version: "26.13.1", Source: NodeLTS},
 		{Name: "@xterm/xterm", Version: "6.0.0", Source: NPM, Key: "@xterm/xterm"},
 		{Name: "IronRDP", Version: "0.17.0", Source: GitHubTag, Key: "Devolutions/IronRDP", Prefix: "ironrdp-v"},
+		{Name: "tokio", Version: "1.54.1", Source: CratesIO, Key: "tokio"},
 		{Name: "cargo-audit", Version: "0.22.2", Source: GitHubRelease, Key: "rustsec/rustsec", Prefix: "cargo-audit/v"},
 	}
 	want := map[string]struct {
@@ -186,7 +265,7 @@ func TestCheckAgainstAFakeUpstream(t *testing.T) {
 	}{
 		"Go": {"1.27.5", true}, "toml": {"1.6.0", false}, "released": {"3.33.1", false},
 		"tagged": {"1.6.0", true}, "Node.js": {"26.13.2", true}, "@xterm/xterm": {"6.0.0", false},
-		"IronRDP": {"0.17.0", false}, "cargo-audit": {"0.23.0", true},
+		"IronRDP": {"0.17.0", false}, "cargo-audit": {"0.23.0", true}, "tokio": {"1.54.2", true},
 	}
 	for _, r := range Check(context.Background(), u, pins) {
 		if r.Err != nil {
@@ -218,6 +297,31 @@ func TestUpstreamAnswersAreOnlyPlainVersions(t *testing.T) {
 		if strings.Contains(report.String(), "example.com") || strings.Contains(report.String(), "injected") ||
 			strings.Contains(report.String(), "<img") || !strings.Contains(report.String(), "lookup failed") {
 			t.Errorf("%s reached the report:\n%s", answer, report.String())
+		}
+	}
+}
+
+func TestCratePathFollowsTheIndexLayout(t *testing.T) {
+	for name, want := range map[string]string{"a": "1/a", "cc": "2/cc", "ndk": "3/n/ndk", "ring": "ri/ng/ring",
+		"x509-cert": "x5/09/x509-cert", "Inflector": "in/fl/inflector"} {
+		if got := cratePath(name); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}
+
+func TestCratesIndexAnswersAreChecked(t *testing.T) {
+	for name, answer := range map[string]string{"empty": "", "not JSON": "<html>", "every version yanked": `{"vers":"1.0.0","yanked":true}`,
+		"a broken line after a good one": "{\"vers\":\"1.0.0\"}\n{\"vers\":", "only a pre-release": `{"vers":"2.0.0-rc.1"}`} {
+		u, _ := fakeUpstream(t, map[string]string{"/crates/to/ki/tokio": answer})
+		if v, err := u.Newest(context.Background(), Pin{Source: CratesIO, Key: "tokio"}); err == nil {
+			t.Errorf("%s: accepted %q", name, v)
+		}
+	}
+	u, asked := fakeUpstream(t, nil)
+	for _, key := range []string{"", "a/../b", "tokio?x"} {
+		if _, err := u.Newest(context.Background(), Pin{Source: CratesIO, Key: key}); err == nil || len(asked) != 0 {
+			t.Errorf("%q reached the index: %v, %v", key, err, asked)
 		}
 	}
 }
@@ -259,6 +363,8 @@ func TestReportMarksOnlyBehindPins(t *testing.T) {
 		{Pin: Pin{Name: "b", File: "f", Version: "1.2.3"}, Newest: "1.3.0"},
 		{Pin: Pin{Name: "c", File: "f", Version: "1.2.3"}, Newest: "1.2.0"},
 		{Pin: Pin{Name: "d", File: "f", Version: "1.2.3"}, Err: context.DeadlineExceeded},
+		{Pin: Pin{Name: "e", File: "f", Version: "1.2.3"}, Newest: "1.3.0", Held: "2027-03-20"},
+		{Pin: Pin{Name: "g", File: "f", Version: "1.2.3"}, Newest: "1.2.3", Held: "2027-03-20"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -268,6 +374,8 @@ func TestReportMarksOnlyBehindPins(t *testing.T) {
 		"| b | `f` | 1.2.3 | 1.3.0 | **behind** |",
 		"| c | `f` | 1.2.3 | 1.2.0 | newer than upstream |",
 		"| d | `f` | 1.2.3 | ? | lookup failed |",
+		"| e | `f` | 1.2.3 | 1.3.0 | held until 2027-03-20 |",
+		"| g | `f` | 1.2.3 | 1.2.3 | current |",
 	} {
 		if !strings.Contains(out.String(), line+"\n") {
 			t.Errorf("missing %q in\n%s", line, out.String())

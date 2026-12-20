@@ -1,0 +1,53 @@
+{
+  "advisories_read_to": "2026-12-20",
+  "repositories": [
+    "Devolutions/IronRDP",
+    "Devolutions/sspi-rs",
+    "rust-lang/rust",
+    "xtermjs/xterm.js"
+  ],
+  "decisions": [
+    {
+      "what": "heapless, through winscard",
+      "decided": "2026-12-20",
+      "again": "2027-03-20",
+      "crate": "heapless",
+      "advisories": [
+        "RUSTSEC-2026-0574",
+        "RUSTSEC-2026-0575",
+        "RUSTSEC-2026-0576",
+        "RUSTSEC-2026-0577",
+        "RUSTSEC-2026-0578",
+        "RUSTSEC-2026-0579",
+        "RUSTSEC-2026-0580",
+        "RUSTSEC-2026-0581",
+        "RUSTSEC-2026-0582"
+      ],
+      "waits_for": "winscard 0.5.0",
+      "reason": "Nine 'unsound' advisories on heapless 0.7.17, fixed from 0.9.4. It comes only through iso7816 0.1.4, which winscard (sspi's smart-card emulation) uses. iso7816 0.2 takes the fixed heapless, but winscard 0.5.0 still asks for iso7816 0.1, so no update reaches it. Each advisory names the functions affected: spsc, index_map, deque, history_buf, sorted_linked_list, the pools, and Vec's IntoIter when an element's own drop panics. iso7816 uses only heapless::Vec<u8, N>, and a u8 has no drop, so none of them is reached. Neither the proxy nor the page signs in with a smart card. Drop this when the pinned winscard takes iso7816 0.2."
+    },
+    {
+      "what": "chrono, in the browser module",
+      "decided": "2026-12-20",
+      "again": "2027-03-20",
+      "crate": "chrono",
+      "advisories": [
+        "RUSTSEC-2026-0543"
+      ],
+      "reason": "Unmaintained, with no known flaw and no fixed release. IronRDP's web crate links it only to switch on its wasmbind feature (extern crate chrono as _), and nothing calls it, so none of its code is reachable. IronRDP's master still does so on this date. Drop this when IronRDP drops the crate."
+    },
+    {
+      "what": "Rust stays at IronRDP's version",
+      "decided": "2026-12-20",
+      "again": "2027-03-20",
+      "pin": "Rust",
+      "reason": "IronRDP's rust-toolchain.toml names 1.94.1, on its master too. The browser module is built with exactly that, and the proxy with the same one. It moves with IronRDP. Security advisories on Rust itself are read every night, so one that reaches Keybash does not wait for this date."
+    },
+    {
+      "what": "IronRDP's master, read for fixes worth taking early",
+      "decided": "2026-12-20",
+      "again": "2027-03-20",
+      "reason": "Fixes to decoding, speed and safety land between IronRDP's releases. Read the commits since the pinned one, and take what helps into ironrdp/upstream-fixes.diff, measured. The list was last read to afe191d7de45 of 20 December 2026; everything in it worth taking is in ironrdp-v0.19.0 of 19 December, the next pin."
+    }
+  ]
+}

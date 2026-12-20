@@ -1,9 +1,12 @@
 name: Freshness
 
-# Scheduled checks on main. Nightly, govulncheck scans the Go module; weekly,
-# every pinned version is compared with its newest upstream release. Each job
-# owns one issue: it is opened, or updated, while a run finds something, and
-# closed once a run finds nothing. Neither job changes code or pushes.
+# Scheduled checks on main (docs/STAYING-CURRENT.md). Nightly, the Go module and
+# the crates of both Rust programs are scanned for advisories, and the watched
+# projects' own advisories are read; weekly, every pinned version is compared
+# with its newest upstream release, and every written decision with its day.
+# Each job owns one issue: it is opened, or updated, while a run finds
+# something, and closed once a run finds nothing. A run fails when its issue is
+# open for longer than its limit. No job changes code or pushes.
 on:
   schedule:
     - cron: '23 3 * * *'
@@ -63,12 +66,108 @@ jobs:
           } > "${report}"
           case "${status}" in
             0) sh scripts/freshness-issue.sh close 'Nightly vulnerability scan found something' ;;
-            3) sh scripts/freshness-issue.sh open 'Nightly vulnerability scan found something' "${report}" ;;
+            3) sh scripts/freshness-issue.sh open 'Nightly vulnerability scan found something' "${report}" 3 ;;
             *) exit "${status}" ;;
           esac
 
+      # IronRDP, sspi, Rust itself and xterm ship with Keybash, and no scanner
+      # reads what their projects publish.
+      - name: Read the watched projects' own advisories
+        if: success() || failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          report="${RUNNER_TEMP}/keybash-advisories.md"
+          status=0
+          go build -o "${RUNNER_TEMP}/keybash-freshness" ./cmd/keybash-freshness
+          "${RUNNER_TEMP}/keybash-freshness" -advisories > "${report}" || status=$?
+          cat "${report}"
+          case "${status}" in
+            0) sh scripts/freshness-issue.sh close 'A project Keybash ships published an advisory' ;;
+            3) sh scripts/freshness-issue.sh open 'A project Keybash ships published an advisory' "${report}" 3 ;;
+            *) exit "${status}" ;;
+          esac
+
+  rust-vulnerabilities:
+    name: Nightly scan of the Rust programs
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 3 * * *'
+    runs-on: ubuntu-24.04
+    # A release build of each program and the tools: about 8 minutes.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the exact event commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            fetch -q --depth 1 origin "${GITHUB_SHA}"
+          unset auth
+          git checkout -q FETCH_HEAD
+
+      # The same pins and the same way as in ci.yml.
+      - name: Install the pinned Rust toolchain and tools outside the repository
+        run: |
+          set -eu
+          rustup toolchain install 1.94.1 --profile minimal --target wasm32-unknown-unknown
+          tools="${RUNNER_TEMP}/keybash-rust-tools"
+          export RUSTUP_TOOLCHAIN=1.94.1
+          cargo install --locked wasm-bindgen-cli --version 0.2.129 --root "${tools}"
+          cargo install --locked cargo-audit --version 0.23.0 --root "${tools}"
+          echo "${tools}/bin" >> "${GITHUB_PATH}"
+
+      # Building says which crates really ship. It also shows every night that
+      # the pinned sources are still there and still give the vendored bytes.
+      - name: Build the RDP proxy and the browser module
+        run: |
+          set -eu
+          sh scripts/build-rdp-proxy.sh "${RUNNER_TEMP}/proxy"
+          sh scripts/build-ironrdp-web.sh "${RUNNER_TEMP}/module"
+          python3 scripts/vendor-ironrdp-web.py --check "${RUNNER_TEMP}/module"
+
+      - name: Check the compiled crates for known advisories
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          report="${RUNNER_TEMP}/keybash-crates.md"
+          : > "${report}"
+          found=no
+          for program in proxy module; do
+            out="${RUNNER_TEMP}/${program}"
+            # cargo audit fails on any advisory; the check below reads its
+            # report, and fails on an empty or unreadable one.
+            cargo audit --json --file "${out}/Cargo.lock" > "${out}.json" || true
+            status=0
+            python3 scripts/rust-advisories.py check --built "${out}/BUILT.txt" "${out}.json" > "${out}.txt" || status=$?
+            cat "${out}.txt"
+            case "${status}" in
+              0) ;;
+              3) found=yes ;;
+              *) exit "${status}" ;;
+            esac
+            {
+              printf 'RDP %s:\n\n~~~~text\n' "${program}"
+              head -c 25000 "${out}.txt"
+              printf '\n~~~~\n\n'
+            } >> "${report}"
+          done
+          case "${found}" in
+            no) sh scripts/freshness-issue.sh close 'Nightly scan of the Rust programs found something' ;;
+            yes) sh scripts/freshness-issue.sh open 'Nightly scan of the Rust programs found something' "${report}" 3 ;;
+          esac
+
   versions:
-    name: Weekly version check
+    name: Weekly version and decision check
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '41 4 * * 1'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -89,7 +188,7 @@ jobs:
           unset auth
           git checkout -q FETCH_HEAD
 
-      - name: Compare every pin with its newest upstream release
+      - name: Compare every pin with its newest release and every decision with its day
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -103,6 +202,6 @@ jobs:
           cat "${report}"
           case "${status}" in
             0) sh scripts/freshness-issue.sh close 'Pinned versions behind upstream' ;;
-            3) sh scripts/freshness-issue.sh open 'Pinned versions behind upstream' "${report}" ;;
+            3) sh scripts/freshness-issue.sh open 'Pinned versions behind upstream' "${report}" 14 ;;
             *) exit "${status}" ;;
           esac
