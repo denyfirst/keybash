@@ -54,7 +54,7 @@ jobs:
           # would take it from the tool's own go.mod.
           GOTOOLCHAIN="$(awk '$1 == "go" {print "go" $2}' go.mod)"
           export GOTOOLCHAIN
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           report="${RUNNER_TEMP}/keybash-vulnerabilities.md"
           status=0
           "${GOBIN}/govulncheck" ./... > "${RUNNER_TEMP}/keybash-govulncheck.txt" 2>&1 || status=$?

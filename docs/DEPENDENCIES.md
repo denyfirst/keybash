@@ -405,6 +405,64 @@ it, so its crates are not part of Keybash's licence or advisory review. Among
 them is `aws-lc-rs`, which `ironrdp-server`'s TLS brings in; the proxy keeps
 ring.
 
+## Libraries and test tools (2026-12-20)
+
+The weekly check (ADR 0027) found these pins behind. Each moves to its newest
+release, and every licence text is unchanged. The RDP proxy's own crates
+(tokio 1.54.2, zeroize 1.9.2, x509-cert 0.3.2) move with IronRDP 0.19.0, whose
+lock holds the same versions, so the proxy changes once and is measured once.
+
+- `github.com/coder/websocket` 1.8.15 to 1.8.17. Every desktop, terminal and
+  file stream passes through it. Reviewed in the source:
+  - A close frame that arrives during a read is answered after the read lock
+    is released. Before, the answer could wait on that lock.
+  - A ping that arrives after our own close frame is still answered, as RFC
+    6455 allows.
+  - `Close` replaces invalid UTF-8 and cuts a long reason to 123 bytes
+    instead of failing. Keybash closes with fixed codes and short ASCII
+    reasons, so nothing changes for it.
+  - Handshake headers are parsed lazily. Keybash offers no subprotocol and
+    turns compression off.
+  - Speed, on the test VM with four threads and 14 alternating rounds, a
+    message stream over TLS like a desktop's: 16 KiB messages take 48.7 µs old
+    and 50.4 µs new (medians; means 50.8 and 50.5), 128 KiB messages 311.3 and
+    310.4 µs. Processor time per round is 2.08 against 2.17 s and 3.37 against
+    3.38 s. Every difference lies inside the rounds' own spread, and the
+    allocations are the same.
+- `golang.org/x/crypto` 0.59.0 to 0.62.0. SSH changes reviewed for Keybash:
+  - A host key accepted when the connection opened is not checked again on a
+    re-key. A different key on a re-key still reaches the callback, and
+    Keybash's callback accepts only the one pinned Ed25519 key, so a changed
+    key still ends the session.
+  - The X25519 and P-256 key exchanges move after P-384 and P-521.
+    ML-KEM768-X25519 stays first. Terminals use `SupportedAlgorithms()`, so a
+    server without ML-KEM now gets P-384 or P-521 when it offers them. Reading
+    a server's key stays on curve25519 alone.
+  - Composite ML-DSA keys are added. Keybash accepts only Ed25519 host keys.
+  - `nacl/box` rejects low-order public keys. Keybash does not import it, and
+    `argon2` is unchanged.
+- `golang.org/x/sys` 0.50.0 to 0.51.0. None of the changed functions is one
+  Keybash calls.
+- `go.etcd.io/bbolt` 1.5.0 to 1.5.1. `DeleteBucket` no longer leaves the pages
+  of nested buckets marked wrongly, and `Tx.Check` finds more damage. Keybash
+  creates no nested bucket and deletes only top-level ones, so its databases
+  were not affected.
+- `golang.org/x/term` 0.48.0 to 0.49.0 comes with them. Only upstream tests
+  reach it.
+
+Test and analysis tools, none of which runs in the product:
+
+- Node 26.13.1 to 26.15.1, still the active LTS line. 26.15.0 was a security
+  release (TLS, HTTP/2). `SHASUMS256.txt` has a good signature from Rafael
+  Gonzaga's key `890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4`, listed in Node's
+  README, and CI pins the Linux archive's SHA-256 from it.
+- pnpm 12.18.0 to 12.30.1. The Linux binary's SHA-256 matches its published
+  sha512 integrity. Regenerating the lock changed only Playwright and
+  playwright-core, 1.65.0 to 1.66.1, whose integrities match the registry. The
+  audit reports no known vulnerability.
+- govulncheck 1.9.0 to 1.11.0, in the three workflows that name it. Only its own
+  `x/` dependencies changed, and it reports nothing.
+
 ## Toolchain security update (2026-12-11)
 
 The pin moves from Go 1.27.4 to 1.27.5. The live vulnerability gate reported
@@ -479,7 +537,7 @@ All native/browser/service and analysis gates must pass with the updated pin.
 
 ## Durable custody adoption (2026-10-15)
 
-Pinned `go.etcd.io/bbolt v1.5.0` (MIT, tag
+Pinned `go.etcd.io/bbolt v1.5.0` (v1.5.1 since 2026-12-20, above) (MIT, tag
 `e7a8b2dd498494a3766ba24dd94d3509e5588485`, released 2026-06-21), module sum
 `h1:S7GAl7Fxv12yohbwFfIbQCGDWbQbtDGPET4P/bD4lxU=`. Reviewed pinned open,
 exclusive locking, rooted OpenFile callback, fsync defaults, MaxSize allocation,
@@ -536,8 +594,8 @@ bundled data, not an online password lookup; no user password leaves self-host.
 It needs deliberate corpus refresh/review and does not cover all breached
 passwords. The test pins its exact bytes.
 
-Primary references: [bbolt API](https://pkg.go.dev/go.etcd.io/bbolt@v1.5.0),
-[pinned bbolt source](https://github.com/etcd-io/bbolt/tree/v1.5.0),
+Primary references: [bbolt API](https://pkg.go.dev/go.etcd.io/bbolt@v1.5.1),
+[pinned bbolt source](https://github.com/etcd-io/bbolt/tree/v1.5.1),
 [OTP API](https://pkg.go.dev/github.com/pquerna/otp@v1.5.0/hotp),
 [pinned OTP source](https://github.com/pquerna/otp/tree/v1.5.0),
 [Go random-nonce GCM](https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce),
@@ -589,8 +647,8 @@ License: BSD-3-Clause. The original license texts for crypto and sys are in
 `third-party/` and ship with each release. Keybash's own licence is AGPL-3.0
 since 2026-11-13 (see Licence above).
 
-The graph now selects `x/sys v0.50.0`, `x/term v0.48.0`, `x/net v0.62.0` and
-`x/text v0.44.0` (x/crypto is v0.59.0 since 2026-11-13). `x/sys` supplies architecture-dependent CPU support. `x/term`
+The graph now selects `x/sys v0.51.0`, `x/term v0.49.0`, `x/net v0.65.0` and
+`x/text v0.45.0` (x/crypto is v0.62.0 since 2026-12-20). `x/sys` supplies architecture-dependent CPU support. `x/term`
 is reached by upstream SSH tests, not our terminal implementation. net/text
 are upstream module requirements, not current Keybash runtime imports.
 `go.mod`, `go.sum`, `go mod graph`, `go mod why -m`, and per-platform package
@@ -635,7 +693,7 @@ No forwarding handlers, local process or raw SSH client is exposed to callers.
 
 ## Browser lab adoption (2026-10-13)
 
-- `github.com/coder/websocket v1.8.15`: Coder-maintained Go WebSocket library,
+- `github.com/coder/websocket v1.8.15` (v1.8.17 since 2026-12-20): Coder-maintained Go WebSocket library,
   ISC license, no additional module requirements. Reviewed accept/origin rules,
   context closure, message limits and disabled compression. Our exact Origin,
   owner, TLS 1.3 and loopback checks precede upgrade; library defaults alone are
@@ -661,8 +719,8 @@ No forwarding handlers, local process or raw SSH client is exposed to callers.
   56–71 against 28–44 frames a second, Edge on an Intel GPU). Without WebGL 2,
   or once the GPU drops the context, the DOM renderer draws, in the same session
   (`TestBrowserTerminalOnTheGPU`).
-- Playwright/core `1.65.0`: Apache-2.0, browser-test tooling only. Node `26.13.1`
-  and pnpm `12.18.0` are CI tools; Node's official Linux archive and pnpm's
+- Playwright/core `1.66.1`: Apache-2.0, browser-test tooling only. Node `26.15.1`
+  and pnpm `12.30.1` are CI tools; Node's official Linux archive and pnpm's
   Linux binary package are pinned by SHA-256 before extraction. Install scripts
   are disabled; browser installation is an explicit test setup step. These are
   not runtime product requirements.
@@ -686,9 +744,9 @@ Linux headless CI exercises native Clipboard API separately. Neither is a
 full browser/OS permission matrix. Application code has no TLS-ignore option.
 
 Sources: [xterm security](https://xtermjs.org/docs/guides/security/),
-[Coder WebSocket](https://github.com/coder/websocket/tree/v1.8.15),
+[Coder WebSocket](https://github.com/coder/websocket/tree/v1.8.17),
 [PTY fixture library](https://github.com/creack/pty/tree/v1.1.24),
-[Node checksums](https://nodejs.org/dist/v26.13.1/SHASUMS256.txt).
+[Node checksums](https://nodejs.org/dist/v26.15.1/SHASUMS256.txt).
 
 ## Remaining adoptions
 
