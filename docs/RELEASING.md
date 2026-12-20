@@ -102,8 +102,8 @@ git checkout main
 
 **`-Compare` rebuilds the programs' archive** from the checked-out tag, and
 requires it to be identical, on Windows too. **The RDP runtime's archive** is
-not rebuilt here: it carries Ubuntu 24.04's libraries. The script requires
-`BUILD` to record that the runner built it twice with identical bytes.
+not rebuilt here: its proxy is made with Ubuntu 24.04's compiler and linker.
+The script requires `BUILD` to record that the runner built it twice with identical bytes.
 
 The script refuses to sign over any difference, or anything else it does not
 accept. It says why and signs nothing. Do not work around it.

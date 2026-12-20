@@ -27,8 +27,8 @@
     must be checked out. It runs the build script BUILD names, taken from the
     repository's history, through Git for Windows' bash.
 
-    The RDP runtime archive carries Ubuntu 24.04's libraries, which a Windows
-    computer does not have, so it is not rebuilt here. BUILD must record that
+    The RDP runtime archive's proxy is made with Ubuntu 24.04's compiler and
+    linker, which a Windows computer does not have, so it is not rebuilt here. BUILD must record that
     the runner built it twice with identical bytes, or nothing is signed;
     reproduce.yml builds it once more after publishing.
 

@@ -50,9 +50,52 @@ func rdpRootPath(path string, directory bool) error {
 	}
 }
 
+// systemFiles are the server's own files a desktop runs on: setpriv, which
+// drops root, and the libraries it and the proxy load. Each is bound read-only
+// over an empty place in the runtime, as SSH sessions bind theirs, so the
+// server's security updates reach desktops and no release carries a copy.
+var systemFiles = []struct{ source, place string }{
+	{"/usr/bin/setpriv", "/setpriv"},
+	{"/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2", "/lib64/ld-linux-x86-64.so.2"},
+	{"/usr/lib/x86_64-linux-gnu/libc.so.6", "/lib/x86_64-linux-gnu/libc.so.6"},
+	{"/usr/lib/x86_64-linux-gnu/libm.so.6", "/lib/x86_64-linux-gnu/libm.so.6"},
+	{"/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", "/lib/x86_64-linux-gnu/libgcc_s.so.1"},
+	{"/usr/lib/x86_64-linux-gnu/libcap-ng.so.0", "/lib/x86_64-linux-gnu/libcap-ng.so.0"},
+}
+
+// rootSystemFile says whether only root can change a system file: the file a
+// path leads to, and every directory it lies in.
+func rootSystemFile(path string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || rdpRootPath(filepath.Dir(resolved), true) != nil {
+		return false
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Mode().Perm()&0022 != 0 || info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0
+}
+
+// SystemFiles refuses a server whose own files cannot carry a desktop: one of
+// them, or Bubblewrap, is missing or not root's alone.
+func SystemFiles() error {
+	for _, file := range systemFiles {
+		if !rootSystemFile(file.source) {
+			return errNative
+		}
+	}
+	if !rootSystemFile("/usr/bin/bwrap") {
+		return errNative
+	}
+	return nil
+}
+
 // RuntimeInventory never follows symlinks. Its canonical ordered inventory binds
-// the entire loader/plugin/library closure, including permissions. Root may
-// replace an approved deployment; a hostile host administrator is not excluded.
+// every file of the runtime and its permissions: the proxy, and the places the
+// server's own files are bound over. Root may replace an approved deployment;
+// a hostile host administrator is not excluded.
 func RuntimeInventory(path string) ([32]byte, error) {
 	var zero [32]byte
 	if rdpRootPath(path, true) != nil {
@@ -60,7 +103,10 @@ func RuntimeInventory(path string) ([32]byte, error) {
 	}
 	h := sha256.New()
 	count, total := 0, int64(0)
-	required := map[string]bool{rdpProxyPath: false, "lib64/ld-linux-x86-64.so.2": false, "setpriv": false, "worker": false, "run/keybash/approved.pem": false, "run/keybash/name": false}
+	required := map[string]bool{rdpProxyPath: false, "worker": false, "run/keybash/approved.pem": false, "run/keybash/name": false}
+	for _, file := range systemFiles {
+		required[file.place[1:]] = false
+	}
 	directories := map[string]bool{"proc": false, "dev": false, "tmp": false, "run/keybash": false}
 	err := filepath.WalkDir(path, func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -136,7 +182,7 @@ func RuntimeInventory(path string) ([32]byte, error) {
 }
 
 func openRDPImage(c ManagerConfig) (*os.File, error) {
-	if !c.valid() || rdpRootPath(c.WorkerPath, false) != nil {
+	if !c.valid() || rdpRootPath(c.WorkerPath, false) != nil || SystemFiles() != nil {
 		return nil, errNative
 	}
 	digest, err := RuntimeInventory(c.Runtime)
@@ -177,16 +223,19 @@ func openRDPImage(c ManagerConfig) (*os.File, error) {
 
 func rdpSandboxArgs(parent string, c ManagerConfig) []string {
 	u, g := strconv.FormatUint(uint64(c.WorkerUID), 10), strconv.FormatUint(uint64(c.WorkerGID), 10)
-	return []string{"--unshare-net", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--die-with-parent", "--new-session",
+	args := []string{"--unshare-net", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--die-with-parent", "--new-session",
 		"--hostname", "keybash-rdp-worker", "--cap-drop", "ALL", "--cap-add", "CAP_SETUID", "--cap-add", "CAP_SETGID", "--cap-add", "CAP_SETPCAP",
 		"--clearenv", "--setenv", "GOMAXPROCS", "2", "--setenv", "GOMEMLIMIT", "64MiB", "--setenv", "GOTRACEBACK", "none",
-		"--ro-bind", c.Runtime, "/",
-		"--ro-bind", "/proc/self/fd/4", "/worker",
+		"--ro-bind", c.Runtime, "/"}
+	for _, file := range systemFiles {
+		args = append(args, "--ro-bind", file.source, file.place)
+	}
+	return append(args, "--ro-bind", "/proc/self/fd/4", "/worker",
 		// memfds have no realpath. Let bwrap consume the sealed public bytes
 		// directly into private read-only mounts, never host trust files.
 		"--dir", "/run/keybash", "--perms", "0444", "--ro-bind-data", "6", "/run/keybash/approved.pem", "--perms", "0444", "--ro-bind-data", "7", "/run/keybash/name",
 		"--proc", "/proc", "--dev", "/dev", "--perms", "1777", "--tmpfs", "/tmp", "--remount-ro", "/", "--chdir", "/",
-		"--seccomp", "5", "--", "/setpriv", "--reuid=" + u, "--regid=" + g, "--clear-groups", "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", "/worker", parent, u, g}
+		"--seccomp", "5", "--", "/setpriv", "--reuid="+u, "--regid="+g, "--clear-groups", "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", "/worker", parent, u, g)
 }
 
 // rdpProxyPath is where the runtime holds Keybash's RDP proxy, which every

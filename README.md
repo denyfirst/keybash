@@ -102,7 +102,7 @@ guarantee against host compromise.
 ## Licence
 
 AGPL-3.0. See [`LICENSE`](LICENSE). Third-party licences are listed in
-[`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md) (Licence section).
+[`docs/third-party/README.md`](docs/third-party/README.md).
 
 - **Everything here is free, for good.** That includes access on request, Two
   administrators, backups, updates and Activity. No feature moves from this

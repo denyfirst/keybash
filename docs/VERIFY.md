@@ -112,8 +112,9 @@ Compare that line with the release's `SHA256SUMS`.
 
 - **Without `--no-rdp`**, on Linux x86-64 with Rust 1.94.1, it also builds
   the RDP runtime.
-- **The runtime** carries the build machine's system libraries. It matches
-  only when built on Ubuntu 24.04 with the packages the release's runner had.
+- **The runtime** holds Keybash's RDP proxy, which the build machine's C
+  compiler and linker help to make. It matches only when built on Ubuntu 24.04
+  with the packages the release's runner had.
 
 ## Ask Keybash what it is
 

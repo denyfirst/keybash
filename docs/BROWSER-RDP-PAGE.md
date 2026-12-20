@@ -235,8 +235,8 @@ guacd and FreeRDP use leaves, each part in its own pull request:
     native lab, whose NLA peer becomes the test peer, with their freshness
     watches, dependency notes and documents. The worker starts only the proxy,
     with no mode word; the manager has one start word; the runtime is the
-    proxy, `setpriv` and their OS libraries, and its inventory requires the
-    proxy. The native lab meets the sandboxed proxy with the test peer: the
+    proxy, `setpriv` and their OS libraries (since 20 December the proxy
+    alone, ADR 0026), and its inventory requires the proxy. The native lab meets the sandboxed proxy with the test peer: the
     right and a wrong password, a wrong gateway, Windows' own certificate
     pinned exactly, eight certificate and protocol refusals, and the installed
     service; CI mutates the proxy's pin both ways there.

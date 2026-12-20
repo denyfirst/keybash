@@ -32,9 +32,10 @@ Since 19 December 2026 the list is checked and goes out with every release:
     its licences ships as the toolchain carries it.
   - The module's two lists are vendored beside it and go into the programs'
     archive. The proxy's go into the RDP runtime's archive.
-- **Ubuntu's files in the RDP runtime** (`setpriv`, the C library, `libcap-ng`
-  and `libgcc`) are GPL and LGPL. Their texts and their source must be
-  offered with the runtime. This must be done before the first release.
+- **Ubuntu's files** (`setpriv`, the C library, `libcap-ng` and `libgcc`) are
+  GPL and LGPL. Until 20 December the RDP runtime carried copies, whose texts
+  and source a release would have had to offer. Now it carries none: a
+  desktop runs on the server's own (ADR 0026).
 
 xterm's two packages contain helpers from Visual Studio Code, which xterm's own
 licence file does not mention. Microsoft's MIT notice is on the list for them.
@@ -687,8 +688,8 @@ Sources: [xterm security](https://xtermjs.org/docs/guides/security/),
 ## Remaining adoptions
 
 The native RDP lab builds Keybash's RDP proxy and its test peer from their
-committed locks; its runtime holds the proxy, `setpriv` and the OS libraries
-they load (`NATIVE-RDP-LAB.md`). x/sys is a direct dependency for Unix peer
+committed locks; its runtime holds the proxy, and the server's own `setpriv`
+and libraries are bound over it (`NATIVE-RDP-LAB.md`). x/sys is a direct dependency for Unix peer
 credentials. Native vulnerability evidence is the Rust advisory checks on the
 compiled crates, separate from Go's govulncheck and the browser graph audit.
 

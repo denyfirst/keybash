@@ -13,3 +13,4 @@ func connectRDPManager(context.Context, context.Context, string, func(context.Co
 }
 func RunNativeWorker(string, uint32, uint32) error { return errNative }
 func RuntimeInventory(string) ([32]byte, error)    { return [32]byte{}, errNative }
+func SystemFiles() error                           { return errNative }

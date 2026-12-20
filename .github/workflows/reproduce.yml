@@ -117,7 +117,7 @@ jobs:
           fi
           echo "The published archives do NOT match a build of the tagged source."
           echo "Before assuming tampering, compare the toolchain, rust, runner and"
-          echo "buildscript lines of BUILD with this run's. The RDP runtime carries"
-          echo "the runner's system libraries, so a newer runner image can change it;"
+          echo "buildscript lines of BUILD with this run's. The RDP proxy is made"
+          echo "with the runner's C compiler, so a newer runner image can change it;"
           echo "the programs' archive must match whatever the runner."
           exit 1
