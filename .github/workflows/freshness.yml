@@ -94,7 +94,7 @@ jobs:
     name: Nightly scan of the Rust programs
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 3 * * *'
     runs-on: ubuntu-24.04
-    # A release build of each program and the tools: about 15 minutes.
+    # A release build of each program and the tools: about 8 minutes.
     timeout-minutes: 45
     permissions:
       contents: read

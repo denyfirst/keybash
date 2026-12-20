@@ -44,8 +44,8 @@ their newest releases, and a nightly one has scanned the Go module
   browser module is vendored, not built for a release, so `RELEASING.md` starts
   the nightly scan by hand first.
 
-The nightly scan builds both programs rather than trusting a list. It takes
-about fifteen minutes of a free runner, and it also shows each night that the
+The nightly scan builds both programs rather than trusting a list. It took
+seven minutes of a free runner on its first run, and it also shows each night that the
 pinned sources still exist and still give the vendored bytes.
 
 ### How fast
