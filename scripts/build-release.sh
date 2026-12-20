@@ -69,6 +69,10 @@ if test "${rdp}" = yes; then
   mkdir -p "${work}/runtime/${name}"
   sh scripts/build-rdp-proxy.sh "${work}/proxy"
   python3 scripts/build-rdp-runtime.py --proxy "${work}/proxy/keybash-rdp-proxy" --output "${work}/runtime/${name}/runtime"
+  # Keybash's proxy is the only program in it; the rest are empty places for
+  # the server's own files. Another's file would need its licence and source.
+  test "$(cd "${work}/runtime/${name}/runtime" && find . -type f ! -size 11c)" = ./opt/keybash-rdp/bin/keybash-rdp-proxy ||
+    refuse 'the RDP runtime holds a file that is not Keybash'"'"'s'
   # This archive can be downloaded alone, so it carries its own licences.
   mkdir -p "${work}/runtime/${name}/licences/rdp-runtime"
   cp LICENSE "${work}/runtime/${name}/LICENSE"

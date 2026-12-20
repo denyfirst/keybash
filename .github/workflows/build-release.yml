@@ -29,8 +29,8 @@ permissions: {}
 jobs:
   build:
     name: Build
-    # The runtime carries this system's libraries, so the version is pinned
-    # and matches the system the tests and installations run on.
+    # The RDP proxy is linked against this system's C library, so the version
+    # is pinned and matches the system the tests and installations run on.
     runs-on: ubuntu-24.04
     # Three builds of the RDP proxy (two compared, one audited) and the tests.
     timeout-minutes: 90
@@ -94,7 +94,7 @@ jobs:
         run: sh scripts/build-release.sh "${TAG}" dist
 
       # The maintainer's computer rebuilds the programs but not the RDP
-      # runtime, which carries this system's libraries. So this runner builds
+      # runtime, made with this system's compiler. So this runner builds
       # everything a second time, in other directories, and requires the same
       # bytes; BUILD says so, and release.ps1 refuses to sign without it.
       - name: Build again elsewhere and require the same bytes

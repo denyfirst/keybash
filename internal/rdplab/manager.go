@@ -11,8 +11,9 @@ import (
 )
 
 // ManagerConfig is trusted offline operator configuration, never IPC input.
-// Runtime is a read-only root-owned minimal filesystem with its own loader and
-// library closure. RuntimeDigest binds its complete canonical file inventory.
+// Runtime is a read-only root-owned minimal filesystem: the proxy, and places
+// for the server's own loader and libraries. RuntimeDigest binds its complete
+// canonical file inventory.
 type ManagerConfig struct {
 	SocketPath, WorkerPath, Runtime string
 	WorkerDigest, RuntimeDigest     [sha256.Size]byte

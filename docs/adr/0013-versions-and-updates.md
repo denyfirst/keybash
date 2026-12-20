@@ -76,7 +76,8 @@ decision, with its own ADR.
     commit's time, owner 0, and gzip without a name or time.
   - `keybash-rdp-runtime_vX.Y.Z_linux_amd64.tar.gz`: the RDP proxy and the
     runtime around it, for an installation with RDP. It is built on the
-    runner's Ubuntu 24.04 and carries that system's libraries.
+    runner's Ubuntu 24.04. Since 20 December 2026 it carries none of that
+    system's libraries (ADR 0026).
   - `BUILD`: the tag, commit, Go toolchain, Rust toolchain, runner, the build
     script's hash and the workflow run.
   - `SHA256SUMS`, which lists every file above, and `SHA256SUMS.sig`.
@@ -254,8 +255,8 @@ Each is sabotaged both ways before it merges.
 ## Limits
 
 - **The maintainer's computer rebuilds the Go programs, not the RDP runtime.**
-  The runtime carries Ubuntu 24.04's libraries, which a Windows computer does
-  not have. The build workflow builds it twice and compares the bytes, and
+  The runtime's proxy is made with Ubuntu 24.04's compiler and linker, which a
+  Windows computer does not have. The build workflow builds it twice and compares the bytes, and
   the reproduce workflow builds it again after publishing. Both are GitHub's
   runners.
 - **Releases are for Linux on x86-64,** built against Ubuntu 24.04 LTS's

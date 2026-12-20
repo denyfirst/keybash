@@ -77,6 +77,10 @@ if test -e "${stage}/runtime"; then
   rdp=yes
   programs="${programs} keybash-rdp-manager keybash-rdp-worker keybash-rdp-inventory"
   test -d "${stage}/runtime" && test ! -L "${stage}/runtime" || refuse 'stage runtime is not a directory'
+  # A desktop's sandbox runs on this server's own libraries.
+  for library in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libgcc_s.so.1 libcap-ng.so.0; do
+    test -f "/usr/lib/x86_64-linux-gnu/${library}" || refuse "missing /usr/lib/x86_64-linux-gnu/${library}"
+  done
   test -z "$(find "${stage}/runtime" -type l -print -quit)" || refuse 'stage runtime contains a symlink'
   test -z "$(find "${stage}/runtime" -type f -links +1 -print -quit)" || refuse 'stage runtime contains a hard link'
 fi

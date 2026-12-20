@@ -19,15 +19,17 @@ used.
 - **The test peer** (`rdp-testpeer/`, `scripts/build-rdp-testpeer.sh`):
   IronRDP's own server at the commit the proxy and the browser module pin,
   with TLS and NLA for one synthetic account. It is never shipped.
-- **The runtime** (`scripts/build-rdp-runtime.py`): the proxy, `setpriv`, and
-  the operating-system libraries `ldd` finds for them, with the mountpoints the
-  sandbox binds. Nothing else is in it; its full ordered inventory binds every
-  file and permission (`RuntimeInventory`), and the proxy is required.
+- **The runtime** (`scripts/build-rdp-runtime.py`): the proxy, and the
+  mountpoints the sandbox binds over. Nothing else is in it; its full ordered
+  inventory binds every file and permission (`RuntimeInventory`), and the proxy
+  and every mountpoint are required. The server's own `setpriv` and libraries
+  are bound read-only over theirs (`systemFiles`, ADR 0026), after a check
+  that only root can change them.
 - The Keybash programs the service lab installs.
 
 Both Rust programs come from their committed `Cargo.lock`, with a fresh cargo
-home and the toolchain IronRDP pins. OS libraries come from Ubuntu 24.04's
-package repositories; they are not claimed immutable or universally CVE-free.
+home and the toolchain IronRDP pins. OS libraries are the host's, from Ubuntu
+24.04's package repositories; they are not claimed universally CVE-free.
 The lab prints the runtime's file hashes and the proxy's linkage as dated CI
 evidence, not a reproducible release or a complete SBOM.
 

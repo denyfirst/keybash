@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -109,6 +110,20 @@ func TestNativeRDPManagerRuntimeAndProvenance(t *testing.T) {
 		t.Fatal("writable runtime accepted")
 	}
 	_ = os.Chmod(c.Runtime, 0755)
+	// A place missing for one of the server's own files would leave the proxy
+	// without it, or, for setpriv, nothing to drop root with.
+	for _, file := range systemFiles {
+		place := filepath.Join(c.Runtime, file.place)
+		if os.Rename(place, place+".hidden") != nil {
+			t.Fatal("runtime mountpoint fixture failed")
+		}
+		if _, e := RuntimeInventory(c.Runtime); e == nil {
+			t.Fatalf("runtime without a place for %s accepted", file.source)
+		}
+		if os.Rename(place+".hidden", place) != nil {
+			t.Fatal("runtime mountpoint restoration failed")
+		}
+	}
 	helper := filepath.Join(c.Runtime, "setpriv")
 	if os.Chmod(helper, os.ModeSetuid|0755) != nil {
 		t.Fatal("runtime special-mode fixture failed")
@@ -118,16 +133,6 @@ func TestNativeRDPManagerRuntimeAndProvenance(t *testing.T) {
 	}
 	if os.Chmod(helper, 0755) != nil {
 		t.Fatal("runtime special-mode restoration failed")
-	}
-	hidden := filepath.Join(c.Runtime, "setpriv.hidden")
-	if os.Rename(helper, hidden) != nil {
-		t.Fatal("runtime mountpoint fixture failed")
-	}
-	if _, e := RuntimeInventory(c.Runtime); e == nil {
-		t.Fatal("runtime without fixed privilege-drop helper accepted")
-	}
-	if os.Rename(hidden, helper) != nil {
-		t.Fatal("runtime helper restoration failed")
 	}
 	proxy := filepath.Join(c.Runtime, rdpProxyPath)
 	if os.Rename(proxy, proxy+".hidden") != nil {
@@ -155,6 +160,53 @@ func TestNativeRDPManagerRuntimeAndProvenance(t *testing.T) {
 	}
 	if _, e := unix.FcntlInt(file.Fd(), unix.F_ADD_SEALS, 0); !errors.Is(e, unix.EPERM) {
 		t.Fatal("trust seal policy remained mutable")
+	}
+}
+
+// As root, a system file is refused for each single way that somebody else
+// could change it or that it is not a plain file, and then no desktop starts.
+func TestNativeRDPManagerRefusesSystemFilesOthersCanChange(t *testing.T) {
+	c := nativeManagerFixture(t)
+	dir := filepath.Dir(c.Runtime)
+	file := func(place string, directory, mode os.FileMode, uid int) string {
+		path := filepath.Join(dir, place, "library.so")
+		if os.Mkdir(filepath.Dir(path), 0755) != nil || os.WriteFile(path, []byte("library"), 0600) != nil || // #nosec G301 G306 -- public fixture.
+			os.Chown(path, uid, uid) != nil || os.Chmod(path, mode) != nil || os.Chmod(filepath.Dir(path), directory) != nil {
+			t.Fatal("system file fixture failed")
+		}
+		return path
+	}
+	good := file("good", 0755, 0644, 0)
+	if !rootSystemFile(good) {
+		t.Fatal("a system file only root can change was refused")
+	}
+	original := systemFiles
+	defer func() { systemFiles = original }()
+	for what, path := range map[string]string{
+		"a directory others can write": file("open-directory", 0777, 0644, 0),
+		"a file its group can write":   file("group", 0755, 0664, 0),
+		"a file others can write":      file("others", 0755, 0646, 0),
+		"another account's file":       file("owner", 0755, 0644, 65531),
+		"a setuid file":                file("setuid", 0755, os.ModeSetuid|0755, 0),
+	} {
+		link := filepath.Join(dir, "link")
+		_ = os.Remove(link)
+		if os.Symlink(path, link) != nil {
+			t.Fatal("system link fixture failed")
+		}
+		for _, path := range []string{path, link} {
+			systemFiles = append(slices.Clone(original), struct{ source, place string }{path, "/setpriv"})
+			if image, e := openRDPImage(c); e == nil {
+				_ = image.Close()
+				t.Errorf("%s would have carried a desktop", what)
+			}
+		}
+	}
+	systemFiles = append(slices.Clone(original), struct{ source, place string }{good, "/setpriv"})
+	if image, e := openRDPImage(c); e != nil {
+		t.Error("the same fixture with a good file was refused")
+	} else {
+		_ = image.Close()
 	}
 }
 

@@ -42,5 +42,7 @@ The RDP runtime is an archive of its own. It holds Keybash's RDP proxy, under
 `licences/rdp-runtime/`: `RDP-PROXY-CRATES-LICENSES.txt` and
 `RUST-LIBRARY-LICENSES.html`.
 
-It also holds files of Ubuntu's own, whose licences and source do not ship yet.
-That is needed before the first release.
+It holds no file of the operating system. A desktop's sandbox runs on the
+server's own `setpriv`, C library, `libgcc` and `libcap-ng`, as an SSH
+session's does, so a release carries no GPL or LGPL program or library.
+`scripts/build-release.sh` refuses a runtime with any other file in it.
