@@ -425,7 +425,8 @@ func TestTheIronRDPModuleIsServedExactlyAsVendored(t *testing.T) {
 			t.Fatalf("%s served without a session", path)
 		}
 	}
-	for _, path := range []string{"/vendor/ironrdp/manifest.json", "/vendor/ironrdp/CRATES.txt", "/vendor/ironrdp/IRONRDP-LICENSE-MIT", "/vendor/ironrdp/", "/vendor/ironrdp/ironrdp_web_bg.wasm/"} {
+	for _, path := range []string{"/vendor/ironrdp/manifest.json", "/vendor/ironrdp/CRATES.txt", "/vendor/ironrdp/IRONRDP-LICENSE-MIT",
+		"/vendor/ironrdp/IRONRDP-CRATES-LICENSES.txt", "/vendor/ironrdp/RUST-LIBRARY-LICENSES.html", "/vendor/ironrdp/", "/vendor/ironrdp/ironrdp_web_bg.wasm/"} {
 		if c.call("GET", path, "").Code == 200 {
 			t.Fatalf("%s became public", path)
 		}

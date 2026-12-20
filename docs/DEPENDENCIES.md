@@ -20,12 +20,21 @@ Since 19 December 2026 the list is checked and goes out with every release:
   text it names into the programs' archive, and refuses to build without one.
   Until this change the archives carried none. No release had been published.
 - **Rust crates:** `scripts/rust-licences.py` checks each crate's declared
-  licence against a fixed list. Their texts do not ship yet.
+  licence against a fixed list. Since 20 December it also collects every
+  licence text and notice of the crates cargo really compiled: 265 for the
+  browser module, 225 for the RDP proxy. The build stops if a crate carries
+  none.
+  - IronRDP's own crates take their repository's texts.
+  - Five crates are published without a text: `asn1-rs-impl`, `winscard` and
+    three of gloo's. Their repositories' MIT texts are kept in
+    `scripts/rust-licences/`.
+  - Rust's standard library is compiled in too. The Rust project's own list of
+    its licences ships as the toolchain carries it.
+  - The module's two lists are vendored beside it and go into the programs'
+    archive. The proxy's go into the RDP runtime's archive.
 - **Ubuntu's files in the RDP runtime** (`setpriv`, the C library, `libcap-ng`
   and `libgcc`) are GPL and LGPL. Their texts and their source must be
-  offered with the runtime.
-
-The last two must be done before the first release.
+  offered with the runtime. This must be done before the first release.
 
 xterm's two packages contain helpers from Visual Studio Code, which xterm's own
 licence file does not mention. Microsoft's MIT notice is on the list for them.
@@ -211,7 +220,8 @@ uses the build from step 3.
   metadata` unifies features across IronRDP's workspace. Each SPDX
   expression must be satisfiable from licences that combine into AGPL-3.0.
   A crate without one stops the build until reviewed, and the list goes
-  beside the output (`CRATES.txt`).
+  beside the output (`CRATES.txt`), with the licence texts of the compiled
+  ones (see Licence above).
 - CI builds twice in different directories and compares every byte, and runs
   `ironrdp-egfx`'s tests once.
 - Advisories:

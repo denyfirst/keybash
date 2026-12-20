@@ -53,7 +53,7 @@ done
 # licence text it names; a release never goes out without one of them.
 cp LICENSE "${stage}/LICENSE"
 mkdir "${stage}/licences"
-cp docs/third-party/* web/vendor/*-LICENSE.txt web/vendor/ironrdp/IRONRDP-LICENSE-* "${stage}/licences/"
+cp docs/third-party/* web/vendor/*-LICENSE.txt web/vendor/ironrdp/*LICENSE* "${stage}/licences/"
 texts="$(sed -n 's/^| .* | .* | \(`.*`\) |$/\1/p' docs/third-party/README.md | tr -d '`,')"
 test -n "${texts}" || refuse 'the list of licences names no text'
 for text in ${texts}; do
@@ -69,6 +69,10 @@ if test "${rdp}" = yes; then
   mkdir -p "${work}/runtime/${name}"
   sh scripts/build-rdp-proxy.sh "${work}/proxy"
   python3 scripts/build-rdp-runtime.py --proxy "${work}/proxy/keybash-rdp-proxy" --output "${work}/runtime/${name}/runtime"
+  # This archive can be downloaded alone, so it carries its own licences.
+  mkdir -p "${work}/runtime/${name}/licences/rdp-runtime"
+  cp LICENSE "${work}/runtime/${name}/LICENSE"
+  cp "${work}/proxy/RDP-PROXY-CRATES-LICENSES.txt" "${work}/proxy/RUST-LIBRARY-LICENSES.html" "${work}/runtime/${name}/licences/rdp-runtime/"
   go run ./cmd/keybash-release-pack -root "${work}/runtime" -top "${name}" -time "${when}" -out "${out}/keybash-rdp-runtime_${tag}_linux_amd64.tar.gz"
 fi
 echo "Release ${tag} built in ${out}"

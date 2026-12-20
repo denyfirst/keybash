@@ -202,7 +202,9 @@ jobs:
             cmp "docs/third-party/${text}" "${stage}/licences/${text}"
           done
           cmp web/vendor/xterm-LICENSE.txt "${stage}/licences/xterm-LICENSE.txt"
-          cmp web/vendor/ironrdp/IRONRDP-LICENSE-MIT "${stage}/licences/IRONRDP-LICENSE-MIT"
+          for text in IRONRDP-LICENSE-MIT IRONRDP-CRATES-LICENSES.txt RUST-LIBRARY-LICENSES.html; do
+            cmp "web/vendor/ironrdp/${text}" "${stage}/licences/${text}"
+          done
           test "$(cat "${stage}/source-revision")" = "$(git rev-parse HEAD)"
           test "$("${stage}/bin/keybash" version)" = "keybash ${tag}, a dry run and not a release (commit $(git rev-parse HEAD), $(date -u -d "@$(git log -1 --format=%ct)" +%Y-%m-%d))"
           echo '// a change' >> internal/version/version.go

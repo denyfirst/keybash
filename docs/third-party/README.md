@@ -15,6 +15,8 @@ every text it names in `licences/`, beside Keybash's own `LICENSE`.
 | `@xterm/addon-webgl` | MIT | `xterm-addon-webgl-LICENSE.txt` |
 | Visual Studio Code's helpers inside both xterm packages | MIT | `vscode-LICENSE.txt` |
 | IronRDP, the desktop's browser module | MIT OR Apache-2.0 | `IRONRDP-LICENSE-MIT`, `IRONRDP-LICENSE-APACHE` |
+| The Rust crates compiled into that module | each its own, beside its text | `IRONRDP-CRATES-LICENSES.txt` |
+| Rust's standard library, compiled into that module | each part its own, beside its text | `RUST-LIBRARY-LICENSES.html` |
 | Schibsted Grotesk, the pages' typeface | OFL-1.1 | `schibsted-grotesk-LICENSE.txt` |
 | SecLists' list of common passwords | MIT | `seclists-LICENSE.txt` |
 | Simple Icons' operating-system marks | CC0-1.0 | `simple-icons-LICENSE.md` |
@@ -28,7 +30,17 @@ with the component's own text, and each text must be exactly the licence the
 list names. A licence the test does not know stops it until a person reviews
 it.
 
-Not on the list yet, and needed before the first release: the Rust crates
-inside IronRDP's module and Keybash's RDP proxy, whose licences the build
-checks by name (`scripts/rust-licences.py`), and Ubuntu's own files in the RDP
-runtime.
+The texts of the Rust crates are collected by the module's build
+(`scripts/rust-licences.py`), which stops if a crate carries none. The list for
+Rust's standard library is the Rust project's own, from the toolchain that
+built the module.
+
+## The RDP runtime
+
+The RDP runtime is an archive of its own. It holds Keybash's RDP proxy, under
+`LICENSE`, and carries the same two texts for the proxy in
+`licences/rdp-runtime/`: `RDP-PROXY-CRATES-LICENSES.txt` and
+`RUST-LIBRARY-LICENSES.html`.
+
+It also holds files of Ubuntu's own, whose licences and source do not ship yet.
+That is needed before the first release.

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,9 @@ const (
 	noticeDir  = "docs/third-party"
 	noticeList = noticeDir + "/README.md"
 )
+
+// textDirs hold the texts: those beside their code, and all the others.
+var textDirs = []string{noticeDir, "web/vendor", "web/vendor/ironrdp"}
 
 // shipped is one row of the list in docs/third-party/README.md.
 type shipped struct {
@@ -263,8 +267,58 @@ func TestEveryBrowserPackageShipsItsLicence(t *testing.T) {
 	}
 }
 
-// Every text on the list exists once, is exactly the licence its row names,
-// and no text lies in docs/third-party that the list does not name.
+// Texts that hold many licences, with what the list says of each. Their own
+// tests read them.
+var collections = map[string]string{
+	"IRONRDP-CRATES-LICENSES.txt": "each its own, beside its text",
+	"RUST-LIBRARY-LICENSES.html":  "each part its own, beside its text",
+}
+
+// The build collects the licence texts of the crates it compiled into the
+// browser module (scripts/rust-licences.py). What is vendored names each crate
+// as CRATES.txt does, with its licence and a text under it.
+func TestTheBrowserModulesCratesShipTheirLicences(t *testing.T) {
+	reviewed := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(published(t, "web/vendor/ironrdp/CRATES.txt"))), "\n") {
+		name, rest, _ := strings.Cut(line, " ")
+		version, licence, _ := strings.Cut(rest, " ")
+		reviewed[name+" "+version+", "+licence] = true
+	}
+	entries := strings.Split(string(published(t, "web/vendor/ironrdp/IRONRDP-CRATES-LICENSES.txt")), "\n"+strings.Repeat("=", 80)+"\n")
+	count := regexp.MustCompile(`^(\d+) Rust crates are compiled into this program\.`).FindStringSubmatch(entries[0])
+	if count == nil {
+		t.Fatal("the crates' licences do not say how many crates they are for")
+	}
+	// The most words any one text of a crate has.
+	crates := map[string]int{}
+	for _, entry := range entries[1:] {
+		names, text, _ := strings.Cut(entry, "\n"+strings.Repeat("-", 80)+"\n")
+		for _, line := range strings.Split(names, "\n") {
+			crate, file, ok := strings.Cut(line, ": ")
+			if !ok || file == "" || !reviewed[crate] {
+				t.Errorf("%q is not a crate of CRATES.txt with its licence and file", line)
+			}
+			crates[crate] = max(crates[crate], len(strings.Fields(text)))
+		}
+	}
+	for crate, words := range crates {
+		if words < 60 { // as scripts/rust-licences.py: less only names a licence
+			t.Errorf("%s has no whole licence text", crate)
+		}
+	}
+	if len(crates) < 200 || strconv.Itoa(len(crates)) != count[1] {
+		t.Errorf("%d crates have a text, %s are compiled", len(crates), count[1])
+	}
+	library := string(published(t, "web/vendor/ironrdp/RUST-LIBRARY-LICENSES.html"))
+	for _, want := range []string{"<h1>Copyright notices for The Rust Standard Library</h1>", "Permission is hereby granted", "hashbrown", "</html>"} {
+		if !strings.Contains(library, want) {
+			t.Errorf("the Rust standard library's licences do not hold %q", want)
+		}
+	}
+}
+
+// Every text on the list exists once and is exactly the licence its row names,
+// and the list names every text in docs/third-party and web/vendor.
 func TestEveryLicenceTextIsTheLicenceItsRowNames(t *testing.T) {
 	named := map[string]bool{"README.md": true}
 	for _, row := range licenceList(t) {
@@ -275,13 +329,17 @@ func TestEveryLicenceTextIsTheLicenceItsRowNames(t *testing.T) {
 			}
 			named[text] = true
 			var at []string
-			for _, dir := range []string{noticeDir, "web/vendor", "web/vendor/ironrdp"} {
+			for _, dir := range textDirs {
 				if _, err := os.Stat(filepath.Join("..", "..", filepath.FromSlash(dir), text)); err == nil {
 					at = append(at, dir)
 				}
 			}
 			if len(at) != 1 {
 				t.Errorf("%s is in %v, not in one place", text, at)
+				continue
+			}
+			if says, ok := collections[text]; ok {
+				found = append(found, says)
 				continue
 			}
 			licence := licenceOf(published(t, at[0]+"/"+text))
@@ -294,13 +352,17 @@ func TestEveryLicenceTextIsTheLicenceItsRowNames(t *testing.T) {
 			t.Errorf("%s: the list says %s, its texts are %v", row.component, row.licence, found)
 		}
 	}
-	entries, err := os.ReadDir(filepath.Join("..", "..", filepath.FromSlash(noticeDir)))
-	if err != nil {
-		t.Fatalf("%s: unreadable", noticeDir)
-	}
-	for _, entry := range entries {
-		if !named[entry.Name()] {
-			t.Errorf("%s/%s is not on the list", noticeDir, entry.Name())
+	for _, dir := range textDirs {
+		entries, err := os.ReadDir(filepath.Join("..", "..", filepath.FromSlash(dir)))
+		if err != nil {
+			t.Fatalf("%s: unreadable", dir)
+		}
+		for _, entry := range entries {
+			// Beside their code, the texts are the files named for it.
+			text := dir == noticeDir || strings.Contains(entry.Name(), "LICENSE")
+			if text && !named[entry.Name()] {
+				t.Errorf("%s/%s is not on the list", dir, entry.Name())
+			}
 		}
 	}
 }

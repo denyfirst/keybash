@@ -50,7 +50,8 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
   compiles.
 - `scripts/vendor-ironrdp-web.py` vendors the two files into
   `web/vendor/ironrdp/`, with IronRDP's licences, the build's crate list
-  (`CRATES.txt`) and a manifest:
+  (`CRATES.txt`), the licence texts of the crates and of Rust's standard
+  library, and a manifest:
   - IronRDP's commit;
   - each patch, in the order applied, with its SHA-256;
   - the toolchain;

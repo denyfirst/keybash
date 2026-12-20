@@ -51,9 +51,18 @@ fi
 # cargo's own record of every crate it compiled, for the advisory check.
 cargo build --locked --offline --release --message-format=json-render-diagnostics > "${work}/build.json"
 python3 "${repo}/scripts/rust-advisories.py" built < "${work}/build.json" > "${work}/built.txt"
+# Every licence text of those crates, and Rust's own list for its standard
+# library, which is compiled in too.
+python3 "${repo}/scripts/rust-licences.py" --manifest "${repo}/rdp-proxy/Cargo.toml" --package keybash-rdp-proxy \
+  --target x86_64-unknown-linux-gnu --built "${work}/built.txt" > "${work}/licences.txt"
+library="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
+grep -q '<h1>Copyright notices for The Rust Standard Library</h1>' "${library}" ||
+  { echo "Rust ${rust} has no licence list for its standard library" >&2; exit 1; }
 mkdir -m 0755 -- "${out}"
 cp "${CARGO_TARGET_DIR}/release/keybash-rdp-proxy" "${out}/keybash-rdp-proxy"
 cp "${work}/crates.txt" "${out}/CRATES.txt"
+cp "${work}/licences.txt" "${out}/RDP-PROXY-CRATES-LICENSES.txt"
+cp "${library}" "${out}/RUST-LIBRARY-LICENSES.html"
 cp "${work}/built.txt" "${out}/BUILT.txt"
 cp "${repo}/rdp-proxy/Cargo.lock" "${out}/Cargo.lock"
 cd "${out}"
