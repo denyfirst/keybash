@@ -460,8 +460,12 @@ Test and analysis tools, none of which runs in the product:
   sha512 integrity. Regenerating the lock changed only Playwright and
   playwright-core, 1.65.0 to 1.66.1, whose integrities match the registry. The
   audit reports no known vulnerability.
-- govulncheck 1.9.0 to 1.11.0, in the three workflows that name it. Only its own
-  `x/` dependencies changed, and it reports nothing.
+- govulncheck stays at 1.9.0. Releases 1.10.0 and 1.11.0, built with Go 1.27.5,
+  stop before they scan anything: they cannot load the standard library's
+  `math/rand/v2`, whose generic methods are new in Go 1.27. This happens on
+  Linux and Windows, for Keybash and for a module of five lines. 1.9.0 scans
+  the same code and reports nothing. The decision is in
+  `scripts/pin-decisions.json`, to be looked at again on 2027-01-20.
 
 ## Toolchain security update (2026-12-11)
 

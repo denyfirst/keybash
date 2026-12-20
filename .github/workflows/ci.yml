@@ -258,7 +258,7 @@ jobs:
           export GOTOOLCHAIN
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
       - name: Run static, security, vulnerability and workflow checks

@@ -153,7 +153,7 @@ jobs:
         run: |
           set -euo pipefail
           tools="${RUNNER_TEMP}/keybash-release-tools"
-          GOBIN="${tools}" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          GOBIN="${tools}" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           "${tools}/govulncheck" ./...
 
       - name: Refuse to stage a runtime whose crates carry a known advisory

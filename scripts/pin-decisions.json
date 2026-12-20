@@ -44,6 +44,13 @@
       "reason": "IronRDP's rust-toolchain.toml names 1.94.1, on its master too. The browser module is built with exactly that, and the proxy with the same one. It moves with IronRDP. Security advisories on Rust itself are read every night, so one that reaches Keybash does not wait for this date."
     },
     {
+      "what": "govulncheck stays at 1.9.0",
+      "decided": "2026-12-20",
+      "again": "2027-01-20",
+      "pin": "govulncheck",
+      "reason": "govulncheck 1.10.0 and 1.11.0, built with Go 1.27.5, cannot load the standard library's math/rand/v2 ('generic method requires go1.27 or later') and stop with exit 1 before scanning anything, on Linux and Windows, for Keybash and for a module of five lines. 1.9.0 scans the same code and finds nothing. A scanner that stops would leave every gate and nightly run without a vulnerability scan. No upstream report existed on this date. Move when a release scans a Go 1.27 module."
+    },
+    {
       "what": "IronRDP's master, read for fixes worth taking early",
       "decided": "2026-12-20",
       "again": "2027-03-20",
