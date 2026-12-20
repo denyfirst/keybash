@@ -11,7 +11,7 @@ prefix="${lab}/prefix"
 mkdir -p "${prefix}/bin"
 # Fixed verified test Node runtime for the desktop's browser test
 # (TestNativeRDPDesktopFromThePageToThePeer); no browser runtime enters a release.
-test "$(node --version)" = v26.13.1
+test "$(node --version)" = v26.15.1
 cp "$(command -v node)" "${prefix}/bin/node"
 export KEYBASH_NATIVE_BROWSER_CACHE="${HOME}/.cache/ms-playwright"
 test -d "${KEYBASH_NATIVE_BROWSER_CACHE}"
