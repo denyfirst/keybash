@@ -191,6 +191,35 @@ uses the build from step 3.
       earlier sets, not side by side, gave the old build the lower median
       (10.3 against 13.1 µs, p = 0.29): 8 of its 16 runs fell in the fast
       state and 6 of the new one's. Within each state the two are the same.
+  - Measured on 21 December, main's module (v0.18.0 with the four fixes)
+    against this one, with the test VM's Windows Server 2025 on its defaults
+    and Edge:
+    - Picture: the two test pictures drawn on the Windows desktop come out
+      byte for byte the same from both modules, at 32.15 dB PSNR (the noisy
+      one) and 45.13 dB (the smooth one), in four runs taken in turn. In the
+      first run Windows sent the smooth one a little differently (556 pixels,
+      45.132 dB); the modules did not differ.
+    - Speed, the same bytes into both modules: one recorded session (2,348
+      messages: the first picture, a file list typed and scrolled in
+      PowerShell, the two pictures and a resize) fed to each module 24 times
+      in turn, in two halves of opposite order. Both draw 6,924 times and end
+      on the same picture. The module spends 817 against 837 ms (p = 0.63),
+      the graphics pipeline with all it calls 537 against 546 ms (p = 0.77),
+      and Progressive 152 against 125 ms (p = 0.19); main-thread script time
+      without the profiler is 1,725 against 1,785 ms (p = 0.76). Time moved
+      between functions, as the compiler inlined differently, without
+      growing in total.
+    - The recording is made with one module and fed to both, so its channel
+      ids must fit each. IronRDP orders the static channels by their Rust
+      type ids, which change from build to build: main's module asks for
+      `drdynvc` before `cliprdr`, this one after. This module's copy of the
+      recording swaps the two ids in its 2,557 Send Data Indications and is
+      otherwise the same bytes. Windows gives the ids in the order a client
+      asks, so a live session is not affected.
+    - Speed, live: while scrolling, 16 against 17 pictures per second and
+      browser CPU 0.41 against 0.43 cores; from a turn of the wheel to its
+      picture 45 and 39 ms against 42 and 39 ms, of which the module's own
+      part 1.7 and 1.5 against 0.9 and 1.3 ms (four runs in turn).
 - From 18 to 21 December, IronRDP's own fixes merged after v0.18.0 were
   applied from `ironrdp/upstream-fixes.diff` before Keybash's patch. Each was
   upstream's commit as merged, its tests included. All four applied to that
