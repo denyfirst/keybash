@@ -251,8 +251,11 @@ func TestTheToolColourIsNeverAVerdictColour(t *testing.T) {
 func TestNoRestingStateIsFadedOut(t *testing.T) {
 	// 0, 0.4, .4 and 40% alike; only 1 or 100% is a resting state.
 	faded := regexp.MustCompile(`opacity:\s*(0?\.\d+|0|\d{1,2}(?:\.\d+)?%)\s*[;}!]`)
+	// The parts of the drawing behind a page that belong to other pages are not
+	// faded but not there, and nobody reads them.
+	notDrawn := regexp.MustCompile(`(?m)^\.(?:room|rack)-[^{},]+(?:, \.(?:room|rack)-[^{},]+)* \{ opacity: 0; \}$`)
 	for _, name := range sheets {
-		for _, m := range faded.FindAllStringSubmatch(sheet(t, name), -1) {
+		for _, m := range faded.FindAllStringSubmatch(notDrawn.ReplaceAllString(sheet(t, name), ""), -1) {
 			t.Errorf("%s fades a resting state to opacity %s", name, m[1])
 		}
 	}
@@ -260,7 +263,8 @@ func TestNoRestingStateIsFadedOut(t *testing.T) {
 
 // Icons are single lines with no shaded body, and nothing a person acts on or
 // reads from is drawn with a gradient: tiles, avatars and buttons are flat. The
-// only gradients light the page itself, behind everything.
+// only gradients light the page itself, behind everything, and let a line run
+// out before the drawing.
 func TestIconsTilesAndButtonsAreFlat(t *testing.T) {
 	for _, name := range []string{"custody-workspace.html", "custody-login.html", "index.html", "remote-desktop.html", "remote-closed.html", "files.html", "custody.mjs", "app.mjs", "remote-desktop.mjs", "files.mjs", "files-socket.mjs", "session-ends.mjs"} {
 		if text := sheet(t, name); strings.Contains(text, "g-soft") || strings.Contains(text, "'soft:") {
@@ -268,7 +272,7 @@ func TestIconsTilesAndButtonsAreFlat(t *testing.T) {
 		}
 	}
 	rule := regexp.MustCompile(`(?s)([^{};]+)\{([^{}]*)\}`)
-	lit := map[string]bool{".workspace-main": true, ".backdrop-room": true, ".backdrop-print": true, "body.signin-page": true, "body.workspace:not([data-stage=\"ready\"])": true, ".server-card::before": true}
+	lit := map[string]bool{".workspace-main": true, ".backdrop-room": true, ".backdrop-print": true, "body.signin-page": true, "body.workspace:not([data-stage=\"ready\"])": true, ".server-card::before": true, ".folder-head:not(:has(.folder-actions))": true, ".activity-tabs-wrap::after": true}
 	for _, name := range sheets {
 		for _, m := range rule.FindAllStringSubmatch(sheet(t, name), -1) {
 			if !strings.Contains(m[2], "gradient(") {
@@ -312,8 +316,8 @@ func TestTheBackdropsAreOnlyDrawings(t *testing.T) {
 	if drawings["print"][0] != drawings["print"][1] {
 		t.Error("the sign-in page and the code after it have different fingerprints")
 	}
-	attribute := regexp.MustCompile(` ([a-z-]+)="([^"]*)"`)
-	known := map[string]bool{"class": true, "d": true, "id": true, "href": true, "x": true, "y": true, "cx": true, "cy": true, "r": true, "transform": true, "stroke-dasharray": true, "stroke-dashoffset": true}
+	attribute := regexp.MustCompile(` ([A-Za-z-]+)="([^"]*)"`)
+	known := map[string]bool{"class": true, "d": true, "id": true, "href": true, "x": true, "y": true, "cx": true, "cy": true, "r": true, "transform": true, "stroke-dasharray": true, "stroke-dashoffset": true, "pathLength": true, "data-way": true, "data-off": true}
 	for kind, copies := range drawings {
 		ids := map[string]bool{}
 		for _, m := range attribute.FindAllStringSubmatch(copies[0], -1) {
@@ -327,6 +331,50 @@ func TestTheBackdropsAreOnlyDrawings(t *testing.T) {
 			}
 			if m[1] == "href" && !ids[m[2]] {
 				t.Errorf("the %s repeats %q, which it does not draw", kind, m[2])
+			}
+		}
+	}
+}
+
+// Every page of the menu has its own way through the room, with one end and one
+// lit server, no two the same; and the racks a way asks out of its picture are
+// never its own server's.
+func TestEveryPageHasItsOwnWay(t *testing.T) {
+	text := sheet(t, "custody-workspace.html")
+	menu := map[string]bool{}
+	for _, m := range regexp.MustCompile(`<a class="rail-item"[^>]* data-page="([a-z]+)"`).FindAllStringSubmatch(text, -1) {
+		menu[m[1]] = true
+	}
+	if len(menu) < 12 {
+		t.Fatalf("the menu has %d pages", len(menu))
+	}
+	place := regexp.MustCompile(` x="(\d+)" y="(\d+)"`)
+	goals, ways := map[string]string{}, map[string]string{}
+	for _, part := range []string{"room-way", "room-stop", "room-goal"} {
+		seen := map[string]bool{}
+		for _, m := range regexp.MustCompile(`<[^>]* class="`+part+`" data-way="([a-z]+)"([^>]*)>`).FindAllStringSubmatch(text, -1) {
+			if !menu[m[1]] || seen[m[1]] {
+				t.Errorf("%s of %q: not a page of the menu, or drawn twice", part, m[1])
+			}
+			seen[m[1]] = true
+			if part == "room-goal" {
+				goals[m[1]] = place.FindString(m[2])
+			}
+			if part == "room-way" {
+				if other, same := ways[m[2]]; same {
+					t.Errorf("%s and %s have the same way", other, m[1])
+				}
+				ways[m[2]] = m[1]
+			}
+		}
+		if len(seen) != len(menu) {
+			t.Errorf("%d pages have a %s, the menu has %d", len(seen), part, len(menu))
+		}
+	}
+	for _, m := range regexp.MustCompile(`<use [^>]*( x="\d+" y="\d+") data-off="([a-z ]+)"/>`).FindAllStringSubmatch(text, -1) {
+		for _, page := range strings.Fields(m[2]) {
+			if !menu[page] || goals[page] == m[1] {
+				t.Errorf("the rack at%s is out of the picture of %q: not a page of the menu, or its lit server", m[1], page)
 			}
 		}
 	}

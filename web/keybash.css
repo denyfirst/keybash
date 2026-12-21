@@ -625,8 +625,8 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
 }
 /* Two drawings behind the pages, each in the page itself and in its colours.
    Around the sign-in card, a fingerprint: who you are. Behind the workspace, a
-   room of servers and the way to one of them: where you go. They never move
-   and take no clicks, and no words lie on them. */
+   room of servers and the way to one of them, another on every page: where you
+   go. They take no clicks, and no words lie on them. */
 .backdrop {
   position: absolute;
   inset: 0 0 auto;
@@ -639,8 +639,8 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
 /* Words that stand on the page itself, not on a card, clear their own place:
    the page's paper, soft at its edge, over the drawing and under all else. It
    reaches out by less than a phone page's side space, so nothing scrolls. */
-.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filters, .folder-head { position: relative; }
-:is(.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filters, .folder-head)::before {
+.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle, .folder-actions { position: relative; }
+:where(.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle, .folder-actions)::before {
   content: "";
   position: absolute;
   inset: -1.1rem -0.9rem;
@@ -649,7 +649,18 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
   filter: blur(0.45rem);
   pointer-events: none;
 }
+/* A button that moved when pressed would draw its cleared place over itself. */
+:is(.folder-toggle, .activity-filters > button):active:not(:disabled) { transform: none; }
 .work-heading > div:first-child::before { bottom: -2.1rem; }
+/* A row across the page clears only as far as its words go, a folder's as far
+   as its name, and melts into the drawing beyond them. What it reaches past
+   its words is a shadow's spread, which takes no room at the page's edge. */
+@media (min-width: 761px) {
+  .work-heading > div:first-child::before { inset: 0.9rem 0 -0.9rem 1.1rem; box-shadow: 0 0 0 2rem var(--paper); filter: blur(0.9rem); }
+  :where(.activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle, .folder-actions)::before { inset: 0.9rem 0 1.1rem; box-shadow: 0 0 0 2.4rem var(--paper); filter: blur(1rem); }
+  /* With nothing at its other end, a folder's line runs out before the servers. */
+  .folder-head:not(:has(.folder-actions)) { border-image: linear-gradient(to right, var(--rule) 20%, transparent 60%) 1; }
+}
 /* The room starts under the bar and fades towards the heading and down the
    page. It hangs on the right edge of the page's content, not of the screen,
    and goes on past it. */
@@ -661,23 +672,33 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
   mask-composite: intersect;
 }
 .backdrop-room svg { right: calc(var(--past) - 1440px); width: 2640px; height: 360px; stroke: color-mix(in srgb, var(--ink-faint) 42%, var(--paper)); }
-/* Buttons beside the heading would cover the lit server, so it moves aside by
-   one bend of the way. */
-.workspace-main:has(.page-actions > :not([hidden])) > .backdrop-room svg { right: calc(var(--past) - 1200px); }
 .rack-top { fill: color-mix(in srgb, var(--ink-faint) 3%, var(--card)); }
 .rack-front { fill: color-mix(in srgb, var(--ink-faint) 7%, var(--paper)); }
 .rack-side { fill: color-mix(in srgb, var(--ink-faint) 17%, var(--paper)); }
 .rack-unit { stroke: color-mix(in srgb, var(--ink-faint) 24%, var(--paper)); }
 .rack-live { stroke: color-mix(in srgb, var(--tool) 70%, var(--paper)); stroke-width: 2.2; }
-.rack-on { stroke: var(--tool); }
-.rack-on .rack-top { fill: color-mix(in srgb, var(--tool) 26%, var(--paper)); }
-.rack-on .rack-front { fill: color-mix(in srgb, var(--tool) 13%, var(--paper)); }
-.rack-on .rack-side { fill: color-mix(in srgb, var(--tool) 34%, var(--paper)); }
-.rack-on .rack-unit { stroke: color-mix(in srgb, var(--tool) 55%, var(--paper)); }
-.rack-on .rack-live { stroke: var(--tool); }
+#rack-lit { stroke: var(--tool); }
+#rack-lit .rack-top { fill: color-mix(in srgb, var(--tool) 26%, var(--paper)); }
+#rack-lit .rack-front { fill: color-mix(in srgb, var(--tool) 13%, var(--paper)); }
+#rack-lit .rack-side { fill: color-mix(in srgb, var(--tool) 34%, var(--paper)); }
+#rack-lit .rack-unit { stroke: color-mix(in srgb, var(--tool) 55%, var(--paper)); }
+#rack-lit .rack-live { stroke: var(--tool); }
 .room-floor { stroke: color-mix(in srgb, var(--ink-faint) 14%, var(--paper)); stroke-dasharray: 5 6; }
-.room-way { stroke: var(--tool); stroke-width: 2; }
-.room-stop { fill: var(--tool); stroke: color-mix(in srgb, var(--tool) 28%, transparent); stroke-width: 7; }
+.room-way { stroke: var(--tool); stroke-width: 2; stroke-linecap: butt; stroke-dasharray: 1 1; }
+.room-stop { fill: var(--tool); stroke: color-mix(in srgb, var(--tool) 28%, transparent); stroke-width: 7; transform-box: fill-box; transform-origin: center; }
+/* Every page has its own way, end and lit server; the others are not drawn,
+   nor are the racks that would stand in front of this page's way. Going to
+   another page, the old way fades while the new one runs to its server, which
+   then lights up. */
+.room-way:not(.shown), .room-stop:not(.shown), .room-goal:not(.shown), .rack-off { opacity: 0; }
+.room-way:not(.shown) { stroke-dashoffset: 1; }
+.room-stop:not(.shown) { transform: scale(0.2); }
+.backdrop-room use { transition: opacity 0.35s ease; }
+.room-way { transition: opacity 0.3s ease, stroke-dashoffset 0s 0.3s; }
+.room-way.shown { transition: stroke-dashoffset 0.8s cubic-bezier(0.35, 0.1, 0.2, 1); }
+.room-stop { transition: opacity 0.3s ease, transform 0s 0.3s; }
+.room-stop.shown { transition: opacity 0.15s ease 0.66s, transform 0.35s cubic-bezier(0.2, 1.4, 0.4, 1) 0.66s; }
+.room-goal.shown { transition: opacity 0.4s ease 0.7s; }
 /* The ridges thin out behind the mark above the card. */
 .backdrop-print {
   height: 900px;
