@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
+import { checkBackdrop } from './backdrop-check.mjs';
 const config = JSON.parse(readFileSync(0, 'utf8'));
 assert.equal(new URL(config.Origin).hostname, '127.0.0.1');
 const browser = await chromium.launch({ headless: true, ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
@@ -41,12 +42,12 @@ async function skew(shift) {
 const clockSays = async (id = 'notice') => (await page.locator('#' + id).textContent()).match(/The Keybash server’s clock is (.+?) this device’s\. Authentication codes follow the time, so while the clocks are this far apart, right codes can be refused\. If this device’s time is right, an administrator needs to set the Keybash server’s clock\.$/)?.[1] ?? '';
 try {
   await page.goto(config.Origin + '/'); await page.waitForURL(config.Origin + '/login');
-  await page.locator('#bootstrap').waitFor({ state: 'visible' });
+  await page.locator('#bootstrap').waitFor({ state: 'visible' }); await checkBackdrop(page, 'print', 'the sign-in page');
   await page.locator('#setup-code').fill(' ' + config.Code + '  '); await page.locator('#setup-user').fill(config.Username); await page.locator('#setup-password').fill(config.Password); await page.locator('#bootstrap button').click();
   await page.waitForURL(config.Origin + '/'); await page.locator('#enroll').waitFor({ state: 'visible' }); await settled();
   // Until the second factor is done the page is its card alone: no menu, and Sign out under the card.
   const alone = async () => { assert(!(await page.locator('.rail').isVisible()) && !(await page.locator('.topbar').isVisible()), 'the menu shows before the second factor'); assert(await page.locator('#focus-logout').isVisible(), 'no Sign out under the card'); assert.equal(await page.locator('#focus-account').textContent(), await page.locator('#account').textContent()); };
-  await alone();
+  await alone(); await checkBackdrop(page, 'print', 'the authenticator setup');
   assert.equal((await page.request.get(config.Origin + '/api/access')).status(), 403, 'a password-only session listed servers');
   await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); seed = await page.locator('#seed').textContent(); assert.match(seed, /^[A-Z2-7]{32}$/); await settled();
   // The QR code is the server's drawing of this seed, module for module, with a
@@ -89,7 +90,7 @@ try {
   assert.equal(await page.locator('.rail-item[aria-current=page]').getAttribute('data-page'), 'users');
   assert(!(await page.locator('.rail-item[data-page=access]').isVisible())); assert(!(await page.locator('.rail-item[data-page=servers]').isVisible()));
   assert.equal(await page.locator('.rail-item[href="/keys"], #records-panel').count(), 0, 'the page still offers keys and passwords');
-  assert(await page.locator('#invite-person').isVisible());
+  assert(await page.locator('#invite-person').isVisible()); await checkBackdrop(page, 'room', 'People');
   await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
   assert(!(await page.locator('#users-panel').isVisible())); assert.equal(await page.locator('h1').textContent(), 'Your account'); assert.equal(await page.title(), 'Keybash · Your account'); assert(!(await page.locator('#invite-person').isVisible()));
   // Reached by its address, this copy offers no passkey, and says why (ADR 0022).
@@ -189,6 +190,7 @@ try {
   assert.equal(statSync(await file.path()).size, listed[0].size, 'the download is not the whole copy'); assert(savedBytes.includes('keybash-custody-backup-v1'), 'the download is not a backup file');
   await page.locator('#notice').filter({ hasText: `Downloaded ${copyName}` }).waitFor(); await settled();
   await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await page.locator('#activity-panel').waitFor({ state: 'visible' }); await settled();
+  await checkBackdrop(page, 'room', 'Activity');
   await page.locator('#activity-tabs').getByRole('tab', { name: 'Keybash', exact: true }).click(); await settled();
   await page.locator('#activity-subtabs').getByRole('button', { name: 'Backups', exact: true }).click(); await page.locator('.activity-entry').nth(2).waitFor(); await settled();
   assert.deepEqual(await page.locator('.activity-sentence').allTextContents(), [`${config.Username} downloaded the backup ${copyName}`, `${config.Username} set backups to every week, keeping the newest 30`, `${config.Username} made a backup, ${copyName}`]);
@@ -198,6 +200,7 @@ try {
   // Escape closes and a link leaves.
   await page.setViewportSize({ width: 390, height: 844 });
   const toggle = page.locator('#menu-toggle');
+  await checkBackdrop(page, '', 'a phone');
   assert(await toggle.isVisible(), 'no menu button on a phone'); assert.equal(await toggle.getAttribute('aria-expanded'), 'false'); assert.equal(await page.locator('#rail-page').textContent(), 'Installation');
   assert(!(await page.locator('.rail-item[data-page=users]').isVisible()) && !(await page.locator('#logout').isVisible()) && !(await page.locator('.topbar').isVisible()), 'the phone menu or breadcrumb shows unasked');
   assert((await page.locator('h1').boundingBox()).y <= 120, 'phone content starts below the first 120 px');
@@ -255,7 +258,7 @@ try {
   const cookie = (await context.cookies()).find(c => c.name === '__Host-keybash-session'); assert(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Strict');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0); assert.equal(await page.evaluate(() => document.cookie), '');
   await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login'); await login(); await page.locator('#challenge').waitFor({ state: 'visible' }); await settled();
-  await alone(); await page.locator('#focus-logout').click(); await page.waitForURL(config.Origin + '/login'); await login(); await page.locator('#challenge').waitFor({ state: 'visible' });
+  await alone(); await checkBackdrop(page, 'print', 'the code page'); await page.locator('#focus-logout').click(); await page.waitForURL(config.Origin + '/login'); await login(); await page.locator('#challenge').waitFor({ state: 'visible' });
   assert.equal((await page.request.get(config.Origin + '/api/access')).status(), 403);
   // The code is typed straight into the six boxes, with no click into them, and
   // goes by itself as the sixth digit arrives.
