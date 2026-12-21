@@ -50,11 +50,15 @@ body.session-page main { padding: 0; }
   border-right: 1px solid var(--term-rule);
 }
 .session-mark .wordmark-stop { color: var(--term-tool); }
+/* The name and the tools' words have 10px capitals, so they too stand on whole
+   pixels in the 48px. The name hides what is wider than its room; the padding
+   keeps the parts of its letters above and below the capitals. */
 .session-name {
   min-width: 0;
   max-width: 24rem;
   overflow: hidden;
-  font-size: 0.9rem;
+  padding: 0.25rem 0;
+  font-size: calc(0.625rem / 0.703125);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -99,7 +103,10 @@ body.session-page main { padding: 0; }
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--term-weak) 55%, transparent); }
   50% { box-shadow: 0 0 0 0.28rem color-mix(in srgb, var(--term-weak) 0%, transparent); }
 }
-:is(.kind-word, .rec-word, .session-ends-text, .session-ends-short) { text-box: trim-both cap alphabetic; }
+/* Every other word on the bar is trimmed and centred the same way. Centred by
+   its line, a name stood a pixel above the middle and a button's word below. */
+:is(.kind-word, .rec-word, .session-ends-text, .session-ends-short),
+.bar :is(#status, .session-name, .size, .label, .zoom-reset > span) { text-box: trim-both cap alphabetic; }
 .kind-word { margin-right: -0.1em; }
 .session-name:empty { display: none; }
 /* The session's marks stand together after its name: when access ends, and,
@@ -184,7 +191,7 @@ body.session-page main { padding: 0; }
 #status {
   flex: none;
   font-family: var(--mono);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   letter-spacing: 0.02em;
   text-transform: lowercase;
   white-space: nowrap;
@@ -242,8 +249,8 @@ body.session-page main { padding: 0; }
   margin: 0;
   padding: 0 0.7rem;
   font-family: var(--sans);
-  font-size: 0.82rem;
-  font-weight: 600;
+  font-size: calc(0.625rem / 0.703125);
+  font-weight: 500;
   color: var(--term-ink);
   background: transparent;
   border: 1px solid transparent;

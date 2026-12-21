@@ -86,6 +86,10 @@ try {
   // 4. The bar keeps one line at every width, whatever it says.
   stage = 'the bar at every width';
   await checkBarFits(page, 'Desktop', 'Waiting for Windows', 'connected waiting');
+  // The Screen menu offers the window's own size, then the fixed ones from the smallest up.
+  const sizes = await page.locator('#screen-menu [data-size]').evaluateAll(items => items.map(item => item.dataset.size));
+  assert.equal(sizes[0], 'fit');
+  assert.deepEqual(sizes.slice(1), ['1024x768', '1280x720', '1600x900', '1920x1080']);
 
   stage = 'what the page touched';
   assert.equal(sockets.length, 3);

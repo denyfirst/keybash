@@ -45,6 +45,15 @@ async function inPage({ widths, longer, longerClass, room, shown }) {
       if (box.width <= 1) continue;
       if (Math.abs(box.height - 8) > 0.02 || Math.abs((box.top - chip.top) - (chip.bottom - box.bottom)) > 0.02) problems.push(`${label}: ${word.className} is not its capitals, centred`);
     }
+    // The other words are trimmed to their capitals too, 10px in the page's own
+    // typeface, and stand in the middle of the bar.
+    for (const word of bar.querySelectorAll('#status, .session-name, .size, .label, .zoom-reset > span')) {
+      const box = word.getBoundingClientRect(), style = getComputedStyle(word);
+      if (box.width <= 1) continue;
+      const own = box.height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      const trimmed = word.matches('.session-name, .label') ? Math.abs(own - 10) <= 0.02 : own < parseFloat(style.fontSize) * 0.85;
+      if (!trimmed || Math.abs(box.top + box.height / 2 - outer.top - bar.clientHeight / 2) > 0.02) problems.push(`${label}: ${word.id || word.className || word.parentElement.id} is not its capitals, in the middle`);
+    }
     for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
       const a = parts[i].box, b = parts[j].box;
       if (a.left < b.right - 0.5 && b.left < a.right - 0.5) problems.push(`${label}: ${parts[i].part} overlaps ${parts[j].part}`);
