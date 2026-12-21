@@ -1,25 +1,21 @@
 {
   "project": "IronRDP browser client (ironrdp-web), with the patches in ironrdp/",
-  "commit": "e174c2749df6abe00ff75e0b88e5e8f4a8ce3207",
+  "commit": "de18d6d59a6f13f2d0f56f8ddd92bf0f4a6fc680",
   "patches": [
     {
-      "file": "ironrdp/upstream-fixes.diff",
-      "sha256": "c739ea907fa76d74e8792f9b74c09a6c27d97da291ff5c2ffd7ef08320b70924"
-    },
-    {
       "file": "ironrdp/graphics-pipeline.diff",
-      "sha256": "53f3480d6db8c346ce9523d32abed0b4f0a5ee94040d2f50414272267025f275"
+      "sha256": "053476090e7ce9696ae0f2af06853edab804d2f1d5f1bc60ee74dfcc6b4e9675"
     }
   ],
   "rust": "1.94.1",
   "wasm_bindgen": "0.2.129",
   "files": {
-    "ironrdp_web.js": "35c274c06e4ee8f978a49136a2458e1de90dd323b15a8c3c92887ff33f84e03d",
-    "ironrdp_web_bg.wasm": "db339782cf7da723ff8e570312ff4d597aa8588fa1fbb1dc707775eb1344f368",
+    "ironrdp_web.js": "420144aa962e72b816d4d861277d77eb9d04869151f5952a70704740ff7f10af",
+    "ironrdp_web_bg.wasm": "3dffc9bdb0ea52855b1c2ec56757046a46a1442b93c8206f67aeaaa0a501c4db",
     "IRONRDP-LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
     "IRONRDP-LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-    "CRATES.txt": "0cc5e863dc102d689ad4a1566f2ebfd526eaddb97d8deddcdbcb767b17413a4c",
-    "IRONRDP-CRATES-LICENSES.txt": "bd6ab570714ea0daab87131f0099eb9024baaae3de34487b12d503bffd81563e",
+    "CRATES.txt": "a2935ecd7fa7124d1722634f48288bf076aa1b699fe812db3f6c5616a2d91c8e",
+    "IRONRDP-CRATES-LICENSES.txt": "f7b2fb38b6fdfd454e4da18874224378115d4d343bc1c6b7bf2de975d4f217cf",
     "RUST-LIBRARY-LICENSES.html": "af70aaabed1b73e872f14f9130db37e09f3f4d73a5f7c598b9173697a5d2729f"
   }
 }

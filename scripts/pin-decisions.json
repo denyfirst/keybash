@@ -52,9 +52,9 @@
     },
     {
       "what": "IronRDP's master, read for fixes worth taking early",
-      "decided": "2026-12-20",
+      "decided": "2026-12-21",
       "again": "2027-03-20",
-      "reason": "Fixes to decoding, speed and safety land between IronRDP's releases. Read the commits since the pinned one, and take what helps into ironrdp/upstream-fixes.diff, measured. The list was last read to afe191d7de45 of 20 December 2026; everything in it worth taking is in ironrdp-v0.19.0 of 19 December, the next pin."
+      "reason": "Fixes to decoding, speed and safety land between IronRDP's releases. Read the commits since the pinned one, and take what helps into a patch ahead of Keybash's own (ironrdp/upstream-fixes.diff, as from 18 to 21 December 2026), measured. Last read to a150b280e2ff of 20 December 2026, on the move to ironrdp-v0.19.0: nothing after the release is worth taking early. Its speed work is in the native client (#2896, #2764) or in the compositor the browser module turns off (#2762), and the rest are features the page does not use."
     }
   ]
 }

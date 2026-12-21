@@ -1,8 +1,8 @@
 diff --git a/crates/ironrdp-egfx/src/client/mod.rs b/crates/ironrdp-egfx/src/client/mod.rs
-index ae9c222704013265d333e60a5842ce63ea40037f..1ff623a8ea238a67fe289cc0bd7aee214a8b524b 100644
+index 9e211d6922dffe3293f1ab9c9a83e1f3198c0e62..137eafb9a005066bf21667c25169bf65b00ef0ee 100644
 --- a/crates/ironrdp-egfx/src/client/mod.rs
 +++ b/crates/ironrdp-egfx/src/client/mod.rs
-@@ -516,6 +516,9 @@ pub struct GraphicsPipelineClient {
+@@ -535,6 +535,9 @@ pub struct GraphicsPipelineClient {
      /// A held command is being applied, so an AVC420 picture it submits is held ahead of the others.
      releasing: bool,
      decode_timeouts: DecodeTimeouts,
@@ -12,7 +12,7 @@ index ae9c222704013265d333e60a5842ce63ea40037f..1ff623a8ea238a67fe289cc0bd7aee21
  }
  
  impl GraphicsPipelineClient {
-@@ -557,9 +560,21 @@ impl GraphicsPipelineClient {
+@@ -578,9 +581,21 @@ impl GraphicsPipelineClient {
              held: HeldQueue::default(),
              releasing: false,
              decode_timeouts: DecodeTimeouts::default(),
@@ -34,7 +34,7 @@ index ae9c222704013265d333e60a5842ce63ea40037f..1ff623a8ea238a67fe289cc0bd7aee21
      /// Keep the bitmap cache across sessions in `store` ([MS-RDPEGFX] [3.3.1.5]).
      ///
      /// Once the server confirms capabilities, the client offers the stored entries in a
-@@ -1419,6 +1434,12 @@ impl GraphicsPipelineClient {
+@@ -1472,6 +1487,12 @@ impl GraphicsPipelineClient {
          }
  
          let result = match pdu.codec_id {
@@ -47,7 +47,7 @@ index ae9c222704013265d333e60a5842ce63ea40037f..1ff623a8ea238a67fe289cc0bd7aee21
              Codec1Type::Avc420 => self.decode_avc420(pdu.surface_id, &pdu.destination_rectangle, &pdu.bitmap_data),
              Codec1Type::ClearCodec => {
                  self.decode_clearcodec(pdu.surface_id, &pdu.destination_rectangle, &pdu.bitmap_data)
-@@ -2556,8 +2577,9 @@ impl DvcProcessor for GraphicsPipelineClient {
+@@ -2601,8 +2622,9 @@ impl DvcProcessor for GraphicsPipelineClient {
  
          // Keep only the sets this client can honor: AVC420 needs a decoder, and AVC444
          // needs one returning the YUV planes the two views are combined from.
@@ -56,10 +56,10 @@ index ae9c222704013265d333e60a5842ce63ea40037f..1ff623a8ea238a67fe289cc0bd7aee21
 +        let (avc420, avc444) = self
 +            .handler_rendering
 +            .unwrap_or_else(|| (self.h264_decoder.is_some(), self.decodes_avc444()));
-         let mut caps: Vec<CapabilitySet> = self
-             .handler
-             .capabilities()
-@@ -4117,6 +4139,84 @@ mod tests {
+         let honored = |cap: &CapabilitySet| {
+             let codecs = CodecCapabilities::from_capability_set(cap);
+             (avc420 || !codecs.avc420) && (avc444 || !codecs.avc444)
+@@ -4137,6 +4159,109 @@ mod tests {
          assert!(updates.lock().unwrap().is_empty());
      }
  
@@ -141,14 +141,39 @@ index ae9c222704013265d333e60a5842ce63ea40037f..1ff623a8ea238a67fe289cc0bd7aee21
 +        assert_eq!(client.dropped_updates(), 0);
 +    }
 +
++    /// With the handler rendering, the client advertises the H.264 modes the handler names, though it holds no decoder.
++    // oracle: mutant advertising from the client's own decoder (none) while the handler renders
++    #[test]
++    fn handler_rendering_advertises_the_h264_it_was_given() {
++        let advertised = |avc420: bool, avc444: bool| -> Vec<CodecCapabilities> {
++            let mut client =
++                GraphicsPipelineClient::new(Box::new(TestHandler), None).with_handler_rendering(avc420, avc444);
++            let sent = client.start(1).unwrap();
++            let bytes = ironrdp_core::encode_vec(sent[0].as_ref()).unwrap();
++            let GfxPdu::CapabilitiesAdvertise(pdu) = ironrdp_core::decode::<GfxPdu>(&bytes).unwrap() else {
++                panic!("not a capabilities advertisement");
++            };
++            pdu.0
++                .iter()
++                .map(|raw| CodecCapabilities::from_capability_set(&raw.parsed().unwrap().unwrap()))
++                .collect()
++        };
++        let both = advertised(true, true);
++        assert!(both.iter().any(|c| c.avc444) && both.iter().any(|c| c.avc420));
++        let avc420_only = advertised(true, false);
++        assert!(avc420_only.iter().any(|c| c.avc420) && !avc420_only.iter().any(|c| c.avc444));
++        let neither = advertised(false, false);
++        assert!(!neither.is_empty() && !neither.iter().any(|c| c.avc420 || c.avc444));
++    }
++
      /// Creating a surface again past the compositor's edge limit refuses it, even though the previous one fit.
      // oracle: mutant keeping a surface's previous canvas when its re-creation is past the edge limit
      #[test]
 diff --git a/crates/ironrdp-egfx/src/compositor.rs b/crates/ironrdp-egfx/src/compositor.rs
-index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf35299e943444 100644
+index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322326f030c 100644
 --- a/crates/ironrdp-egfx/src/compositor.rs
 +++ b/crates/ironrdp-egfx/src/compositor.rs
-@@ -247,6 +247,8 @@ pub(crate) struct Compositor {
+@@ -265,6 +265,8 @@ pub(crate) struct Compositor {
      small_bitmap_cache: bool,
      /// Window deltas from completed frames, awaiting drain.
      ready_windows: Vec<WindowUpdate>,
@@ -157,7 +182,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
  }
  
  impl Compositor {
-@@ -255,6 +257,15 @@ impl Compositor {
+@@ -273,6 +275,15 @@ impl Compositor {
          *self = Self {
              output_width: self.output_width,
              output_height: self.output_height,
@@ -173,47 +198,57 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
              ..Self::default()
          };
      }
-@@ -293,6 +304,9 @@ impl Compositor {
-     /// reset, so dropping them here leaves those regions black until something
-     /// forces a fresh upload.
+@@ -325,6 +336,9 @@ impl Compositor {
+     /// [3.3.1.4]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/d1c1540f-9bc7-4344-81e0-3cce6b845f86
+     /// [3.3.5.14]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/f39e0c2d-004e-400e-8ef2-7f52d1f62d49
      pub(crate) fn reset(&mut self, width: u32, height: u32) {
 +        if self.disabled {
 +            return;
 +        }
          self.output_width = u16::try_from(width).unwrap_or(u16::MAX);
          self.output_height = u16::try_from(height).unwrap_or(u16::MAX);
-         self.surfaces.clear();
-@@ -351,6 +365,9 @@ impl Compositor {
+         self.ready.clear();
+@@ -383,6 +397,9 @@ impl Compositor {
  
      /// Release a charge taken by [`Self::charge`].
-     pub(crate) fn release(&mut self, len: usize) {
+     fn release(&mut self, len: usize) {
 +        if self.disabled {
 +            return;
 +        }
          // Saturating rather than wrapping: an accounting slip must not underflow
          // into a huge budget that disables the limit entirely.
          self.allocated_bytes = self.allocated_bytes.saturating_sub(len);
-@@ -362,6 +379,9 @@ impl Compositor {
-     /// or the reservation would exceed the budget. A reset releases every reservation, so the owner
-     /// drops these buffers then; otherwise it returns the bytes with [`Self::release`].
+@@ -395,6 +412,9 @@ impl Compositor {
+     /// keeps the surface, and a protocol reset releases every reservation, so the owner drops these
+     /// buffers then; otherwise it returns the bytes with [`Self::release_reservation`].
      pub(crate) fn reserve_for_surface(&mut self, id: u16, len: usize) -> bool {
 +        if self.disabled {
 +            return true;
 +        }
-         self.surfaces.contains_key(&id) && self.charge(len)
-     }
+         let reserved = self.surfaces.contains_key(&id) && self.charge(len);
+         if reserved {
+             self.reserved_bytes += len;
+@@ -404,6 +424,9 @@ impl Compositor {
  
-@@ -371,6 +391,9 @@ impl Compositor {
-     /// allocated; subsequent commands targeting them become no-ops (the metadata
-     /// tracked by the client is unaffected).
-     pub(crate) fn create_surface(&mut self, id: u16, width: u16, height: u16) {
+     /// Return bytes reserved with [`Self::reserve_for_surface`].
+     pub(crate) fn release_reservation(&mut self, len: usize) {
++        if self.disabled {
++            return;
++        }
+         self.reserved_bytes = self.reserved_bytes.saturating_sub(len);
+         self.release(len);
+     }
+@@ -424,6 +447,9 @@ impl Compositor {
+     /// [2.2.1.4]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/80afb419-0cd5-49f8-8256-f77cc1787ec9
+     /// [3.3.5.1]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/3fdfcd8d-ec4f-4b7a-8e0d-0385a840ec81
+     pub(crate) fn create_surface(&mut self, id: u16, width: u16, height: u16, pixel_format: PixelFormat) {
 +        if self.disabled {
 +            return;
 +        }
          // Release first: `BTreeMap::insert` drops any surface already under this id,
          // so re-creating one must not charge twice for the same slot.
          // A refused re-creation also drops the previous canvas, so its commands become no-ops.
-@@ -401,12 +424,16 @@ impl Compositor {
+@@ -454,12 +480,16 @@ impl Compositor {
      }
  
      /// Whether surface `id` has pixels: it was created and not refused.
@@ -231,7 +266,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          if let Some(surface) = self.surfaces.remove(&id) {
              self.release(surface.data.len());
          }
-@@ -415,6 +442,9 @@ impl Compositor {
+@@ -468,6 +498,9 @@ impl Compositor {
      /// Handle `MapSurfaceToOutput`: record the mapping and make the surface's
      /// current contents visible at `(origin_x, origin_y)`.
      pub(crate) fn map_surface(&mut self, id: u16, origin_x: u32, origin_y: u32) {
@@ -241,7 +276,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let Some((width, height)) = self.surfaces.get(&id).map(|surface| (surface.width, surface.height)) else {
              return;
          };
-@@ -432,6 +462,9 @@ impl Compositor {
+@@ -485,6 +518,9 @@ impl Compositor {
          target_width: u32,
          target_height: u32,
      ) {
@@ -251,7 +286,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let mapping = OutputMapping {
              origin: (origin_x, origin_y),
              target_width,
-@@ -458,6 +491,9 @@ impl Compositor {
+@@ -511,6 +547,9 @@ impl Compositor {
      /// the earlier association, as FreeRDP's client does when it refuses an oversized
      /// mapping, leaves the surface visible until the server maps it again.
      pub(crate) fn map_surface_to_window(&mut self, id: u16, window_id: u64, mapped: (u32, u32), target: (u32, u32)) {
@@ -261,7 +296,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let Some(surface) = self.surfaces.get_mut(&id) else {
              return;
          };
-@@ -483,6 +519,9 @@ impl Compositor {
+@@ -536,6 +575,9 @@ impl Compositor {
      /// `rgba` is expected to be `dest.width() * dest.height() * 4` bytes; short or
      /// long buffers are handled defensively by the row-wise blit.
      pub(crate) fn apply_bitmap(&mut self, surface_id: u16, dest: &ExclusiveRectangle, rgba: &[u8]) {
@@ -271,7 +306,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let x = dest.left;
          let y = dest.top;
          let w = dest.right.saturating_sub(dest.left);
-@@ -514,6 +553,9 @@ impl Compositor {
+@@ -567,6 +609,9 @@ impl Compositor {
          dest: &ExclusiveRectangle,
          stream: &[u8],
      ) -> Result<Option<(ExclusiveRectangle, Vec<u8>)>, AlphaDecodeError> {
@@ -281,7 +316,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let x = dest.left;
          let y = dest.top;
          let w = dest.right.saturating_sub(dest.left);
-@@ -557,6 +599,9 @@ impl Compositor {
+@@ -604,6 +649,9 @@ impl Compositor {
  
      /// Fill each rectangle of a surface with a solid, opaque color (`SolidFill`).
      pub(crate) fn solid_fill(&mut self, surface_id: u16, color: &Color, rects: &[ExclusiveRectangle]) {
@@ -291,7 +326,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let px = [color.r, color.g, color.b, 0xFF];
          for rect in rects {
              let x = rect.left;
-@@ -581,6 +626,9 @@ impl Compositor {
+@@ -628,6 +676,9 @@ impl Compositor {
          src_rect: &ExclusiveRectangle,
          dst_points: &[Point],
      ) {
@@ -301,7 +336,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          // Read the source region into an owned tile first, so a scroll within one
          // surface (src_id == dst_id) reads pre-move pixels and never aliases.
          let Some(src) = self.surfaces.get(&src_id) else {
-@@ -620,6 +668,9 @@ impl Compositor {
+@@ -674,6 +725,9 @@ impl Compositor {
          cache_key: u64,
          src_rect: &ExclusiveRectangle,
      ) {
@@ -311,7 +346,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          // Size the tile in a scope that ends the surface borrow, so the budget calls
          // below can take `&mut self` while the charge still precedes the allocation.
          let (w, h) = {
-@@ -676,6 +727,9 @@ impl Compositor {
+@@ -734,6 +788,9 @@ impl Compositor {
          height: u16,
          data: Vec<u8>,
      ) -> bool {
@@ -321,7 +356,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          if width == 0 || height == 0 || pixel_data_len(width, height) != Some(data.len()) {
              return false;
          }
-@@ -714,6 +768,9 @@ impl Compositor {
+@@ -774,6 +831,9 @@ impl Compositor {
  
      /// Every cached tile, most recently used first, for saving to the persistent cache.
      pub(crate) fn cache_entries(&self) -> Vec<CachedBitmap<'_>> {
@@ -331,7 +366,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let mut tiles: Vec<&CachedTile> = self.cache.values().collect();
          tiles.sort_by_key(|tile| core::cmp::Reverse(tile.last_used));
          tiles
-@@ -735,6 +792,9 @@ impl Compositor {
+@@ -795,6 +855,9 @@ impl Compositor {
      /// Render a cached tile onto a surface at each destination point
      /// (`CacheToSurface`).
      pub(crate) fn cache_to_surface(&mut self, cache_slot: u16, surface_id: u16, dst_points: &[Point]) {
@@ -341,7 +376,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let now = self.tick();
          let Some(tile) = self.cache.get_mut(&cache_slot) else {
              return;
-@@ -758,6 +818,9 @@ impl Compositor {
+@@ -821,6 +884,9 @@ impl Compositor {
  
      /// Evict a cache slot (`EvictCacheEntry`).
      pub(crate) fn evict_cache_entry(&mut self, cache_slot: u16) {
@@ -351,7 +386,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          if let Some(tile) = self.cache.remove(&cache_slot) {
              self.release(tile.data.len());
          }
-@@ -769,6 +832,9 @@ impl Compositor {
+@@ -832,6 +898,9 @@ impl Compositor {
      /// deleted or remapped mid-frame contributes nothing: its output region is
      /// repainted by whatever maps there next.
      pub(crate) fn end_frame(&mut self) {
@@ -361,7 +396,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let frame = core::mem::take(&mut self.frame);
          // Released before materializing so the pixel copies can spend the budget the
          // metadata was holding.
-@@ -780,6 +846,9 @@ impl Compositor {
+@@ -843,6 +912,9 @@ impl Compositor {
  
      /// Take all committed output updates, leaving the pending set empty.
      pub(crate) fn drain_output(&mut self) -> Vec<OutputUpdate> {
@@ -371,7 +406,7 @@ index 2ff0cb0ddfe82358d35fdb94f104c47f0e0ef689..17c1e22ddf4c28efa15387b7ddcf3529
          let drained = core::mem::take(&mut self.ready);
          let released = drained.iter().map(|update| update.data.len()).sum();
          self.release(released);
-@@ -788,6 +857,9 @@ impl Compositor {
+@@ -851,6 +923,9 @@ impl Compositor {
  
      /// Take all committed window updates, leaving the pending set empty.
      pub(crate) fn drain_window_updates(&mut self) -> Vec<WindowUpdate> {
@@ -845,7 +880,7 @@ index 0000000000000000000000000000000000000000..63b8d265410a593c56ecef839fa313e4
 +    Ok(())
 +}
 diff --git a/crates/ironrdp-web/src/lib.rs b/crates/ironrdp-web/src/lib.rs
-index 17598f222c560cdadc1fa2588b9822551609099f..c0dad204ad1c58903c65450f44cf38ab87677a33 100644
+index 375f86de468aeda2ad5b51f8beea6c9b0cc397b4..ac8c1c1f4f778fc08769f0d1a149e0eb32ec36ef 100644
 --- a/crates/ironrdp-web/src/lib.rs
 +++ b/crates/ironrdp-web/src/lib.rs
 @@ -25,6 +25,7 @@ mod display_scale;
@@ -857,7 +892,7 @@ index 17598f222c560cdadc1fa2588b9822551609099f..c0dad204ad1c58903c65450f44cf38ab
  mod held_layout;
  mod image;
 diff --git a/crates/ironrdp-web/src/session.rs b/crates/ironrdp-web/src/session.rs
-index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff25daa6d7 100644
+index 22bdf8b75e65095c224c7e2789d0ebec1face03b..3c4fc63b908719e2cefb79bda3749f16497e0359 100644
 --- a/crates/ironrdp-web/src/session.rs
 +++ b/crates/ironrdp-web/src/session.rs
 @@ -10,6 +10,7 @@ use crate::clipboard::{ClipboardData, FileMetadata, WasmClipboard, WasmClipboard
@@ -892,7 +927,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
              |outbound_message_size_limit: f64| {
                  let limit = if outbound_message_size_limit >= 0.0 && outbound_message_size_limit <= f64::from(u32::MAX) {
                      #[expect(clippy::as_conversions, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-@@ -834,6 +838,12 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
+@@ -840,6 +844,12 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
  
          let use_display_control = self.0.borrow().use_display_control;
          let held_layout = HeldLayout::default();
@@ -905,7 +940,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
  
          // Camera redirection (RDPECAM) when a callback takes the capture requests.
          let camera_callback = self.0.borrow().camera_callback.clone();
-@@ -851,7 +861,7 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
+@@ -857,7 +867,7 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
              .transpose()?;
  
          let gfx_h264 = self.0.borrow().gfx_h264;
@@ -914,7 +949,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
              crate::h264::supported_codec().await
          } else {
              None
-@@ -879,6 +889,7 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
+@@ -885,6 +895,7 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
              camera_channels,
              legacy_graphics,
              h264: h264.map(|codec| (codec, input_events_tx.clone())),
@@ -922,7 +957,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
              rail,
          }))
          .await?;
-@@ -909,6 +920,7 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
+@@ -915,6 +926,7 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
              rail_execute_result_callback,
              initial_rail_execute: RefCell::new(initial_rail_execute),
              held_layout,
@@ -930,7 +965,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
  
              input_events_rx: RefCell::new(Some(input_events_rx)),
              rdp_reader: RefCell::new(Some((rdp_reader, leftover))),
-@@ -1082,6 +1094,8 @@ pub(crate) struct Session {
+@@ -1090,6 +1102,8 @@ pub(crate) struct Session {
      initial_rail_execute: RefCell<Option<ironrdp_rail::pdu::ExecutePdu>>,
      /// A resize asked for before Display Control was ready, which the channel sends once it is.
      held_layout: HeldLayout,
@@ -939,7 +974,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
  
      // Consumed when `run` is called
      input_events_rx: RefCell<Option<mpsc::UnboundedReceiver<RdpInputEvent>>>,
-@@ -1742,7 +1756,20 @@ impl iron_remote_desktop::Session for Session {
+@@ -1766,7 +1780,20 @@ impl iron_remote_desktop::Session for Session {
              // so `gui.draw` never blits post-reset regions onto stale canvas bounds; only the
              // size decision (`canvas_resize`) is unit-tested, not the loop placement.
              // Check dynamic resize against an EGFX-capable server when changing this loop.
@@ -961,7 +996,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
  
              for out in outputs {
                  match out {
-@@ -1752,6 +1779,9 @@ impl iron_remote_desktop::Session for Session {
+@@ -1776,6 +1803,9 @@ impl iron_remote_desktop::Session for Session {
                              .context("Send frame to writer task")?;
                      }
                      ActiveStageOutput::GraphicsUpdate(region) => {
@@ -971,7 +1006,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
                          if let Some(rail_desktop) = &mut rail_desktop {
                              // RemoteApp shows the desktop image only inside windows drawn from it.
                              // UNTESTED: without Enhanced RemoteApp, the server draws its windows into the desktop
-@@ -2666,6 +2696,8 @@ struct ConnectParams {
+@@ -2834,6 +2864,8 @@ struct ConnectParams {
      legacy_graphics: bool,
      /// The WebCodecs codec string to decode H.264 with, and where to announce finished pictures.
      h264: Option<(&'static str, mpsc::UnboundedSender<RdpInputEvent>)>,
@@ -980,7 +1015,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
      /// The RAIL channel of a RemoteApp session.
      rail: Option<RailClient>,
  }
-@@ -2892,6 +2924,7 @@ async fn connect(
+@@ -3060,6 +3092,7 @@ async fn connect(
          camera_channels,
          legacy_graphics,
          h264,
@@ -988,7 +1023,7 @@ index 9f8513ccd663922febe4d95bfc44e9990c2845de..7dfff18a87347a7c1eeb5b45fa4aa2ff
          rail,
      }: ConnectParams,
  ) -> Result<(connector::ConnectionResult, WebSocket, BytesMut), IronError> {
-@@ -2924,7 +2957,14 @@ async fn connect(
+@@ -3092,7 +3125,14 @@ async fn connect(
      );
  
      let mut dynamic_channels = DrdynvcClient::new();

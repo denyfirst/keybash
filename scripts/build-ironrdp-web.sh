@@ -8,16 +8,18 @@
 # wasm-bindgen-cli at the version below, built by `cargo install --locked` as
 # CI builds it (a prebuilt binary is refused, see below), and python3.
 set -eu
-# IronRDP at its newest release, ironrdp-v0.18.0 (13 December 2026), which
+# IronRDP at its newest release, ironrdp-v0.19.0 (19 December 2026), which
 # has the graphics pipeline the browser build needs.
-commit=e174c2749df6abe00ff75e0b88e5e8f4a8ce3207
+commit=de18d6d59a6f13f2d0f56f8ddd92bf0f4a6fc680
 # The toolchain IronRDP's own rust-toolchain.toml names at that commit, and
 # the wasm-bindgen its Cargo.lock holds: the CLI must match the library.
 rust=1.94.1
 bindgen=0.2.129
-# Applied in this order: IronRDP's own fixes merged after the release, then
-# Keybash's change. The manifest of the vendored module records each digest.
-patches='ironrdp/upstream-fixes.diff ironrdp/graphics-pipeline.diff'
+# Applied in this order. A fix IronRDP merged after the release goes in a
+# patch ahead of Keybash's change, as ironrdp/upstream-fixes.diff did until
+# v0.19.0 held all of them. The manifest of the vendored module records each
+# digest.
+patches='ironrdp/graphics-pipeline.diff'
 usage() { echo 'usage: build-ironrdp-web.sh NEW_ABSOLUTE_OUTPUT [--with-tests]' >&2; exit 1; }
 test "$#" -ge 1 && test "$#" -le 2 || usage
 out="$1"
@@ -65,10 +67,9 @@ cargo fetch --locked
 python3 "${repo}/scripts/rust-licences.py" --manifest "${src}/Cargo.toml" --package ironrdp-web \
   --target wasm32-unknown-unknown > "${work}/crates.txt"
 if test "${tests}" = yes; then
-  # Keybash's patch changes the pipeline client, whose own tests run natively.
-  # The upstream fixes bring tests in the graphics crate and in IronRDP's core
-  # suite, which also runs the pipeline client's tests with both patches.
-  env -u RUSTFLAGS cargo test --locked --offline -p ironrdp-egfx -p ironrdp-graphics -p ironrdp-testsuite-core
+  # Keybash's patch changes the pipeline client, whose own tests run natively,
+  # and IronRDP's core suite runs them again with the patch.
+  env -u RUSTFLAGS cargo test --locked --offline -p ironrdp-egfx -p ironrdp-testsuite-core
 fi
 # cargo's own record of every crate it compiled, for the advisory check.
 cargo build --locked --offline --release --target wasm32-unknown-unknown -p ironrdp-web \

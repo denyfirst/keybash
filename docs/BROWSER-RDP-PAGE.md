@@ -42,12 +42,12 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
 ## The module
 
 - `scripts/build-ironrdp-web.sh` builds it from IronRDP's pinned commit with
-  the patches in `ironrdp/`, in order: IronRDP's own fixes merged after the
-  release (`upstream-fixes.diff`), then Keybash's change
-  (`graphics-pipeline.diff`). It uses Rust 1.94.1 and wasm-bindgen 0.2.129,
-  and makes `ironrdp_web.js` and `ironrdp_web_bg.wasm`. CI already builds it
-  twice and compares the bytes, and checks licences and advisories on what it
-  compiles.
+  the patches in `ironrdp/`, in the order the script lists them: any fix
+  IronRDP merged after the release, then Keybash's change
+  (`graphics-pipeline.diff`). On v0.19.0 there is only Keybash's. It uses
+  Rust 1.94.1 and wasm-bindgen 0.2.129, and makes `ironrdp_web.js` and
+  `ironrdp_web_bg.wasm`. CI already builds it twice and compares the bytes,
+  and checks licences and advisories on what it compiles.
 - `scripts/vendor-ironrdp-web.py` vendors the two files into
   `web/vendor/ironrdp/`, with IronRDP's licences, the build's crate list
   (`CRATES.txt`), the licence texts of the crates and of Rust's standard

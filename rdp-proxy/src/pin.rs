@@ -72,13 +72,13 @@ pub fn certificate(pem: &[u8]) -> Result<Vec<u8>, PinError> {
 /// The public key CredSSP binds to: the pinned certificate's.
 pub fn public_key(der: &[u8]) -> Result<Vec<u8>, PinError> {
     let cert = x509_cert::Certificate::from_der(der).map_err(|_| PinError)?;
-    let key = cert.tbs_certificate.subject_public_key_info.subject_public_key;
+    let key = &cert.tbs_certificate().subject_public_key_info().subject_public_key;
     Ok(key.as_bytes().ok_or(PinError)?.to_vec())
 }
 
 fn validity(der: &[u8]) -> Result<(u64, u64), PinError> {
     let cert = x509_cert::Certificate::from_der(der).map_err(|_| PinError)?;
-    let v = &cert.tbs_certificate.validity;
+    let v = cert.tbs_certificate().validity();
     Ok((
         v.not_before.to_unix_duration().as_secs(),
         v.not_after.to_unix_duration().as_secs(),
