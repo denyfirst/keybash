@@ -615,8 +615,7 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
 }
 
 /* ── Signal: the few places Keybash's colour shows itself ──────────────── */
-/* A soft light of the product colour behind the top of every workspace page,
-   over a fine grid of points that fades out as the page goes down. */
+/* A soft light of the product colour behind the top of every workspace page. */
 .workspace-main {
   position: relative;
   isolation: isolate;
@@ -624,16 +623,76 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
     radial-gradient(56rem 22rem at 78% -6rem, color-mix(in srgb, var(--tool) 9%, transparent), transparent 70%),
     var(--paper);
 }
-.workspace-main::before {
-  content: "";
+/* Two drawings behind the pages, each in the page itself and in its colours.
+   Around the sign-in card, a fingerprint: who you are. Behind the workspace, a
+   room of servers and the way to one of them: where you go. They never move
+   and take no clicks, and no words lie on them. */
+.backdrop {
   position: absolute;
   inset: 0 0 auto;
   z-index: -1;
-  height: 20rem;
+  max-height: 100%;
+  overflow: hidden;
   pointer-events: none;
-  background: radial-gradient(circle, color-mix(in srgb, var(--ink-faint) 30%, transparent) 1px, transparent 1.5px) 0 0 / 22px 22px;
-  mask-image: linear-gradient(to bottom, #000000, transparent);
 }
+.backdrop svg { position: absolute; top: 0; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+/* Words that stand on the page itself, not on a card, clear their own place:
+   the page's paper, soft at its edge, over the drawing and under all else. It
+   reaches out by less than a phone page's side space, so nothing scrolls. */
+.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filters, .folder-head { position: relative; }
+:is(.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filters, .folder-head)::before {
+  content: "";
+  position: absolute;
+  inset: -1.1rem -0.9rem;
+  z-index: -1;
+  background: var(--paper);
+  filter: blur(0.45rem);
+  pointer-events: none;
+}
+.work-heading > div:first-child::before { bottom: -2.1rem; }
+/* The room starts under the bar and fades towards the heading and down the
+   page. It hangs on the right edge of the page's content, not of the screen,
+   and goes on past it. */
+.backdrop-room {
+  --past: max(0px, (100% - 96rem) / 2);
+  top: calc(3.6rem + 1px);
+  height: 360px;
+  mask-image: linear-gradient(to right, transparent max(20rem, 100% - 58rem - var(--past)), #000000 max(34rem, 100% - 38rem - var(--past))), linear-gradient(to bottom, #000000 38%, transparent);
+  mask-composite: intersect;
+}
+.backdrop-room svg { right: calc(var(--past) - 1440px); width: 2640px; height: 360px; stroke: color-mix(in srgb, var(--ink-faint) 42%, var(--paper)); }
+/* Buttons beside the heading would cover the lit server, so it moves aside by
+   one bend of the way. */
+.workspace-main:has(.page-actions > :not([hidden])) > .backdrop-room svg { right: calc(var(--past) - 1200px); }
+.rack-top { fill: color-mix(in srgb, var(--ink-faint) 3%, var(--card)); }
+.rack-front { fill: color-mix(in srgb, var(--ink-faint) 7%, var(--paper)); }
+.rack-side { fill: color-mix(in srgb, var(--ink-faint) 17%, var(--paper)); }
+.rack-unit { stroke: color-mix(in srgb, var(--ink-faint) 24%, var(--paper)); }
+.rack-live { stroke: color-mix(in srgb, var(--tool) 70%, var(--paper)); stroke-width: 2.2; }
+.rack-on { stroke: var(--tool); }
+.rack-on .rack-top { fill: color-mix(in srgb, var(--tool) 26%, var(--paper)); }
+.rack-on .rack-front { fill: color-mix(in srgb, var(--tool) 13%, var(--paper)); }
+.rack-on .rack-side { fill: color-mix(in srgb, var(--tool) 34%, var(--paper)); }
+.rack-on .rack-unit { stroke: color-mix(in srgb, var(--tool) 55%, var(--paper)); }
+.rack-on .rack-live { stroke: var(--tool); }
+.room-floor { stroke: color-mix(in srgb, var(--ink-faint) 14%, var(--paper)); stroke-dasharray: 5 6; }
+.room-way { stroke: var(--tool); stroke-width: 2; }
+.room-stop { fill: var(--tool); stroke: color-mix(in srgb, var(--tool) 28%, transparent); stroke-width: 7; }
+/* The ridges thin out behind the mark above the card. */
+.backdrop-print {
+  height: 900px;
+  mask-image: radial-gradient(ellipse 640px 470px at 50% 330px, #000000 30%, transparent), radial-gradient(ellipse 330px 78px at 50% 66px, rgb(0 0 0 / 0.12) 62%, #000000);
+  mask-composite: intersect;
+}
+.backdrop-print svg { left: 50%; width: 1300px; height: 900px; margin-left: -650px; stroke: color-mix(in srgb, color-mix(in srgb, var(--tool) 45%, var(--ink-faint)) 30%, transparent); stroke-width: 1.7; }
+/* The code after the password still asks who you are, so it keeps the print. */
+body.workspace:not([data-stage="ready"]) .backdrop-room, body.workspace[data-stage="ready"] .backdrop-print { display: none; }
+/* A phone's heading needs the whole width, and paper, a system's own colours
+   and a wish for more contrast need plain pages. */
+@media (max-width: 760px) { .backdrop-room { display: none; } }
+/* The bays past a common screen's edge are drawn only for a wider one. */
+@media (max-width: 1740px) { .room-far { display: none; } }
+@media print, (forced-colors: active), (prefers-contrast: more) { .backdrop { display: none; } }
 /* The current page in the menu: tinted, with a bar of the colour beside it. */
 .rail-item { position: relative; }
 .rail-item[aria-current="page"]::before {
@@ -654,6 +713,8 @@ button, a.connect { transition: background-color 0.15s, border-color 0.15s, box-
 button:active:not(:disabled), a.connect:active { transform: translateY(1px); }
 /* Sign-in: the same light behind the card, and what Keybash keeps under it. */
 body.signin-page {
+  position: relative;
+  isolation: isolate;
   background:
     radial-gradient(48rem 26rem at 50% -8rem, color-mix(in srgb, var(--tool) 12%, transparent), transparent 70%),
     var(--paper);

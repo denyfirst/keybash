@@ -268,7 +268,7 @@ func TestIconsTilesAndButtonsAreFlat(t *testing.T) {
 		}
 	}
 	rule := regexp.MustCompile(`(?s)([^{};]+)\{([^{}]*)\}`)
-	lit := map[string]bool{".workspace-main": true, ".workspace-main::before": true, "body.signin-page": true, "body.workspace:not([data-stage=\"ready\"])": true, ".server-card::before": true}
+	lit := map[string]bool{".workspace-main": true, ".backdrop-room": true, ".backdrop-print": true, "body.signin-page": true, "body.workspace:not([data-stage=\"ready\"])": true, ".server-card::before": true}
 	for _, name := range sheets {
 		for _, m := range rule.FindAllStringSubmatch(sheet(t, name), -1) {
 			if !strings.Contains(m[2], "gradient(") {
@@ -285,6 +285,48 @@ func TestIconsTilesAndButtonsAreFlat(t *testing.T) {
 			}
 			if !lit[selector] {
 				t.Errorf("%s draws %q with a gradient", name, selector)
+			}
+		}
+	}
+}
+
+// The drawings behind the pages are decoration in the page's own markup: a
+// screen reader passes over them, every shape one repeats is one it draws, they
+// load nothing, and their colours come from the stylesheet. The fingerprint is
+// the same around the password and around the code after it.
+func TestTheBackdropsAreOnlyDrawings(t *testing.T) {
+	line := regexp.MustCompile(`(?m)^<div class="backdrop backdrop-(print|room)" aria-hidden="true"><svg viewBox="[0-9 ]+" focusable="false">(.*)</svg></div>$`)
+	drawings := map[string][]string{}
+	for name, want := range map[string][]string{"custody-login.html": {"print"}, "custody-workspace.html": {"room", "print"}} {
+		found := line.FindAllStringSubmatch(sheet(t, name), -1)
+		if len(found) != len(want) || strings.Count(sheet(t, name), `class="backdrop`) != len(want) {
+			t.Fatalf("%s has %d drawings, want %v", name, len(found), want)
+		}
+		for i, m := range found {
+			if m[1] != want[i] {
+				t.Errorf("%s: drawing %d is %q, want %q", name, i+1, m[1], want[i])
+			}
+			drawings[m[1]] = append(drawings[m[1]], m[2])
+		}
+	}
+	if drawings["print"][0] != drawings["print"][1] {
+		t.Error("the sign-in page and the code after it have different fingerprints")
+	}
+	attribute := regexp.MustCompile(` ([a-z-]+)="([^"]*)"`)
+	known := map[string]bool{"class": true, "d": true, "id": true, "href": true, "x": true, "y": true, "cx": true, "cy": true, "r": true, "transform": true, "stroke-dasharray": true, "stroke-dashoffset": true}
+	for kind, copies := range drawings {
+		ids := map[string]bool{}
+		for _, m := range attribute.FindAllStringSubmatch(copies[0], -1) {
+			if m[1] == "id" {
+				ids["#"+m[2]] = true
+			}
+		}
+		for _, m := range attribute.FindAllStringSubmatch(copies[0], -1) {
+			if !known[m[1]] {
+				t.Errorf("the %s sets %s in the page", kind, m[1])
+			}
+			if m[1] == "href" && !ids[m[2]] {
+				t.Errorf("the %s repeats %q, which it does not draw", kind, m[2])
 			}
 		}
 	}

@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
+import { checkBackdrop } from './backdrop-check.mjs';
 const config = JSON.parse(readFileSync(0, 'utf8'));
 assert.equal(new URL(config.Origin).hostname, '127.0.0.1');
 const browser = await chromium.launch({ headless: true, args: ['--disable-3d-apis'], ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
@@ -431,6 +432,10 @@ try {
   await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(withFolders) }));
   await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
   assert.equal(await page.locator('#servers .folder-name').first().textContent(), 'Production');
+  // The room of servers behind the page keeps clear of its words and buttons,
+  // from the narrowest page with a menu to a very wide screen.
+  for (const width of [800, 1440, 2560]) { await page.setViewportSize({ width, height: 1000 }); await checkBackdrop(page, 'room', `Servers at ${width} px`); }
+  await page.setViewportSize({ width: 1280, height: 1000 });
   assert.equal(await page.locator(`#servers .folder[data-folder="s:${productionID}"] .server-row[data-server="${buildID}"]`).count(), 1, 'the server is not in its folder');
   // A server added from a folder goes straight in. A folder's head and its
   // empty note open Add a server with it chosen, the page's button with none;
