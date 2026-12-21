@@ -86,7 +86,15 @@ func texts(sender *fakeSender, from int) []string {
 	return out
 }
 
-func clock(at time.Time) string { return at.Local().Format("15:04 MST") }
+// clock is how a message sent at sent says when at was: the time alone on
+// the same day, the date too on another. A test runs at any hour, so its
+// message may go out after midnight.
+func clock(at, sent time.Time) string {
+	if at.Local().Format(time.DateOnly) == sent.Local().Format(time.DateOnly) {
+		return at.Local().Format("15:04 MST")
+	}
+	return at.Local().Format("2006-01-02 15:04 MST")
+}
 
 const origin = "https://127.0.0.1:8443"
 
@@ -187,12 +195,12 @@ func TestAlertsAreGatheredAndNameNothing(t *testing.T) {
 		t.Fatalf("sent %d: %+v", len(sent), sent)
 	}
 	want := "Keybash (127.0.0.1): 4 kinds of alert.\n\n" +
-		"A session ended because a server showed another identity. At " + clock(at) + ".\n" +
-		"Someone became an administrator. At " + clock(at) + ".\n" +
+		"A session ended because a server showed another identity. At " + clock(at, f.now) + ".\n" +
+		"Someone became an administrator. At " + clock(at, f.now) + ".\n" +
 		"Open: " + origin + "/activity\n\n" +
-		"A request for access waits for an answer. 2 since " + clock(at) + ".\n" +
+		"A request for access waits for an answer. 2 since " + clock(at, f.now) + ".\n" +
 		"Open: " + origin + "/requests\n\n" +
-		"A backup failed. At " + clock(at.Add(30*time.Second)) + ".\n" +
+		"A backup failed. At " + clock(at.Add(30*time.Second), f.now) + ".\n" +
 		"Open: " + origin + "/backups"
 	if sent[0].Text != want || sent[1].Subject != "Keybash (127.0.0.1): 4 kinds of alert" {
 		t.Fatalf("the message:\n%s\nsubject %q\nwant:\n%s", sent[0].Text, sent[1].Subject, want)
@@ -217,7 +225,7 @@ func TestAlertsAreGatheredAndNameNothing(t *testing.T) {
 	f.happened("access-requested", map[string]string{"reason": "x"})
 	f.deliver(alertGather)
 	sent = sender.sent()
-	if len(sent) != 4 || sent[2].Text != "Keybash (127.0.0.1): a request for access waits for an answer. At "+clock(f.now.Add(-alertGather))+".\nOpen: "+origin+"/requests" ||
+	if len(sent) != 4 || sent[2].Text != "Keybash (127.0.0.1): a request for access waits for an answer. At "+clock(f.now.Add(-alertGather), f.now)+".\nOpen: "+origin+"/requests" ||
 		sent[3].Subject != "Keybash (127.0.0.1): a request for access waits for an answer" {
 		t.Fatalf("one kind: %q / %q", sent[2].Text, sent[3].Subject)
 	}
@@ -508,7 +516,12 @@ func TestTheLongestMessageFits(t *testing.T) {
 	if mail.Check() != nil {
 		t.Fatal("the test message is refused")
 	}
-	if alertTime(long, long.Add(time.Hour)) != long.Local().Format("15:04 MST") || alertTime(long, long.Add(48*time.Hour)) != long.Local().Format("2006-01-02 15:04 MST") {
+	// In the host's zone, whatever it is: an hour later the same day, a minute
+	// later past midnight, two days later, the same day a year later.
+	midday, late := time.Date(2026, 1, 2, 12, 4, 0, 0, time.Local), time.Date(2026, 1, 2, 23, 59, 0, 0, time.Local)
+	zone := midday.Format("MST")
+	if alertTime(midday, midday.Add(time.Hour)) != "12:04 "+zone || alertTime(late, late.Add(2*time.Minute)) != "2026-01-02 23:59 "+late.Format("MST") ||
+		alertTime(midday, midday.Add(48*time.Hour)) != "2026-01-02 12:04 "+zone || alertTime(midday, midday.AddDate(1, 0, 0)) != "2026-01-02 12:04 "+zone {
 		t.Fatal("the date is not shown on another day only")
 	}
 }
