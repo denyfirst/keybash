@@ -33,6 +33,18 @@ async function inPage({ widths, longer, longerClass, room, shown }) {
       .map(el => ({ part: el.id || el.className, box: el.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 1); // a word kept only for screen readers is 1 px
     for (const { part, box } of parts) if (box.left < outer.left - 0.5 || box.right > outer.right + 0.5) problems.push(`${label}: ${part} leaves the bar`);
+    // Its framed parts stand on whole pixels, and a chip's word is trimmed to
+    // its 8px capitals and centred: at 100% half a pixel drew a word and its
+    // light apart, and a blurred frame around them.
+    for (const el of bar.querySelectorAll('.session-kind, .session-ends, .session-recorded, .tools > :not(.size)')) {
+      const box = el.getBoundingClientRect();
+      if (box.width > 1 && ((box.top - outer.top) % 1 || box.height % 1)) problems.push(`${label}: ${el.id || el.className} is off whole pixels`);
+    }
+    for (const word of bar.querySelectorAll('.kind-word, .rec-word, .session-ends-text, .session-ends-short')) {
+      const box = word.getBoundingClientRect(), chip = word.parentElement.getBoundingClientRect();
+      if (box.width <= 1) continue;
+      if (Math.abs(box.height - 8) > 0.02 || Math.abs((box.top - chip.top) - (chip.bottom - box.bottom)) > 0.02) problems.push(`${label}: ${word.className} is not its capitals, centred`);
+    }
     for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
       const a = parts[i].box, b = parts[j].box;
       if (a.left < b.right - 0.5 && b.left < a.right - 0.5) problems.push(`${label}: ${parts[i].part} overlaps ${parts[j].part}`);
