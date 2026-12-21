@@ -138,5 +138,7 @@ Dependabot alerts stay on, as a second opinion on the committed lock files.
 
 IronRDP moves alone. Measure the picture's quality and the speed of the old and
 the new module on the same recorded session, and put the numbers in the pull
-request. Neither may get worse. Drop from `ironrdp/upstream-fixes.diff` what the
-new release holds.
+request. Neither may get worse. A fix IronRDP merged after the pinned release
+goes in `ironrdp/upstream-fixes.diff`, listed before Keybash's patch in the
+build script, measured the same way. Drop from it what a new release holds, and
+the file and its place in the list once nothing is left in it.

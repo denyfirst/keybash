@@ -1,4 +1,4 @@
-265 Rust crates are compiled into this program. Below is every licence text
+264 Rust crates are compiled into this program. Below is every licence text
 they carry, each once, under the crates it came with: name, version, the
 licence the crate declares, and the file's name.
 
@@ -229,41 +229,43 @@ anyhow 1.0.105, MIT OR Apache-2.0: LICENSE-MIT
 async-recursion 1.2.0, MIT OR Apache-2.0: LICENSE-MIT
 displaydoc 0.2.7, MIT OR Apache-2.0: LICENSE-MIT
 group 0.14.0, MIT/Apache-2.0: LICENSE-MIT
-iron-remote-desktop 0.8.1, MIT OR Apache-2.0: its repository's LICENSE-MIT
-ironrdp 0.18.0, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-async 0.13.0, MIT OR Apache-2.0: LICENSE-MIT
+iron-remote-desktop 0.8.2, MIT OR Apache-2.0: its repository's LICENSE-MIT
+ironrdp 0.19.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-async 0.14.0, MIT OR Apache-2.0: LICENSE-MIT
 ironrdp-bulk 0.2.0, MIT OR Apache-2.0: its repository's LICENSE-MIT
-ironrdp-cliprdr 0.9.1, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-cliprdr 0.10.0, MIT OR Apache-2.0: LICENSE-MIT
 ironrdp-cliprdr-format 0.3.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-connector 0.13.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-connector 0.14.0, MIT OR Apache-2.0: LICENSE-MIT
 ironrdp-core 0.3.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-displaycontrol 0.11.0, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-dvc 0.10.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-egfx 0.5.1, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-displaycontrol 0.12.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-dvc 0.11.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-egfx 0.6.0, MIT OR Apache-2.0: LICENSE-MIT
 ironrdp-error 0.2.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-futures 0.11.0, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-graphics 0.11.2, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-input 0.9.0, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-pdu 0.11.1, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-futures 0.12.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-graphics 0.12.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-input 0.10.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-pdu 0.12.0, MIT OR Apache-2.0: LICENSE-MIT
 ironrdp-propertyset 0.1.1, MIT OR Apache-2.0: its repository's LICENSE-MIT
-ironrdp-rail 0.3.1, MIT OR Apache-2.0: its repository's LICENSE-MIT
+ironrdp-rail 0.4.0, MIT OR Apache-2.0: its repository's LICENSE-MIT
 ironrdp-rdcleanpath 0.3.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-rdpdr 0.9.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-rdpecam 0.2.1, MIT OR Apache-2.0: its repository's LICENSE-MIT
-ironrdp-rdpei 0.3.1, MIT OR Apache-2.0: its repository's LICENSE-MIT
+ironrdp-rdpdr 0.10.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-rdpecam 0.3.0, MIT OR Apache-2.0: its repository's LICENSE-MIT
+ironrdp-rdpei 0.4.0, MIT OR Apache-2.0: its repository's LICENSE-MIT
 ironrdp-rdpfile 0.1.1, MIT OR Apache-2.0: its repository's LICENSE-MIT
-ironrdp-rdpsnd 0.11.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-session 0.14.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-svc 0.10.1, MIT OR Apache-2.0: LICENSE-MIT
-ironrdp-vmconnect 0.2.0, MIT OR Apache-2.0: its repository's LICENSE-MIT
+ironrdp-rdpsec 0.1.0, MIT OR Apache-2.0: its repository's LICENSE-MIT
+ironrdp-rdpsnd 0.12.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-session 0.15.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-str 0.2.2, MIT OR Apache-2.0: its repository's LICENSE-MIT
+ironrdp-svc 0.11.0, MIT OR Apache-2.0: LICENSE-MIT
+ironrdp-vmconnect 0.3.0, MIT OR Apache-2.0: its repository's LICENSE-MIT
 itoa 1.0.19, MIT OR Apache-2.0: LICENSE-MIT
 lazy_static 1.5.1, MIT OR Apache-2.0: LICENSE-MIT
 minimal-lexical 0.2.1, MIT/Apache-2.0: LICENSE-MIT
 once_cell 1.21.4, MIT OR Apache-2.0: LICENSE-MIT
 picky 7.0.0-rc.31, MIT OR Apache-2.0: LICENSE-MIT
-picky-asn1 0.10.2, MIT OR Apache-2.0: LICENSE-MIT
+picky-asn1 0.10.3, MIT OR Apache-2.0: LICENSE-MIT
 picky-asn1-der 0.5.9, MIT OR Apache-2.0: LICENSE-MIT
-picky-asn1-x509 0.16.0, MIT OR Apache-2.0: LICENSE-MIT
+picky-asn1-x509 0.16.2, MIT OR Apache-2.0: LICENSE-MIT
 picky-krb 0.13.3, MIT OR Apache-2.0: LICENSE-MIT
 pin-project 1.2.0, Apache-2.0 OR MIT: LICENSE-MIT
 pin-project-internal 1.2.0, Apache-2.0 OR MIT: LICENSE-MIT
@@ -319,14 +321,14 @@ aes-kw 0.3.1, MIT OR Apache-2.0: LICENSE-APACHE
 asn1-rs 0.7.2, MIT OR Apache-2.0: LICENSE-APACHE
 asn1-rs-derive 0.6.0, MIT OR Apache-2.0: LICENSE-APACHE
 async-recursion 1.2.0, MIT OR Apache-2.0: LICENSE-APACHE
-autocfg 1.5.1, Apache-2.0 OR MIT: LICENSE-APACHE
+autocfg 1.5.2, Apache-2.0 OR MIT: LICENSE-APACHE
 base16ct 1.0.0, Apache-2.0 OR MIT: LICENSE-APACHE
 base64 0.22.1, MIT OR Apache-2.0: LICENSE-APACHE
 base64 0.23.1, MIT OR Apache-2.0: LICENSE-APACHE
 base64ct 1.8.3, Apache-2.0 OR MIT: LICENSE-APACHE
 bitflags 2.13.2, MIT OR Apache-2.0: LICENSE-APACHE
 block-buffer 0.10.4, MIT OR Apache-2.0: LICENSE-APACHE
-block-buffer 0.12.2, MIT OR Apache-2.0: LICENSE-APACHE
+block-buffer 0.12.3, MIT OR Apache-2.0: LICENSE-APACHE
 block-padding 0.4.2, MIT OR Apache-2.0: LICENSE-APACHE
 bumpalo 3.20.4, MIT OR Apache-2.0: LICENSE-APACHE
 bytemuck 1.25.2, Zlib OR Apache-2.0 OR MIT: LICENSE-APACHE
@@ -337,7 +339,6 @@ cipher 0.5.2, MIT OR Apache-2.0: LICENSE-APACHE
 cmov 0.5.4, Apache-2.0 OR MIT: LICENSE-APACHE
 console_error_panic_hook 0.1.7, Apache-2.0/MIT: LICENSE-APACHE
 const-oid 0.10.3, Apache-2.0 OR MIT: LICENSE-APACHE
-const-oid 0.9.6, Apache-2.0 OR MIT: LICENSE-APACHE
 cpubits 0.1.1, MIT OR Apache-2.0: LICENSE-APACHE
 crypto-bigint 0.7.12, Apache-2.0 OR MIT: LICENSE-APACHE
 crypto-common 0.1.7, MIT OR Apache-2.0: LICENSE-APACHE
@@ -346,7 +347,6 @@ crypto-mac 0.11.0, MIT OR Apache-2.0: LICENSE-APACHE
 crypto-primes 0.7.2, Apache-2.0 OR MIT: LICENSE-APACHE
 ctr 0.10.1, MIT OR Apache-2.0: LICENSE-APACHE
 ctutils 0.4.9, Apache-2.0 OR MIT: LICENSE-APACHE
-der 0.7.10, Apache-2.0 OR MIT: LICENSE-APACHE
 der 0.8.3, Apache-2.0 OR MIT: LICENSE-APACHE
 der-parser 10.0.0, MIT OR Apache-2.0: LICENSE-APACHE
 der_derive 0.8.0, Apache-2.0 OR MIT: LICENSE-APACHE
@@ -369,36 +369,38 @@ hybrid-array 0.4.16, MIT OR Apache-2.0: LICENSE-APACHE
 idna 1.1.0, MIT OR Apache-2.0: LICENSE-APACHE
 idna_adapter 1.2.2, Apache-2.0 OR MIT: LICENSE-APACHE
 inout 0.2.6, MIT OR Apache-2.0: LICENSE-APACHE
-iron-remote-desktop 0.8.1, MIT OR Apache-2.0: its repository's LICENSE-APACHE
-ironrdp 0.18.0, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-async 0.13.0, MIT OR Apache-2.0: LICENSE-APACHE
+iron-remote-desktop 0.8.2, MIT OR Apache-2.0: its repository's LICENSE-APACHE
+ironrdp 0.19.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-async 0.14.0, MIT OR Apache-2.0: LICENSE-APACHE
 ironrdp-bulk 0.2.0, MIT OR Apache-2.0: its repository's LICENSE-APACHE
-ironrdp-cliprdr 0.9.1, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-cliprdr 0.10.0, MIT OR Apache-2.0: LICENSE-APACHE
 ironrdp-cliprdr-format 0.3.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-connector 0.13.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-connector 0.14.0, MIT OR Apache-2.0: LICENSE-APACHE
 ironrdp-core 0.3.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-displaycontrol 0.11.0, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-dvc 0.10.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-egfx 0.5.1, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-displaycontrol 0.12.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-dvc 0.11.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-egfx 0.6.0, MIT OR Apache-2.0: LICENSE-APACHE
 ironrdp-error 0.2.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-futures 0.11.0, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-graphics 0.11.2, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-input 0.9.0, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-pdu 0.11.1, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-futures 0.12.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-graphics 0.12.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-input 0.10.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-pdu 0.12.0, MIT OR Apache-2.0: LICENSE-APACHE
 ironrdp-propertyset 0.1.1, MIT OR Apache-2.0: its repository's LICENSE-APACHE
-ironrdp-rail 0.3.1, MIT OR Apache-2.0: its repository's LICENSE-APACHE
+ironrdp-rail 0.4.0, MIT OR Apache-2.0: its repository's LICENSE-APACHE
 ironrdp-rdcleanpath 0.3.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-rdpdr 0.9.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-rdpecam 0.2.1, MIT OR Apache-2.0: its repository's LICENSE-APACHE
-ironrdp-rdpei 0.3.1, MIT OR Apache-2.0: its repository's LICENSE-APACHE
+ironrdp-rdpdr 0.10.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-rdpecam 0.3.0, MIT OR Apache-2.0: its repository's LICENSE-APACHE
+ironrdp-rdpei 0.4.0, MIT OR Apache-2.0: its repository's LICENSE-APACHE
 ironrdp-rdpfile 0.1.1, MIT OR Apache-2.0: its repository's LICENSE-APACHE
-ironrdp-rdpsnd 0.11.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-session 0.14.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-svc 0.10.1, MIT OR Apache-2.0: LICENSE-APACHE
-ironrdp-vmconnect 0.2.0, MIT OR Apache-2.0: its repository's LICENSE-APACHE
+ironrdp-rdpsec 0.1.0, MIT OR Apache-2.0: its repository's LICENSE-APACHE
+ironrdp-rdpsnd 0.12.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-session 0.15.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-str 0.2.2, MIT OR Apache-2.0: its repository's LICENSE-APACHE
+ironrdp-svc 0.11.0, MIT OR Apache-2.0: LICENSE-APACHE
+ironrdp-vmconnect 0.3.0, MIT OR Apache-2.0: its repository's LICENSE-APACHE
 iso7816 0.1.4, Apache-2.0 OR MIT: LICENSE-APACHE
 js-sys 0.3.106, MIT OR Apache-2.0: LICENSE-APACHE
-keccak 0.2.3, Apache-2.0 OR MIT: LICENSE-APACHE
+keccak 0.2.4, Apache-2.0 OR MIT: LICENSE-APACHE
 lazy_static 1.5.1, MIT OR Apache-2.0: LICENSE-APACHE
 log 0.4.35, MIT OR Apache-2.0: LICENSE-APACHE
 md-5 0.10.6, MIT OR Apache-2.0: LICENSE-APACHE
@@ -418,17 +420,17 @@ pbkdf2 0.13.0, MIT OR Apache-2.0: LICENSE-APACHE
 pem-rfc7468 1.0.0, Apache-2.0 OR MIT: LICENSE-APACHE
 percent-encoding 2.3.2, MIT OR Apache-2.0: LICENSE-APACHE
 picky 7.0.0-rc.31, MIT OR Apache-2.0: LICENSE-APACHE
-picky-asn1 0.10.2, MIT OR Apache-2.0: LICENSE-APACHE
+picky-asn1 0.10.3, MIT OR Apache-2.0: LICENSE-APACHE
 picky-asn1-der 0.5.9, MIT OR Apache-2.0: LICENSE-APACHE
-picky-asn1-x509 0.16.0, MIT OR Apache-2.0: LICENSE-APACHE
+picky-asn1-x509 0.16.2, MIT OR Apache-2.0: LICENSE-APACHE
 picky-krb 0.13.3, MIT OR Apache-2.0: LICENSE-APACHE
-pkcs1 0.7.5, Apache-2.0 OR MIT: LICENSE-APACHE
 pkcs1 0.8.0, Apache-2.0 OR MIT: LICENSE-APACHE
 pkcs8 0.11.0, Apache-2.0 OR MIT: LICENSE-APACHE
 png 0.18.1, MIT OR Apache-2.0: LICENSE-APACHE
 polyval 0.7.3, Apache-2.0 OR MIT: LICENSE-APACHE
 primefield 0.14.0, Apache-2.0 OR MIT: LICENSE-APACHE
 primeorder 0.14.0, Apache-2.0 OR MIT: LICENSE-APACHE
+rc4 0.2.0, MIT OR Apache-2.0: LICENSE-APACHE
 rsa 0.10.0, MIT OR Apache-2.0: LICENSE-APACHE
 rustc_version 0.4.1, MIT OR Apache-2.0: LICENSE-APACHE
 rusticata-macros 4.1.0, MIT/Apache-2.0: LICENSE-APACHE
@@ -440,7 +442,6 @@ sha2 0.11.3, MIT OR Apache-2.0: LICENSE-APACHE
 sha3 0.12.0, MIT OR Apache-2.0: LICENSE-APACHE
 signature 3.0.0, Apache-2.0 OR MIT: LICENSE-APACHE
 smallvec 1.16.6, MIT OR Apache-2.0: LICENSE-APACHE
-spki 0.7.3, Apache-2.0 OR MIT: LICENSE-APACHE
 spki 0.8.1, Apache-2.0 OR MIT: LICENSE-APACHE
 sponge-cursor 0.1.0, MIT OR Apache-2.0: LICENSE-APACHE
 sspi 0.24.0, MIT OR Apache-2.0: LICENSE-APACHE
@@ -459,7 +460,7 @@ wasm-bindgen-macro-support 0.2.129, MIT OR Apache-2.0: LICENSE-APACHE
 wasm-bindgen-shared 0.2.129, MIT OR Apache-2.0: LICENSE-APACHE
 web-sys 0.3.106, MIT OR Apache-2.0: LICENSE-APACHE
 wnaf 0.14.1, Apache-2.0 OR MIT: LICENSE-APACHE
-x509-cert 0.3.1, Apache-2.0 OR MIT: LICENSE-APACHE
+x509-cert 0.3.2, Apache-2.0 OR MIT: LICENSE-APACHE
 zeroize 1.9.2, Apache-2.0 OR MIT: LICENSE-APACHE
 zeroize_derive 1.5.0, Apache-2.0 OR MIT: LICENSE-APACHE
 --------------------------------------------------------------------------------
@@ -1026,7 +1027,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-autocfg 1.5.1, Apache-2.0 OR MIT: LICENSE-MIT
+autocfg 1.5.2, Apache-2.0 OR MIT: LICENSE-MIT
 --------------------------------------------------------------------------------
 Copyright (c) 2018 Josh Stone
 
@@ -1486,7 +1487,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-block-buffer 0.12.2, MIT OR Apache-2.0: LICENSE-MIT
+block-buffer 0.12.3, MIT OR Apache-2.0: LICENSE-MIT
 block-padding 0.4.2, MIT OR Apache-2.0: LICENSE-MIT
 --------------------------------------------------------------------------------
 Copyright (c) 2018-2025 The RustCrypto Project Developers
@@ -2006,6 +2007,7 @@ DEALINGS IN THE SOFTWARE.
 ================================================================================
 cmov 0.5.4, Apache-2.0 OR MIT: LICENSE-MIT
 hybrid-array 0.4.16, MIT OR Apache-2.0: LICENSE-MIT
+rc4 0.2.0, MIT OR Apache-2.0: LICENSE-MIT
 --------------------------------------------------------------------------------
 Copyright (c) 2022-2026 The RustCrypto Project Developers
 
@@ -2068,35 +2070,6 @@ der 0.8.3, Apache-2.0 OR MIT: LICENSE-MIT
 pkcs8 0.11.0, Apache-2.0 OR MIT: LICENSE-MIT
 --------------------------------------------------------------------------------
 Copyright (c) 2020-2026 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-================================================================================
-const-oid 0.9.6, Apache-2.0 OR MIT: LICENSE-MIT
---------------------------------------------------------------------------------
-Copyright (c) 2020-2022 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2371,35 +2344,6 @@ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-================================================================================
-der 0.7.10, Apache-2.0 OR MIT: LICENSE-MIT
---------------------------------------------------------------------------------
-Copyright (c) 2020-2023 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 der_derive 0.8.0, Apache-2.0 OR MIT: LICENSE-MIT
@@ -4532,7 +4476,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ================================================================================
-keccak 0.2.3, Apache-2.0 OR MIT: LICENSE-MIT
+keccak 0.2.4, Apache-2.0 OR MIT: LICENSE-MIT
 zeroize 1.9.2, Apache-2.0 OR MIT: LICENSE-MIT
 --------------------------------------------------------------------------------
 Copyright (c) 2018-2026 The RustCrypto Project Developers
@@ -4911,39 +4855,9 @@ DEALINGS IN THE SOFTWARE.
 
 ================================================================================
 pem-rfc7468 1.0.0, Apache-2.0 OR MIT: LICENSE-MIT
-x509-cert 0.3.1, Apache-2.0 OR MIT: LICENSE-MIT
+x509-cert 0.3.2, Apache-2.0 OR MIT: LICENSE-MIT
 --------------------------------------------------------------------------------
 Copyright (c) 2021-2025 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-================================================================================
-pkcs1 0.7.5, Apache-2.0 OR MIT: LICENSE-MIT
-spki 0.7.3, Apache-2.0 OR MIT: LICENSE-MIT
---------------------------------------------------------------------------------
-Copyright (c) 2021-2023 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -6713,11 +6627,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-tracing 0.1.44, MIT: LICENSE
+tracing 0.1.45, MIT: LICENSE
 tracing-attributes 0.1.32, MIT: LICENSE
 tracing-core 0.1.37, MIT: LICENSE
 tracing-log 0.2.0, MIT: LICENSE
-tracing-subscriber 0.3.23, MIT: LICENSE
+tracing-subscriber 0.3.24, MIT: LICENSE
 --------------------------------------------------------------------------------
 Copyright (c) 2019 Tokio Contributors
 
@@ -7750,7 +7664,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. 
 
 ================================================================================
-yuv 0.8.21, BSD-3-Clause OR Apache-2.0: LICENSE-APACHE.md
+yuv 0.8.23, BSD-3-Clause OR Apache-2.0: LICENSE-APACHE.md
 --------------------------------------------------------------------------------
                                  Apache License
                            Version 2.0, January 2004
@@ -7955,7 +7869,7 @@ yuv 0.8.21, BSD-3-Clause OR Apache-2.0: LICENSE-APACHE.md
    limitations under the License.
 
 ================================================================================
-yuv 0.8.21, BSD-3-Clause OR Apache-2.0: LICENSE.md
+yuv 0.8.23, BSD-3-Clause OR Apache-2.0: LICENSE.md
 --------------------------------------------------------------------------------
 Copyright (c) Radzivon Bartoshyk. All rights reserved.
 

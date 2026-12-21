@@ -41,6 +41,7 @@ pub fn connector_config() -> Config {
         autologon: false,
         enable_audio_playback: false,
         enable_audio_capture: false,
+        redirect_multiple_audio_devices: false,
         // No audio anywhere, as before: the browser plays none.
         audio_playback_mode: Some(AudioPlaybackMode::Disabled),
         request_data: None,
@@ -58,6 +59,7 @@ pub fn connector_config() -> Config {
         hardware_id: None,
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
+        dynamic_time_zone: None,
         alternate_shell: String::new(),
         work_dir: String::new(),
         remote_application_mode: false,
