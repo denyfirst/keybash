@@ -36,11 +36,33 @@ const notice = async words => {
 };
 let stage = 'open';
 try {
+  // 0. A slow network: the desktop's module alone takes longer than the 20
+  //    seconds a server has to answer. The page waits for it behind the opening
+  //    screen, and asks for nothing that would run out meanwhile. A module that
+  //    never comes says so. No session was asked for, so none was used up.
+  stage = 'a slow network';
+  //    It has a context of its own, as a test's clock is the whole context's.
+  const apart = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } }); await apart.addCookies([{ name: config.Cookie, value: config.Value, url: config.Origin }]);
+  const slow = await apart.newPage(); const asked = [], opened0 = []; slow.on('pageerror', error => errors.push(error.name + ': ' + error.message));
+  slow.on('request', r => { if (r.url().endsWith('/api/remote/open')) asked.push(r.url()); }); slow.on('websocket', socket => opened0.push(socket.url()));
+  let drop; const dropped = new Promise(resolve => { drop = resolve; });
+  await slow.route(config.Origin + '/vendor/ironrdp/ironrdp_web_bg.wasm', async route => { await dropped; await route.abort(); });
+  await slow.clock.install(); await slow.goto(desktop);
+  await slow.waitForFunction(() => document.querySelector('.opening').dataset.made === '2');
+  await slow.clock.fastForward(60_000); await slow.waitForTimeout(300);
+  assert.deepEqual(await slow.evaluate(() => [document.getElementById('status').textContent, document.getElementById('notice').textContent, document.querySelector('.opening').dataset.state, document.querySelector('.opening').checkVisibility()]), ['Connecting', '', undefined, true], 'the page gave up while its module was on the way');
+  assert.deepEqual([asked, opened0], [[], []], 'a proof was taken before the module came');
+  drop(); await slow.locator('#notice').filter({ hasText: 'The desktop could not be opened. Connect again to try once more.' }).waitFor();
+  assert.equal(await slow.locator('.opening').getAttribute('data-state'), 'failed'); assert.deepEqual(asked, []);
+  await apart.close(); stage = 'open';
+
   // 1. Windows refuses the stored password: the gateway's close says so.
   await page.goto(desktop);
   stage = 'the gateway\'s ending';
   await notice('The server did not accept the account’s name or password. Your administrator can check it on the server’s page.');
   assert.deepEqual(sockets, [config.Origin.replace('https:', 'wss:') + '/api/remote/desktop']);
+  // The way broke at the server, and the drawing says so over the reason.
+  assert.deepEqual(await page.evaluate(() => [document.querySelector('.opening').dataset.state, document.querySelector('.opening').dataset.made, document.querySelector('.opening-word').getBoundingClientRect().bottom < document.getElementById('notice').getBoundingClientRect().top]), ['failed', '3', true]);
   assert.equal(await page.evaluate(() => typeof WebAssembly === 'object' && performance.getEntriesByType('resource').some(e => e.name.endsWith('/vendor/ironrdp/ironrdp_web_bg.wasm'))), true);
 
   // 2. A desktop that never answers: the page says so after 20 seconds.

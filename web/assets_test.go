@@ -78,6 +78,53 @@ func TestEveryPageLoadsTheSharedDesign(t *testing.T) {
 	}
 }
 
+// A session's own tab opens on the opening screen, in its markup: it is there
+// at the first paint, before any script, however slow the network. The three
+// pages draw it the same, a screen reader passes over the drawing, its one
+// word is the wordmark, and it loads nothing. The terminal page's lab sign-in
+// once stood there as a white panel until the script hid it: it now waits,
+// hidden, for the lab's own page to ask for it. The terminal and the desktop
+// are dark in both schemes, so their pages ask for a dark canvas at the top.
+func TestEverySessionOpensBehindTheSameScreen(t *testing.T) {
+	line := regexp.MustCompile(`(?m)^ *<div class="opening" data-made="1"><svg class="opening-art" viewBox="[0-9 ]+" aria-hidden="true" focusable="false">(.*)</svg><p class="opening-title">Connecting</p><p class="opening-how">([A-Za-z ]+)</p><p class="opening-long"><span class="opening-net">[^<]+</span><span class="opening-server">[^<]+</span></p></div>$`)
+	word := regexp.MustCompile(`<text[^>]*>([^<]*)</text>`)
+	parts := regexp.MustCompile(`(?s)<g class="opening-rack opening-far">(.*?)</g>|<ellipse class="opening-knock"[^>]*/>`)
+	drawn := ""
+	for page, kind := range map[string]string{"index.html": "SSH", "remote-desktop.html": "Remote desktop", "files.html": "Files"} {
+		html := sheet(t, page)
+		found := line.FindAllStringSubmatch(html, -1)
+		if len(found) != 1 || strings.Count(html, `class="opening"`) != 1 {
+			t.Fatalf("%s has %d opening screens, want one", page, len(found))
+		}
+		art := found[0][1]
+		if found[0][2] != kind {
+			t.Errorf("%s opens as %q, want %q", page, found[0][2], kind)
+		}
+		if drawn == "" {
+			drawn = art
+		}
+		if art != drawn {
+			t.Errorf("%s draws another opening screen than the other pages", page)
+		}
+		if words := word.FindAllStringSubmatch(art, -1); len(words) != 1 || words[0][1] != "keybash" {
+			t.Errorf("%s: the drawing's words are %v, want the wordmark alone", page, words)
+		}
+		faded := parts.FindAllString(art, -1)
+		if len(faded) != 2 || strings.Contains(strings.Join(faded, ""), "<text") {
+			t.Errorf("%s: the parts drawn faded are %d, or hold a word", page, len(faded))
+		}
+		if strings.Count(art, "url(") != 1 || !strings.Contains(art, `fill="url(#opening-glow)"`) || strings.Contains(art, "href") || strings.Contains(art, "<image") {
+			t.Errorf("%s: the drawing loads something", page)
+		}
+		if page != "files.html" && !strings.Contains(html, `<meta name="color-scheme" content="dark">`) {
+			t.Errorf("%s does not ask for a dark canvas", page)
+		}
+	}
+	if !strings.Contains(sheet(t, "index.html"), `<section id="login-panel" class="panel login-panel" hidden>`) {
+		t.Error("the lab's sign-in shows before a script can hide it")
+	}
+}
+
 // A one-time code is never a password field. A password manager would fill
 // a saved password into it, hidden behind dots in front of a pasted code, or
 // save the code as the account's password. Each is a visible one-time-code
@@ -247,15 +294,19 @@ func TestTheToolColourIsNeverAVerdictColour(t *testing.T) {
 	}
 }
 
-// Nothing rests faded: a state is said in words and colour, not opacity.
+// Nothing a person reads rests faded: a state is said in words and colour, not
+// opacity. A drawing may be: the servers far behind the opening screen's, and
+// the ring that runs out from it, hold no words
+// (TestEverySessionOpensBehindTheSameScreen).
 func TestNoRestingStateIsFadedOut(t *testing.T) {
 	// 0, 0.4, .4 and 40% alike; only 1 or 100% is a resting state.
 	faded := regexp.MustCompile(`opacity:\s*(0?\.\d+|0|\d{1,2}(?:\.\d+)?%)\s*[;}!]`)
 	// The parts of the drawing behind a page that belong to other pages are not
 	// faded but not there, and nobody reads them.
 	notDrawn := regexp.MustCompile(`(?m)^\.(?:room|rack)-[^{},]+(?:, \.(?:room|rack)-[^{},]+)* \{ opacity: 0; \}$`)
+	drawing := regexp.MustCompile(`(?ms)^\.opening-(?:far|knock) \{[^{}]*\}$|^@keyframes opening-knock \{.*?^\}$`)
 	for _, name := range sheets {
-		for _, m := range faded.FindAllStringSubmatch(notDrawn.ReplaceAllString(sheet(t, name), ""), -1) {
+		for _, m := range faded.FindAllStringSubmatch(drawing.ReplaceAllString(notDrawn.ReplaceAllString(sheet(t, name), ""), ""), -1) {
 			t.Errorf("%s fades a resting state to opacity %s", name, m[1])
 		}
 	}
@@ -266,7 +317,7 @@ func TestNoRestingStateIsFadedOut(t *testing.T) {
 // only gradients light the page itself, behind everything, and let a line run
 // out before the drawing.
 func TestIconsTilesAndButtonsAreFlat(t *testing.T) {
-	for _, name := range []string{"custody-workspace.html", "custody-login.html", "index.html", "remote-desktop.html", "remote-closed.html", "files.html", "custody.mjs", "app.mjs", "remote-desktop.mjs", "files.mjs", "files-socket.mjs", "session-ends.mjs"} {
+	for _, name := range []string{"custody-workspace.html", "custody-login.html", "index.html", "remote-desktop.html", "remote-closed.html", "files.html", "custody.mjs", "app.mjs", "remote-desktop.mjs", "files.mjs", "files-socket.mjs", "session-ends.mjs", "opening.mjs"} {
 		if text := sheet(t, name); strings.Contains(text, "g-soft") || strings.Contains(text, "'soft:") {
 			t.Errorf("%s draws an icon with a shaded body", name)
 		}
@@ -590,7 +641,7 @@ func TestEveryPageGuideSectionExists(t *testing.T) {
 // markup or evaluate code, and never open what they download: a file is only
 // ever saved (ADR 0011).
 func TestTheFilesPageNeverParsesMarkupOrOpensAFile(t *testing.T) {
-	for _, name := range []string{"files.mjs", "files-socket.mjs", "session-ends.mjs"} {
+	for _, name := range []string{"files.mjs", "files-socket.mjs", "session-ends.mjs", "opening.mjs"} {
 		text := sheet(t, name)
 		for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "createContextualFragment", "srcdoc", "eval(", "new Function", "window.open", "location.href =", "location.assign", "setAttribute('href'", ".src ="} {
 			if strings.Contains(text, banned) {

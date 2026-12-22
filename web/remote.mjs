@@ -1,4 +1,5 @@
 import { followEnd } from './session-ends.mjs';
+import { opening } from './opening.mjs';
 export const ownedRemote = Boolean(document.body.dataset.ownedRemote);
 async function json(path, method='GET', body, csrf='') {
   const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-CSRF':csrf},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -95,7 +96,7 @@ export function sessionChrome(){
  const ended=()=>document.body.classList.contains('ended');
  new MutationObserver(()=>{clearTimeout(noticeTimer);const said=notice.textContent!=='';notice.classList.toggle('shown',said);if(said&&!ended())noticeTimer=setTimeout(()=>notice.classList.remove('shown'),6000);}).observe(notice,{childList:true,characterData:true,subtree:true});
  reconnect.addEventListener('click',()=>location.reload());
- return {end(){if(ended())return;document.body.classList.add('ended');clearTimeout(noticeTimer);notice.classList.toggle('shown',notice.textContent!=='');reconnect.hidden=!ownedRemote;}};
+ return {end(){if(ended())return;opening.failed();document.body.classList.add('ended');clearTimeout(noticeTimer);notice.classList.toggle('shown',notice.textContent!=='');reconnect.hidden=!ownedRemote;}};
 }
 // The server's own name, for the tab title, so several open sessions are told
 // apart: as which account, on which server (ADR 0010). A missing or oversized
@@ -107,7 +108,7 @@ export function nameSession(kind){
  followEnd({account,pill:document.getElementById('session-ends'),say:text=>{notice.textContent=text;},lead:text=>{start=text;title();},ended:()=>document.body.classList.contains('ended'),
   rows:rows=>{const row=Array.isArray(rows)?rows.find(item=>item?.account===account):null;
    if(typeof row?.name!=='string'||!row.name||row.name.length>160||typeof row.username!=='string'||!row.username||row.username.length>128)return;
-   base=`${row.name} · ${kind}`;document.getElementById('tab-name').textContent=`${row.username}@${row.name}`;title();}});
+   base=`${row.name} · ${kind}`;document.getElementById('tab-name').textContent=`${row.username}@${row.name}`;opening.name(row.name,row.username);title();}});
 }
 // A session page's choices are kept with the account on the server; the page
 // stores nothing itself. How its desktops open on a scaled screen ("auto",

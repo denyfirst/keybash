@@ -4,6 +4,7 @@
 // reply is checked before the page sees it.
 
 import { endingMessage, remoteErrorMessage } from './remote.mjs';
+import { opening } from './opening.mjs';
 
 const CHUNK = 32 * 1024;
 const MAX_FILE = 2 * 1024 ** 3;
@@ -154,7 +155,7 @@ export async function openFiles(account, { ended }) {
   return new Promise((resolve, reject) => {
     let ready = false;
     const timer = setTimeout(() => socket.close(), 15000);
-    socket.onopen = () => socket.send(JSON.stringify({ csrf, lease }));
+    socket.onopen = () => { opening.made(3); socket.send(JSON.stringify({ csrf, lease })); };
     socket.onmessage = event => {
       if (typeof event.data !== 'string') {
         if (!ready) { socket.close(); return; }

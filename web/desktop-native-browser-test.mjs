@@ -74,6 +74,9 @@ try {
     assert.ok(Date.now() < until, `the desktop's middle is ${r},${g},${b}, not the peer's grey`);
     await page.waitForTimeout(200);
   }
+  // The opening screen left with that picture.
+  await page.waitForFunction(() => document.querySelector('.opening').hidden, null, { timeout: 2000 });
+  assert.equal(await page.locator('.opening').getAttribute('data-state'), 'ready');
 
   stage = 'the zoom kept with the account';
   // − and + zoom the desktop; the account keeps it, and the desktop page

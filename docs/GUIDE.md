@@ -28,6 +28,14 @@ password. Where an administrator allows file transfer, **Files** beside it
 opens the server's folders, and the server is on the **Files** page too (see
 [Files](#files)).
 
+While a session opens, its tab shows the server's name and the way to it. The
+point at the end of our name goes along that way to the server and comes back,
+and the way lights up as far as the connection has come. When it takes longer
+than five seconds, the page says what it is waiting for. If it cannot connect,
+the point stops, red, where the way broke, with the reason and **Connect
+again** under it. On a slow network a desktop takes longest, as its page first
+loads about 7.5 MB.
+
 Who signs in with an account, administrators included, is chosen on its
 server's page under **Servers**. An administrator sees a server here only
 after putting themselves on one of its accounts.

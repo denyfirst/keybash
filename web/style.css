@@ -314,6 +314,17 @@ body.session-page main { padding: 0; }
 
 /* What is open fills the rest of the window. */
 .work { position: relative; display: flex; flex: 1; min-height: 0; }
+/* The opening screen (keybash.css) in the session's own colours. Until it
+   leaves there is nothing for the tools to act on, so the bar shows none. */
+.session .opening {
+  --paper: var(--term-bg);
+  --card: var(--term-bar);
+  --ink: var(--term-ink);
+  --ink-faint: var(--term-faint);
+  --tool: var(--term-tool);
+  --insecure: var(--term-brand);
+}
+body[data-owned-remote] .session:has(.opening:not([data-state])) .tools { visibility: hidden; }
 #terminal { flex: 1; min-width: 0; height: auto; overflow: hidden; padding: 0.7rem 0.9rem; background: var(--term-bg); }
 
 /* Short messages float over the session and fade; once the session has
@@ -353,6 +364,8 @@ body.session-page main { padding: 0; }
 #reconnect { margin: 0; pointer-events: auto; }
 #reconnect[hidden] { display: none; }
 body.ended .ended-card { top: 50%; bottom: auto; transform: translate(-50%, -50%); }
+/* Under the drawing of the way that broke, when the session never started. */
+body.ended .work:has(.opening[data-state="failed"]) .ended-card { top: calc(50% + 3.25rem); transform: translateX(-50%); }
 body.ended .ended-card #notice { padding: 1rem 1.3rem; font-size: 0.95rem; visibility: visible; transform: none; }
 
 /* In full screen the session is the whole screen and the bar steps aside into

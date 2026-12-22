@@ -8,6 +8,7 @@ import { scanCode, sendsRepeat, modifierChanges, ctrlAltDel, ctrlV, mouseButton,
 import { pictureScale, scaledSize, nearestScale, pointerCursor, pastePacer, windowsLines, pictureWait, pictureLimit, reopenWait, againMark, endWithoutPicture, pasteWait, pasteNotice } from './desktop-workspace.mjs';
 import { inspectPaste } from './paste.mjs';
 import { remoteProof, savePicture, saveZoom, remoteErrorMessage, identityChangedMessage, endingMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
+import { opening } from './opening.mjs';
 
 const $ = id => document.getElementById(id);
 const chrome = sessionChrome();
@@ -24,7 +25,9 @@ let blitted = false;
   screen.putImageData = function (...args) { blitted = true; return blit.apply(this, args); };
 }
 const endpoint = `${location.origin.replace(/^https:/, 'wss:')}/api/remote/desktop`;
-// Open to a drawn desktop at most this long, then the page says so.
+// From asking for the desktop to its answer at most this long, then the page
+// says so. The page's own module (about 7.5 MB) comes before it, in the time
+// the network takes.
 const startLimit = 20000;
 // The proxy reads the browser's RDP as a byte stream; no message is larger
 // than this, well under the gateway's 64 KiB.
@@ -478,6 +481,8 @@ async function finish(fallback, how = null) {
   chrome.end();
 }
 
+const notOpened = 'The desktop could not be opened. Connect again to try once more.';
+
 // H.264 through the browser's own decoder when it has one, offered as in ADR
 // 0008's step 2: Windows chooses 4:4:4 or 4:2:0 for the whole screen, where
 // its administrator turned H.264 on, and its lossless codecs otherwise.
@@ -492,6 +497,17 @@ async function video() {
 }
 
 async function begin() {
+  opening.made(2);
+  // First the module, then the proof: a proof waits half a minute to be used,
+  // and on a slow network the module alone can take longer.
+  try {
+    await init();
+    setup('warn');
+  } catch {
+    void finish(notOpened);
+    return;
+  }
+  if (stopped) return;
   const timer = setTimeout(() => void finish('The desktop did not start within 20 seconds. Connect again to try once more.'), startLimit);
   let proof;
   try {
@@ -502,8 +518,6 @@ async function begin() {
     return;
   }
   try {
-    await init();
-    setup('warn');
     scale = pictureScale(picture, ratio());
     const [width, height] = scaledSize(...fitSpace(), scale);
     lastAsked = `${width}x${height}`;
@@ -527,20 +541,22 @@ async function begin() {
       ['outbound_message_size_limit', messageLimit], ['format_list_response_callback', formatListAnswered]
     ]) builder.extension(new Extension(name, value));
     if (stopped) return;
+    opening.made(3);
     session = await builder.connect();
   } catch {
     clearTimeout(timer);
-    void finish('The desktop could not be opened. Connect again to try once more.');
+    void finish(notOpened);
     return;
   }
   clearTimeout(timer);
   if (stopped) { try { session.shutdown(); } catch {} return; }
   live = true;
-  $('status').textContent = 'Connected'; $('status').classList.add('connected');
+  $('status').textContent = 'Connected'; $('status').classList.remove('waiting'); $('status').classList.add('connected');
   for (const id of ['screen', 'paste', 'special', 'fullscreen', 'disconnect']) $(id).disabled = false;
   showZoom();
   fit(); desktop.focus({ preventScroll: true });
   askSize();
+  opening.made(4); uncover();
   watchPicture(performance.now());
   // A run that completes is Windows ending the session. IronRDP sees that
   // first and the page's socket closes, so the gateway's own word for it may
@@ -554,6 +570,13 @@ async function begin() {
 // A picture has arrived: a frame of Windows' graphics pipeline, or a bitmap
 // IronRDP drew itself (a server without the pipeline).
 function pictured() { return blitted || renderer.stats.frames > 0; }
+// The opening screen leaves in the frame the first picture is drawn in. The
+// desktop under it is live already, and nothing looks again after that.
+function uncover() {
+  if (stopped) return;
+  if (pictured()) { opening.ready(); return; }
+  requestAnimationFrame(uncover);
+}
 // Windows sometimes connects a desktop and does not show it while its session
 // manager is stalled (endWithoutPicture). Ending it would not help, so the page
 // says it is waiting; Windows ends a stalled one itself within a minute, and
@@ -575,7 +598,7 @@ function watchPicture(since) {
   if (!waiting && waited >= pictureWait) {
     waiting = true;
     $('status').textContent = 'Waiting for Windows'; $('status').classList.add('waiting');
-    $('notice').textContent = 'Windows is still opening this desktop. This can take up to a minute.';
+    opening.say('Windows is still opening this desktop. This can take up to a minute.');
   }
   pictureTimer = setTimeout(() => watchPicture(since), 500);
 }

@@ -714,6 +714,117 @@ body.workspace:not([data-stage="ready"]) .backdrop-room, body.workspace[data-sta
 /* The bays past a common screen's edge are drawn only for a wider one. */
 @media (max-width: 1740px) { .room-far { display: none; } }
 @media print, (forced-colors: active), (prefers-contrast: more) { .backdrop { display: none; } }
+
+/* ── Opening a session ─────────────────────────────────────────────────── */
+/* What a session's own tab shows from its first paint until the session is
+   there (opening.mjs): the wordmark, whose stop leaves it, goes along a way
+   to the server and comes back, and the servers around it in the dark. The
+   way is lit as far as the page really is. It stands over the session, which
+   is live under it at once, and takes no clicks. Its words never fade; the
+   drawing may. */
+.opening {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem 1.25rem 4rem;
+  overflow: hidden;
+  text-align: center;
+  background: var(--paper);
+  pointer-events: none;
+}
+/* Only an owned session opens by itself; the lab's page asks for its code. */
+body:not([data-owned-remote]) .opening { display: none; }
+.opening[data-made="1"] { --made: 0.12; }
+.opening[data-made="2"] { --made: 0.42; }
+.opening[data-made="3"] { --made: 0.78; }
+.opening[data-made="4"] { --made: 1; }
+/* Drawn one to one at 34rem, so its lines are as thick as they are said. */
+.opening-art { flex: none; width: min(34rem, 100%); height: auto; max-height: 44vh; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.opening-word { font-family: var(--sans); font-size: 48px; font-weight: 750; letter-spacing: -0.04em; fill: var(--ink); }
+.opening stop { stop-color: var(--tool); }
+.opening-rack { stroke: color-mix(in srgb, var(--ink-faint) 38%, var(--paper)); stroke-width: 1.2; }
+.opening-near { stroke: color-mix(in srgb, var(--ink-faint) 30%, var(--paper)); }
+.opening-far { opacity: 0.34; }
+.opening-goal { stroke: color-mix(in srgb, var(--tool) 55%, var(--ink-faint)); stroke-width: 1.5; }
+.opening-goal .rack-top { fill: color-mix(in srgb, var(--tool) 20%, var(--paper)); }
+.opening-goal .rack-front { fill: color-mix(in srgb, var(--tool) 9%, var(--paper)); }
+.opening-goal .rack-side { fill: color-mix(in srgb, var(--tool) 24%, var(--paper)); }
+.opening-goal .rack-unit { stroke: color-mix(in srgb, var(--tool) 40%, var(--paper)); stroke-width: 1.8; }
+.opening-goal .rack-live { stroke: color-mix(in srgb, var(--ink-faint) 55%, var(--paper)); stroke-width: 3.6; animation: opening-answer 2.4s infinite; }
+.opening-floor { stroke: color-mix(in srgb, var(--ink-faint) 20%, var(--paper)); stroke-dasharray: 5 6; }
+.opening-way { stroke: color-mix(in srgb, var(--ink-faint) 45%, var(--paper)); stroke-width: 2; stroke-dasharray: 0.012 0.03; }
+.opening-lit { stroke: color-mix(in srgb, var(--tool) 70%, var(--paper)); stroke-width: 2; stroke-linecap: butt; stroke-dasharray: 1 1; stroke-dashoffset: calc(1 - var(--made)); transition: stroke-dashoffset 0.5s cubic-bezier(0.35, 0.1, 0.2, 1); }
+/* The stop is a dash of no length with round ends, so it keeps to the way; at
+   home it is the wordmark's own, and the ring there keeps its place. */
+.opening-home { stroke: color-mix(in srgb, var(--ink-faint) 70%, var(--paper)); stroke-width: 1.3; }
+.opening-stop { stroke: var(--tool); stroke-width: 8.6; }
+.opening-halo { stroke: color-mix(in srgb, var(--tool) 22%, transparent); stroke-width: 21; }
+.opening-stop, .opening-halo { stroke-dasharray: 0.0001 2; animation: opening-stop 2.4s infinite; }
+.opening-trail { stroke: var(--tool); stroke-width: 3; stroke-dasharray: 0.12 2; stroke-dashoffset: 0.121; animation: opening-trail 2.4s infinite; }
+.opening-knock { stroke: var(--tool); stroke-width: 1.6; opacity: 0; transform-box: fill-box; transform-origin: center; animation: opening-knock 2.4s infinite; }
+@keyframes opening-stop {
+  0%, 14% { stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+  54%, 66% { stroke-dashoffset: -0.999; animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+  96%, 100% { stroke-dashoffset: 0; }
+}
+@keyframes opening-trail {
+  0%, 14% { stroke-dashoffset: 0.121; animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+  54% { stroke-dashoffset: -0.88; }
+  60%, 66% { stroke-dashoffset: -1.001; animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); }
+  96% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: 0.121; }
+}
+/* It knocks: a ring runs out from the server's foot, and its lights answer
+   from the bottom up. */
+@keyframes opening-knock {
+  0%, 48% { opacity: 0; transform: scale(0.7); }
+  56% { opacity: 0.8; }
+  84%, 100% { opacity: 0; transform: scale(1.75); }
+}
+@keyframes opening-answer {
+  0%, 50% { stroke: color-mix(in srgb, var(--ink-faint) 55%, var(--paper)); }
+  55%, 66% { stroke: var(--tool); }
+  82%, 100% { stroke: color-mix(in srgb, var(--ink-faint) 55%, var(--paper)); }
+}
+.opening-goal .rack-live:nth-last-of-type(2) { animation-delay: 0.06s; }
+.opening-goal .rack-live:nth-last-of-type(3) { animation-delay: 0.12s; }
+.opening-goal .rack-live:nth-last-of-type(4) { animation-delay: 0.18s; }
+.opening-goal .rack-live:nth-last-of-type(5) { animation-delay: 0.24s; }
+.opening > p { flex: none; }
+.opening-title { display: -webkit-box; max-width: 34rem; margin: 1.1rem 0 0; overflow: hidden; overflow-wrap: anywhere; font-size: 1.2rem; font-weight: 600; line-height: 1.75rem; color: var(--ink); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.opening :is(.opening-how, .opening-long) { max-width: 34rem; min-height: 1.5rem; margin: 0.1rem 0 0; overflow-wrap: anywhere; font-size: 0.92rem; line-height: 1.5rem; color: var(--ink-faint); }
+.opening .opening-long { margin-top: 0.8rem; }
+/* A long wait says what it is waiting for, five seconds into it, and does so
+   before any script has come. */
+.opening-long span { display: none; visibility: hidden; animation: opening-say 0s 5s forwards; }
+.opening:is([data-made="1"], [data-made="2"]) .opening-net, .opening[data-made="3"] .opening-server { display: inline; }
+@keyframes opening-say { to { visibility: visible; } }
+/* There: the server is lit for the moment the screen takes to leave. */
+.opening[data-state="ready"] .rack-live { stroke: var(--tool); animation: none; }
+/* It never started: the stop rests where the way broke, in red, the lights
+   are out, and the page gives the reason under it. */
+.opening[data-state="failed"] { inset: 0 0 calc(50% - 2rem); justify-content: flex-end; padding-bottom: 0; }
+.opening[data-state="failed"] :is(.opening-title, .opening-how, .opening-long, .opening-pool, .opening-knock, .opening-trail, .opening-halo) { display: none; }
+.opening[data-state="failed"] .opening-stop { stroke: var(--insecure); stroke-dashoffset: calc(-0.999 * var(--made)); animation: none; }
+.opening[data-state="failed"] .opening-lit { stroke: color-mix(in srgb, var(--ink-faint) 80%, var(--paper)); }
+.opening[data-state="failed"] .opening-goal { stroke: color-mix(in srgb, var(--ink-faint) 60%, var(--paper)); }
+.opening[data-state="failed"] .rack-top { fill: color-mix(in srgb, var(--ink-faint) 3%, var(--card)); }
+.opening[data-state="failed"] .rack-front { fill: color-mix(in srgb, var(--ink-faint) 7%, var(--paper)); }
+.opening[data-state="failed"] .rack-side { fill: color-mix(in srgb, var(--ink-faint) 17%, var(--paper)); }
+.opening[data-state="failed"] .rack-unit { stroke: color-mix(in srgb, var(--ink-faint) 24%, var(--paper)); }
+.opening[data-state="failed"] .rack-live { animation: none; }
+/* Without motion the stop stands as far as the way is lit. */
+@media (prefers-reduced-motion: reduce) {
+  .opening-lit { transition: none; }
+  .opening-goal .rack-live { animation: none; }
+  :is(.opening-stop, .opening-halo) { stroke-dashoffset: calc(-0.999 * var(--made)); animation: none; }
+  .opening-trail, .opening-knock { display: none; }
+}
+@media (forced-colors: active) { .opening-art { display: none; } }
 /* The current page in the menu: tinted, with a bar of the colour beside it. */
 .rail-item { position: relative; }
 .rail-item[aria-current="page"]::before {

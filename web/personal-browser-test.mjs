@@ -47,6 +47,9 @@ try {
   assert.deepEqual(await page.locator('#choose .choose-option strong').allTextContents(), ['Just me', 'A team']);
   assert.equal(await page.locator('input[name="use-mode"]:checked').count(), 0, 'an answer was picked for them');
   assert.equal(await page.locator('#choose-done').getAttribute('aria-disabled'), 'true', 'Continue worked with no answer');
+  // Until then the button asks for the choice, and does not look like one to press.
+  const face = () => page.locator('#choose-done').evaluate(el => [el.textContent, getComputedStyle(el).borderTopStyle, getComputedStyle(el).backgroundColor]);
+  const resting = await face(); assert.deepEqual(resting.slice(0, 2), ['Choose one to continue', 'dashed']);
   assert.equal((await session()).mode, 'ask');
   // A page's own address does not skip it.
   await page.goto(config.Origin + '/servers'); await page.locator('#choose').waitFor({ state: 'visible' }); await settled();
@@ -61,6 +64,8 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.locator('.choose-option', { hasText: 'Just me' }).click();
   assert.equal(await page.locator('#choose-done').getAttribute('aria-disabled'), 'false', 'Continue stayed off after an answer');
+  await page.waitForFunction(was => getComputedStyle(document.getElementById('choose-done')).backgroundColor !== was, resting[2]);
+  assert.deepEqual((await face()).slice(0, 2), ['Continue', 'solid']);
   await page.locator('#choose-done').click(); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
 
   stage = 'just me';
@@ -94,6 +99,7 @@ try {
   await page.locator('#mode-move').click(); await page.locator('#mode-pill').filter({ hasText: 'A team' }).waitFor(); await settled();
   assert.deepEqual(await menu(), ['access', 'files', 'servers', 'accounts', 'users', 'requests', 'sessions', 'activity', 'backups', 'alerts', 'installation', 'account']);
   assert.equal(await page.locator('#mode-move').textContent(), 'Back to just me'); assert.equal(await page.locator('#mode-move').getAttribute('aria-disabled'), 'false');
+  assert.deepEqual(await page.evaluate(() => { const b = document.getElementById('mode-move').getBoundingClientRect(), h = document.getElementById('mode-hint').getBoundingClientRect(); return [h.height > 0, h.top - b.bottom >= 8]; }), [true, true], 'the words under the button touch it');
   // An invite waiting holds the way back: the button is off, and a card says
   // how many remain and where to delete them.
   await open('users'); await page.locator('#invite-person').click(); await page.locator('#invite-dialog').waitFor({ state: 'visible' });

@@ -62,8 +62,26 @@ try {
   assert.equal(await link.getAttribute('href'), `/remote/files/${account}`);
   assert.deepEqual([await link.getAttribute('target'), await link.getAttribute('rel')], ['_blank', 'noopener']);
   assert.equal((await link.textContent()).trim(), 'Files');
+  // Until its session is there the tab shows the opening screen where the
+  // folder will be, in the page's own colours, from before any script.
+  let letGo; const held = new Promise(resolve => { letGo = resolve; });
+  await context.route(config.Origin + '/files.mjs', async route => { await held; await route.continue(); });
   [files] = await Promise.all([context.waitForEvent('page'), link.click()]);
+  await files.locator('.opening-title').filter({ hasText: /^Connecting$/ }).waitFor();
+  assert(await files.locator('.files-card').isHidden(), 'an empty folder shows before the session');
+  assert.deepEqual(await files.evaluate(() => [document.querySelector('.opening-how').textContent, document.querySelector('.opening').dataset.made, document.documentElement.scrollWidth <= innerWidth]), ['Files', '1', true]);
+  letGo();
   await files.waitForFunction(() => document.body.dataset.stage === 'ready');
+  await files.waitForFunction(() => document.querySelector('.opening').hidden, null, { timeout: 2000 });
+  assert(await files.locator('.files-card').isVisible(), 'the folder did not take the opening screen’s place');
+  await context.unroute(config.Origin + '/files.mjs');
+  // One that is refused keeps the drawing, broken, under the reason.
+  const busy = await context.newPage();
+  await busy.route(config.Origin + '/api/remote/files', route => route.fulfill({ status: 503, headers: { 'X-Keybash-Capacity': 'full' }, body: '' }));
+  await busy.goto(`${config.Origin}/remote/files/${account}`); await busy.locator('#ended').waitFor({ state: 'visible' });
+  assert.match(await busy.locator('#notice').textContent(), /^The server is at its session limit\./);
+  assert.deepEqual(await busy.evaluate(() => [document.querySelector('.opening').dataset.state, document.querySelector('.opening-art').getBoundingClientRect().top > document.querySelector('#ended').getBoundingClientRect().bottom, document.querySelector('.files-card').checkVisibility()]), ['failed', true, false]);
+  await busy.close();
   await files.locator('#rows tr').first().waitFor();
 
   stage = 'the folder';

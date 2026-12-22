@@ -6,6 +6,7 @@
 import { openFiles } from './files-socket.mjs';
 import { systems } from './systems.mjs';
 import { followEnd } from './session-ends.mjs';
+import { opening } from './opening.mjs';
 
 const $ = id => document.getElementById(id);
 const MAX_NAME = 255;
@@ -667,6 +668,7 @@ function paintTitle() {
 
 // ── Starting ───────────────────────────────────────────────────────────────
 function ended(reason) {
+  opening.failed();
   document.body.dataset.stage = 'ended';
   $('disconnect').disabled = true;
   $('status').textContent = 'Ended';
@@ -719,8 +721,10 @@ async function start() {
   drops();
   // When access to this account ends, on the bar, said ten minutes and one
   // minute before, and when an administrator changes it (ADR 0016).
-  followEnd({ account: document.body.dataset.account ?? '', pill: $('session-ends'), say: text => say(text, true), lead: text => { titleLead = text; paintTitle(); }, ended: () => document.body.dataset.stage === 'ended' });
+  followEnd({ account: document.body.dataset.account ?? '', pill: $('session-ends'), say: text => say(text, true), lead: text => { titleLead = text; paintTitle(); }, ended: () => document.body.dataset.stage === 'ended',
+    rows: rows => { const row = Array.isArray(rows) ? rows.find(item => item?.account === document.body.dataset.account) : null; if (typeof row?.name === 'string' && row.name && typeof row.username === 'string' && row.username) opening.name(row.name, row.username); } });
 
+  opening.made(2);
   try {
     state.session = await openFiles(document.body.dataset.account ?? '', { ended });
   } catch (error) {
@@ -736,6 +740,7 @@ async function start() {
   $('mode').hidden = false;
   $('readonly-note').hidden = mode === 'both';
   document.body.dataset.stage = 'ready';
+  opening.ready();
   $('status').textContent = 'Connected';
   $('disconnect').disabled = false;
   // An empty path is the account's home folder, as the server names it.

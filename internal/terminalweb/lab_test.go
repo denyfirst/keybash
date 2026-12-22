@@ -172,7 +172,7 @@ func TestLabServesEverythingItsPageLoads(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"/app.mjs", "/remote.mjs", "/session-ends.mjs", "/paste.mjs", "/vendor/xterm.js"} {
+	for _, path := range []string{"/app.mjs", "/remote.mjs", "/session-ends.mjs", "/opening.mjs", "/paste.mjs", "/vendor/xterm.js"} {
 		if !seen[path] {
 			t.Errorf("the walk never reached %s, so it no longer reads what the page loads", path)
 		}
