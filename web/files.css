@@ -116,6 +116,11 @@ button.files-disconnect:not(:disabled) .button-glyph { color: var(--insecure); }
 button.files-disconnect:hover:not(:disabled) { color: #ffffff; background: #b3202e; border-color: #b3202e; }
 button.files-disconnect:hover:not(:disabled) .button-glyph { color: inherit; }
 body:not([data-stage="ready"]) .files-disconnect { visibility: hidden; }
+/* Once the session ended, its place holds the ways on: back to the Files
+   page, or Connect again, the one that leads, where Disconnect was. */
+body[data-stage="ended"] .files-disconnect { display: none; }
+.files-ended-actions { display: flex; flex: none; gap: 0.5rem; }
+.files-ended-actions > :is(button, a) { margin: 0; min-height: 2.45rem; padding: 0 1rem; font-size: 0.88rem; }
 
 /* ── The card that holds the folder ─────────────────────────────────────── */
 .files-main { flex: 1 0 auto; width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.75rem 2rem 4rem; }
@@ -350,14 +355,16 @@ button.name-open:active:not(:disabled) { transform: none; }
 .files-shell > .colophon { padding-inline: max(2rem, calc((100% - 80rem) / 2 + 2rem)); }
 .org { font-weight: 700; color: var(--ink-soft); }
 .org-deny { color: var(--brand); }
-.files-ended { display: grid; justify-items: center; gap: 0.2rem; margin-top: 1.5rem; text-align: center; }
-.files-ended .notice { margin: 0; }
-.files-ended-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; margin-top: 0.8rem; }
-.files-ended-actions button { margin: 0; }
+/* Why the session ended, above the folder it leaves, in the bar's red. */
+.files-ended { display: flex; align-items: center; gap: 0.85rem; margin: 0 0 1rem; padding: 0.75rem 1rem; background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+.files-ended-tile { display: grid; flex: none; place-items: center; width: 2.25rem; height: 2.25rem; color: var(--insecure); background: color-mix(in srgb, var(--insecure) 10%, var(--card)); border-radius: 9px; }
+.files-ended-tile svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.files-ended > #notice { min-height: 0; margin: 0; font-weight: 600; }
 /* Back to the Files page in the workspace, drawn as the second button. */
 a.files-back {
   display: inline-flex;
   align-items: center;
+  gap: 0.5rem;
   padding: 0.55rem 1rem;
   font-weight: 600;
   color: var(--ink);
@@ -425,6 +432,13 @@ dialog h2 { margin-bottom: 0.4rem; }
 .files-check { display: flex; align-items: center; gap: 0.5rem; margin: 1rem 0 0; font-weight: 500; }
 .files-check input { width: auto; margin: 0; accent-color: var(--tool); }
 
+/* Below a wide window the way back keeps only its arrow, so the server's
+   name keeps its room; its words stay for screen readers and in its title. */
+@media (max-width: 64rem) {
+  .files-ended-actions > a.files-back { width: 2.45rem; padding: 0; justify-content: center; }
+  .files-ended-actions > a.files-back span { display: none; }
+}
+
 /* ── Phones: the name carries size and time under it ───────────────────── */
 @media (max-width: 44rem) {
   .files-bar { gap: 0.7rem; min-height: 3.9rem; padding: 0.6rem 1rem; }
@@ -438,8 +452,8 @@ dialog h2 { margin-bottom: 0.4rem; }
   .files-ends { gap: 0.3rem; padding: 0 0.6rem 0 0.5rem; }
   .files-ends .session-ends-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .files-ends .session-ends-short { display: inline; }
-  button.files-disconnect { width: 2.25rem; padding: 0; justify-content: center; }
-  button.files-disconnect span { display: none; }
+  :is(button.files-disconnect, .files-ended-actions > :is(button, a)) { width: 2.25rem; padding: 0; justify-content: center; }
+  :is(button.files-disconnect, .files-ended-actions > :is(button, a)) span { display: none; }
   .files-main { padding: 1rem 0.6rem 4rem; }
   .files-shell > .colophon { padding-inline: 1rem; }
   .files-toolbar { padding: 0.75rem; }

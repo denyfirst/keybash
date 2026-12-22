@@ -167,7 +167,8 @@ with nothing confusing, and for a way to leave a Files tab.
   still moving it asks first, then cancels each, as its Cancel does, so the
   worker removes an unfinished upload, waits up to three seconds for the
   answers, and closes. The ended page offers **Connect again** and **Back to
-  Files**.
+  Files** in its bar, where Disconnect was, and says why it ended above the
+  folder.
 - **Rows** tint when pointed at and more when chosen, in one colour, with a
   mark at a chosen row's edge. A folder's name reads as a link: it never
   lifts or glows like a button.

@@ -137,8 +137,16 @@ try {
   await files.waitForFunction(() => document.getElementById('empty').hidden === false);
 
   stage = 'download only';
+  // An end that comes while the folder is scrolled takes the page to its top,
+  // where it says why, under the bar that holds the ways on.
+  const size = files.viewportSize();
+  await files.setViewportSize({ width: size.width, height: 300 });
+  await files.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  assert(await files.evaluate(() => scrollY > 0), 'the folder did not scroll');
   await fixture('/__fixture/download-only');
   await files.locator('#ended').waitFor({ state: 'visible' });
+  await files.waitForFunction(() => scrollY === 0, null, { polling: 100, timeout: 5000 });
+  await files.setViewportSize(size);
   assert.match(await files.locator('#notice').textContent(), /changed/, 'the page did not say why it ended');
   await files.reload();
   await files.waitForFunction(() => document.body.dataset.stage === 'ready');
@@ -159,6 +167,18 @@ try {
   await files.locator('#ended').waitFor({ state: 'visible' });
   assert.equal(await files.locator('#notice').textContent(), 'You disconnected.');
   assert.equal(await files.locator('#disconnect').isDisabled(), true);
+  // Why it ended is above the folder; Connect again and Back to Files are in
+  // the bar, where Disconnect was, and the keyboard is on Connect again.
+  assert.equal(await files.locator('.files-bar').locator('#reconnect, a.files-back').count(), 2, 'the ways on are not in the bar');
+  assert(await files.locator('#reconnect').isVisible() && await files.locator('a.files-back').isVisible(), 'the ways on do not show');
+  assert.equal(await files.locator('#disconnect').boundingBox(), null, 'Disconnect still takes room beside them');
+  assert((await files.locator('#ended').boundingBox()).y < (await files.locator('.files-card').boundingBox()).y, 'why it ended is not above the folder');
+  assert.equal(await files.evaluate(() => document.activeElement?.id), 'reconnect', 'the keyboard is not on Connect again');
+  // Below a wide window the way back keeps its arrow, and the name its room.
+  await files.setViewportSize({ width: 900, height: size.height });
+  assert(await files.locator('a.files-back span').isHidden(), 'the way back keeps its words in a narrower window');
+  assert(await files.locator('#server-name').evaluate(name => name.scrollWidth <= name.clientWidth), 'the server name is cut');
+  await files.setViewportSize(size);
   assert.equal(await files.locator('a.files-back').getAttribute('href'), '/files');
   await files.locator('a.files-back').click(); await files.waitForURL(config.Origin + '/files');
   await files.locator(`.drive-card[data-account="${account}"]`).waitFor();
@@ -310,11 +330,11 @@ try {
   assert.equal(await page.locator('#server-folder').textContent(), 'Change');
   await page.goto(config.Origin + '/'); await settled(); await page.locator('#access .folder-name', { hasText: 'Production' }).waitFor();
   await page.goto(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
-  await page.locator('#servers .folder', { hasText: 'Production' }).getByRole('button', { name: 'Rename', exact: true }).click();
+  await page.locator('#servers .folder', { hasText: 'Production' }).getByRole('button', { name: 'Rename Production', exact: true }).click();
   await page.locator('#folder-dialog').waitFor({ state: 'visible' }); assert.equal(await page.locator('#folder-name').inputValue(), 'Production');
   await page.locator('#folder-name').fill('Live'); await page.locator('#folder-submit').click();
   await page.locator('#servers .folder-name', { hasText: 'Live' }).waitFor(); await settled();
-  await page.locator('#servers .folder', { hasText: 'Live' }).getByRole('button', { name: 'Delete', exact: true }).click(); await page.locator('#delete-dialog').waitFor();
+  await page.locator('#servers .folder', { hasText: 'Live' }).getByRole('button', { name: 'Delete Live', exact: true }).click(); await page.locator('#delete-dialog').waitFor();
   assert.equal(await page.locator('#delete-title').textContent(), 'Delete this folder?');
   await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Deleted Live\./ }).waitFor(); await settled();
   assert.equal(await page.locator('#servers .folder').count(), 0, 'with no folders the list is still grouped');

@@ -114,9 +114,9 @@ compares the new one on the server's own screen and accepts it.
 - **Making them:** **New folder** makes one (administrators). Each folder has
   **Rename** and **Delete**. A name is up to 60 characters, and no two folders
   share one, whatever the case.
-- **Adding straight into one:** **Add server** on a folder's heading, or
-  **Add one here** in an empty folder, opens Add a server with that folder
-  chosen. The sheet's **Folder** field changes it, or chooses **No folder**.
+- **Adding straight into one:** **Add server** above the list has a
+  **Folder** field, which starts at **No folder**. **Add one here** in an
+  empty folder opens the sheet with that folder chosen.
 - **Putting a server in one:** from its page, under **Settings**, **Folder**.
 - **Deleting a folder:** its servers move under **Other servers** and lose
   nothing.
@@ -351,8 +351,10 @@ server with its picture and colour, the account, and what it allows.
 - A file is at most 2 GB each way, and a folder shows at most 10,000 names.
 - **Disconnect** at the top ends this Files session, as it does a terminal's.
   If something is still moving, it asks first; then it cancels each transfer,
-  so an unfinished upload is removed, and closes. **Connect again** opens a
-  new session; **Back to Files** returns to the Files page.
+  so an unfinished upload is removed, and closes. The bar then offers
+  **Connect again**, which opens a new session, where Disconnect was, and
+  **Back to Files**, which returns to the Files page; why it ended shows at
+  the top, above the folder, which stays in view and answers nothing.
 
 Your computer's side is your own: the browser's file chooser, the files you
 drop, and your downloads folder. A page cannot look through your computer's

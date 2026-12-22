@@ -466,14 +466,23 @@ try {
   await page.goto(config.Origin + '/servers'); await settled(); await page.locator('#servers .folder').first().waitFor();
   const chosenFolder = () => page.locator('#server-folder-pick option:checked').textContent();
   const quiet = () => page.locator('#server-folder-box').getAttribute('data-none');
-  assert.deepEqual(await page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-actions button`).allTextContents(), ['Add server', 'Rename', 'Delete']);
-  await page.getByRole('button', { name: 'Add server to Production', exact: true }).click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });
-  assert.equal(await chosenFolder(), 'Production'); assert.equal(await quiet(), null, 'a chosen folder looks like none');
+  // A folder's own actions are Rename and Delete, each naming it; a server
+  // goes in from Add server above, or from Add one here in an empty folder.
+  const folderOwn = page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-actions button`);
+  assert.deepEqual(await folderOwn.allTextContents(), ['Rename', 'Delete']);
+  assert.deepEqual(await folderOwn.evaluateAll(all => all.map(button => button.getAttribute('aria-label'))), ['Rename Production', 'Delete Production']);
+  assert.equal(await page.locator('#servers button.folder-add').count(), 0, 'a folder offers its own Add server');
+  // They stand together on their own ground, as Cards and List do, and end
+  // where that switch ends.
+  const folderBox = page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-actions`), right = box => box.evaluate(el => Math.round(el.getBoundingClientRect().right));
+  assert.notEqual(await folderBox.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'the folder actions have no ground of their own');
+  assert.equal(await right(folderBox), await right(page.locator('#server-view')), 'the folder actions do not line up with Cards and List');
+  await page.locator(`#servers .folder[data-folder="s:${stagingID}"] .folder-empty`).getByRole('button', { name: 'Add one here, in Staging', exact: true }).click();
+  await page.locator('#server-dialog').waitFor({ state: 'visible' });
+  assert.equal(await chosenFolder(), 'Staging'); assert.equal(await quiet(), null, 'a chosen folder looks like none');
   assert.deepEqual(await page.locator('#server-folder-pick option').allTextContents(), ['No folder', 'Production', 'Staging']);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'server-name', 'the sheet did not start at the name');
   await page.locator('#server-cancel').click();
-  await page.locator(`#servers .folder[data-folder="s:${stagingID}"] .folder-empty`).getByRole('button', { name: 'Add one here, in Staging', exact: true }).click();
-  await page.locator('#server-dialog').waitFor({ state: 'visible' }); assert.equal(await chosenFolder(), 'Staging'); await page.locator('#server-cancel').click();
   const productionToggle = page.locator(`#servers .folder[data-folder="s:${productionID}"] .folder-toggle`);
   await productionToggle.click(); assert.equal(await productionToggle.getAttribute('aria-expanded'), 'false');
   await page.locator('#add-server').click(); await page.locator('#server-dialog').waitFor({ state: 'visible' });

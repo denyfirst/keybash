@@ -348,6 +348,9 @@ const svgNS = 'http://www.w3.org/2000/svg';
 // Lines of one weight, as on the menu, and the odd solid mark ('dot:').
 const keyIcon = ['M8 11.4a4.6 4.6 0 1 1 0 9.2a4.6 4.6 0 1 1 0-9.2z', 'dot:M8 14.7a1.3 1.3 0 1 1 0 2.6a1.3 1.3 0 1 1 0-2.6z', 'M11.3 12.7L20 4', 'M16.6 7.4l2.4 2.4', 'M14.3 9.7l1.8 1.8'];
 const icons = {
+  // A folder's own actions: a pen, and a bin.
+  rename: ['M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z', 'M14 8l3 3'],
+  remove: ['M4.5 7h15M10 11v6M14 11v6M6.5 7l1 12a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l1-12M9.5 7V4.5h5V7'],
   // A person and their key: a passkey (ADR 0022).
   passkey: ['M9 4.2a3.4 3.4 0 1 1 0 6.8a3.4 3.4 0 1 1 0-6.8z', 'M3.4 19.6c.5-3.4 2.8-5.6 5.6-5.6 1.3 0 2.5.4 3.4 1.2', 'M17.2 10.2a2.4 2.4 0 1 1 0 4.8a2.4 2.4 0 1 1 0-4.8z', 'M17.2 15v5.4M17.2 17.9h1.9M17.2 20.1h1.4'],
   ssh: ['M5.6 4.5h12.8a2.6 2.6 0 0 1 2.6 2.6v9.8a2.6 2.6 0 0 1-2.6 2.6H5.6A2.6 2.6 0 0 1 3 16.9V7.1a2.6 2.6 0 0 1 2.6-2.6z', 'M3 8.6h18', 'M7 12.2l2.4 2-2.4 2', 'dot:M12.2 15.2h3.4a.6.6 0 0 1 .6.6v.7a.6.6 0 0 1-.6.6h-3.4a.6.6 0 0 1-.6-.6v-.7a.6.6 0 0 1 .6-.6z'],
@@ -1063,11 +1066,14 @@ function paintServerList(servers) {
   const sections = folderList.map(folder => {
     let actions, empty = 'No servers here yet.';
     if (role === 'admin') {
+      // A folder's own actions are Rename and Delete. A server goes into it
+      // from Add server above the list, where its folder is chosen, or from
+      // Add one here while the folder is empty.
       actions = make('div', 'folder-actions');
-      // A server added here goes straight in: the sheet opens with this folder chosen.
-      if (adding) buttonIn(actions, 'Add server', 'ghost folder-add', () => openAddServer(folder.id)).setAttribute('aria-label', `Add server to ${folder.name}`);
-      buttonIn(actions, 'Rename', 'ghost', () => openFolder(folder));
-      buttonIn(actions, 'Delete', 'ghost destructive', () => askConfirm('folder', { id: folder.id, name: folder.name }));
+      for (const [word, icon, style, act] of [['Rename', 'rename', 'ghost', () => openFolder(folder)], ['Delete', 'remove', 'ghost destructive', () => askConfirm('folder', { id: folder.id, name: folder.name })]]) {
+        const button = buttonIn(actions, '', style, act);
+        button.append(glyph(icon, 'button-glyph'), make('span', '', word)); button.setAttribute('aria-label', `${word} ${folder.name}`);
+      }
       const here = make('button', 'link-button', 'Add one here'); here.type = 'button'; here.setAttribute('aria-label', `Add one here, in ${folder.name}`);
       here.addEventListener('click', () => openAddServer(folder.id));
       empty = adding ? ['No servers here yet. ', here, ', or move one in from its page, under Settings.'] : 'No servers here yet. Move one in from its page, under Settings.';

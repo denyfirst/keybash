@@ -639,8 +639,8 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
 /* Words that stand on the page itself, not on a card, clear their own place:
    the page's paper, soft at its edge, over the drawing and under all else. It
    reaches out by less than a phone page's side space, so nothing scrolls. */
-.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle, .folder-actions { position: relative; }
-:where(.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle, .folder-actions)::before {
+.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle { position: relative; }
+:where(.signin-facts, .focus-foot, .work-heading > div:first-child, .activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle)::before {
   content: "";
   position: absolute;
   inset: -1.1rem -0.9rem;
@@ -657,7 +657,7 @@ button.link-button:hover:not(:disabled) { color: var(--link); background: none; 
    its words is a shadow's spread, which takes no room at the page's edge. */
 @media (min-width: 761px) {
   .work-heading > div:first-child::before { inset: 0.9rem 0 -0.9rem 1.1rem; box-shadow: 0 0 0 2rem var(--paper); filter: blur(0.9rem); }
-  :where(.activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle, .folder-actions)::before { inset: 0.9rem 0 1.1rem; box-shadow: 0 0 0 2.4rem var(--paper); filter: blur(1rem); }
+  :where(.activity-tabs-wrap, .activity-filter, .activity-filters > button, .folder-toggle)::before { inset: 0.9rem 0 1.1rem; box-shadow: 0 0 0 2.4rem var(--paper); filter: blur(1rem); }
   /* With nothing at its other end, a folder's line runs out before the servers. */
   .folder-head:not(:has(.folder-actions)) { border-image: linear-gradient(to right, var(--rule) 20%, transparent 60%) 1; }
 }
