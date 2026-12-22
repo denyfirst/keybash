@@ -286,6 +286,30 @@ func (l *Lab) redeemRemoteLocked(id [32]byte, raw string) (*remoteLease, RemoteT
 	return lease, target, account.Current, ctx, nil
 }
 
+// tellFailedStart tells a terminal's or a Files page, by one fixed word, why
+// its session did not start, and returns the word for the activity record. A
+// server that refused the account's key or password, or showed another
+// identity than its approved one, is told by its own word. Everything else is
+// told alike, as a server that could not be reached.
+func tellFailedStart(ctx context.Context, socket *websocket.Conn, failure error) string {
+	if ctx.Err() != nil {
+		return ""
+	}
+	why, told := terminalweb.ReasonUnreachable, terminalweb.ReasonUnreachable
+	var reason terminalweb.Reason
+	if errors.As(failure, &reason) && reason != "" {
+		why = reason
+		switch reason {
+		case terminalweb.ReasonKey, terminalweb.ReasonCredentials, terminalweb.ReasonIdentityChanged:
+			told = reason
+		}
+	}
+	say, done := context.WithTimeout(ctx, time.Second)
+	defer done()
+	_ = socket.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"`+string(told)+`"}`))
+	return string(why)
+}
+
 // openTerminal opens an SSH terminal in a bounded setup slot, with the stored
 // credential under its own rules. Desktops open on their own socket
 // (remoteDesktop), never here.
@@ -398,23 +422,7 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 		if stream != nil {
 			_ = stream.Close()
 		}
-		if ctx.Err() == nil {
-			why = "unreachable"
-			var refused terminalweb.Reason
-			if errors.As(e, &refused) && refused != "" {
-				why = string(refused)
-			}
-		}
-		// The server refused the account's key or password, or showed another
-		// identity than its approved one: the page is told so, by its fixed
-		// word, before the socket closes. Nothing else that went wrong is
-		// told apart.
-		var reason terminalweb.Reason
-		if errors.As(e, &reason) && (reason == terminalweb.ReasonKey || reason == terminalweb.ReasonCredentials || reason == terminalweb.ReasonIdentityChanged) && ctx.Err() == nil {
-			say, done := context.WithTimeout(ctx, time.Second)
-			_ = socket.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"`+string(reason)+`"}`))
-			done()
-		}
+		why = tellFailedStart(ctx, socket, e)
 		return
 	}
 	// An SSH stream exists only after the server took the key and opened a

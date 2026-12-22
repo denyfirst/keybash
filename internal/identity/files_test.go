@@ -345,7 +345,9 @@ func TestFilesLeaseIsCheckedAgainAtRedeem(t *testing.T) {
 
 // A server that shows another identity than its approved one ends a terminal
 // and a Files session before they start: the page is told by its own word,
-// and the record says why, apart from a server that cannot be reached.
+// and the record says why, apart from a server that cannot be reached, which
+// the page is told too, as is everything else that keeps a session from
+// starting.
 func TestAChangedServerIdentityIsToldAndRecorded(t *testing.T) {
 	f := filesFixture(t)
 	f.setFiles("both")
@@ -366,7 +368,9 @@ func TestAChangedServerIdentityIsToldAndRecorded(t *testing.T) {
 		why    string
 	}{
 		{terminalweb.ReasonIdentityChanged, `{"type":"ended","reason":"identity-changed"}`, "identity-changed"},
-		{errors.New("synthetic worker failure"), "", "unreachable"},
+		{errors.New("synthetic worker failure"), `{"type":"ended","reason":"unreachable"}`, "unreachable"},
+		// The record may say more than the page is told.
+		{terminalweb.ReasonRefused, `{"type":"ended","reason":"unreachable"}`, "refused"},
 	} {
 		for _, paths := range [][2]string{{"/api/remote/open", "/api/remote/socket"}, {"/api/remote/files", "/api/remote/files-socket"}} {
 			f.worker.mu.Lock()
@@ -375,16 +379,11 @@ func TestAChangedServerIdentityIsToldAndRecorded(t *testing.T) {
 			before := len(ended())
 			conn := f.socket(ctx, paths[1], f.lease(paths[0], 200))
 			_, data, e := conn.Read(ctx)
-			if c.said != "" && (e != nil || string(data) != c.said) {
+			if e != nil || string(data) != c.said {
 				t.Fatalf("%s, %v: the page was told %q, %v", paths[1], c.refuse, data, e)
 			}
-			if c.said == "" && e == nil {
-				t.Fatalf("%s, %v: the page was told %q", paths[1], c.refuse, data)
-			}
-			if c.said != "" {
-				if _, _, e := conn.Read(ctx); e == nil {
-					t.Fatalf("%s: the socket stayed open after the server's identity changed", paths[1])
-				}
+			if _, _, e := conn.Read(ctx); e == nil {
+				t.Fatalf("%s, %v: the socket stayed open after a session that did not start", paths[1], c.refuse)
 			}
 			_ = conn.CloseNow()
 			var last activityEntry

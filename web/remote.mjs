@@ -96,7 +96,7 @@ export function sessionChrome(){
  const ended=()=>document.body.classList.contains('ended');
  new MutationObserver(()=>{clearTimeout(noticeTimer);const said=notice.textContent!=='';notice.classList.toggle('shown',said);if(said&&!ended())noticeTimer=setTimeout(()=>notice.classList.remove('shown'),6000);}).observe(notice,{childList:true,characterData:true,subtree:true});
  reconnect.addEventListener('click',()=>location.reload());
- return {end(){if(ended())return;opening.failed();document.body.classList.add('ended');clearTimeout(noticeTimer);notice.classList.toggle('shown',notice.textContent!=='');reconnect.hidden=!ownedRemote;}};
+ return {end(asked=false){if(ended())return;opening.ended({asked});document.body.classList.add('ended');clearTimeout(noticeTimer);notice.classList.toggle('shown',notice.textContent!=='');reconnect.hidden=!ownedRemote;}};
 }
 // The server's own name, for the tab title, so several open sessions are told
 // apart: as which account, on which server (ADR 0010). A missing or oversized

@@ -382,6 +382,11 @@ button.name-open:active:not(:disabled) { transform: none; }
 .files-ended { display: flex; align-items: center; gap: 0.85rem; margin: 0 0 1rem; padding: 0.75rem 1rem; background: var(--card); border: 1px solid var(--rule); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 .files-ended-tile { display: grid; flex: none; place-items: center; width: 2.25rem; height: 2.25rem; color: var(--insecure); background: color-mix(in srgb, var(--insecure) 10%, var(--card)); border-radius: 9px; }
 .files-ended-tile svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Over a folder that stays in view the drawing is small, in the tile's place. */
+.files-ended:has(.opening) .files-ended-tile { display: none; }
+.files-ended .opening { position: static; flex: none; width: 11.5rem; min-height: 0; padding: 0; overflow: visible; background: none; --ink-faint: var(--ink-soft); }
+.files-ended .opening-art { max-height: none; }
+.files-ended .opening-rack :is(.rack-top, .rack-front, .rack-side) { stroke-width: 1; vector-effect: non-scaling-stroke; }
 .files-ended > #notice { min-height: 0; margin: 0; font-weight: 600; }
 /* Back to the Files page in the workspace, drawn as the second button. */
 a.files-back {

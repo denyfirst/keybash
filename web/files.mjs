@@ -668,7 +668,7 @@ function paintTitle() {
 
 // ── Starting ───────────────────────────────────────────────────────────────
 function ended(reason) {
-  opening.failed();
+  opening.ended({ place: $('ended') });
   document.body.dataset.stage = 'ended';
   $('disconnect').disabled = true;
   $('status').textContent = 'Ended';

@@ -31,10 +31,18 @@ opens the server's folders, and the server is on the **Files** page too (see
 While a session opens, its tab shows the server's name and the way to it. The
 point at the end of our name goes along that way to the server and comes back,
 and the way lights up as far as the connection has come. When it takes longer
-than five seconds, the page says what it is waiting for. If it cannot connect,
-the point stops, red, where the way broke, with the reason and **Connect
-again** under it. On a slow network a desktop takes longest, as its page first
-loads about 7.5 MB.
+than five seconds, the page says what it is waiting for. On a slow network a
+desktop takes longest, as its page first loads about 7.5 MB.
+
+If it cannot connect, the way and the server turn red, with the reason and
+**Connect again** under them. When the way stops short of the server and the
+server is not red, Keybash itself did not open the session, for example
+because too many are open.
+
+When a session ends, whoever ended it, the point comes back to our name and
+the server goes to sleep, with the reason and **Connect again** under them.
+Nothing of the terminal or the desktop stays on the page. On a Files page the
+folder stays to be read, greyed, and the same drawing stands small above it.
 
 Who signs in with an account, administrators included, is chosen on its
 server's page under **Servers**. An administrator sees a server here only

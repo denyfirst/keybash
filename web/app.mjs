@@ -192,9 +192,9 @@ function connect(proof=null) {
   expected = 1;
   socket = new WebSocket(`${location.origin.replace('https:', 'wss:')}${ownedRemote?'/api/remote/socket':'/lab/socket'}`);
   socket.binaryType = 'arraybuffer';
-  const activate = () => { term.reset(); updateState(true); resize(); term.focus(); notice(''); opening.ready(); };
+  const activate = () => { opened = true; term.reset(); updateState(true); resize(); term.focus(); notice(''); opening.ready(); };
   const timer=setTimeout(()=>socket.close(),15000);
-  let why = null;
+  let why = null, opened = false;
   socket.onopen = () => {opening.made(3);if(proof){socket.send(JSON.stringify(proof));proof=null;}else{clearTimeout(timer);activate();}};
   socket.onmessage = event => {
     // Before it is ready, the socket may say why it will not be: the server
@@ -216,7 +216,7 @@ function connect(proof=null) {
     updateState(false); clearPaste();
     retireTerminal();
     for (const id of ['paste-review', 'clipboard-panel']) if ($(id).open) $(id).close();
-    $('clipboard-text').value = ''; notice(why ?? 'Session closed.');
+    $('clipboard-text').value = ''; notice(why ?? (opened ? 'Session closed.' : 'The terminal could not be opened. Connect again to try once more.'));
     chrome.end();
   };
   socket.onerror = () => notice('The connection could not be opened.');

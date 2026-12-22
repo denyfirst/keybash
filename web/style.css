@@ -364,8 +364,9 @@ body[data-owned-remote] .session:has(.opening:not([data-state])) .tools { visibi
 #reconnect { margin: 0; pointer-events: auto; }
 #reconnect[hidden] { display: none; }
 body.ended .ended-card { top: 50%; bottom: auto; transform: translate(-50%, -50%); }
-/* Under the drawing of the way that broke, when the session never started. */
-body.ended .work:has(.opening[data-state="failed"]) .ended-card { top: calc(50% + 3.25rem); transform: translateX(-50%); }
+/* Under the drawing of its end (keybash.css). */
+body.ended .work:has(.opening[data-state]) .ended-card { top: calc(50% + 3.25rem); transform: translateX(-50%); }
+@media (max-height: 30rem) { body.ended .work:has(.opening[data-state]) .ended-card { top: 45%; } }
 body.ended .ended-card #notice { padding: 1rem 1.3rem; font-size: 0.95rem; visibility: visible; transform: none; }
 
 /* In full screen the session is the whole screen and the bar steps aside into

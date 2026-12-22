@@ -7,11 +7,13 @@
 //   3  Keybash took it, and is reaching the server;
 //   4  the server let the account in, and its first picture is awaited.
 // It holds nothing back: it takes no clicks or keys, the session under it is
-// live at once, and it leaves the moment there is something to see. When the
-// session never starts, the stop rests where the way broke, over the reason.
+// live at once, and it leaves the moment there is something to see. It comes
+// back with the session's end, over the reason: in red when the session never
+// started, and with the stop on its way home when it did.
 const screen = document.querySelector('.opening');
 const title = screen.querySelector('.opening-title'), how = screen.querySelector('.opening-how'), kind = how.textContent;
-let over = false;
+let over = false, leaving = [];
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const opening = {
   made(step) { if (!over) screen.dataset.made = String(step); },
   // Whose account, on which server: known once the page has read the list.
@@ -25,13 +27,38 @@ export const opening = {
   ready() {
     if (over) return;
     over = true; screen.dataset.made = '4'; screen.dataset.state = 'ready';
-    const gone = () => { screen.hidden = true; };
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { gone(); return; }
+    const gone = () => { if (screen.dataset.state === 'ready') screen.hidden = true; };
+    if (still()) { gone(); return; }
     // Towards the server and out of sight, over a session already in use.
-    screen.querySelector('.opening-art').animate([{ transform: 'none' }, { transform: 'scale(1.14)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' });
-    screen.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-in', fill: 'forwards' }).finished.then(gone, gone);
+    leaving = [
+      screen.querySelector('.opening-art').animate([{ transform: 'none' }, { transform: 'scale(1.14)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' }),
+      screen.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-in', fill: 'forwards' })
+    ];
+    leaving[1].finished.then(gone, gone);
   },
-  failed() { if (!over) { over = true; screen.dataset.state = 'failed'; } },
+  // The session ended, or never started. place is where the drawing goes when
+  // the page keeps what the session showed; asked is the person's own end,
+  // which is no failure, however far the way had come.
+  ended({ place = null, asked = false } = {}) {
+    const was = screen.dataset.state;
+    if (!screen.isConnected || was === 'failed' || was === 'closed') return;
+    over = true;
+    if (was !== 'ready' && !asked) {
+      const parts = [...screen.querySelectorAll('.opening-stop, .opening-halo')], from = parts.map(part => getComputedStyle(part).strokeDashoffset);
+      screen.dataset.state = 'failed';
+      // From wherever the stop was to where it could not go on.
+      if (!still()) parts.forEach((part, i) => part.animate([{ strokeDashoffset: from[i] }, { strokeDashoffset: getComputedStyle(part).strokeDashoffset }], { duration: 360, easing: 'cubic-bezier(0.5, 0, 0.3, 1)' }));
+      return;
+    }
+    for (const animation of leaving) animation.cancel();
+    if (place) place.prepend(screen);
+    // Still lit for a moment, as it was in use; then it goes home. The
+    // browser works out the lit drawing first, so there is a way back.
+    if (!still()) screen.dataset.lit = '';
+    screen.dataset.state = 'closed'; screen.hidden = false;
+    screen.getBoundingClientRect();
+    setTimeout(() => { delete screen.dataset.lit; }, 250);
+  },
   // The lab's own page starts from its sign-in code, with no way to draw.
   leave() { over = true; screen.remove(); }
 };
