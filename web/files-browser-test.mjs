@@ -174,6 +174,33 @@ try {
   assert.equal(await files.locator('#disconnect').boundingBox(), null, 'Disconnect still takes room beside them');
   assert((await files.locator('#ended').boundingBox()).y < (await files.locator('.files-card').boundingBox()).y, 'why it ended is not above the folder');
   assert.equal(await files.evaluate(() => document.activeElement?.id), 'reconnect', 'the keyboard is not on Connect again');
+  // The folder stays to be read, greyed: on the sunk paper, dashed, its marks
+  // grey, never faded by opacity, and every word on it at 4.5:1 or more
+  // against what is behind it, in both schemes.
+  const grounds = new Set();
+  for (const scheme of ['light', 'dark']) {
+    await files.emulateMedia({ colorScheme: scheme }); grounds.add(await files.evaluate(() => getComputedStyle(document.body).backgroundColor));
+    const look = await files.locator('.files-card').evaluate(card => {
+      const rgb = value => { const m = value.match(/^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/) ?? value.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/); if (!m) return null; const scale = value.startsWith('rgb') ? 255 : 1; return { c: [m[1], m[2], m[3]].map(v => +v / scale), a: m[4] === undefined ? 1 : +m[4] }; };
+      const light = c => c.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ground = el => { for (let at = el; at; at = at.parentElement) { const b = rgb(getComputedStyle(at).backgroundColor); if (!b) return null; if (b.a === 1) return b.c; } return null; };
+      const low = [], walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+      for (let text; (text = walk.nextNode());) {
+        const el = text.parentElement; if (!text.data.trim() || !el.checkVisibility()) continue;
+        const ink = rgb(getComputedStyle(el).color), back = ground(el);
+        if (!ink || ink.a !== 1 || !back) { low.push(`"${text.data.trim()}" unread colour`); continue; }
+        const [x, y] = [light(ink.c), light(back)], ratio = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+        if (ratio < 4.5) low.push(`"${text.data.trim()}" ${ratio.toFixed(2)}`);
+      }
+      const style = getComputedStyle(card), sunk = getComputedStyle(document.body).getPropertyValue('--paper-sunk').trim();
+      const probe = document.createElement('i'); probe.style.color = sunk; document.body.append(probe); const sunkRGB = getComputedStyle(probe).color; probe.remove();
+      return { low, opacity: style.opacity, dashed: style.borderTopStyle, sunk: style.backgroundColor === sunkRGB, grey: [...card.querySelectorAll('svg')].every(svg => getComputedStyle(svg).filter === 'grayscale(1)') };
+    });
+    assert.deepEqual(look.low, [], `${scheme}: words on the ended folder read below 4.5:1`);
+    assert.deepEqual([look.opacity, look.dashed, look.sunk, look.grey], ['1', 'dashed', true, true], `${scheme}: the ended folder is not greyed as it should be`);
+  }
+  assert.equal(grounds.size, 2, 'the page did not change scheme');
+  await files.emulateMedia({ colorScheme: null });
   // Below a wide window the way back keeps its arrow, and the name its room.
   await files.setViewportSize({ width: 900, height: size.height });
   assert(await files.locator('a.files-back span').isHidden(), 'the way back keeps its words in a narrower window');

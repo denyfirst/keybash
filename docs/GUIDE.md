@@ -354,7 +354,7 @@ server with its picture and colour, the account, and what it allows.
   so an unfinished upload is removed, and closes. The bar then offers
   **Connect again**, which opens a new session, where Disconnect was, and
   **Back to Files**, which returns to the Files page; why it ended shows at
-  the top, above the folder, which stays in view and answers nothing.
+  the top, above the folder, which stays in view, greyed, and answers nothing.
 
 Your computer's side is your own: the browser's file chooser, the files you
 drop, and your downloads folder. A page cannot look through your computer's

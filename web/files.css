@@ -149,6 +149,24 @@ body[data-mode="download"] .write-only { display: none !important; }
 /* Until the folder is there, and once the session ended, there is nothing to act on. */
 body:not([data-stage="ready"]) :is(.files-actions, .crumb-edit) { visibility: hidden; }
 body[data-stage="ended"]:not([data-mode]) .files-card { display: none; }
+/* What was open stays to be read, but quiet: the card turns to the sunk
+   paper, dashed and flat, its marks grey, and all its words one lighter ink,
+   mixed to read at 4.5:1 or more in both schemes, which opacity would not.
+   A warning mark in a name keeps its colour. */
+body[data-stage="ended"] { --ended-ink: color-mix(in srgb, var(--ink) 60%, var(--paper-sunk)); }
+body[data-stage="ended"] .files-card {
+  --ink: var(--ended-ink);
+  --ink-soft: var(--ended-ink);
+  --ink-faint: var(--ended-ink);
+  --tool: var(--ended-ink);
+  --folder: var(--ended-ink);
+  --card: var(--paper-sunk);
+  background: var(--paper-sunk);
+  border-style: dashed;
+  box-shadow: none;
+}
+body[data-stage="ended"] .files-card :is(.files-table thead th, .files-note) { background: transparent; }
+body[data-stage="ended"] .files-card svg { filter: grayscale(1); }
 
 /* Each part of the path goes back to that folder; the last one is where you are. */
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 0.1rem; font-size: 0.95rem; }
