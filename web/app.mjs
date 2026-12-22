@@ -1,5 +1,6 @@
 import { inspectPaste, pasteBytes, decodeOutput, MAX_INPUT } from './paste.mjs';
 import { ownedRemote, remoteProof, remoteErrorMessage, endedMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome, saveTextSize } from './remote.mjs';
+import { opening } from './opening.mjs';
 
 const $ = id => document.getElementById(id);
 const encoder = new TextEncoder();
@@ -30,7 +31,7 @@ if (globalThis.WebglAddon) {
 }
 term.parser.registerOscHandler(52, () => true); // Remote output never writes the local clipboard.
 term.parser.registerOscHandler(8, () => true);  // No remotely supplied clickable hyperlinks.
-term.write(ownedRemote ? '\x1b[2mConnecting…\x1b[0m\r\n' : '\x1b[2mKeybash terminal lab\r\nEnter the one-time sign-in code to open a session.\x1b[0m\r\n');
+if (!ownedRemote) term.write('\x1b[2mKeybash terminal lab\r\nEnter the one-time sign-in code to open a session.\x1b[0m\r\n');
 let socket = null, expected = 1, pendingPaste = '', connected = false;
 let retired = false;
 const chrome = sessionChrome();
@@ -43,6 +44,7 @@ function clearPaste() { pendingPaste = ''; $('paste-preview').value = ''; }
 function updateState(active) {
   connected = active;
   $('status').textContent = active ? 'Connected' : 'Not connected';
+  $('status').classList.remove('waiting');
   $('status').classList.toggle('connected', active);
   for (const id of ['copy', 'paste', 'fullscreen', 'disconnect']) $(id).disabled = !active;
   showTextSize();
@@ -190,10 +192,10 @@ function connect(proof=null) {
   expected = 1;
   socket = new WebSocket(`${location.origin.replace('https:', 'wss:')}${ownedRemote?'/api/remote/socket':'/lab/socket'}`);
   socket.binaryType = 'arraybuffer';
-  const activate = () => { term.reset(); updateState(true); resize(); term.focus(); notice(''); };
+  const activate = () => { term.reset(); updateState(true); resize(); term.focus(); notice(''); opening.ready(); };
   const timer=setTimeout(()=>socket.close(),15000);
   let why = null;
-  socket.onopen = () => {if(proof){socket.send(JSON.stringify(proof));proof=null;}else{clearTimeout(timer);activate();}};
+  socket.onopen = () => {opening.made(3);if(proof){socket.send(JSON.stringify(proof));proof=null;}else{clearTimeout(timer);activate();}};
   socket.onmessage = event => {
     // Before it is ready, the socket may say why it will not be: the server
     // refused the account's key or password.
@@ -241,4 +243,6 @@ $('fullscreen').addEventListener('click', () => {
 });
 window.addEventListener('pagehide',()=>{socket?.close();retireTerminal();clearPaste();});
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
-if(ownedRemote){$('login-panel').hidden=true;void nameSession('Keybash');void remoteProof().then(proof=>{if(!retired)connect(proof);}).catch(error=>{notice(remoteErrorMessage(error));chrome.end();});}
+// The lab's page alone asks for its code; an owned session opens by itself.
+if(!ownedRemote){opening.leave();updateState(false);$('login-panel').hidden=false;}
+if(ownedRemote){opening.made(2);void nameSession('Keybash');void remoteProof().then(proof=>{if(!retired)connect(proof);}).catch(error=>{updateState(false);notice(remoteErrorMessage(error));chrome.end();});}

@@ -99,8 +99,12 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
    closes the socket with a code the page maps to its end-reason words. The
    proxy's own codes map as `OpenBrowserRDP` maps them now.
 
-A desktop that has not drawn within 20 seconds of Open ends with a clear
-message ("The desktop did not start"), and Reconnect tries again.
+A desktop that has not answered within 20 seconds of being asked for ends with
+a clear message ("The desktop did not start"), and Connect again tries once
+more. The page asks only once its module, about 7.5 MB, is there: until
+22 December 2026 the 20 seconds and the proof's 30 ran while it downloaded,
+so on a slow network no desktop could ever open. Until the first picture the
+tab shows the opening screen (`web/opening.mjs`).
 
 Windows sometimes connects a desktop and does not show it. Its own log says
 why: the session manager stalls on the new connection (TerminalServices-

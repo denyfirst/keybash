@@ -123,7 +123,7 @@ body[data-stage="ended"] .files-disconnect { display: none; }
 .files-ended-actions > :is(button, a) { margin: 0; min-height: 2.45rem; padding: 0 1rem; font-size: 0.88rem; }
 
 /* ── The card that holds the folder ─────────────────────────────────────── */
-.files-main { flex: 1 0 auto; width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.75rem 2rem 4rem; }
+.files-main { position: relative; flex: 1 0 auto; width: 100%; max-width: 80rem; margin-inline: auto; padding: 1.75rem 2rem 4rem; }
 .files-card {
   overflow: clip;
   background: var(--card);
@@ -148,7 +148,12 @@ button.icon-button { flex: none; width: 2.1rem; height: 2.1rem; min-height: 0; m
 body[data-mode="download"] .write-only { display: none !important; }
 /* Until the folder is there, and once the session ended, there is nothing to act on. */
 body:not([data-stage="ready"]) :is(.files-actions, .crumb-edit) { visibility: hidden; }
-body[data-stage="ended"]:not([data-mode]) .files-card { display: none; }
+:is(body[data-stage="connecting"], body[data-stage="ended"]:not([data-mode])) .files-card { display: none; }
+/* The opening screen (keybash.css) stands on the page itself, where the
+   folder will be, and leaves over it. */
+.files-main .opening { position: relative; inset: auto; min-height: max(24rem, 100dvh - 13rem); padding: 0 0 2rem; background: none; }
+.files-main .opening[data-state="ready"] { position: absolute; inset: 0 0 auto; }
+.files-main .opening[data-state="failed"] { justify-content: center; min-height: 22rem; }
 /* What was open stays to be read, but quiet: the card turns to the sunk
    paper, dashed and flat, its marks grey, and all its words one lighter ink,
    mixed to read at 4.5:1 or more in both schemes, which opacity would not.

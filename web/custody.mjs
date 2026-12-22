@@ -4078,9 +4078,14 @@ async function loadAccount() {
 function showChoice() {
   $('heading').textContent = 'Who will use this Keybash?'; document.title = 'Keybash · Who will use it?';
   document.querySelectorAll('input[name="use-mode"]').forEach(input => { input.checked = false; });
-  $('choose-done').setAttribute('aria-disabled', 'true');
+  chosen();
 }
-document.querySelectorAll('input[name="use-mode"]').forEach(input => input.addEventListener('change', () => { $('choose-done').setAttribute('aria-disabled', String(!document.querySelector('input[name="use-mode"]:checked'))); }));
+// Until one is picked the button asks for it; then it leads on.
+function chosen() {
+  const waiting = !document.querySelector('input[name="use-mode"]:checked');
+  $('choose-done').setAttribute('aria-disabled', String(waiting)); $('choose-done').textContent = waiting ? 'Choose one to continue' : 'Continue';
+}
+document.querySelectorAll('input[name="use-mode"]').forEach(input => input.addEventListener('change', chosen));
 click('choose-done', async () => {
   const mode = document.querySelector('input[name="use-mode"]:checked')?.value;
   if (!['personal', 'team'].includes(mode)) return;

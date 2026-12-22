@@ -31,7 +31,7 @@ const cookieName = "__Host-keybash-lab"
 // loads, including every module those modules import. A module left out
 // stops the page's script, so TestLabServesEverythingItsPageLoads reads
 // them all.
-var labAssets = map[string]string{"/": "index.html", "/app.mjs": "app.mjs", "/remote.mjs": "remote.mjs", "/session-ends.mjs": "session-ends.mjs", "/paste.mjs": "paste.mjs", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2", "/style.css": "style.css", "/vendor/xterm.js": "vendor/xterm.js", "/vendor/xterm-addon-webgl.js": "vendor/xterm-addon-webgl.js", "/vendor/xterm.css": "vendor/xterm.css"}
+var labAssets = map[string]string{"/": "index.html", "/app.mjs": "app.mjs", "/remote.mjs": "remote.mjs", "/session-ends.mjs": "session-ends.mjs", "/opening.mjs": "opening.mjs", "/paste.mjs": "paste.mjs", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2", "/style.css": "style.css", "/vendor/xterm.js": "vendor/xterm.js", "/vendor/xterm-addon-webgl.js": "vendor/xterm-addon-webgl.js", "/vendor/xterm.css": "vendor/xterm.css"}
 
 type Stream interface {
 	Read([]byte) (int, error)
