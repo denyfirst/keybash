@@ -29,15 +29,16 @@ opens the server's folders, and the server is on the **Files** page too (see
 [Files](#files)).
 
 While a session opens, its tab shows the server's name and the way to it. The
-point at the end of our name goes along that way to the server and comes back,
-and the way lights up as far as the connection has come. When it takes longer
-than five seconds, the page says what it is waiting for. On a slow network a
-desktop takes longest, as its page first loads about 7.5 MB.
+point at the end of our name goes along that way to the server and comes back.
+The way lights up while the page gets ready, and all of it is lit once Keybash
+is reaching the server. When it takes longer than five seconds, the page says
+what it is waiting for. On a slow network a desktop takes longest, as its page
+first loads about 7.5 MB.
 
 If it cannot connect, the way and the server turn red, with the reason and
-**Connect again** under them. When the way stops short of the server and the
-server is not red, Keybash itself did not open the session, for example
-because too many are open.
+**Connect again** under them. Red is where the trouble is: when the point at
+the end of our name is red and the server is not, Keybash itself did not open
+the session, for example because too many are open.
 
 When a session ends, whoever ended it, the point comes back to our name and
 the server goes to sleep, with the reason and **Connect again** under them.

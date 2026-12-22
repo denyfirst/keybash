@@ -1,7 +1,8 @@
 // The opening screen: from a session page's first paint until its session is
 // there, the wordmark's stop leaves the word and goes to the server. It is in
 // the page's own markup, so it shows before any script has come, however slow
-// the network. The way lights as far as the page really is (data-made):
+// the network. The way is one line, lit as far as the page really is, and all
+// of it once the server itself is awaited (data-made):
 //   1  the page itself is loading;
 //   2  the scripts are here, and Keybash is asked to open the session;
 //   3  Keybash took it, and is reaching the server;
@@ -9,7 +10,8 @@
 // It holds nothing back: it takes no clicks or keys, the session under it is
 // live at once, and it leaves the moment there is something to see. It comes
 // back with the session's end, over the reason: in red when the session never
-// started, and with the stop on its way home when it did.
+// started, at the server, or at our own stop when it never got past Keybash;
+// and with the stop on its way home when it did start.
 const screen = document.querySelector('.opening');
 const title = screen.querySelector('.opening-title'), how = screen.querySelector('.opening-how'), kind = how.textContent;
 let over = false, leaving = [];

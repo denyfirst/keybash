@@ -680,6 +680,8 @@ try {
   await context.route(config.Origin + '/app.mjs', async route => { await held; await route.continue(); });
   const [terminal] = await Promise.all([page.waitForEvent('popup'), connect.click()]);
   await terminal.locator('.opening-title').filter({ hasText: /^Connecting$/ }).waitFor();
+  // The page paints once its styles are here, so nothing is judged before that.
+  await terminal.waitForFunction(() => [...document.querySelectorAll('link[rel=stylesheet]')].every(link => link.sheet));
   const seen = selector => terminal.locator(selector).evaluate(el => el.checkVisibility({ visibilityProperty: true }));
   assert(await terminal.locator('#login-panel').isHidden(), 'the lab’s sign-in shows while a session opens');
   assert(!(await seen('.tools')), 'the bar offers tools before there is a session');
@@ -695,6 +697,9 @@ try {
   assert.deepEqual(await waited('1', 5100), ['.opening-net'], 'a long wait does not say what it waits for');
   assert.deepEqual(await waited('3', null), [], 'the server’s own wait is not timed anew');
   assert.deepEqual(await waited('3', 5100), ['.opening-server'], 'a long wait for the server does not say so');
+  // The way is one whole line, never dashes, and all of it is lit from the
+  // moment the server is awaited.
+  assert.deepEqual(await terminal.evaluate(() => { const o = document.querySelector('.opening'), was = o.dataset.made, lit = ['1', '2', '3', '4'].map(made => { o.dataset.made = made; return Number(getComputedStyle(o).getPropertyValue('--made')); }); o.dataset.made = was; return [lit[0] > 0 && lit[0] < lit[1] && lit[1] < 1, lit[2], lit[3], getComputedStyle(document.querySelector('.opening-way')).strokeDasharray]; }), [true, 1, 1, 'none'], 'the way to the server is drawn in part');
   await waited('1', 5100);
   // A phone, and one on its side: the drawing and both lines fit.
   for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
