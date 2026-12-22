@@ -53,7 +53,7 @@ try {
   assert.deepEqual(await slow.evaluate(() => [document.getElementById('status').textContent, document.getElementById('notice').textContent, document.querySelector('.opening').dataset.state, document.querySelector('.opening').checkVisibility()]), ['Connecting', '', undefined, true], 'the page gave up while its module was on the way');
   assert.deepEqual([asked, opened0], [[], []], 'a proof was taken before the module came');
   drop(); await slow.locator('#notice').filter({ hasText: 'The desktop could not be opened. Connect again to try once more.' }).waitFor();
-  assert.equal(await slow.locator('.opening').getAttribute('data-state'), 'failed'); assert.deepEqual(asked, []);
+  assert.deepEqual(await slow.evaluate(() => { const o = document.querySelector('.opening'); return [o.dataset.state, getComputedStyle(o).getPropertyValue('--made').trim()]; }), ['failed', '0'], 'a page that never came is drawn as the server’s trouble'); assert.deepEqual(asked, []);
   await apart.close(); stage = 'open';
 
   // 1. Windows refuses the stored password: the gateway's close says so.

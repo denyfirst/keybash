@@ -68,6 +68,8 @@ try {
   await context.route(config.Origin + '/files.mjs', async route => { await held; await route.continue(); });
   [files] = await Promise.all([context.waitForEvent('page'), link.click()]);
   await files.locator('.opening-title').filter({ hasText: /^Connecting$/ }).waitFor();
+  // The page paints once its styles are here, so nothing is judged before that.
+  await files.waitForFunction(() => [...document.querySelectorAll('link[rel=stylesheet]')].every(link => link.sheet));
   assert(await files.locator('.files-card').isHidden(), 'an empty folder shows before the session');
   assert.deepEqual(await files.evaluate(() => [document.querySelector('.opening-how').textContent, document.querySelector('.opening').dataset.made, document.documentElement.scrollWidth <= innerWidth]), ['Files', '1', true]);
   letGo();
@@ -79,8 +81,10 @@ try {
   const busy = await context.newPage();
   await busy.route(config.Origin + '/api/remote/files', route => route.fulfill({ status: 503, headers: { 'X-Keybash-Capacity': 'full' }, body: '' }));
   await busy.goto(`${config.Origin}/remote/files/${account}`); await busy.locator('#ended').waitFor({ state: 'visible' });
-  assert.match(await busy.locator('#notice').textContent(), /^The server is at its session limit\./);
+  assert.match(await busy.locator('#notice').textContent(), /^Keybash is at its session limit\. Close an open session, or try again in a moment\.$/);
   assert.deepEqual(await busy.evaluate(() => [document.querySelector('.opening').dataset.state, document.querySelector('.opening-art').getBoundingClientRect().top > document.querySelector('#ended').getBoundingClientRect().bottom, document.querySelector('.files-card').checkVisibility()]), ['failed', true, false]);
+  // It never got past Keybash: our own stop is red, at home, and no way is drawn.
+  assert.deepEqual(await busy.evaluate(() => { const css = getComputedStyle(document.querySelector('.opening')); return [css.getPropertyValue('--made').trim(), css.getPropertyValue('--tool') === css.getPropertyValue('--insecure'), document.querySelector('.opening-way').checkVisibility(), document.querySelector('.opening-pool').checkVisibility()]; }), ['0', true, false, false], 'a refusal by Keybash is drawn at the server');
   await busy.close();
   await files.locator('#rows tr').first().waitFor();
 

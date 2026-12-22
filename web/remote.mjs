@@ -38,7 +38,7 @@ export function endedMessage(data){
  const match=typeof data==='string'&&data.length<=64?/^\{"type":"ended","reason":"([a-z-]{1,16})"\}$/.exec(data):null;
  return match?endingMessage(match[1]):null;
 }
-export function remoteErrorMessage(error){if(error?.code==='capacity')return 'The server is at its session limit. Close an open session, or try again in a moment.';if(error?.code==='rate')return 'Too many connection attempts. Wait a moment and try again.';return 'The connection was refused. If your session ended, sign in again.';}
+export function remoteErrorMessage(error){if(error?.code==='capacity')return 'Keybash is at its session limit. Close an open session, or try again in a moment.';if(error?.code==='rate')return 'Too many connection attempts. Wait a moment and try again.';return 'The connection was refused. If your session ended, sign in again.';}
 // Full screen also asks the browser for the keyboard where it can (Chrome,
 // Edge), so Esc, the Windows key and Alt+Tab reach the remote; the browser
 // then says to hold Esc to leave. Elsewhere Esc leaves as usual.

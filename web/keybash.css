@@ -740,8 +740,7 @@ body.workspace:not([data-stage="ready"]) .backdrop-room, body.workspace[data-sta
 body:not([data-owned-remote]) .opening { display: none; }
 .opening[data-made="1"] { --made: 0.12; }
 .opening[data-made="2"] { --made: 0.42; }
-.opening[data-made="3"] { --made: 0.78; }
-.opening[data-made="4"] { --made: 1; }
+.opening:is([data-made="3"], [data-made="4"]) { --made: 1; }
 /* Drawn one to one at 34rem, so its lines are as thick as they are said. */
 .opening-art { flex: none; width: min(34rem, 100%); height: auto; max-height: 44vh; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .opening-word { font-family: var(--sans); font-size: 48px; font-weight: 750; letter-spacing: -0.04em; fill: var(--ink); }
@@ -762,8 +761,7 @@ body:not([data-owned-remote]) .opening { display: none; }
 .opening-goal .rack-side { fill: var(--goal-side); }
 .opening-goal .rack-unit { stroke: var(--goal-unit); stroke-width: 1.8; }
 .opening-goal .rack-live { stroke: color-mix(in srgb, var(--ink-faint) 55%, var(--paper)); stroke-width: 3.6; animation: opening-answer 2.4s infinite; }
-.opening-floor { stroke: color-mix(in srgb, var(--ink-faint) 20%, var(--paper)); stroke-dasharray: 5 6; }
-.opening-way { stroke: color-mix(in srgb, var(--ink-faint) 45%, var(--paper)); stroke-width: 2; stroke-dasharray: 0.012 0.03; }
+.opening-way { stroke: color-mix(in srgb, var(--ink-faint) 34%, var(--paper)); stroke-width: 2; }
 .opening-lit { stroke: color-mix(in srgb, var(--tool) 70%, var(--paper)); stroke-width: 2; stroke-linecap: butt; stroke-dasharray: 1 1; stroke-dashoffset: calc(1 - var(--made)); transition: stroke-dashoffset 0.5s cubic-bezier(0.35, 0.1, 0.2, 1); }
 /* The stop is a dash of no length with round ends, so it keeps to the way; at
    home it is the wordmark's own, and the ring there keeps its place. */
@@ -826,9 +824,11 @@ body:not([data-owned-remote]) .opening { display: none; }
 .opening[data-state="failed"] .opening-knock { animation: opening-knock 2.8s -0.94s 22; }
 .opening[data-state="failed"] .opening-goal { animation: opening-shake 0.45s 0.36s; }
 .opening[data-state="failed"] .rack-live { stroke: color-mix(in srgb, var(--tool) 75%, var(--paper)); animation: opening-no 2.8s 0.4s 22; }
-/* Keybash itself did not take it, or was not reached: the stop is on the way
-   still, with nothing drawn against it, and the server sleeps on. */
-.opening.opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) { --made: 0.42; }
+/* Keybash itself did not take it, or was not reached: red is where the trouble
+   is, so it is our own stop, home at the end of the word, that is red and
+   calls. No way is drawn, and the server sleeps on. */
+.opening.opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) { --made: 0; }
+.opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) .opening-home { stroke: transparent; transform-box: fill-box; transform-origin: center; animation: opening-home 2.8s 0.4s 22; }
 .opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) :is(.opening-knock, .opening-pool) { display: none; }
 .opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) .opening-goal, .opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) .rack-live { animation: none; }
 @keyframes opening-breathe { 50% { stroke: color-mix(in srgb, var(--tool) 34%, transparent); stroke-width: 27; } }
@@ -845,7 +845,7 @@ body:not([data-owned-remote]) .opening { display: none; }
    is whole again. The server sleeps, with one light on. Pointing at Connect
    again sends the stop out and wakes it. */
 .opening[data-state="closed"] { --made: 0; }
-.opening[data-state="closed"] .opening-way { stroke-dasharray: 0 0.09 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 1; }
+.opening[data-state="closed"] .opening-way { stroke: color-mix(in srgb, var(--ink-faint) 45%, var(--paper)); stroke-dasharray: 0 0.09 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 1; }
 .opening[data-state="closed"][data-lit], body:has(#reconnect:hover) .opening[data-state="closed"] { --made: 1; }
 .opening[data-state="closed"] :is(.opening-stop, .opening-lit) { transition: stroke-dashoffset 0.95s cubic-bezier(0.5, 0, 0.2, 1); }
 .opening[data-state="closed"] .opening-goal, .opening[data-state="closed"] .opening-goal path { transition: fill 0.6s, stroke 0.6s; }
