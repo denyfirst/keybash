@@ -137,8 +137,16 @@ try {
   await files.waitForFunction(() => document.getElementById('empty').hidden === false);
 
   stage = 'download only';
+  // An end that comes while the folder is scrolled takes the page to its top,
+  // where it says why, under the bar that holds the ways on.
+  const size = files.viewportSize();
+  await files.setViewportSize({ width: size.width, height: 300 });
+  await files.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  assert(await files.evaluate(() => scrollY > 0), 'the folder did not scroll');
   await fixture('/__fixture/download-only');
   await files.locator('#ended').waitFor({ state: 'visible' });
+  await files.waitForFunction(() => scrollY === 0, null, { polling: 100, timeout: 5000 });
+  await files.setViewportSize(size);
   assert.match(await files.locator('#notice').textContent(), /changed/, 'the page did not say why it ended');
   await files.reload();
   await files.waitForFunction(() => document.body.dataset.stage === 'ready');
@@ -159,6 +167,45 @@ try {
   await files.locator('#ended').waitFor({ state: 'visible' });
   assert.equal(await files.locator('#notice').textContent(), 'You disconnected.');
   assert.equal(await files.locator('#disconnect').isDisabled(), true);
+  // Why it ended is above the folder; Connect again and Back to Files are in
+  // the bar, where Disconnect was, and the keyboard is on Connect again.
+  assert.equal(await files.locator('.files-bar').locator('#reconnect, a.files-back').count(), 2, 'the ways on are not in the bar');
+  assert(await files.locator('#reconnect').isVisible() && await files.locator('a.files-back').isVisible(), 'the ways on do not show');
+  assert.equal(await files.locator('#disconnect').boundingBox(), null, 'Disconnect still takes room beside them');
+  assert((await files.locator('#ended').boundingBox()).y < (await files.locator('.files-card').boundingBox()).y, 'why it ended is not above the folder');
+  assert.equal(await files.evaluate(() => document.activeElement?.id), 'reconnect', 'the keyboard is not on Connect again');
+  // The folder stays to be read, greyed: on the sunk paper, dashed, its marks
+  // grey, never faded by opacity, and every word on it at 4.5:1 or more
+  // against what is behind it, in both schemes.
+  const grounds = new Set();
+  for (const scheme of ['light', 'dark']) {
+    await files.emulateMedia({ colorScheme: scheme }); grounds.add(await files.evaluate(() => getComputedStyle(document.body).backgroundColor));
+    const look = await files.locator('.files-card').evaluate(card => {
+      const rgb = value => { const m = value.match(/^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/) ?? value.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/); if (!m) return null; const scale = value.startsWith('rgb') ? 255 : 1; return { c: [m[1], m[2], m[3]].map(v => +v / scale), a: m[4] === undefined ? 1 : +m[4] }; };
+      const light = c => c.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const ground = el => { for (let at = el; at; at = at.parentElement) { const b = rgb(getComputedStyle(at).backgroundColor); if (!b) return null; if (b.a === 1) return b.c; } return null; };
+      const low = [], walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+      for (let text; (text = walk.nextNode());) {
+        const el = text.parentElement; if (!text.data.trim() || !el.checkVisibility()) continue;
+        const ink = rgb(getComputedStyle(el).color), back = ground(el);
+        if (!ink || ink.a !== 1 || !back) { low.push(`"${text.data.trim()}" unread colour`); continue; }
+        const [x, y] = [light(ink.c), light(back)], ratio = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+        if (ratio < 4.5) low.push(`"${text.data.trim()}" ${ratio.toFixed(2)}`);
+      }
+      const style = getComputedStyle(card), sunk = getComputedStyle(document.body).getPropertyValue('--paper-sunk').trim();
+      const probe = document.createElement('i'); probe.style.color = sunk; document.body.append(probe); const sunkRGB = getComputedStyle(probe).color; probe.remove();
+      return { low, opacity: style.opacity, dashed: style.borderTopStyle, sunk: style.backgroundColor === sunkRGB, grey: [...card.querySelectorAll('svg')].every(svg => getComputedStyle(svg).filter === 'grayscale(1)') };
+    });
+    assert.deepEqual(look.low, [], `${scheme}: words on the ended folder read below 4.5:1`);
+    assert.deepEqual([look.opacity, look.dashed, look.sunk, look.grey], ['1', 'dashed', true, true], `${scheme}: the ended folder is not greyed as it should be`);
+  }
+  assert.equal(grounds.size, 2, 'the page did not change scheme');
+  await files.emulateMedia({ colorScheme: null });
+  // Below a wide window the way back keeps its arrow, and the name its room.
+  await files.setViewportSize({ width: 900, height: size.height });
+  assert(await files.locator('a.files-back span').isHidden(), 'the way back keeps its words in a narrower window');
+  assert(await files.locator('#server-name').evaluate(name => name.scrollWidth <= name.clientWidth), 'the server name is cut');
+  await files.setViewportSize(size);
   assert.equal(await files.locator('a.files-back').getAttribute('href'), '/files');
   await files.locator('a.files-back').click(); await files.waitForURL(config.Origin + '/files');
   await files.locator(`.drive-card[data-account="${account}"]`).waitFor();
@@ -310,11 +357,11 @@ try {
   assert.equal(await page.locator('#server-folder').textContent(), 'Change');
   await page.goto(config.Origin + '/'); await settled(); await page.locator('#access .folder-name', { hasText: 'Production' }).waitFor();
   await page.goto(config.Origin + '/servers'); await page.locator('#servers-panel').waitFor({ state: 'visible' }); await settled();
-  await page.locator('#servers .folder', { hasText: 'Production' }).getByRole('button', { name: 'Rename', exact: true }).click();
+  await page.locator('#servers .folder', { hasText: 'Production' }).getByRole('button', { name: 'Rename Production', exact: true }).click();
   await page.locator('#folder-dialog').waitFor({ state: 'visible' }); assert.equal(await page.locator('#folder-name').inputValue(), 'Production');
   await page.locator('#folder-name').fill('Live'); await page.locator('#folder-submit').click();
   await page.locator('#servers .folder-name', { hasText: 'Live' }).waitFor(); await settled();
-  await page.locator('#servers .folder', { hasText: 'Live' }).getByRole('button', { name: 'Delete', exact: true }).click(); await page.locator('#delete-dialog').waitFor();
+  await page.locator('#servers .folder', { hasText: 'Live' }).getByRole('button', { name: 'Delete Live', exact: true }).click(); await page.locator('#delete-dialog').waitFor();
   assert.equal(await page.locator('#delete-title').textContent(), 'Delete this folder?');
   await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^Deleted Live\./ }).waitFor(); await settled();
   assert.equal(await page.locator('#servers .folder').count(), 0, 'with no folders the list is still grouped');

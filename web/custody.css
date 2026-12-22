@@ -1699,11 +1699,10 @@ button.folder-toggle:focus-visible { outline: 2px solid var(--tool); outline-off
 .folder[data-other] .folder-glyph { stroke: var(--ink-faint); background: var(--paper-sunk); }
 .folder-name { min-width: 0; overflow-wrap: anywhere; }
 .folder-count { flex: none; padding: 0.12rem 0.55rem; font-size: 0.76rem; font-weight: 600; color: var(--ink-soft); background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: 999px; }
-.folder-actions { display: flex; flex: none; gap: 0.2rem; margin-left: auto; }
-.folder-actions button { margin: 0; padding: 0.35rem 0.7rem; font-size: 0.85rem; }
-/* Adding is what a folder is for, so it leads, in the colour of making. */
-.folder-actions button.folder-add { color: var(--tool); }
-.folder-actions button.folder-add:hover:not(:disabled) { color: var(--tool); background: color-mix(in srgb, var(--tool) 10%, transparent); }
+/* Rename and Delete sit together in the shape of the Cards and List switch,
+   at its size and on its own ground, and keep the quiet actions' colours. */
+.folder-actions { display: inline-flex; flex: none; gap: 0.2rem; margin-left: auto; padding: 0.2rem; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: calc(var(--radius) + 2px); }
+.folder-actions button { gap: 0.45rem; margin: 0; padding: 0.5rem 0.85rem; font-size: 0.86rem; }
 /* It spans the whole row, so it never widens the list's first column. */
 .folder-empty { grid-column: 1 / -1; justify-self: start; margin: 0; padding: 0.85rem 1rem; font-size: 0.88rem; border: 1px dashed var(--rule); border-radius: var(--radius-lg); }
 .folder-body[hidden], .folder[hidden], [data-find][hidden] { display: none; }

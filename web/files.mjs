@@ -674,9 +674,15 @@ function ended(reason) {
   // The ending says why; a word from before it no longer applies.
   say('', true);
   $('ended').hidden = false;
+  $('ended-actions').hidden = false;
   // The folder stays in view as it was, but nothing on it answers any more.
-  document.querySelector('.files-card').inert = true;
+  const card = document.querySelector('.files-card'), at = document.activeElement;
+  card.inert = true;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  // Why it ended and the ways on are at the top: the page goes there, and a
+  // keyboard that was on the folder or on Disconnect goes to Connect again.
+  if (scrollY > 0) scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (!at || at === document.body || at === $('disconnect') || card.contains(at)) $('reconnect').focus({ preventScroll: true });
 }
 
 async function start() {

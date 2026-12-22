@@ -23,9 +23,11 @@
       <span id="session-ends" class="files-ends" role="timer" hidden><svg class="ends-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.25"/><path d="M12 7.5V12l3 2"/></svg><span class="session-ends-text"></span><span class="session-ends-short" aria-hidden="true"></span></span>
       <p id="status" class="files-status" role="status">Connecting…</p>
       <button id="disconnect" type="button" class="secondary files-disconnect" title="Disconnect" aria-label="Disconnect" disabled><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/></svg><span>Disconnect</span></button>
+      <div id="ended-actions" class="files-ended-actions" hidden><a class="files-back" href="/files" title="Back to Files" aria-label="Back to Files"><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><span>Back to Files</span></a><button id="reconnect" type="button" title="Connect again" aria-label="Connect again"><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/></svg><span>Connect again</span></button></div>
     </header>
 
     <main class="files-main">
+      <div class="files-ended" id="ended" hidden><span class="files-ended-tile" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0"/></svg></span><p id="notice" class="notice" role="status"></p></div>
       <section class="files-card" aria-labelledby="server-name">
         <div class="files-toolbar">
           <nav id="crumbs" class="crumbs" aria-label="Folder path"></nav>
@@ -75,7 +77,6 @@
         <p id="files-summary" class="files-summary"></p>
       </section>
       <p class="files-recorded hint">Keybash records each file moved or changed here, with your name and the time.</p>
-      <div class="files-ended" id="ended" hidden><p id="notice" class="notice" role="status"></p><div class="files-ended-actions"><button id="reconnect" type="button">Connect again</button><a class="files-back" href="/files">Back to Files</a></div></div>
     </main>
     <footer class="colophon"><p>by <span class="org"><span class="org-deny">deny</span>first<span class="wordmark-stop">.</span></span> Your data stays on this server.</p></footer>
   </div>
