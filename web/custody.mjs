@@ -3949,6 +3949,13 @@ function pageOf(path) {
   if (detail) return { name: { servers: 'server', users: 'person', accounts: 'serveraccount' }[detail[1]], id: detail[2] };
   return { name: 'access', id: '' };
 }
+// Every page has its own way through the room drawn behind it. The drawing says
+// which way, end and lit server are a page's, and which racks would stand in
+// front of its way; keybash.css draws the change.
+function showWay(page) {
+  for (const part of document.querySelectorAll('.backdrop-room [data-way]')) part.classList.toggle('shown', part.dataset.way === page);
+  for (const rack of document.querySelectorAll('.backdrop-room [data-off]')) rack.classList.toggle('rack-off', rack.dataset.off.split(' ').includes(page));
+}
 function showPage(ready) {
   // Without servers there is nothing to connect to or manage.
   // Just me (ADR 0021) leaves the team pages out of the menu.
@@ -3969,6 +3976,7 @@ function showPage(ready) {
     if (item.dataset.page === rail) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
     item.hidden = !allowed.includes(item.dataset.page);
   });
+  showWay(rail);
   // In a menu that scrolls, the current page stays in view.
   document.querySelector('.rail-item[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
   $('invite-person').hidden = !ready || name !== 'users'; $('add-server').hidden = true; $('new-folder').hidden = true; $('new-account').hidden = true; /* shown once the page knows it can add */

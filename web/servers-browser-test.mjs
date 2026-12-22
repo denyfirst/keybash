@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
-import { checkBackdrop } from './backdrop-check.mjs';
+import { checkBackdrop, checkWayMoves } from './backdrop-check.mjs';
 const config = JSON.parse(readFileSync(0, 'utf8'));
 assert.equal(new URL(config.Origin).hostname, '127.0.0.1');
 const browser = await chromium.launch({ headless: true, args: ['--disable-3d-apis'], ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
@@ -363,8 +363,9 @@ try {
     await page.unroute(config.Origin + '/api/access');
   }
   // The page follows access with no reload: it asks again just after an end
-  // set for a card, which then goes, and when its tab comes back.
-  await answerAccess([{ ...listed, until: at + 4 }]); await page.reload(); await accessCard.waitFor(); await settled();
+  // set for a card, which then goes, and when its tab comes back. The end counts
+  // from here: on a busy machine the steps above take longer than it lasts.
+  await answerAccess([{ ...listed, until: Math.floor(Date.now() / 1000) + 5 }]); await page.reload(); await accessCard.waitFor(); await settled();
   await page.unroute(config.Origin + '/api/access'); await answerAccess([]);
   await accessCard.waitFor({ state: 'detached', timeout: 15000 });
   await page.unroute(config.Origin + '/api/access'); await answerAccess([{ ...listed, blocked: true }]);
@@ -418,6 +419,11 @@ try {
   await page.locator('#access-find').fill('');
   assert.equal(await financeToggle().getAttribute('aria-expanded'), 'false');
   await financeToggle().click(); assert(await page.locator('#access .folder[data-folder="a:Finance"] .folder-body').isVisible());
+  for (const width of [1440, 1840]) { await page.setViewportSize({ width, height: 1000 }); await checkBackdrop(page, 'room', `Your servers in folders at ${width} px`); }
+  // A long name clears as much more of the drawing.
+  await page.unroute(config.Origin + '/api/access'); await answerAccess(foldered.map(row => row.folder ? { ...row, folder: `${row.folder}, for the main office and all of its branches abroad` } : row));
+  await page.setViewportSize({ width: 1000, height: 1000 }); await page.reload(); await settled(); await page.locator('#access .folder').first().waitFor(); await checkBackdrop(page, 'room', 'a folder with a long name');
+  await page.setViewportSize({ width: 1280, height: 1000 });
   await page.unroute(config.Origin + '/api/access');
   for (const rows of [[{ ...listed, folder: '' }], [{ ...listed, folder: ' Padded' }], [{ ...listed, folder: 5 }]]) {
     await answerAccess(rows); await page.reload(); await settled();
@@ -435,7 +441,13 @@ try {
   // The room of servers behind the page keeps clear of its words and buttons,
   // from the narrowest page with a menu to a very wide screen.
   for (const width of [800, 1440, 2560]) { await page.setViewportSize({ width, height: 1000 }); await checkBackdrop(page, 'room', `Servers at ${width} px`); }
-  await page.setViewportSize({ width: 1280, height: 1000 });
+  // Each page of the menu has its own way through the room.
+  await page.setViewportSize({ width: 1440, height: 1000 }); await checkWayMoves(page, 'activity', 'servers'); await settled();
+  for (const name of await page.locator('.rail-item:not([hidden])').evaluateAll(items => items.map(item => item.dataset.page))) {
+    await page.locator(`.rail-item[data-page=${name}]`).click(); await page.locator(`.rail-item[data-page=${name}][aria-current=page]`).waitFor(); await settled();
+    for (const width of [1440, 800]) { await page.setViewportSize({ width, height: 1000 }); await checkBackdrop(page, 'room', `the page ${name} at ${width} px`); }
+  }
+  await page.locator('.rail-item[data-page=servers]').click(); await settled(); await page.locator('#servers .folder').first().waitFor(); await page.setViewportSize({ width: 1280, height: 1000 });
   assert.equal(await page.locator(`#servers .folder[data-folder="s:${productionID}"] .server-row[data-server="${buildID}"]`).count(), 1, 'the server is not in its folder');
   // A server added from a folder goes straight in. A folder's head and its
   // empty note open Add a server with it chosen, the page's button with none;
@@ -1027,7 +1039,7 @@ try {
   // No terminal was opened here, so there are no command lines, and the page says so.
   await tab('Connections').click(); await settled();
   assert.deepEqual(await page.locator('#activity-subtabs .activity-subtab').allTextContents(), ['All connections', 'Sessions', 'Command lines', 'Files']);
-  assert.equal(await page.locator('#activity-subtabs [aria-pressed=true]').textContent(), 'All connections');
+  assert.equal(await page.locator('#activity-subtabs [aria-pressed=true]').textContent(), 'All connections'); assert(await page.locator('#activity-clear').isVisible()); await checkBackdrop(page, 'room', 'the connections in Activity');
   await page.locator('#activity-subtabs').getByRole('button', { name: 'Command lines', exact: true }).click(); await settled();
   assert.equal(await page.locator('#activity-subtabs [aria-pressed=true]').textContent(), 'Command lines'); assert.equal(await tab('Connections').getAttribute('aria-selected'), 'true', 'a part left its tab');
   assert.equal(await page.locator('.activity-entry').count(), 0, 'the command lines filter showed entries no terminal wrote');

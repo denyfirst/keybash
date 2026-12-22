@@ -1385,8 +1385,12 @@ dialog .server-pick input { width: auto; margin: 0; accent-color: var(--tool); }
 .activity-filters button { margin: 0; }
 /* What the record shows, as tabs (ADR 0019): a line slides under the chosen
    one, and the three wider tabs offer their parts as a second row of chips. */
-.activity-tabs-wrap { margin: 0 0 1.15rem; }
-.activity-tabs { position: relative; display: flex; gap: 0.15rem; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rule); }
+/* The first column is as wide as the tabs, so that what clears the page behind
+   them ends with them; the line under them runs out just past the last. */
+.activity-tabs-wrap { display: grid; grid-template: auto auto / minmax(0, max-content) 1fr; margin: 0 0 1.15rem; }
+.activity-tabs-wrap::before { grid-area: 1 / 1 / 3 / 2; }
+.activity-tabs-wrap::after { content: ""; grid-area: 1 / 2; align-self: end; max-width: 16rem; height: 1px; background: linear-gradient(to right, var(--rule), transparent); }
+.activity-tabs { position: relative; grid-area: 1 / 1; display: flex; gap: 0.15rem; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--rule); }
 .activity-tabs::-webkit-scrollbar { display: none; }
 .activity-tab {
   flex: none; display: inline-flex; align-items: center; gap: 0.45rem; margin: 0; padding: 0.7rem 0.9rem 0.8rem;
@@ -1401,7 +1405,7 @@ dialog .server-pick input { width: auto; margin: 0; accent-color: var(--tool); }
 .activity-tab-glyph { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .activity-tabs-ink { position: absolute; left: 0; bottom: 0; width: 0; height: 3px; background: var(--tool); border-radius: 3px 3px 0 0; pointer-events: none;
   transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
-.activity-subtabs { display: flex; gap: 0.4rem; margin-top: 0.8rem; overflow-x: auto; scrollbar-width: none; }
+.activity-subtabs { grid-area: 2 / 1 / 3 / 3; display: flex; gap: 0.4rem; margin-top: 0.8rem; overflow-x: auto; scrollbar-width: none; }
 .activity-subtabs[hidden] { display: none; }
 .activity-subtabs::-webkit-scrollbar { display: none; }
 .activity-subtab {
