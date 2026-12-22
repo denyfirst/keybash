@@ -201,7 +201,8 @@ func (l *Lab) remoteDesktop(w http.ResponseWriter, r *http.Request) {
 			why = string(terminalweb.ReasonIdentityChanged)
 			_ = socket.Close(terminalweb.CloseIdentityChanged, string(terminalweb.ReasonIdentityChanged))
 		} else if ctx.Err() == nil {
-			why = "unreachable"
+			why = string(terminalweb.ReasonUnreachable)
+			_ = socket.Close(terminalweb.CloseUnreachable, why)
 		}
 		return
 	}

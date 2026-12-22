@@ -478,7 +478,7 @@ async function finish(fallback, how = null) {
   $('notice').textContent = message || 'Session ended.';
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   $('status').textContent = 'Session ended';
-  chrome.end();
+  chrome.end(userEnded);
 }
 
 const notOpened = 'The desktop could not be opened. Connect again to try once more.';

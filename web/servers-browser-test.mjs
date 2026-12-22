@@ -631,19 +631,36 @@ try {
   const [refused] = await Promise.all([page.waitForEvent('popup'), connect.click()]);
   refused.on('pageerror', error => errors.push(error.name));
   await refused.locator('#notice').filter({ hasText: /^The server did not accept the account’s key: its line is not on the server yet, or there is no such account there. Your administrator can check it on the server’s page.$/ }).waitFor();
-  // It never started: the drawing stays over the reason, its stop in red where
-  // the way broke, at the server, and nothing covers the way on.
+  // It never started: the drawing stays over the reason in red, the server
+  // too, with its stop at the server's door and nothing left over beside it.
+  // It moves, for about a minute, and nothing covers the way on.
   await refused.locator('#reconnect').waitFor();
   const broke = await refused.evaluate(() => {
     const at = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; };
     const colour = (selector, from) => { const probe = document.createElement('i'); probe.style.color = `var(--${from})`; document.querySelector('.opening').append(probe); const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(document.querySelector(selector)).stroke === want; };
     const screen = document.querySelector('.opening');
-    return { ...screen.dataset, art: at('.opening-art'), word: at('.opening-word'), notice: at('#notice'), again: at('#reconnect'), red: colour('.opening-stop', 'insecure'), said: [...screen.querySelectorAll('p')].filter(line => line.checkVisibility()).length, moving: screen.getAnimations({ subtree: true }).filter(a => a.animationName).length };
+    return { ...screen.dataset, art: at('.opening-art'), word: at('.opening-word'), notice: at('#notice'), again: at('#reconnect'), red: colour('.opening-stop', 'insecure') && getComputedStyle(screen).getPropertyValue('--tool') === getComputedStyle(screen).getPropertyValue('--insecure'), said: [...screen.querySelectorAll('p')].filter(line => line.checkVisibility()).length,
+      came: getComputedStyle(screen).getPropertyValue('--made').trim(), loops: screen.getAnimations({ subtree: true }).filter(a => a.animationName).map(a => a.effect.getComputedTiming().endTime) };
   });
-  assert.deepEqual([broke.state, broke.made, broke.red, broke.said, broke.moving], ['failed', '3', true, 0, 0], 'the way that broke is not drawn as broken');
+  assert.deepEqual([broke.state, broke.made, broke.red, broke.said, broke.came], ['failed', '3', true, 0, '1'], 'the way that broke is not drawn as broken');
+  assert(broke.loops.length > 0 && broke.loops.every(end => end < 70_000), `the drawing stands still, or never does: ${broke.loops}`);
   assert(broke.word.bottom < broke.notice.top && broke.notice.bottom <= broke.again.top && broke.art.top >= 0, `the reason and the drawing meet: ${JSON.stringify(broke)}`);
+  // On a phone on its side the reason, long as it is, and the way on still fit.
+  await refused.setViewportSize({ width: 667, height: 375 });
+  const turned = await refused.evaluate(() => ['.opening-word', '#notice', '#reconnect'].map(selector => { const r = document.querySelector(selector).getBoundingClientRect(); return [r.top, r.bottom]; }));
+  assert(turned[0][0] >= 0 && turned[0][1] < turned[1][0] && turned[1][1] <= turned[2][0] && turned[2][1] <= 375, `a low screen cuts the end off: ${JSON.stringify(turned)}`);
   await refused.close();
   assert.equal((await refuseKeys(false)).status(), 204);
+  stage = 'a server that is off';
+  // A server nobody reaches is told as that, not only as a closed session.
+  const serversOff = on => page.request.post(`${config.Origin}/__fixture/servers-off?on=${on ? 1 : 0}`, { headers: { 'X-Fixture-Control': config.Control } });
+  assert.equal((await serversOff(true)).status(), 204);
+  const [off] = await Promise.all([page.waitForEvent('popup'), connect.click()]);
+  off.on('pageerror', error => errors.push(error.name));
+  await off.locator('#notice').filter({ hasText: /^The server could not be reached, or it refused the connection\.$/ }).waitFor();
+  assert.equal(await off.locator('.opening').getAttribute('data-state'), 'failed');
+  await off.close();
+  assert.equal((await serversOff(false)).status(), 204);
   stage = 'a changed identity';
   // A server that shows another identity than its approved one is named so,
   // and nothing was used on it.
@@ -839,6 +856,20 @@ try {
   await page.locator('#confirm-delete').click(); await page.locator('#notice').filter({ hasText: /^deploy on Build box was removed\.$/ }).waitFor(); await settled();
   assert.equal(await page.locator('.server-account').count(), 0); await page.locator('#accounts .empty-state').waitFor();
   await terminal.locator('#notice').filter({ hasText: /^This server, its account or your access to it changed, so this session ended\.$/ }).waitFor();
+  // In place of the terminal the drawing is back: the stop goes home into the
+  // word, the server sleeps, and nothing is red. Pointing at Connect again
+  // wakes it. It moves for about a minute, and not at all when that is unwanted.
+  await terminal.waitForFunction(() => { const o = document.querySelector('.opening'); return o.checkVisibility() && o.dataset.state === 'closed' && !('lit' in o.dataset); });
+  const home = () => terminal.evaluate(() => { const o = document.querySelector('.opening'), css = getComputedStyle(o); return [css.getPropertyValue('--made').trim(), css.getPropertyValue('--tool') === css.getPropertyValue('--insecure'), css.opacity, [...o.querySelectorAll('p')].some(line => line.checkVisibility())]; });
+  await terminal.mouse.move(5, 5);
+  assert.deepEqual(await home(), ['0', false, '1', false], 'a closed session does not show its way home');
+  const sleeping = await terminal.evaluate(() => { const at = s => document.querySelector(s).getBoundingClientRect(), loops = document.querySelector('.opening').getAnimations({ subtree: true }).filter(a => a.animationName).map(a => a.effect.getComputedTiming().endTime); return { over: at('.opening-word').bottom < at('#notice').top && at('#notice').bottom <= at('#reconnect').top, loops, cleared: !document.querySelector('.xterm-rows')?.textContent.includes('after-kinds') }; });
+  assert(sleeping.over && sleeping.cleared && sleeping.loops.length > 0 && sleeping.loops.every(end => end < 70_000), `the closed page: ${JSON.stringify(sleeping)}`);
+  await terminal.locator('#reconnect').hover();
+  assert.equal((await home())[0], '1', 'pointing at Connect again does not light the way');
+  await terminal.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await terminal.evaluate(() => document.querySelector('.opening').getAnimations({ subtree: true }).length), 0, 'the drawing moves where motion is unwanted');
+  await terminal.emulateMedia({ reducedMotion: null });
   // Connect again finds it closed: one page that names nothing and leads back
   // to Your servers.
   await Promise.all([terminal.waitForEvent('load'), terminal.locator('#reconnect').click()]);

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
@@ -193,19 +192,7 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 		if stream != nil {
 			_ = stream.Close()
 		}
-		if ctx.Err() == nil {
-			why = "unreachable"
-			var refused terminalweb.Reason
-			if errors.As(e, &refused) && refused != "" {
-				why = string(refused)
-			}
-		}
-		var reason terminalweb.Reason
-		if errors.As(e, &reason) && (reason == terminalweb.ReasonKey || reason == terminalweb.ReasonCredentials || reason == terminalweb.ReasonIdentityChanged) && ctx.Err() == nil {
-			say, done := context.WithTimeout(ctx, time.Second)
-			_ = socket.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"`+string(reason)+`"}`))
-			done()
-		}
+		why = tellFailedStart(ctx, socket, e)
 		return
 	}
 	if credential.Generated && !credential.Used {

@@ -749,11 +749,18 @@ body:not([data-owned-remote]) .opening { display: none; }
 .opening-rack { stroke: color-mix(in srgb, var(--ink-faint) 38%, var(--paper)); stroke-width: 1.2; }
 .opening-near { stroke: color-mix(in srgb, var(--ink-faint) 30%, var(--paper)); }
 .opening-far { opacity: 0.34; }
-.opening-goal { stroke: color-mix(in srgb, var(--tool) 55%, var(--ink-faint)); stroke-width: 1.5; }
-.opening-goal .rack-top { fill: color-mix(in srgb, var(--tool) 20%, var(--paper)); }
-.opening-goal .rack-front { fill: color-mix(in srgb, var(--tool) 9%, var(--paper)); }
-.opening-goal .rack-side { fill: color-mix(in srgb, var(--tool) 24%, var(--paper)); }
-.opening-goal .rack-unit { stroke: color-mix(in srgb, var(--tool) 40%, var(--paper)); stroke-width: 1.8; }
+.opening {
+  --goal-line: color-mix(in srgb, var(--tool) 55%, var(--ink-faint));
+  --goal-top: color-mix(in srgb, var(--tool) 20%, var(--paper));
+  --goal-front: color-mix(in srgb, var(--tool) 9%, var(--paper));
+  --goal-side: color-mix(in srgb, var(--tool) 24%, var(--paper));
+  --goal-unit: color-mix(in srgb, var(--tool) 40%, var(--paper));
+}
+.opening-goal { stroke: var(--goal-line); stroke-width: 1.5; }
+.opening-goal .rack-top { fill: var(--goal-top); }
+.opening-goal .rack-front { fill: var(--goal-front); }
+.opening-goal .rack-side { fill: var(--goal-side); }
+.opening-goal .rack-unit { stroke: var(--goal-unit); stroke-width: 1.8; }
 .opening-goal .rack-live { stroke: color-mix(in srgb, var(--ink-faint) 55%, var(--paper)); stroke-width: 3.6; animation: opening-answer 2.4s infinite; }
 .opening-floor { stroke: color-mix(in srgb, var(--ink-faint) 20%, var(--paper)); stroke-dasharray: 5 6; }
 .opening-way { stroke: color-mix(in srgb, var(--ink-faint) 45%, var(--paper)); stroke-width: 2; stroke-dasharray: 0.012 0.03; }
@@ -805,23 +812,70 @@ body:not([data-owned-remote]) .opening { display: none; }
 @keyframes opening-say { to { visibility: visible; } }
 /* There: the server is lit for the moment the screen takes to leave. */
 .opening[data-state="ready"] .rack-live { stroke: var(--tool); animation: none; }
-/* It never started: the stop rests where the way broke, in red, the lights
-   are out, and the page gives the reason under it. */
-.opening[data-state="failed"] { inset: 0 0 calc(50% - 2rem); justify-content: flex-end; padding-bottom: 0; }
-.opening[data-state="failed"] :is(.opening-title, .opening-how, .opening-long, .opening-pool, .opening-knock, .opening-trail, .opening-halo) { display: none; }
-.opening[data-state="failed"] .opening-stop { stroke: var(--insecure); stroke-dashoffset: calc(-0.999 * var(--made)); animation: none; }
-.opening[data-state="failed"] .opening-lit { stroke: color-mix(in srgb, var(--ink-faint) 80%, var(--paper)); }
-.opening[data-state="failed"] .opening-goal { stroke: color-mix(in srgb, var(--ink-faint) 60%, var(--paper)); }
-.opening[data-state="failed"] .rack-top { fill: color-mix(in srgb, var(--ink-faint) 3%, var(--card)); }
-.opening[data-state="failed"] .rack-front { fill: color-mix(in srgb, var(--ink-faint) 7%, var(--paper)); }
-.opening[data-state="failed"] .rack-side { fill: color-mix(in srgb, var(--ink-faint) 17%, var(--paper)); }
-.opening[data-state="failed"] .rack-unit { stroke: color-mix(in srgb, var(--ink-faint) 24%, var(--paper)); }
-.opening[data-state="failed"] .rack-live { animation: none; }
-/* Without motion the stop stands as far as the way is lit. */
+/* The end, over the reason and the way on: the drawing stands in the upper
+   half, without its words. The stop keeps to what is lit of the way. After a
+   minute it all stands still. */
+.opening:is([data-state="failed"], [data-state="closed"]) { inset: 0 0 calc(50% - 2rem); justify-content: flex-end; padding-bottom: 0; }
+.opening:is([data-state="failed"], [data-state="closed"]) :is(.opening-title, .opening-how, .opening-long, .opening-trail) { display: none; }
+.opening:is([data-state="failed"], [data-state="closed"]) :is(.opening-stop, .opening-halo) { stroke-dashoffset: calc(-0.999 * var(--made)); animation: none; }
+/* It never started: the same scene in red. The stop is at the server's door,
+   the server shakes its head once, and its lights say no. */
+.opening.opening[data-state="failed"] { --tool: var(--insecure); --made: 1; }
+.opening[data-state="failed"] .opening-way { display: none; }
+.opening[data-state="failed"] .opening-halo { animation: opening-breathe 2.8s 0.4s 22; }
+.opening[data-state="failed"] .opening-knock { animation: opening-knock 2.8s -0.94s 22; }
+.opening[data-state="failed"] .opening-goal { animation: opening-shake 0.45s 0.36s; }
+.opening[data-state="failed"] .rack-live { stroke: color-mix(in srgb, var(--tool) 75%, var(--paper)); animation: opening-no 2.8s 0.4s 22; }
+/* Keybash itself did not take it, or was not reached: the stop is on the way
+   still, with nothing drawn against it, and the server sleeps on. */
+.opening.opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) { --made: 0.42; }
+.opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) :is(.opening-knock, .opening-pool) { display: none; }
+.opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) .opening-goal, .opening[data-state="failed"]:is([data-made="1"], [data-made="2"]) .rack-live { animation: none; }
+@keyframes opening-breathe { 50% { stroke: color-mix(in srgb, var(--tool) 34%, transparent); stroke-width: 27; } }
+@keyframes opening-shake {
+  18%, 54% { transform: translateX(-3.5px); }
+  36%, 72% { transform: translateX(3.5px); }
+  88% { transform: translateX(-1.5px); }
+}
+@keyframes opening-no {
+  4%, 13% { stroke: color-mix(in srgb, var(--ink-faint) 30%, var(--paper)); }
+  9%, 18% { stroke: color-mix(in srgb, var(--tool) 75%, var(--paper)); }
+}
+/* It is over: the stop comes home, the way folds up behind it, and the word
+   is whole again. The server sleeps, with one light on. Pointing at Connect
+   again sends the stop out and wakes it. */
+.opening[data-state="closed"] { --made: 0; }
+.opening[data-state="closed"] .opening-way { stroke-dasharray: 0 0.09 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 0.03 0.012 1; }
+.opening[data-state="closed"][data-lit], body:has(#reconnect:hover) .opening[data-state="closed"] { --made: 1; }
+.opening[data-state="closed"] :is(.opening-stop, .opening-lit) { transition: stroke-dashoffset 0.95s cubic-bezier(0.5, 0, 0.2, 1); }
+.opening[data-state="closed"] .opening-goal, .opening[data-state="closed"] .opening-goal path { transition: fill 0.6s, stroke 0.6s; }
+.opening[data-state="closed"] :is(.opening-halo, .opening-knock, .opening-pool) { display: none; }
+.opening[data-state="closed"] .opening-home { stroke: transparent; transform-box: fill-box; transform-origin: center; animation: opening-home 0.7s 0.7s; }
+.opening[data-state="closed"] .rack-live { animation: none; }
+@keyframes opening-home {
+  from { stroke: var(--tool); transform: scale(1.2); }
+  to { stroke: var(--paper); transform: scale(4.4); }
+}
+.opening[data-state="failed"]:is([data-made="1"], [data-made="2"]), body:not(:has(#reconnect:hover)) .opening[data-state="closed"]:not([data-lit]) {
+  --goal-line: color-mix(in srgb, var(--ink-faint) 60%, var(--paper));
+  --goal-top: color-mix(in srgb, var(--ink-faint) 3%, var(--card));
+  --goal-front: color-mix(in srgb, var(--ink-faint) 7%, var(--paper));
+  --goal-side: color-mix(in srgb, var(--ink-faint) 17%, var(--paper));
+  --goal-unit: color-mix(in srgb, var(--ink-faint) 24%, var(--paper));
+  --goal-live: color-mix(in srgb, var(--ink-faint) 34%, var(--paper));
+}
+.opening:is([data-state="failed"]:is([data-made="1"], [data-made="2"]), [data-state="closed"]) .rack-live { stroke: var(--goal-live, var(--tool)); }
+body:not(:has(#reconnect:hover)) .opening[data-state="closed"]:not([data-lit]) .rack-live:last-of-type { stroke: var(--tool); animation: opening-standby 3.6s 1.4s 17; }
+@keyframes opening-standby { 50% { stroke: color-mix(in srgb, var(--ink-faint) 34%, var(--paper)); } }
+/* A screen on its side has little height: the reason and the way on get more. */
+@media (max-height: 30rem) {
+  .opening:is([data-state="failed"], [data-state="closed"]) { bottom: 58%; padding-top: 0; }
+  .opening:is([data-state="failed"], [data-state="closed"]) .opening-art { max-height: 34vh; }
+}
+/* Without motion (the rule for every page is below) the stop stands as far as
+   the way is lit. */
 @media (prefers-reduced-motion: reduce) {
-  .opening-lit { transition: none; }
-  .opening-goal .rack-live { animation: none; }
-  :is(.opening-stop, .opening-halo) { stroke-dashoffset: calc(-0.999 * var(--made)); animation: none; }
+  :is(.opening-stop, .opening-halo) { stroke-dashoffset: calc(-0.999 * var(--made)); }
   .opening-trail, .opening-knock { display: none; }
 }
 @media (forced-colors: active) { .opening-art { display: none; } }

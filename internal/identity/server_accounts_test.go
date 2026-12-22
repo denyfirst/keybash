@@ -974,25 +974,22 @@ func TestServerAccountKeyReachesTheWorkerAndIsMarkedUsed(t *testing.T) {
 	}
 	// The server refusing the key, or showing another identity, reaches the
 	// page as its one word, and the key is not marked used; any other
-	// failure says nothing.
+	// failure is told as a server that could not be reached.
 	for _, refuse := range []error{terminalweb.ReasonKey, terminalweb.ReasonCredentials, terminalweb.ReasonIdentityChanged, terminalweb.ReasonRefused, errors.New("synthetic worker failure")} {
 		worker.mu.Lock()
 		worker.refuse = refuse
 		worker.mu.Unlock()
 		socket := open()
 		_, data, e := socket.Read(ctx)
-		word, said := refuse.(terminalweb.Reason)
-		said = said && (word == terminalweb.ReasonKey || word == terminalweb.ReasonCredentials || word == terminalweb.ReasonIdentityChanged)
-		if said && (e != nil || string(data) != `{"type":"ended","reason":"`+string(word)+`"}`) {
+		word, own := refuse.(terminalweb.Reason)
+		if !own || word == terminalweb.ReasonRefused {
+			word = terminalweb.ReasonUnreachable
+		}
+		if e != nil || string(data) != `{"type":"ended","reason":"`+string(word)+`"}` {
 			t.Fatalf("%v: the page was not told why: %q", refuse, data)
 		}
-		if !said && e == nil {
-			t.Fatalf("%v: the page was told %q", refuse, data)
-		}
-		if said {
-			if _, _, e := socket.Read(ctx); e == nil {
-				t.Fatal("the socket stayed open after a refusal")
-			}
+		if _, _, e := socket.Read(ctx); e == nil {
+			t.Fatal("the socket stayed open after a refusal")
 		}
 		_ = socket.CloseNow()
 		if used() {

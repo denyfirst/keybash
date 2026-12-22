@@ -97,14 +97,18 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
 4. Then whole messages pass both ways, with today's limits: byte rates, the
    idle limit, revocation and sign-out. When the session ends, the gateway
    closes the socket with a code the page maps to its end-reason words. The
-   proxy's own codes map as `OpenBrowserRDP` maps them now.
+   proxy's own codes map as `OpenBrowserRDP` maps them now. A desktop whose
+   server could not be reached never starts, and closes as `unreachable`
+   (4009); until 22 December 2026 it closed without a word, and the page could
+   not say why.
 
 A desktop that has not answered within 20 seconds of being asked for ends with
 a clear message ("The desktop did not start"), and Connect again tries once
 more. The page asks only once its module, about 7.5 MB, is there: until
 22 December 2026 the 20 seconds and the proof's 30 ran while it downloaded,
 so on a slow network no desktop could ever open. Until the first picture the
-tab shows the opening screen (`web/opening.mjs`).
+tab shows the opening screen (`web/opening.mjs`), and once the desktop ended,
+or could not start, its drawing is back over the reason.
 
 Windows sometimes connects a desktop and does not show it. Its own log says
 why: the session manager stalls on the new connection (TerminalServices-

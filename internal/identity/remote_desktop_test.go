@@ -182,6 +182,32 @@ func TestTheDesktopOpensWithItsProofInsideRDCleanPath(t *testing.T) {
 	}
 }
 
+// A desktop whose server could not be reached never starts, and its close says
+// so, as the page has nothing else to tell the person.
+func TestADesktopThatCannotBeReachedSaysSo(t *testing.T) {
+	server, origin := tlsFixture(t)
+	l, _, c, record, worker := remoteFixture(t, origin)
+	startTLS(t, server, l)
+	worker.expected = "" // the fixture's proxy fails, as one whose server is off
+	raw := grantFixture(t, c, record)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	socket, err := dialDesktop(ctx, server, origin, http.Header{"Origin": []string{origin}, "Cookie": []string{c.cookie.String()}})
+	if err != nil {
+		t.Fatal("a valid desktop socket was refused")
+	}
+	defer socket.CloseNow()
+	if socket.Write(ctx, websocket.MessageBinary, desktopRequest(t, c.csrf+"."+raw)) != nil {
+		t.Fatal("the request could not be sent")
+	}
+	if code, text := closeCode(ctx, socket); code != terminalweb.CloseUnreachable || text != "unreachable" {
+		t.Fatalf("a server that could not be reached closed the desktop with %d %q", code, text)
+	}
+	if worker.calls.Load() != 0 {
+		t.Fatal("a desktop started")
+	}
+}
+
 // A desktop derives nothing, so it opens at once while both derivation slots
 // are busy with other people's sign-ins.
 func TestADesktopOpensWhileSignInsHoldTheSlots(t *testing.T) {

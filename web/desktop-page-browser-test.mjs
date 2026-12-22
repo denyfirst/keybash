@@ -99,6 +99,12 @@ try {
   await page.waitForFunction(() => document.getElementById('session-ends').hidden && document.title === 'Desk · Keybash', null, { timeout: 3000 });
   await page.unroute(config.Origin + '/api/access');
 
+  //    A server that is off is told as that; the proxy never starts.
+  stage = 'a server that is off';
+  await page.locator('#reconnect').click();
+  await notice('The server could not be reached, or it refused the connection.');
+  assert.equal(await page.locator('.opening').getAttribute('data-state'), 'failed');
+
   // 3. The server now shows another certificate: nothing starts, and the page says why.
   stage = 'a changed server';
   assert.equal((await page.request.post(config.Origin + '/__fixture/server-changed', { headers: { 'X-Fixture-Control': config.Control } })).status(), 204);
@@ -113,8 +119,26 @@ try {
   assert.equal(sizes[0], 'fit');
   assert.deepEqual(sizes.slice(1), ['1024x768', '1280x720', '1600x900', '1920x1080']);
 
+  // 5. The end over the drawing. A desktop that was open closes calmly, and so
+  //    does one the person ends before its first picture: only one that could
+  //    not open is red. No desktop draws here, so the page's own opening
+  //    screen is told of each end.
+  stage = 'the end';
+  const ends3 = await context.newPage();
+  await ends3.route(config.Origin + '/vendor/ironrdp/ironrdp_web_bg.wasm', () => {});
+  for (const [shown, asked, state] of [[true, false, 'closed'], [false, true, 'closed'], [false, false, 'failed']]) {
+    await ends3.goto(desktop); await ends3.waitForFunction(() => document.querySelector('.opening').dataset.made === '2');
+    assert.deepEqual(await ends3.evaluate(async ([shown, asked]) => {
+      const { opening } = await import('/opening.mjs'), screen = document.querySelector('.opening');
+      if (shown) { opening.ready(); await new Promise(resolve => setTimeout(resolve, 100)); }
+      opening.ended({ asked }); await new Promise(resolve => setTimeout(resolve, 400)); opening.ended();
+      return [screen.dataset.state, screen.hidden, getComputedStyle(screen).opacity];
+    }, [shown, asked]), [state, false, '1'], `shown ${shown}, asked ${asked}`);
+  }
+  await ends3.close();
+
   stage = 'what the page touched';
-  assert.equal(sockets.length, 3);
+  assert.equal(sockets.length, 4);
   assert.ok(sockets.every(url => url === config.Origin.replace('https:', 'wss:') + '/api/remote/desktop'), 'a socket went elsewhere');
   assert.equal(await page.evaluate(() => clipboardCalls), 0, 'the clipboard was touched unasked');
   assert.deepEqual(await page.evaluate(() => policyViolations), []);

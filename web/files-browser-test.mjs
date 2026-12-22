@@ -191,6 +191,9 @@ try {
   assert(await files.locator('#reconnect').isVisible() && await files.locator('a.files-back').isVisible(), 'the ways on do not show');
   assert.equal(await files.locator('#disconnect').boundingBox(), null, 'Disconnect still takes room beside them');
   assert((await files.locator('#ended').boundingBox()).y < (await files.locator('.files-card').boundingBox()).y, 'why it ended is not above the folder');
+  // The drawing is there small, on its way home, in place of the red tile.
+  const small = await files.evaluate(() => { const o = document.querySelector('#ended .opening'), art = o?.querySelector('.opening-art').getBoundingClientRect(), box = document.getElementById('ended').getBoundingClientRect(), said = document.getElementById('notice').getBoundingClientRect(); return [o?.dataset.state, art?.width > 120 && art.width < 240, art?.top >= box.top && art?.bottom <= box.bottom && art?.right <= said.left, document.querySelector('.files-ended-tile').checkVisibility(), document.documentElement.scrollWidth <= innerWidth]; });
+  assert.deepEqual(small, ['closed', true, true, false, true], 'the closed folder does not show its way home');
   assert.equal(await files.evaluate(() => document.activeElement?.id), 'reconnect', 'the keyboard is not on Connect again');
   // The folder stays to be read, greyed: on the sunk paper, dashed, its marks
   // grey, never faded by opacity, and every word on it at 4.5:1 or more

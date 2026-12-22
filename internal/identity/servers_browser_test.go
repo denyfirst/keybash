@@ -28,10 +28,14 @@ import (
 
 // refusingSSHWorker is the echo terminal, except that while refuse is set a
 // key is turned down, as the SSH worker reports a server that does not hold
-// it, and while changed is set every server shows another identity.
-type refusingSSHWorker struct{ refuse, changed atomic.Bool }
+// it, while changed is set every server shows another identity, and while off
+// is set none answers.
+type refusingSSHWorker struct{ refuse, changed, off atomic.Bool }
 
 func (w *refusingSSHWorker) OpenSSH(ctx context.Context, target *targetguard.NamedTarget, pin []byte, user string, c sshkey.Credential) (terminalweb.Stream, error) {
+	if w.off.Load() {
+		return nil, errRefused
+	}
 	if w.changed.Load() {
 		return nil, terminalweb.ReasonIdentityChanged
 	}
@@ -87,19 +91,14 @@ func TestBrowserServersPage(t *testing.T) {
 	// ask, and the password itself is never in the answer.
 	sharedPassword := "Synthetic-desk-password-41c9"
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The driver turns the servers' refusal of keys, and their other
-		// identity, on and off.
-		if r.URL.Path == "/__fixture/refuse-keys" || r.URL.Path == "/__fixture/identity-changed" {
+		// The driver turns the servers' refusal of keys, their other identity
+		// and the servers themselves on and off.
+		if flag := map[string]*atomic.Bool{"/__fixture/refuse-keys": &terminals.refuse, "/__fixture/identity-changed": &terminals.changed, "/__fixture/servers-off": &terminals.off}[r.URL.Path]; flag != nil {
 			if r.Method != "POST" || r.Header.Get("X-Fixture-Control") != control {
 				w.WriteHeader(403)
 				return
 			}
-			on := r.URL.Query().Get("on") == "1"
-			if r.URL.Path == "/__fixture/refuse-keys" {
-				terminals.refuse.Store(on)
-			} else {
-				terminals.changed.Store(on)
-			}
+			flag.Store(r.URL.Query().Get("on") == "1")
 			w.WriteHeader(204)
 			return
 		}
