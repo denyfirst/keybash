@@ -19,6 +19,9 @@ These are read-only references, not shared worktrees or runtime dependencies.
    independent audit. Resolve findings and actual required approvals.
 8. Merge with a merge commit only; never squash, rebase, auto-merge, `--admin`,
    or a ruleset bypass. Do not change old signed commits to fix failures.
+9. Read how CI ended on `main` after the merge, and before the next change. A
+   red run there is found out and fixed first: a green pull request says nothing
+   of it.
 
 The repository started private. The maintainer then authorized making this
 repository public so GitHub Free can enforce branch protection. This permits
@@ -48,6 +51,18 @@ module cleanliness, vet, shuffled tests, build, Linux race tests, staticcheck,
 gosec, govulncheck, actionlint, and invariant citations are CI gates. Linux,
 macOS, and Windows compilation is checked; this does not promise a Windows or
 macOS deployment package. The first deployment target remains Linux.
+
+"Build and test", the name `main` requires, waits for three jobs that run at
+the same time: the services and desktops on a real systemd, the tests with the
+browser tests and builds, and the fuzz targets. It passes only when each of
+them did. `TestEveryJobOfCICanStopAMerge` refuses a job that neither `main`
+nor this one waits for, `TestEveryLabTestIsRunBySomething` a test behind a lab's
+build tag that nothing runs, and `TestEveryFuzzTargetRunsInCI` a fuzz target
+that `scripts/fuzz.sh` does not find.
+
+A test that fails now and then fails for a reason. Find it; do not run the job
+again until it is green. The service labs meet the real Telegram, with a token it
+never issued. Like the gateway, they ask again when no answer comes.
 
 The edition guard (`scripts/edition-guard.py`, ADR 0020) is a CI gate too: no
 `*_business.go` file, `business/` directory or `business` build constraint

@@ -10,23 +10,44 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces a pull request's run. On main every merge keeps its
+  # own: a release is tagged there.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Private-repository checkout: the short-lived job token is supplied only to
 # fetch, not persisted in git configuration. There are no third-party actions.
 jobs:
+  # The name main requires. The work is in the three jobs it waits for, which
+  # run at the same time; this one passes only when each of them did.
   build:
     name: Build and test
+    needs: [labs, tests, fuzz]
+    # Without always() a failed part would skip this job, and GitHub counts a
+    # skipped required check as passed.
+    if: always()
     runs-on: ubuntu-24.04
-    # A normal run takes about 35 minutes. On a slow runner the fuzz targets
-    # alone took 34 minutes, and runs that passed every test crossed 45 and
-    # then 60. Every command below keeps its own -timeout, so a hang still
-    # fails within minutes; this bound is only the last stop.
-    timeout-minutes: 90
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every part passed
+        env:
+          PARTS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s' "${PARTS}" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          printf '%s' "${PARTS}" | jq -e 'length == 3 and all(.[]; .result == "success")' > /dev/null
+
+  labs:
+    name: Services and desktops on a real systemd
+    runs-on: ubuntu-24.04
+    # About 25 minutes. Every command below keeps its own timeout, so a hang
+    # still fails within minutes; this bound is only the last stop, here and
+    # in the two jobs after this one.
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
-      - name: Check out the exact event commit
+      - &checkout
+        name: Check out the exact event commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -39,15 +60,8 @@ jobs:
           unset auth
           git checkout -q FETCH_HEAD
 
-      - name: Verify source service units and actual aggregate kernel limits
-        run: |
-          sudo apt-get update -qq
-          # OpenSSH's own sftp-server is the real server the Files tests meet (ADR 0011).
-          sudo apt-get install -y --no-install-recommends bubblewrap openssh-sftp-server
-          test -x /usr/lib/openssh/sftp-server
-          sh scripts/service-lab.sh
-
-      - name: Verify local browser assets and test dependencies
+      - &browsers
+        name: Verify local browser assets and test dependencies
         run: |
           set -eu
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.3 \
@@ -83,6 +97,44 @@ jobs:
           node --test web/paste.test.mjs web/clock.test.mjs web/desktop-workspace.test.mjs web/remote-desktop-input.test.mjs web/remote-desktop-gfx.test.mjs web/session-ends.test.mjs
           "${pnpm}" --dir web exec playwright install --with-deps chromium
 
+      - name: Verify source service units and actual aggregate kernel limits
+        run: |
+          sudo apt-get update -qq
+          # OpenSSH's own sftp-server is the real server the Files tests meet (ADR 0011).
+          sudo apt-get install -y --no-install-recommends bubblewrap openssh-sftp-server
+          test -x /usr/lib/openssh/sftp-server
+          sh scripts/service-lab.sh
+
+      - name: Verify root-owned operator configuration and unprivileged CLI
+        run: sh scripts/operator-config-lab.sh
+
+      - name: Verify the isolated SSH worker process
+        run: sh scripts/ssh-process-lab.sh
+
+      - name: Build and verify the isolated native RDP laboratory
+        run: sh scripts/native-rdp-lab.sh
+
+  tests:
+    name: Tests, browser tests and builds
+    runs-on: ubuntu-24.04
+    # About 20 minutes.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+
+      - *browsers
+
+      # Without these two the tests that meet them would be skipped, not fail.
+      - name: Install what the tests meet
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          # OpenSSH's own sftp-server is the real server the Files tests meet (ADR 0011).
+          sudo apt-get install -y --no-install-recommends bubblewrap openssh-sftp-server
+          test -x /usr/lib/openssh/sftp-server
+
       - name: Verify the pinned toolchain and module files
         run: |
           set -eu
@@ -109,15 +161,6 @@ jobs:
             | sed -E 's/^func //' | sort -u > "${RUNNER_TEMP}/defined"
           test -z "$(comm -23 "${RUNNER_TEMP}/cited" "${RUNNER_TEMP}/defined")"
 
-      - name: Verify root-owned operator configuration and unprivileged CLI
-        run: sh scripts/operator-config-lab.sh
-
-      - name: Verify the isolated SSH worker process
-        run: sh scripts/ssh-process-lab.sh
-
-      - name: Build and verify the isolated native RDP laboratory
-        run: sh scripts/native-rdp-lab.sh
-
       - name: Vet, race-test and build
         run: |
           set -eu
@@ -126,22 +169,6 @@ jobs:
           # fixture account is hashed with Argon2 at its production cost, which
           # tests do not lower. Ten minutes still stops a hang.
           go test -race -shuffle=on -count=1 -timeout=10m ./...
-          # Count budgets avoid Go #75804's duration-cancellation race.
-          # Every fuzz target must complete two million executions; no failure
-          # is suppressed or retried. The hard timeout still detects hangs.
-          go test ./internal/targetguard -run='^$' -fuzz='^FuzzCanonicalHostname$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/sshtransport -run='^$' -fuzz='^FuzzSSHHostKeyConfig$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/sshtransport -run='^$' -fuzz='^FuzzSSHWorkerFrames$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/terminalweb -run='^$' -fuzz='^FuzzTerminalControl$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/terminalweb -run='^$' -fuzz='^FuzzFilesRequest$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/terminalweb -run='^$' -fuzz='^FuzzScreen$' -fuzztime=2000000x -timeout=5m
-          go test ./internal/sftpclient -run='^$' -fuzz='^FuzzSFTPReply$' -fuzztime=2000000x -timeout=5m
-          go test ./internal/sshtransport -run='^$' -fuzz='^FuzzFilesFrames$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/rdpcert -run='^$' -fuzz='^FuzzConfirmation$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/identity -run='^$' -fuzz='^FuzzIdentityJSON$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/identity -run='^$' -fuzz='^FuzzCustodyFields$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/identity -run='^$' -fuzz='^FuzzBackupFile$' -fuzztime=2000000x -timeout=3m
-          go test ./internal/operatorconfig -run='^$' -fuzz='^FuzzOperatorCatalog$' -fuzztime=2000000x -timeout=3m
           go test -tags=browserlab -race -run='^TestBrowserPasswordLogin$' -timeout=90s ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserDurableCustody$' -timeout=2m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserOwnedRemotePortable$' -timeout=3m ./internal/identity
@@ -214,6 +241,24 @@ jobs:
           fi
           git checkout -- internal/version/version.go
 
+  fuzz:
+    name: Fuzz targets (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    # About 20 minutes, and twice that on a slow runner.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [identity, rest]
+    steps:
+      - *checkout
+
+      # No failure is suppressed or retried.
+      - name: Two million inputs for every target
+        run: sh scripts/fuzz.sh ${{ matrix.part }}
+
   analysis:
     name: Static and vulnerability analysis
     runs-on: ubuntu-24.04
@@ -243,8 +288,10 @@ jobs:
           python3 scripts/edition-guard-test.py
           python3 scripts/edition-guard.py
 
-      - name: Test how a scheduled run keeps its issue
-        run: sh scripts/freshness-issue-test.sh
+      - name: Test how a scheduled run keeps its issue, and how it reads main
+        run: |
+          sh scripts/freshness-issue-test.sh
+          sh scripts/main-checks-test.sh
 
       - name: Install pinned analysis tools outside the repository
         run: |
