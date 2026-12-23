@@ -196,11 +196,12 @@ checker_works() {
 }
 check_owner /etc/systemd/system/keybash-updates.socket 'root:root 644'
 check_owner /etc/systemd/system/keybash-updates.service 'root:root 644'
-checker_works || {
-  echo "the update checker does not answer the gateway alone: $(ask_checker keybash-gateway) / $(ask_checker keybash-worker)" >&2
+checker_failed() {
+  echo "$1: the update checker answers the gateway $(ask_checker keybash-gateway), another account $(ask_checker keybash-worker)" >&2
   sudo -n journalctl --no-pager -n 30 -u keybash-updates.service -u keybash-updates.socket >&2 || true
   exit 1
 }
+checker_works || checker_failed 'an install has no working update checker'
 echo 'The update checker answers the gateway, from GitHub, and refuses another account'
 
 # The alert sender (ADR 0024): its socket too is the gateway group's only.
@@ -228,19 +229,36 @@ head = b"keybash-alert-status 1\n"
 print(chr(data[len(head)]) if data.startswith(head) and len(data) == len(head) + 1 else "malformed")
 '
 }
+# Telegram, or a runner's way to it, is away now and then: U is no answer, W
+# is asked to wait. The gateway sends such an alert again (ADR 0024). So does
+# this, sooner, and says what Telegram answers the runner itself, outside the
+# sandbox. Every other answer counts as it is.
+sender_answer() {
+  for pause in 2 5 10 20 0; do
+    answer="$(ask_sender keybash-gateway)"
+    case "${answer}" in U | W) ;; *) break ;; esac
+    test "${pause}" -gt 0 || break
+    outside="$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code} in %{time_total} s' \
+      https://api.telegram.org/bot1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/getMe 2>&1)" || true
+    echo "The alert sender answered ${answer}; outside its sandbox Telegram answered: ${outside}. Again in ${pause} s." >&2
+    sleep "${pause}"
+  done
+  echo "${answer}"
+}
 sender_works() {
   systemctl is-active --quiet keybash-alerts.socket && test "$(systemctl is-enabled keybash-alerts.socket)" = enabled &&
     test "$(sudo -n stat -c '%U:%G %a %F' /run/keybash-alerts/send.sock)" = 'root:keybash-gateway 660 socket' &&
-    test "$(ask_sender keybash-gateway)" = A &&
+    test "$(sender_answer)" = A &&
     test "$(ask_sender keybash-worker)" = refused
 }
 check_owner /etc/systemd/system/keybash-alerts.socket 'root:root 644'
 check_owner /etc/systemd/system/keybash-alerts.service 'root:root 644'
-sender_works || {
-  echo "the alert sender does not answer the gateway alone: $(ask_sender keybash-gateway) / $(ask_sender keybash-worker)" >&2
+sender_failed() {
+  echo "$1: the alert sender answers the gateway $(ask_sender keybash-gateway), another account $(ask_sender keybash-worker)" >&2
   sudo -n journalctl --no-pager -n 30 -u keybash-alerts.service -u keybash-alerts.socket >&2 || true
   exit 1
 }
+sender_works || sender_failed 'an install has no working alert sender'
 echo 'The alert sender takes the gateway'"'"'s request to Telegram and back, and refuses another account'
 
 # --- Upgrade ------------------------------------------------------------------
@@ -425,7 +443,7 @@ no_checker
 broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade of an install without the checker was not put back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 checker_absent || { echo 'a failed upgrade left the update checker behind' >&2; exit 1; }
 upgrade_ok scripts/upgrade.sh "${stage_b}"
-checker_works || { echo 'an upgrade did not add a working update checker' >&2; exit 1; }
+checker_works || checker_failed 'an upgrade did not add a working update checker'
 sudo -n rm -f /etc/systemd/system/keybash-updates.service
 sudo -n systemctl daemon-reload
 refused_upgrade half-a-checker scripts/upgrade.sh --stage="${stage_b}"
@@ -433,7 +451,7 @@ sudo -n systemctl disable --now keybash-updates.socket 2>/dev/null
 sudo -n rm -f /etc/systemd/system/keybash-updates.socket
 sudo -n systemctl daemon-reload
 upgrade_ok scripts/upgrade.sh "${stage_b}"
-checker_works || { echo 'the upgrade after a half-removed checker did not add a working one' >&2; exit 1; }
+checker_works || checker_failed 'the upgrade after a half-removed checker did not add a working one'
 serves
 signs_in
 echo 'An upgrade adds the update checker to an install without it, a failed one does not, and half a checker is refused'
@@ -453,13 +471,14 @@ no_sender
 broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade of an install without the sender was not put back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 sender_absent || { echo 'a failed upgrade left the alert sender behind' >&2; exit 1; }
 upgrade_ok scripts/upgrade.sh "${stage_b}"
-sender_works || { echo 'an upgrade did not add a working alert sender' >&2; exit 1; }
+sender_works || sender_failed 'an upgrade did not add a working alert sender'
 no_checker
 no_sender
 broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade of an install without both was not put back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 checker_absent && sender_absent || { echo 'a failed upgrade left the checker or the sender behind' >&2; exit 1; }
 upgrade_ok scripts/upgrade.sh "${stage_b}"
-checker_works && sender_works || { echo 'an upgrade did not add both the update checker and the alert sender' >&2; exit 1; }
+checker_works || checker_failed 'an upgrade that adds both did not add a working update checker'
+sender_works || sender_failed 'an upgrade that adds both did not add a working alert sender'
 sudo -n systemctl disable --now keybash-alerts.socket 2>/dev/null
 sudo -n rm -f /etc/systemd/system/keybash-alerts.socket
 sudo -n systemctl daemon-reload
@@ -469,7 +488,7 @@ grep -q "^upgrade refused: only one of the alert sender's two units is installed
 sudo -n rm -f /etc/systemd/system/keybash-alerts.service
 sudo -n systemctl daemon-reload
 upgrade_ok scripts/upgrade.sh "${stage_b}"
-sender_works || { echo 'the upgrade after a half-removed sender did not add a working one' >&2; exit 1; }
+sender_works || sender_failed 'the upgrade after a half-removed sender did not add a working one'
 serves
 signs_in
 echo 'An upgrade adds the alert sender, alone or with the checker; a failed one does not, and half a sender is refused'
@@ -510,7 +529,7 @@ fresh_upgrader
 mutate_upgrader 'for unit in ${added}; do install' 'for unit in ; do install'
 if upgrade_ok "${work}/upgrader.sh" "${stage}" 2>/dev/null && checker_works; then escaped_upgrade skip-adding-checker; fi
 upgrade_ok scripts/upgrade.sh "${stage}"
-checker_works
+checker_works || checker_failed 'the upgrade after the skip-adding-checker mutant did not add a working checker'
 # Restoring direction: a failed upgrade must take back the units it added.
 no_checker
 fresh_upgrader
@@ -518,7 +537,7 @@ mutate_upgrader 'for unit in ${added}; do rm -f' 'for unit in ; do rm -f'
 if broken_upgrade "${work}/upgrader.sh" >/dev/null 2>&1 && checker_absent; then escaped_upgrade keep-added-checker; fi
 no_checker
 upgrade_ok scripts/upgrade.sh "${stage}"
-checker_works
+checker_works || checker_failed 'the upgrade after the keep-added-checker mutant did not add a working checker'
 # Accepting direction: a sender the upgrade adds must be switched on.
 no_sender
 fresh_upgrader
@@ -526,7 +545,7 @@ mutate_upgrader 'systemctl enable "${socket}" 2>/dev/null' 'true'
 if upgrade_ok "${work}/upgrader.sh" "${stage}" 2>/dev/null && sender_works; then escaped_upgrade skip-enabling-sender; fi
 no_sender
 upgrade_ok scripts/upgrade.sh "${stage}"
-sender_works
+sender_works || sender_failed 'the upgrade after the skip-enabling-sender mutant did not add a working sender'
 # Refusing direction: a new plan whose sender lacks the stub resolver's line
 # stops the upgrade before its first change, and only the sender's boundary
 # check stops it: without that check the same upgrade goes through.
@@ -543,7 +562,7 @@ if refused_upgrade sender-without-boundary "${work}/upgrader.sh" --stage="${stag
 # That mutant installed a sender without the line; it goes, and comes back whole.
 no_sender
 upgrade_ok scripts/upgrade.sh "${stage}"
-sender_works
+sender_works || sender_failed 'the upgrade after the skip-sender-boundary-check mutant did not add a working sender'
 serves
 echo 'Upgrader mutations in both directions failed their intended checks; the host runs stage A again'
 

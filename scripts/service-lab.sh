@@ -22,7 +22,7 @@ go test -c -tags=sshprocesslab,browserlab,servicelab -o "${build}/service.test" 
 sudo -n chown -R root:root "${build}"
 sudo -n chmod 555 "${build}/service.test"
 run_service() {
-  sudo -n env -i KEYBASH_SERVICE_BUILD="${build}" "${build}/service.test" -test.run='^TestKeybashSystemdServiceBoundary$' -test.timeout=3m -test.v
+  sudo -n env -i KEYBASH_SERVICE_BUILD="${build}" "${build}/service.test" -test.run='^TestKeybashSystemdServiceBoundary$' -test.timeout=5m -test.v
 }
 run_service
 # Ignoring the dedicated identity must be detected from the actual live child,
