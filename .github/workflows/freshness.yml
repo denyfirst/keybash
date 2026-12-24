@@ -2,8 +2,9 @@ name: Freshness
 
 # Scheduled checks on main (docs/STAYING-CURRENT.md). Nightly, the Go module and
 # the crates of both Rust programs are scanned for advisories, and the watched
-# projects' own advisories are read; weekly, every pinned version is compared
-# with its newest upstream release, and every written decision with its day.
+# projects' own advisories are read, and main's own last CI run is looked at;
+# weekly, every pinned version is compared with its newest upstream release, and
+# every written decision with its day.
 # Each job owns one issue: it is opened, or updated, while a run finds
 # something, and closed once a run finds nothing. A run fails when its issue is
 # open for longer than its limit. No job changes code or pushes.
@@ -164,6 +165,45 @@ jobs:
           case "${found}" in
             no) sh scripts/freshness-issue.sh close 'Nightly scan of the Rust programs found something' ;;
             yes) sh scripts/freshness-issue.sh open 'Nightly scan of the Rust programs found something' "${report}" 3 ;;
+          esac
+
+  main:
+    name: Nightly look at main's own checks
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 3 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the exact event commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            fetch -q --depth 1 origin "${GITHUB_SHA}"
+          unset auth
+          git checkout -q FETCH_HEAD
+
+      - name: Read how CI ended on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          report="${RUNNER_TEMP}/keybash-main.md"
+          status=0
+          sh scripts/main-checks.sh > "${report}" || status=$?
+          cat "${report}"
+          case "${status}" in
+            0) sh scripts/freshness-issue.sh close 'CI on main did not pass' ;;
+            3) sh scripts/freshness-issue.sh open 'CI on main did not pass' "${report}" 3 ;;
+            *) exit "${status}" ;;
           esac
 
   versions:

@@ -272,11 +272,11 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		t.Fatalf("the checker's socket is not root:gateway 0660: %v %v", info, e)
 	}
 	checkerProbe := func(mode string, uid int, properties ...string) []byte {
-		call, stop := context.WithTimeout(context.Background(), 70*time.Second)
+		call, stop := context.WithTimeout(context.Background(), 130*time.Second)
 		defer stop()
 		args := append([]string{"--quiet", "--wait", "--pipe", "--collect", "--unit=keybash-checker-probe", "--property=User=" + strconv.Itoa(uid), "--property=Group=" + strconv.Itoa(uid),
 			"--setenv=KEYBASH_SERVICE_PROBE=" + mode}, properties...)
-		c := exec.CommandContext(call, "/usr/bin/systemd-run", append(args, os.Args[0], "-test.run=^TestKeybashServiceResourceProbeChild$", "-test.timeout=60s")...) // #nosec G204 -- fixed synthetic test executable.
+		c := exec.CommandContext(call, "/usr/bin/systemd-run", append(args, os.Args[0], "-test.run=^TestKeybashServiceResourceProbeChild$", "-test.timeout=2m")...) // #nosec G204 -- fixed synthetic test executable.
 		c.Env = []string{"PATH=/usr/bin:/bin"}
 		raw, _ := c.CombinedOutput()
 		return raw
@@ -317,6 +317,8 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	if raw := checkerProbe("alerts", gatewayFixtureUID); !bytes.Contains(raw, []byte("alerts-answered")) {
 		journal, _ := command("/usr/bin/journalctl", "--no-pager", "-n", "30", "-u", "keybash-alerts.service", "-u", "keybash-alerts.socket")
 		t.Fatalf("the sender did not answer the gateway: %s\n%s", raw, journal)
+	} else if again := bytes.Count(raw, []byte("alerts-again")); again > 0 {
+		t.Logf("Telegram was away: the sender was asked %d times", again+1)
 	}
 	if raw := checkerProbe("alerts-refused", 65531); !bytes.Contains(raw, []byte("alerts-refused")) {
 		t.Fatalf("another account reached the sender: %s", raw)
@@ -509,10 +511,22 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 		// issued ends in SignInRefused: the sender started, resolved the
 		// name, connected over verified TLS and read the answer. As the
 		// worker, the socket is refused.
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
 		defer cancel()
-		status, err := alerts.Send(ctx, alerts.Socket, alerts.Request{Channel: alerts.Telegram,
-			Token: "1:" + strings.Repeat("A", 35), Chat: "-1001", Text: "Keybash service lab: a token Telegram never issued."})
+		request := alerts.Request{Channel: alerts.Telegram,
+			Token: "1:" + strings.Repeat("A", 35), Chat: "-1001", Text: "Keybash service lab: a token Telegram never issued."}
+		status, err := alerts.Send(ctx, alerts.Socket, request)
+		// Telegram, or a runner's way to it, is away now and then. The
+		// gateway sends such an alert again (ADR 0024); so does this, sooner.
+		// Every other answer counts as it is.
+		for _, pause := range []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second} {
+			if err != nil || (status != alerts.Unreachable && status != alerts.Busy) {
+				break
+			}
+			fmt.Printf("alerts-again %c\n", status)
+			time.Sleep(pause)
+			status, err = alerts.Send(ctx, alerts.Socket, request)
+		}
 		if mode == "alerts-refused" {
 			if !errors.Is(err, alerts.ErrUnavailable) {
 				t.Fatalf("the worker reached the sender: %c %v", status, err)

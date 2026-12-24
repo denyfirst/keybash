@@ -15,6 +15,7 @@ They run on `main` (`.github/workflows/freshness.yml`). Each owns one issue.
 | Nightly, 03:23 | govulncheck scans the Go module | Nightly vulnerability scan found something | 3 days |
 | Nightly, 03:23 | RustSec, for the crates the RDP proxy and the browser module really compile | Nightly scan of the Rust programs found something | 3 days |
 | Nightly, 03:23 | New security advisories of the projects named in `scripts/pin-decisions.json` | A project Keybash ships published an advisory | 3 days |
+| Nightly, 03:23 | How CI ended on `main` the last time: a pull request is merged on its own checks, and `main` runs them again after it | CI on main did not pass | 3 days |
 | Weekly, Monday 04:41 | Every pin against its newest release, and every written decision against its day | Pinned versions behind upstream | 14 days |
 
 - A run that finds something opens its issue, or adds its report while it is
@@ -112,7 +113,8 @@ endpoints.
 - The GitHub token goes to the GitHub API only.
 - The version check runs and stores nothing it fetched. The nightly Rust scan
   builds the pinned sources, exactly as CI does.
-- The jobs can read the code and write issues, nothing else.
+- The jobs can read the code and write issues, and the one that looks at `main`
+  can read how its runs ended. Nothing else.
 
 A pin that disappears from its file, or appears twice with different versions,
 fails the check too, so a changed file cannot silently stop being watched
