@@ -129,15 +129,15 @@ chmod 755 "${tmp}/flaky/curl"
 
 front=''
 fresh() {
-	rm -rf "${tmp:?}/home"
-	mkdir "${tmp}/home"
+	rm -rf "${tmp:?}/person"
+	mkdir "${tmp}/person"
 }
 paste() { # $1 ssh or rdp, [$2 the shell the lines are typed into]
 	rm -rf "${tmp:?}/stub"
 	mkdir "${tmp}/stub"
 	cat "${tmp}/$1.sh" "${tmp}/upgrade" >"${tmp}/typed"
 	# shellcheck disable=SC2086 # the shell's name and its options, split
-	(cd "${tmp}/home" && HOME="${tmp}/home" PATH="${front}${tmp}/bin:${PATH}" STUB="${tmp}/stub" PS1='' PS2='' \
+	(cd "${tmp}/person" && HOME="${tmp}/person" PATH="${front}${tmp}/bin:${PATH}" STUB="${tmp}/stub" PS1='' PS2='' \
 		${2:-sh} <"${tmp}/typed") >"${tmp}/out" 2>&1 || true
 }
 handed() { [ -d "${tmp}/stub/stage" ] && (cd "${tmp}/stub/stage" && find . -type f | LC_ALL=C sort | tr '\n' ' '); }
@@ -151,7 +151,7 @@ passes() { # $1 ssh or rdp, $2 what is tried, [$3 the shell]
 	paste "$1" "${3:-}"
 	want='./bin/keybash ./scripts/upgrade.sh '
 	[ "$1" = ssh ] || want='./bin/keybash ./runtime/keybash-rdp-proxy ./scripts/upgrade.sh '
-	stage="${tmp}/home/keybash-releases/${version}/${folder}"
+	stage="${tmp}/person/keybash-releases/${version}/${folder}"
 	if ! grep -q "^Good \"${namespace}\" signature for releases@denyfirst.dev" "${tmp}/out" ||
 		! grep -qxF "${programs}: OK" "${tmp}/out" || grep -q '^STOP' "${tmp}/out"; then
 		wrong "$1: $2: it did not verify"
@@ -167,15 +167,15 @@ stops() { # $1 what is tried, [$2 the blocks, [$3 the shell]]
 	for kind in ${2:-ssh rdp}; do
 		# A copy checked and unpacked before must not stand in for this one.
 		fresh
-		mkdir -p "${tmp}/home/keybash-releases/${version}/${folder}/scripts"
-		echo 'echo an older copy' >"${tmp}/home/keybash-releases/${version}/${folder}/scripts/upgrade.sh"
+		mkdir -p "${tmp}/person/keybash-releases/${version}/${folder}/scripts"
+		echo 'echo an older copy' >"${tmp}/person/keybash-releases/${version}/${folder}/scripts/upgrade.sh"
 		paste "${kind}" "${3:-}"
 		if ! grep -qx 'STOP: the release did not verify, and was removed' "${tmp}/out"; then
 			wrong "${kind}: $1: no STOP"
 		elif [ -n "$(handed)" ]; then
 			wrong "${kind}: $1: root was handed $(handed)"
-		elif [ "$(ls -A "${tmp}/home/keybash-releases/${version}")" != allowed_signers ]; then
-			wrong "${kind}: $1: left behind: $(ls -A "${tmp}/home/keybash-releases/${version}")"
+		elif [ "$(ls -A "${tmp}/person/keybash-releases/${version}")" != allowed_signers ]; then
+			wrong "${kind}: $1: left behind: $(ls -A "${tmp}/person/keybash-releases/${version}")"
 		else
 			echo "ok    stopped, ${kind}: $1"
 		fi
@@ -188,7 +188,7 @@ for kind in ssh rdp; do
 	fresh
 	passes "${kind}" 'a good release reaches root unpacked'
 	# The same lines again, over a copy somebody added a file to.
-	echo 'added' >"${tmp}/home/keybash-releases/${version}/${folder}/bin/added"
+	echo 'added' >"${tmp}/person/keybash-releases/${version}/${folder}/bin/added"
 	passes "${kind}" 'pasted again, it is unpacked afresh'
 	# As typed into a shell that expands "!", as bash does for a person.
 	if command -v bash >/dev/null 2>&1; then
