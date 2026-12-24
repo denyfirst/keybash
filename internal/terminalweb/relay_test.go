@@ -186,19 +186,13 @@ func relayEnding(t *testing.T, stream Stream) (*websocket.Conn, func(error)) {
 	}
 }
 
-// expectEnding reads what the page would: the fixed reason message, if any,
-// and then the socket closing.
+// expectEnding reads what the page would: the fixed reason message and then
+// the socket closing.
 func expectEnding(t *testing.T, conn *websocket.Conn, stream *bulkStream, want Reason) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	kind, data, err := conn.Read(ctx)
-	if want == "" {
-		if err == nil {
-			t.Fatalf("an ending with no fixed reason said %q", data)
-		}
-		return
-	}
 	if err != nil || kind != websocket.MessageText || string(data) != `{"type":"ended","reason":"`+string(want)+`"}` {
 		t.Fatalf("got %q (%v), want the %q reason", data, err, want)
 	}
@@ -213,7 +207,8 @@ func expectEnding(t *testing.T, conn *websocket.Conn, stream *bulkStream, want R
 }
 
 // A session that ends (signed out, idle, access removed) says why on the
-// socket, after its remote side has stopped; nothing else is ever said.
+// socket, after its remote side has stopped. Any other cause is "closed", so
+// the page can tell every ending from a connection that was cut off.
 func TestRelaySaysWhyTheSessionEnded(t *testing.T) {
 	for _, cause := range []error{ReasonIdle, ReasonExpired, ReasonSignedOut, ReasonAccessChanged} {
 		stream := newBulkStream(0)
@@ -225,7 +220,7 @@ func TestRelaySaysWhyTheSessionEnded(t *testing.T) {
 		stream := newBulkStream(0)
 		conn, end := relayEnding(t, stream)
 		end(cause)
-		expectEnding(t, conn, stream, "")
+		expectEnding(t, conn, stream, ReasonClosed)
 	}
 }
 
@@ -240,7 +235,7 @@ func TestRelaySaysWhyAStreamEnded(t *testing.T) {
 	for _, reason := range []Reason{"", "Authentication failure (invalid credentials?)", "credentials "} {
 		stream := newBulkStream(0)
 		conn := relayClient(t, reasonStream{stream, reason, true})
-		expectEnding(t, conn, stream, "")
+		expectEnding(t, conn, stream, ReasonClosed)
 	}
 	stream := newBulkStream(0)
 	conn, end := relayEnding(t, reasonStream{stream, ReasonCredentials, false})

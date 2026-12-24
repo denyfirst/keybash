@@ -30,6 +30,7 @@ var closeCodes = map[Reason]websocket.StatusCode{
 	ReasonCredentials: 4005, ReasonAccount: 4006, ReasonTakenOver: 4007, ReasonRemoteEnded: 4008,
 	ReasonUnreachable: CloseUnreachable, ReasonNotResponding: 4010, ReasonRefused: 4011, ReasonKey: 4012,
 	ReasonUnrecorded: CloseUnrecorded, ReasonAdminEnded: 4014, ReasonBlocked: 4015, ReasonAccessEnded: 4016,
+	ReasonClosed: 4018,
 }
 
 // CloseUnrecorded ends a desktop whose activity record could not be written
@@ -56,15 +57,14 @@ const CloseIdentityChanged websocket.StatusCode = 4020
 const (
 	desktopMessagesPerSecond = 2048
 	desktopBytesPerSecond    = 256 * 1024
-	// A browser that stops reading for this long ends the desktop.
-	desktopWriteWait = 10 * time.Second
 )
 
-// messageEnd is why a desktop ended: the session's cause, else the stream's
-// own word. When the stream's word is "refused", the stream names what.
-func messageEnd(ctx context.Context, stream MessageStream) (Reason, Refusal) {
+// messageEnd is why a desktop ended: the session's cause, or a connection the
+// relay found lost, else the stream's own word. When the stream's word is
+// "refused", the stream names what.
+func messageEnd(session, relay context.Context, stream MessageStream) (Reason, Refusal) {
 	var cause Reason
-	if errors.As(context.Cause(ctx), &cause) && reasons[cause] {
+	if errors.As(context.Cause(session), &cause) && reasons[cause] || errors.As(context.Cause(relay), &cause) && cause == ReasonLost {
 		return cause, Refusal{}
 	}
 	r := stream.Reason()
@@ -88,9 +88,13 @@ func messageEnd(ctx context.Context, stream MessageStream) (Reason, Refusal) {
 // before reading on. Cancellation closes both sides, says why, and
 // joins both directions.
 //
-// It returns the reason the page was told, and for "refused" which side sent
-// what, in fixed words (Refusal), so the caller can write it to the journal.
+// It returns why the desktop ended, and for "refused" which side sent what, in
+// fixed words (Refusal), so the caller can write it to the journal.
 func RelayMessages(ctx context.Context, conn *websocket.Conn, stream MessageStream, admit func([]byte) bool) (Reason, Refusal) {
+	return relayMessages(ctx, conn, stream, admit, beatEvery, lostAfter)
+}
+
+func relayMessages(ctx context.Context, conn *websocket.Conn, stream MessageStream, admit func([]byte) bool, every, lost time.Duration) (Reason, Refusal) {
 	if ctx == nil || conn == nil || stream == nil || admit == nil {
 		if conn != nil {
 			_ = conn.CloseNow()
@@ -98,7 +102,7 @@ func RelayMessages(ctx context.Context, conn *websocket.Conn, stream MessageStre
 		if stream != nil {
 			_ = stream.Close()
 		}
-		return "", Refusal{}
+		return ReasonClosed, Refusal{}
 	}
 	session := ctx
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -107,14 +111,13 @@ func RelayMessages(ctx context.Context, conn *websocket.Conn, stream MessageStre
 	defer stream.Close()
 	conn.SetReadLimit(MaxMessage)
 	closed := make(chan struct{})
-	// Set before closed is closed, read after: the page's reason and, for a
-	// refusal, what.
-	var told Reason
+	// Set before closed is closed, read after: why and, for a refusal, what.
+	var why Reason
 	var refusal Refusal
 	context.AfterFunc(ctx, func() {
 		defer close(closed)
 		_ = stream.Close()
-		reason, named := messageEnd(session, stream)
+		reason, named := messageEnd(session, ctx, stream)
 		var own Reason
 		if errors.As(context.Cause(ctx), &own) && reason == "" {
 			reason = own
@@ -122,11 +125,15 @@ func RelayMessages(ctx context.Context, conn *websocket.Conn, stream MessageStre
 				named = browserMessageRefused
 			}
 		}
+		if reason == "" {
+			reason = ReasonClosed
+		}
+		// Nobody is there to be told of a lost connection.
 		if code, ok := closeCodes[reason]; ok {
 			_ = conn.Close(code, string(reason))
-			told = reason
 		}
-		if told == ReasonRefused {
+		why = reason
+		if why == ReasonRefused {
 			refusal = named
 			if refusal == (Refusal{}) {
 				refusal = unknownRefusal
@@ -138,27 +145,28 @@ func RelayMessages(ctx context.Context, conn *websocket.Conn, stream MessageStre
 	// their context ends, before the close above could say why. The close
 	// above ends both instead.
 	quiet := context.WithoutCancel(ctx)
+	socket := newPulse(conn, every, lost)
 	var joined sync.WaitGroup
-	joined.Add(1)
-	go func() {
-		defer joined.Done()
+	joined.Go(func() { socket.keep(ctx, func() { cancel(ReasonLost) }) })
+	joined.Go(func() {
 		defer cancel(nil)
 		for {
 			message, err := stream.ReadMessage()
 			if err != nil || len(message) == 0 || len(message) > MaxMessage {
 				return
 			}
-			write, stop := context.WithTimeout(quiet, desktopWriteWait)
+			// As long as a lost connection may come back.
+			write, stop := context.WithTimeout(quiet, lost)
 			err = conn.Write(write, websocket.MessageBinary, message)
 			stop()
 			if err != nil {
 				return
 			}
 		}
-	}()
+	})
 	start, count, size := time.Now(), 0, 0
 	for {
-		kind, data, err := conn.Read(quiet)
+		kind, data, err := socket.read(quiet)
 		if err != nil {
 			cancel(nil)
 			break
@@ -191,7 +199,7 @@ func RelayMessages(ctx context.Context, conn *websocket.Conn, stream MessageStre
 	}
 	joined.Wait()
 	<-closed
-	return told, refusal
+	return why, refusal
 }
 
 // waitFor waits d, or until ctx ends; it reports whether d passed.

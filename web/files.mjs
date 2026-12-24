@@ -7,6 +7,7 @@ import { openFiles } from './files-socket.mjs';
 import { systems } from './systems.mjs';
 import { followEnd } from './session-ends.mjs';
 import { opening } from './opening.mjs';
+import { quietMessage, backMessage } from './connection.mjs';
 
 const $ = id => document.getElementById(id);
 const MAX_NAME = 255;
@@ -667,8 +668,8 @@ function paintTitle() {
 }
 
 // ── Starting ───────────────────────────────────────────────────────────────
-function ended(reason) {
-  opening.ended({ place: $('ended') });
+function ended(reason, { lost = false } = {}) {
+  opening.ended({ place: $('ended'), lost });
   document.body.dataset.stage = 'ended';
   $('disconnect').disabled = true;
   $('status').textContent = 'Ended';
@@ -726,7 +727,11 @@ async function start() {
 
   opening.made(2);
   try {
-    state.session = await openFiles(document.body.dataset.account ?? '', { ended });
+    state.session = await openFiles(document.body.dataset.account ?? '', {
+      ended,
+      quiet: () => { $('status').textContent = 'No answer'; $('status').classList.add('waiting'); say(quietMessage, true); },
+      back: () => { $('status').textContent = 'Connected'; $('status').classList.remove('waiting'); say(backMessage, true); }
+    });
   } catch (error) {
     ended(error?.message || 'Files could not be opened.');
     return;

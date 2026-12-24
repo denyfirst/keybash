@@ -9,6 +9,7 @@ import { pictureScale, scaledSize, nearestScale, pointerCursor, pastePacer, wind
 import { inspectPaste } from './paste.mjs';
 import { remoteProof, savePicture, saveZoom, remoteErrorMessage, identityChangedMessage, endingMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
 import { opening } from './opening.mjs';
+import { watchConnection, cutOff, quietMessage, backMessage, lostMessage } from './connection.mjs';
 
 const $ = id => document.getElementById(id);
 const chrome = sessionChrome();
@@ -39,8 +40,11 @@ const lookFlags = 0x01 | 0x02 | 0x04 | 0x80;
 
 // IronRDP opens the page's one WebSocket itself and does not pass its close
 // on, yet the gateway says in that close why the desktop ended. So the page's
-// WebSocket opens only to the desktop endpoint, and its close is kept.
+// WebSocket opens only to the desktop endpoint, and its close is kept. The
+// gateway's word that it is still there (connection.mjs) is for the page alone:
+// this listener is the first, and IronRDP never sees it.
 const sockets = new Set();
+let watch = null;
 let ending = null, closeSeen = () => {};
 const closeArrived = new Promise(resolve => { closeSeen = resolve; });
 const BrowserSocket = globalThis.WebSocket;
@@ -49,6 +53,10 @@ class DesktopSocket extends BrowserSocket {
     if (url !== endpoint || protocols !== undefined) throw new DOMException('Only the desktop endpoint', 'SecurityError');
     super(url);
     sockets.add(this);
+    this.addEventListener('message', event => {
+      watch?.heard(event.data);
+      if (typeof event.data === 'string') event.stopImmediatePropagation();
+    });
     this.addEventListener('close', event => { sockets.delete(this); ending ??= { code: event.code, reason: event.reason }; closeSeen(); });
   }
 }
@@ -443,17 +451,24 @@ $('disconnect').addEventListener('click', () => {
 // nothing.
 async function finish(fallback, how = null) {
   if (stopped) return;
+  const opened = live;
   stopped = true; live = false; generation++;
-  clearTimeout(pictureTimer);
+  clearTimeout(pictureTimer); watch?.stop();
   // The gateway's close can come a moment after IronRDP stops reading.
-  if (sockets.size) await Promise.race([closeArrived, new Promise(resolve => setTimeout(resolve, 1000))]);
+  // A lost connection brings none.
+  if (sockets.size && fallback !== lostMessage) await Promise.race([closeArrived, new Promise(resolve => setTimeout(resolve, 1000))]);
   for (const socket of sockets) socket.close();
   renderer.close();
   // Nothing of the remote screen stays on the page once the session is over.
   canvas.width = 0; canvas.height = 0;
   canvas.style.width = '0'; canvas.style.height = '0';
+  // Keys go nowhere now, so the frame that shows where they go is taken off.
+  desktop.blur();
   const word = (ending ? closeReason(ending.code, ending.reason) : null) ?? how;
-  const step = userEnded ? 'end' : endWithoutPicture(drewLive, word, again);
+  // The gateway closes a desktop with a code, so one cut off without it lost
+  // its connection; so did one the page heard nothing of for too long.
+  const lost = !userEnded && (fallback === lostMessage || opened && !word && ending !== null && cutOff(ending));
+  const step = userEnded || lost ? 'end' : endWithoutPicture(drewLive, word, again);
   down.clear(); cancelAnimationFrame(moveFrame); cancelAnimationFrame(wheelFrame); clearTimeout(sizeTimer);
   dropPointer('default');
   closeMenu(); closeDialog('paste-review'); closeDialog('copy-panel');
@@ -472,13 +487,13 @@ async function finish(fallback, how = null) {
     location.reload();
     return;
   }
-  const message = userEnded ? '' : step === 'say' ? noPictureMessage : word === 'identity-changed' ? identityChangedMessage : (word && endingMessage(word)) || fallback;
+  const message = userEnded ? '' : step === 'say' ? noPictureMessage : word === 'identity-changed' ? identityChangedMessage : (word && endingMessage(word)) || (lost ? lostMessage : fallback);
   // The ending always says itself: a word shown before it, such as when
   // access ends or what the clipboard did, is not why the session ended.
   $('notice').textContent = message || 'Session ended.';
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   $('status').textContent = 'Session ended';
-  chrome.end(userEnded);
+  chrome.end({ asked: userEnded, lost });
 }
 
 const notOpened = 'The desktop could not be opened. Connect again to try once more.';
@@ -551,6 +566,11 @@ async function begin() {
   clearTimeout(timer);
   if (stopped) { try { session.shutdown(); } catch {} return; }
   live = true;
+  watch = watchConnection({
+    quiet: () => { $('status').textContent = 'No answer'; $('status').classList.add('waiting'); $('notice').textContent = quietMessage; },
+    back: () => { $('status').textContent = waiting ? waitingWords : 'Connected'; $('status').classList.toggle('waiting', waiting); $('notice').textContent = backMessage; },
+    lost: () => void finish(lostMessage)
+  });
   $('status').textContent = 'Connected'; $('status').classList.remove('waiting'); $('status').classList.add('connected');
   for (const id of ['screen', 'paste', 'special', 'fullscreen', 'disconnect']) $(id).disabled = false;
   showZoom();
@@ -584,6 +604,7 @@ function uncover() {
 // drewLive: a picture was seen while the desktop was open, not anything
 // drawn as it ends.
 let waiting = false, drewLive = false;
+const waitingWords = 'Waiting for Windows';
 const noPictureMessage = 'Windows did not show the desktop. Wait a minute, then connect again.';
 function watchPicture(since) {
   pictureTimer = 0;
@@ -597,7 +618,7 @@ function watchPicture(since) {
   if (waited >= pictureLimit) { void finish(noPictureMessage); return; }
   if (!waiting && waited >= pictureWait) {
     waiting = true;
-    $('status').textContent = 'Waiting for Windows'; $('status').classList.add('waiting');
+    $('status').textContent = waitingWords; $('status').classList.add('waiting');
     opening.say('Windows is still opening this desktop. This can take up to a minute.');
   }
   pictureTimer = setTimeout(() => watchPicture(since), 500);

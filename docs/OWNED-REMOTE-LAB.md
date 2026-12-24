@@ -89,6 +89,21 @@ response is sent only after setup. A desktop has none: NLA happens at the RDP
 proxy, and the page learns the outcome from IronRDP's own handshake or the
 socket's fixed close code.
 
+A connection can end without a word, so each side counts the silence by itself
+(`internal/terminalweb/pulse.go`, `web/connection.mjs`). Every five seconds the
+gateway sends the page `{"type":"alive"}` and, unless the page sent something
+meanwhile, a WebSocket ping, which the browser itself answers, also for a tab in
+the background. The page says that no answer comes after 15 seconds; both give
+up after 60. TCP sends again ever more slowly, up to 50 seconds after a break
+began, so a shorter limit would end sessions whose connection was coming back.
+A write to the browser waits as long; until 24 December 2026 it waited ten
+seconds, which ended a desktop in use on a short stall. Silence counts only
+while the relay waits for the browser: one held up by the server's side reads no
+answers either. The beat goes one way: a page that sends it is refused. Neither
+it nor the answers are use of the session. Every ending the gateway knows of has
+a word, `closed` when there is no other, so a socket that closes without one is
+a lost connection.
+
 Contexts bind active streams to logout, idle/absolute expiry, account password/
 MFA/recovery revision change and service close. Credential/connection deletion
 also cancels matching pending/active leases. Current owned input rechecks live

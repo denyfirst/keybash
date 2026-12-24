@@ -82,6 +82,10 @@ a VPN server, or the host's own firewall.
   connections, so one device can keep the others from signing in. Activity
   shows that one address for all of them. Where you can, let the VPN pass
   people's own addresses on.
+- **A gate that forgets a connection tells nobody.** Both sides notice it by
+  themselves within a minute (`docs/OWNED-REMOTE-LAB.md`). The beat also keeps
+  an open session from looking idle to a gate that drops quiet connections, as
+  long as it allows them more than five seconds.
 
 ## Limits
 

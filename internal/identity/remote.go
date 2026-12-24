@@ -443,11 +443,8 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 	// page's first resize follows at once.
 	commands := &commandLog{l: l, started: started}
 	lines := terminalweb.RecordCommands(stream, 100, 30, commands.note)
-	terminalweb.Relay(ctx, socket, &remoteActivity{Stream: lines, l: l, id: id, ctx: ctx})
+	why = string(terminalweb.Relay(ctx, socket, &remoteActivity{Stream: lines, l: l, id: id, ctx: ctx}))
 	commands.end(lines.FullScreen())
-	if lines.Reason() == terminalweb.ReasonUnrecorded {
-		why = string(terminalweb.ReasonUnrecorded)
-	}
 }
 
 // Reason passes on why the stream ended by itself, when it can say.

@@ -172,8 +172,10 @@ guacd and FreeRDP use leaves, each part in its own pull request:
     byte IronRDP's);
   - the request forwarded with an empty destination and token;
   - `terminalweb.RelayMessages`: whole binary messages, today's input budget,
-    a 10-second write limit, and endings as WebSocket closes. Codes 4001 to
-    4011 carry the reason's word, and 4020 a changed certificate;
+    a write limit of a lost connection's minute (`docs/OWNED-REMOTE-LAB.md`),
+    and endings as WebSocket closes. Codes 4001 to 4018 carry the reason's word,
+    and 4020 a changed certificate. The one text message, the gateway's word
+    that it is still there, is taken out by the page before IronRDP sees it;
   - only fast-path input (keys, mouse) counts as activity for the idle limit.
   Tested against a test proxy. The real proxy's own path through the worker
   sandbox is the native lab's (2b); the whole path meets Windows with the

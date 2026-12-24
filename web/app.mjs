@@ -1,6 +1,7 @@
 import { inspectPaste, pasteBytes, decodeOutput, MAX_INPUT } from './paste.mjs';
 import { ownedRemote, remoteProof, remoteErrorMessage, endedMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome, saveTextSize } from './remote.mjs';
 import { opening } from './opening.mjs';
+import { watchConnection, cutOff, quietMessage, backMessage, lostMessage } from './connection.mjs';
 
 const $ = id => document.getElementById(id);
 const encoder = new TextEncoder();
@@ -33,7 +34,7 @@ term.parser.registerOscHandler(52, () => true); // Remote output never writes th
 term.parser.registerOscHandler(8, () => true);  // No remotely supplied clickable hyperlinks.
 if (!ownedRemote) term.write('\x1b[2mKeybash terminal lab\r\nEnter the one-time sign-in code to open a session.\x1b[0m\r\n');
 let socket = null, expected = 1, pendingPaste = '', connected = false;
-let retired = false;
+let retired = false, parting = false; // parting: this page closes the socket itself
 const chrome = sessionChrome();
 function retireTerminal() {
   if (retired) return;
@@ -192,16 +193,31 @@ function connect(proof=null) {
   expected = 1;
   socket = new WebSocket(`${location.origin.replace('https:', 'wss:')}${ownedRemote?'/api/remote/socket':'/lab/socket'}`);
   socket.binaryType = 'arraybuffer';
-  const activate = () => { opened = true; term.reset(); updateState(true); resize(); term.focus(); notice(''); opening.ready(); };
+  const activate = () => { opened = true; watch = watched(); term.reset(); updateState(true); resize(); term.focus(); notice(''); opening.ready(); };
   const timer=setTimeout(()=>socket.close(),15000);
-  let why = null, opened = false;
+  let why = null, opened = false, watch = null, over = false;
+  // The end: once, whether the socket closed or the connection was lost.
+  const finish = lost => {
+    if (over) return;
+    over = true; watch?.stop(); clearTimeout(timer);
+    updateState(false); clearPaste();
+    retireTerminal();
+    for (const id of ['paste-review', 'clipboard-panel']) if ($(id).open) $(id).close();
+    $('clipboard-text').value = ''; notice(lost ? lostMessage : why ?? (opened ? 'Session closed.' : 'The terminal could not be opened. Connect again to try once more.'));
+    chrome.end({ lost });
+  };
+  const watched = () => watchConnection({
+    quiet: () => { $('status').textContent = 'No answer'; $('status').classList.add('waiting'); notice(quietMessage); },
+    back: () => { updateState(true); notice(backMessage); },
+    lost: () => { finish(true); socket.close(); }
+  });
   socket.onopen = () => {opening.made(3);if(proof){socket.send(JSON.stringify(proof));proof=null;}else{clearTimeout(timer);activate();}};
   socket.onmessage = event => {
     // Before it is ready, the socket may say why it will not be: the server
     // refused the account's key or password.
     if(ownedRemote&&!connected){if(event.data!=='{"type":"ready"}'){why=endedMessage(event.data);socket.close();return;}clearTimeout(timer);activate();return;}
-    if (!connected || retired) return;
-    if (typeof event.data === 'string') { why = endedMessage(event.data); socket.close(); return; }
+    if (!connected || retired || watch.heard(event.data)) return;
+    if (typeof event.data === 'string') { why = endedMessage(event.data); parting = true; socket.close(); return; }
     try {
       // Each frame is acknowledged after xterm has parsed it; the server keeps
       // at most a small window unacknowledged, so long output stays bounded.
@@ -209,16 +225,11 @@ function connect(proof=null) {
       term.write(frame.bytes, () => {
         if (connected && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'ack', sequence: frame.sequence }));
       });
-    } catch { socket.close(1008, 'invalid output'); }
+    } catch { parting = true; socket.close(1008, 'invalid output'); }
   };
-  socket.onclose = () => {
-    clearTimeout(timer);
-    updateState(false); clearPaste();
-    retireTerminal();
-    for (const id of ['paste-review', 'clipboard-panel']) if ($(id).open) $(id).close();
-    $('clipboard-text').value = ''; notice(why ?? (opened ? 'Session closed.' : 'The terminal could not be opened. Connect again to try once more.'));
-    chrome.end();
-  };
+  // The gateway says why before it closes a session, so an open one that is
+  // cut off without a word lost its connection.
+  socket.onclose = event => finish(opened && !parting && cutOff(event));
   socket.onerror = () => notice('The connection could not be opened.');
 }
 $('login').addEventListener('submit', async event => {
@@ -233,7 +244,7 @@ $('login').addEventListener('submit', async event => {
 });
 $('disconnect').addEventListener('click', async () => {
   updateState(false); clearPaste(); retireTerminal();
-  socket?.close();
+  parting = true; socket?.close();
   if(!ownedRemote)try { await fetch('/lab/logout', { method: 'POST', headers: { 'X-Keybash-Lab': '1' }, credentials: 'same-origin', signal: AbortSignal.timeout(5000) }); } catch {}
 });
 watchFullscreen($('fullscreen'), () => { if (!retired) term.focus(); });
@@ -241,7 +252,7 @@ $('fullscreen').addEventListener('click', () => {
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   else if (connected) void enterFullscreen(document.querySelector('.session')).catch(() => notice('The browser did not allow full screen.'));
 });
-window.addEventListener('pagehide',()=>{socket?.close();retireTerminal();clearPaste();});
+window.addEventListener('pagehide',()=>{parting=true;socket?.close();retireTerminal();clearPaste();});
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 // The lab's page alone asks for its code; an owned session opens by itself.
 if(!ownedRemote){opening.leave();updateState(false);$('login-panel').hidden=false;}
