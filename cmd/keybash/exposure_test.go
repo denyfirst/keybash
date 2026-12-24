@@ -61,7 +61,7 @@ func TestExposedCertificateMustCoverTheOrigin(t *testing.T) {
 }
 
 func TestExposedListenerAdmitsOnlyItsNetworks(t *testing.T) {
-	plain, e := listen("127.0.0.1:0", nil)
+	plain, e := listen("127.0.0.1:0", ingress.Exposed{})
 	if e != nil {
 		t.Fatal("loopback listener refused")
 	}
@@ -69,7 +69,7 @@ func TestExposedListenerAdmitsOnlyItsNetworks(t *testing.T) {
 	if _, wrapped := plain.(*ingress.Listener); wrapped {
 		t.Fatal("a loopback listener was wrapped")
 	}
-	exposed, e := listen("127.0.0.1:0", []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")})
+	exposed, e := listen("127.0.0.1:0", ingress.Exposed{Sources: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}})
 	if e != nil {
 		t.Fatal("listener refused")
 	}
@@ -94,6 +94,11 @@ func TestExposedListenerAdmitsOnlyItsNetworks(t *testing.T) {
 	case <-accepted:
 		t.Fatal("an unlisted source reached the server")
 	case <-time.After(100 * time.Millisecond):
+	}
+	// A gate that is not one of the networks opens no listener at all.
+	if l, e := listen("127.0.0.1:0", ingress.Exposed{Sources: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}, Gate: netip.MustParseAddr("10.8.0.1")}); e == nil {
+		_ = l.Close()
+		t.Fatal("a gate outside the networks was accepted")
 	}
 }
 
@@ -133,6 +138,7 @@ func TestCheckTLSBeforeInstalling(t *testing.T) {
 		{"https://keybash.lan:8443", []string{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "keybash.lan"}},
 		{"https://keybash.lan", []string{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "keybash.lan", "--browser-port", "443"}},
 		{"https://192.168.1.10", []string{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--browser-port", "443"}},
+		{"https://keybash.lan", []string{"--listen", "192.168.1.10:8443", "--allow-from", "10.8.0.1/32", "--server-name", "keybash.lan", "--browser-port", "443", "--gate", "10.8.0.1"}},
 	} {
 		if out, e := check(valid.args...); e != nil || out != "TLS certificate valid for "+valid.origin+".\n" {
 			t.Fatalf("valid TLS refused or misnamed with %v: %q", valid.args, out)
@@ -145,6 +151,8 @@ func TestCheckTLSBeforeInstalling(t *testing.T) {
 		"port-other-name": {"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "vault.lan", "--browser-port", "443"},
 		"port-loopback":   {"--browser-port", "443"},
 		"port-not-one":    {"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--browser-port", "0443"},
+		"gate-outside":    {"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--gate", "10.8.0.1"},
+		"gate-loopback":   {"--gate", "127.0.0.1"},
 		"other-flag":      {"--data", t.TempDir()},
 	} {
 		if out, e := check(args...); e == nil || out != "" {

@@ -14,7 +14,7 @@ export PATH
 
 refuse() { printf 'install refused: %s\n' "$1" >&2; exit 1; }
 
-stage='' catalog='' cert='' key='' listen=127.0.0.1:8443 allow='' name='' opened='' networks=''
+stage='' catalog='' cert='' key='' listen=127.0.0.1:8443 allow='' name='' opened='' gate='' networks=''
 cpu=auto memory=auto tasks=512 gateway_id='' worker_id=''
 for argument in "$@"; do
   case "${argument}" in
@@ -26,6 +26,7 @@ for argument in "$@"; do
     --allow-from=*) allow="${argument#*=}" ;;
     --server-name=*) name="${argument#*=}" ;;
     --browser-port=*) opened="${argument#*=}" ;;
+    --gate=*) gate="${argument#*=}" ;;
     --target-networks=*) networks="${argument#*=}" ;;
     --cpu-percent=*) cpu="${argument#*=}" ;;
     --memory-mib=*) memory="${argument#*=}" ;;
@@ -173,9 +174,10 @@ set -- --listen="${listen}"
 test -z "${allow}" || set -- "$@" --allow-from="${allow}"
 test -z "${name}" || set -- "$@" --server-name="${name}"
 test -z "${opened}" || set -- "$@" --browser-port="${opened}"
+test -z "${gate}" || set -- "$@" --gate="${gate}"
 # The check prints the address people open, as the gateway will hold them to it.
 origin="$("${stage}/bin/keybash" check-tls --tls-cert="${cert}" --tls-key="${key}" "$@")" ||
-  refuse 'the TLS pair or the listener was refused: the pair must load, be valid now and cover the address or --server-name browsers use; ports are plain numbers, and --server-name and --browser-port need --allow-from'
+  refuse 'the TLS pair or the listener was refused: the pair must load, be valid now and cover the address or --server-name browsers use; ports are plain numbers, --server-name, --browser-port and --gate need --allow-from, and --gate is one address inside it'
 origin="${origin#TLS certificate valid for }"
 origin="${origin%.}"
 case "${origin}" in https://*) ;; *) refuse 'keybash check-tls did not name the address people open' ;; esac

@@ -428,7 +428,7 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 	// An SSH stream exists only after the server took the key and opened a
 	// terminal, so a key made here is now known to be on a server.
 	if credential.Generated && !credential.Used {
-		_ = l.store.markAccountUsed(lease.accountID, lease.target, credential.Fingerprint, l.keyUsedNote(lease.owner, lease.target, lease.accountID))
+		_ = l.store.markAccountUsed(lease.accountID, lease.target, credential.Fingerprint, l.keyUsedNote(lease))
 	}
 	if socket.Write(ctx, websocket.MessageText, []byte(`{"type":"ready"}`)) != nil {
 		_ = stream.Close()

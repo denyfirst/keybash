@@ -31,6 +31,12 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden)
 		return
 	}
+	leave, ok := l.enter(r)
+	if !ok {
+		refuse(w, http.StatusServiceUnavailable)
+		return
+	}
+	defer leave()
 	if r.Method != http.MethodGet {
 		if r.Header.Get("Origin") != l.origin || r.Header.Get("X-Keybash-Request") != "1" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			refuse(w, http.StatusForbidden)
@@ -251,19 +257,32 @@ func parseInput(data []byte, first, second string) (map[string]string, bool) {
 	return fields, true
 }
 
-// admitted accepts loopback clients on a loopback lab, and clients from the
+// from returns the address of the client a request is from, and whether it is
+// one the lab serves: loopback clients on a loopback lab, and clients from the
 // configured networks on an exposed one; the listener has already applied the
-// same networks.
-func (l *Lab) admitted(r *http.Request) bool {
+// same networks. The gate the operator named is not the client itself: it says
+// who is (ingress.Forwarded). From anyone else that header is not read.
+func (l *Lab) from(r *http.Request) (netip.Addr, bool) {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
 	ip, ipErr := netip.ParseAddr(peer)
 	if err != nil || ipErr != nil || ip.Zone() != "" {
-		return false
+		return netip.Addr{}, false
 	}
-	if l.sources == nil {
-		return ip.Unmap().IsLoopback()
+	ip = ip.Unmap()
+	switch {
+	case l.sources == nil:
+		return ip, ip.IsLoopback()
+	case !ingress.Allowed(l.sources, ip):
+		return netip.Addr{}, false
+	case ip == l.gate:
+		return ingress.Forwarded(r.Header.Values("X-Forwarded-For"))
 	}
-	return ingress.Allowed(l.sources, ip)
+	return ip, true
+}
+
+func (l *Lab) admitted(r *http.Request) bool {
+	_, ok := l.from(r)
+	return ok
 }
 
 // source names the client's limit unit on an exposed lab, "" on a loopback one.
@@ -271,10 +290,22 @@ func (l *Lab) source(r *http.Request) string {
 	if l.sources == nil {
 		return ""
 	}
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	ip, ipErr := netip.ParseAddr(peer)
-	if err != nil || ipErr != nil {
+	ip, ok := l.from(r)
+	if !ok {
 		return "invalid"
 	}
 	return ingress.Source(ip).String()
+}
+
+// enter counts what one person behind the gate has open at once: the listener
+// sees only the gate's own connections. The caller calls leave at the end.
+func (l *Lab) enter(r *http.Request) (leave func(), ok bool) {
+	if l.people == nil {
+		return func() {}, true
+	}
+	ip, ok := l.from(r)
+	if !ok {
+		return nil, false
+	}
+	return l.people.Enter(ip)
 }

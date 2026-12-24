@@ -137,7 +137,10 @@ func (s *Store) listAccounts(now time.Time) ([]accountSummary, error) {
 // the code and the password the holder then chooses open it. The actor must
 // be an active administrator when it commits.
 func (s *Store) inviteAccount(actor, name, role string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, string, error) {
-	var id, code string
+	var id, code, source string
+	if len(notes) != 0 {
+		source = notes[0].Source
+	}
 	e := s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
 		if by, e := s.readAccount(tx, actor); e != nil || !activeAdmin(by) {
 			return errRefused
@@ -149,7 +152,7 @@ func (s *Store) inviteAccount(actor, name, role string, hash PasswordHash, now t
 		if e != nil {
 			return e
 		}
-		if e = s.teamForNewPerson(tx, now, actor); e != nil {
+		if e = s.teamForNewPerson(tx, now, actor, source); e != nil {
 			return e
 		}
 		id, code = made.ID, setup

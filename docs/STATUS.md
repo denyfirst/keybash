@@ -19,8 +19,11 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   units and checked cgroup v2 CPU, memory and task limits
   (`LINUX-SERVICE-LAB.md`).
 - HTTPS only. By default it listens on loopback; it can open to named LAN or
-  VPN networks only, with per-source limits (`LAN-INGRESS.md`). A test
-  certificate authority can sign for exactly one name.
+  VPN networks only, with per-source limits (`LAN-INGRESS.md`). It needs nothing in
+  front of it; behind a reverse proxy or a gate, the administrator can name that
+  one address, and people there keep their own limits and their own address in
+  Activity (ADR 0029). A test certificate authority can sign for exactly one
+  name.
 - The gateway reaches only loopback, its listener's networks and the target
   networks root set at install. The kernel denies every other address to its
   unit, even if the gateway is compromised. By default those are exactly the

@@ -4,7 +4,8 @@ By default every `serve-*` command listens on a loopback address and admits
 loopback clients only; reaching it from another machine needs an SSH tunnel.
 An operator can instead expose it on a LAN or VPN address, for the networks
 they name. The operator's steps are in `INSTALL.md` (the `--listen`, `--allow-from`,
-`--server-name` and `--browser-port` options) and `TEST-SETUP.md` ("From the local network").
+`--server-name`, `--browser-port` and `--gate` options) and `TEST-SETUP.md`
+("From the local network").
 
 ```sh
 keybash serve-remote-lab ... \
@@ -33,6 +34,9 @@ keybash serve-remote-lab ... \
   Keybash takes another than `--listen`. It needs `--allow-from`, and it
   changes the origin alone: what Keybash listens on, and whom it admits, stay
   as they were. Without it, people open the listener's own port.
+- **`--gate`** is the address of a gate that says itself who each request is
+  from (below, "A gate that says who asks"). One address, written canonically,
+  inside `--allow-from`. Without it, no request is believed about that.
 - **The TLS certificate** must cover the origin's name or address and be valid
   at start-up; otherwise the command refuses to serve.
 
@@ -41,7 +45,8 @@ keybash serve-remote-lab ... \
 - **Before TLS.** The listener closes any connection from outside the listed
   networks before reading a byte. It admits at most 64 connections at once
   per source and 1024 in total; beyond that, it closes new connections. A
-  source is an IPv4 address or an IPv6 /64.
+  source is an IPv4 address or an IPv6 /64. A named gate may hold 768, and then
+  each person behind it has at most 64 requests open at once.
 - **Every request.** The lab checks the client address against the same
   networks and the `Host` header against the exact origin, so a different name
   for the same address (DNS rebinding) is refused. The existing TLS 1.3, Origin,
@@ -63,6 +68,11 @@ keybash serve-remote-lab ... \
   same address, and nobody trying their name, keeps them out of it.
 
 ## Behind a gate
+
+Keybash needs nothing in front of it. Where people reach it on their own
+network, through a tunnel, or over a VPN that passes their addresses on, leave
+all of this out. It is for those who put something there: a reverse proxy, a
+VPN server that hides its clients, or the host's own firewall.
 
 People can open `https://keybash.lan`, with no port, although the gateway has
 none of root's rights and so cannot listen on 443 itself. Something in front
@@ -87,19 +97,44 @@ a VPN server, or the host's own firewall.
   people still sign in on browsers they used in the last 30 days, but a new
   browser waits. It can also use up the 64 connections, and then nobody there
   opens a page. Activity shows that one address for all of them. Where you can,
-  let the VPN pass people's own addresses on.
+  let the VPN pass people's own addresses on, or name a gate that says them.
 - **A gate that forgets a connection tells nobody.** Both sides notice it by
   themselves within a minute (`docs/OWNED-REMOTE-LAB.md`). The beat also keeps
   an open session from looking idle to a gate that drops quiet connections, as
   long as it allows them more than five seconds.
+
+### A gate that says who asks
+
+A reverse proxy can tell Keybash whose request it brings (ADR 0029). Name it by
+the address it reaches Keybash from:
+
+```sh
+--listen=192.168.1.10:8443 --allow-from=10.8.0.1/32 \
+  --server-name=keybash.lan --browser-port=443 --gate=10.8.0.1
+```
+
+Everyone behind it then has limits of their own, and Activity shows their own
+address. It works with any proxy that does this:
+
+- **It writes the device's address into `X-Forwarded-For`,** one address without
+  a port, in place of whatever the device sent. Keybash refuses the gate's
+  request with 403 when the header is missing, holds a list or comes twice. No
+  other header is read for this.
+- **Nothing else reaches Keybash from the gate's address.** Where devices also
+  get there by plain forwarding or masquerading behind that same address, they
+  can write the header themselves, and so appear in Activity as anyone. Leave
+  such a way out, or do not name the gate. A browser on such a way gets 403.
+
+From every other address the header is not read, so people who come directly,
+beside the gate, are counted by their own connection as before.
 
 ## Limits
 
 - This is LAN and VPN ingress, not public Internet exposure. The listed networks
   are the boundary; there is no DDoS protection, geo or reputation filtering,
   and the limits assume a bounded set of clients.
-- The client address is the connection's own. `X-Forwarded-For` is never
-  read, whoever sends it.
+- The client address is the connection's own, except behind the one gate that
+  `--gate` names. From anyone else `X-Forwarded-For` is never read.
 - Clients inside a listed network can still reach the login page. Pre-auth
   attack surface is the same as on loopback, with the per-source limit added.
 - The certificate and its renewal are the operator's (a private CA or their
@@ -115,6 +150,11 @@ a VPN server, or the host's own firewall.
 `TestPort443IsExpectedAsBrowsersSendIt`,
 `TestExposedLabAdmitsOnlyListedNetworks`, `TestExposedLoginCountsPerSource`,
 `TestAKnownBrowserIsNotLockedOutByOthers`, `TestCodesCountApartFromSignIns`,
+`TestForwardedIsExactlyOneAddress`, `TestTheNamedGateIsOneAdmittedAddress`,
+`TestTheNamedGateHoldsMoreConnections`, `TestPeopleBehindAGateHaveTheirOwnRoom`,
+`TestOnlyTheNamedGateSaysWhoAsks`, `TestANamedGateIsOneOfTheNetworks`,
+`TestPeopleBehindTheNamedGateCountApart`, `TestOnePersonCannotFillTheNamedGate`,
+`TestKeybashBehindAnOrdinaryGate`,
 `TestExposureNeedsNetworksAndASpecificAddress`,
 `TestExposedCertificateMustCoverTheOrigin` and
 `TestExposedListenerAdmitsOnlyItsNetworks`. `TestBrowserPasskeys` and

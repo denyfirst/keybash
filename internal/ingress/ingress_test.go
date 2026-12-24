@@ -114,7 +114,7 @@ func TestListenerAdmitsOnlyListedSourcesWithinLimits(t *testing.T) {
 		t.Fatal(e)
 	}
 	// Loopback stands in for a LAN here; operators cannot list it.
-	l, e := Wrap(inner, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, 2, 3)
+	l, e := Wrap(inner, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, netip.Addr{}, Limits{2, 2, 3})
 	if e != nil {
 		t.Fatal("valid wrap refused")
 	}
@@ -158,7 +158,7 @@ func TestListenerAdmitsOnlyListedSourcesWithinLimits(t *testing.T) {
 
 	// An unlisted network is closed before anything is read.
 	inner3, _ := net.Listen("tcp", "127.0.0.1:0")
-	elsewhere, _ := Wrap(inner3, []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}, 2, 3)
+	elsewhere, _ := Wrap(inner3, []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}, netip.Addr{}, Limits{2, 2, 3})
 	defer elsewhere.Close()
 	conns = accepted(t, elsewhere)
 	if outside := dial(t, elsewhere.Addr().String()); !closedByServer(outside) {
@@ -173,7 +173,7 @@ func TestListenerAdmitsOnlyListedSourcesWithinLimits(t *testing.T) {
 	// The total bounds every source together: a second source, still under
 	// its own limit, is refused once the listener is full.
 	inner2, _ := net.Listen("tcp", "127.0.0.1:0")
-	total, _ := Wrap(inner2, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, 2, 3)
+	total, _ := Wrap(inner2, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, netip.Addr{}, Limits{2, 2, 3})
 	defer total.Close()
 	conns = accepted(t, total)
 	dial(t, total.Addr().String())
@@ -194,7 +194,134 @@ func TestListenerAdmitsOnlyListedSourcesWithinLimits(t *testing.T) {
 	if over := from("127.0.0.2"); !closedByServer(over) {
 		t.Fatal("the total limit was exceeded")
 	}
+}
 
+// The gate an operator names holds more connections than any other source, and
+// neither spends the other's.
+func TestTheNamedGateHoldsMoreConnections(t *testing.T) {
+	inner, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	l, e := Wrap(inner, []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("fd00:1::/64")}, netip.MustParseAddr("127.0.0.1"), Limits{Source: 2, Gate: 4, All: 6})
+	if e != nil {
+		t.Fatal("valid wrap refused")
+	}
+	defer l.Close()
+	admit := func(l *Listener, addr string) (unit, bool) {
+		return l.admit(&net.TCPAddr{IP: net.ParseIP(addr), Port: 50000})
+	}
+	for i := range 4 {
+		if _, ok := admit(l, "127.0.0.1"); !ok {
+			t.Fatalf("the gate's connection %d was refused", i)
+		}
+	}
+	if _, ok := admit(l, "127.0.0.1"); ok {
+		t.Fatal("the gate passed its limit")
+	}
+	var last unit
+	for i := range 2 {
+		who, ok := admit(l, "127.0.0.2")
+		if last = who; !ok {
+			t.Fatalf("the gate left no room for another source's connection %d", i)
+		}
+	}
+	if _, ok := admit(l, "127.0.0.3"); ok {
+		t.Fatal("the total limit was exceeded")
+	}
+	l.room.leave(last)
+	if _, ok := admit(l, "127.0.0.2"); !ok {
+		t.Fatal("a released slot was not reused")
+	}
+	// Without a gate, the same address is a source like any other.
+	plain, e := Wrap(inner, l.sources, netip.Addr{}, l.limits)
+	if e != nil {
+		t.Fatal("valid wrap refused")
+	}
+	for i := range 3 {
+		if _, ok := admit(plain, "127.0.0.1"); ok != (i < 2) {
+			t.Fatalf("connection %d from an address no one named: admitted=%v", i, ok)
+		}
+	}
+	// A gate with an IPv6 address is told from its neighbours in the /64.
+	six, e := Wrap(inner, l.sources, netip.MustParseAddr("fd00:1::1"), l.limits)
+	if e != nil {
+		t.Fatal("valid wrap refused")
+	}
+	for range 4 {
+		admit(six, "fd00:1::1")
+	}
+	for i := range 3 {
+		if _, ok := admit(six, "fd00:1::2"); ok != (i < 2) {
+			t.Fatalf("connection %d from the gate's neighbour: admitted=%v", i, ok)
+		}
+	}
+	if PerGate < 4*PerSource || Total-PerGate < 4*PerSource {
+		t.Fatalf("%d for a gate, %d for one source and %d in all leave too little to somebody", PerGate, PerSource, Total)
+	}
+}
+
+// A gate says who asks in one way only. What a device could have written
+// itself, beside it or before it, is not believed.
+func TestForwardedIsExactlyOneAddress(t *testing.T) {
+	for said, want := range map[string]string{
+		"10.66.0.5": "10.66.0.5", "203.0.113.7": "203.0.113.7", "fd00:66::5": "fd00:66::5", "FD00:66:0::5": "fd00:66::5",
+		"::ffff:10.66.0.5": "10.66.0.5", // how a gate that listens on both writes IPv4
+	} {
+		if addr, ok := Forwarded([]string{said}); !ok || addr.String() != want {
+			t.Fatalf("%q was read as %v, %v", said, addr, ok)
+		}
+	}
+	for name, said := range map[string][]string{
+		"nothing": nil, "empty": {""}, "blank": {" "}, "list": {"10.1.1.1, 10.66.0.5"}, "tight-list": {"10.1.1.1,10.66.0.5"}, "same-twice": {"10.66.0.5, 10.66.0.5"},
+		"two-headers": {"10.1.1.1", "10.66.0.5"}, "empty-beside": {"", "10.66.0.5"}, "trailing-comma": {"10.66.0.5,"},
+		"port": {"10.66.0.5:50000"}, "brackets": {"[fd00:66::5]"}, "port6": {"[fd00:66::5]:50000"}, "zone": {"fe80::1%eth0"}, "zoned-ordinary": {"fd00:66::5%eth0"},
+		"spaced": {" 10.66.0.5"}, "newline": {"10.66.0.5\n"}, "network": {"10.66.0.0/24"}, "word": {"unknown"}, "hidden": {"_hidden"}, "name": {"laptop.lan"},
+		"short": {"10.66.5"}, "padded": {"010.066.000.005"}, "number": {"172097541"}, "forwarded": {"for=10.66.0.5"},
+		"loopback": {"127.0.0.1"}, "loopback6": {"::1"}, "mapped-loopback": {"::ffff:127.0.0.1"}, "unspecified": {"0.0.0.0"}, "unspecified6": {"::"},
+		"multicast": {"224.0.0.1"}, "broadcast": {"255.255.255.255"}, "link-local": {"169.254.1.1"}, "link-local6": {"fe80::1"},
+	} {
+		if addr, ok := Forwarded(said); ok {
+			t.Fatalf("%s: %q was believed as %v", name, said, addr)
+		}
+	}
+}
+
+// Behind a gate each person has the room a connection of their own would have.
+func TestPeopleBehindAGateHaveTheirOwnRoom(t *testing.T) {
+	p := NewPeople()
+	one, other := netip.MustParseAddr("fd00:66::5"), netip.MustParseAddr("fd00:66:0:1::5")
+	var leave []func()
+	for i := range PerSource {
+		from := one
+		if i%2 == 1 {
+			from = netip.MustParseAddr("fd00:66::6") // one /64, one person
+		}
+		done, ok := p.Enter(from)
+		if !ok {
+			t.Fatalf("request %d was refused", i)
+		}
+		leave = append(leave, done)
+	}
+	if _, ok := p.Enter(one); ok {
+		t.Fatal("one person passed their limit")
+	}
+	done, ok := p.Enter(other)
+	if !ok {
+		t.Fatal("one person took another's room")
+	}
+	done()
+	leave[0]()
+	if done, ok = p.Enter(one); !ok {
+		t.Fatal("a request that ended still counts")
+	}
+	done()
+	for _, done := range leave[1:] {
+		done()
+	}
+	if p.room.count != 0 || len(p.room.open) != 0 {
+		t.Fatalf("%d requests of %d people are left over", p.room.count, len(p.room.open))
+	}
 }
 
 func TestWrapRefusesBadLimits(t *testing.T) {
@@ -204,11 +331,14 @@ func TestWrapRefusesBadLimits(t *testing.T) {
 	}
 	defer inner.Close()
 	one := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+	none := netip.Addr{}
 	for name, wrap := range map[string]func() (*Listener, error){
-		"nil":        func() (*Listener, error) { return Wrap(nil, one, 1, 1) },
-		"no-sources": func() (*Listener, error) { return Wrap(inner, nil, 1, 1) },
-		"zero":       func() (*Listener, error) { return Wrap(inner, one, 0, 1) },
-		"total":      func() (*Listener, error) { return Wrap(inner, one, 2, 1) },
+		"nil":          func() (*Listener, error) { return Wrap(nil, one, none, Limits{1, 1, 1}) },
+		"no-sources":   func() (*Listener, error) { return Wrap(inner, nil, none, Limits{1, 1, 1}) },
+		"zero":         func() (*Listener, error) { return Wrap(inner, one, none, Limits{0, 1, 1}) },
+		"total":        func() (*Listener, error) { return Wrap(inner, one, none, Limits{2, 2, 1}) },
+		"small-gate":   func() (*Listener, error) { return Wrap(inner, one, none, Limits{2, 1, 3}) },
+		"gate-outside": func() (*Listener, error) { return Wrap(inner, one, netip.MustParseAddr("10.8.0.1"), Limits{1, 2, 3}) },
 	} {
 		if _, e := wrap(); e == nil {
 			t.Fatalf("%s wrap accepted", name)
@@ -237,13 +367,13 @@ func TestExposureNeedsNetworksAndASpecificAddress(t *testing.T) {
 		{"192.168.1.10:443", "192.168.1.0/24", "keybash.lan", "8443", "https://keybash.lan:8443"},
 		{"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "8443", "https://keybash.lan:8443"},
 	} {
-		origin, sources, e := Exposure(valid.listen, valid.allow, valid.name, valid.port)
-		if e != nil || origin != valid.origin || (sources == nil) != (valid.allow == "") {
-			t.Fatalf("%s with %q, %q and port %q refused or misread: %q", valid.listen, valid.allow, valid.name, valid.port, origin)
+		exposed, e := Exposure(Settings{Listen: valid.listen, AllowFrom: valid.allow, ServerName: valid.name, BrowserPort: valid.port})
+		if e != nil || exposed.Origin != valid.origin || (exposed.Sources == nil) != (valid.allow == "") || exposed.Gate.IsValid() {
+			t.Fatalf("%s with %q, %q and port %q refused or misread: %+v", valid.listen, valid.allow, valid.name, valid.port, exposed)
 		}
 		// What the gateway is given to check is what browsers will send.
-		if host, ok := OriginHost(origin); !ok || host == "" {
-			t.Fatalf("the origin %q is not one a browser writes", origin)
+		if host, ok := OriginHost(exposed.Origin); !ok || host == "" {
+			t.Fatalf("the origin %q is not one a browser writes", exposed.Origin)
 		}
 	}
 	for name, invalid := range map[string][4]string{
@@ -280,8 +410,45 @@ func TestExposureNeedsNetworksAndASpecificAddress(t *testing.T) {
 		"opened-path":       {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "443/login"},
 		"opened-two":        {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "443,8443"},
 	} {
-		if _, _, e := Exposure(invalid[0], invalid[1], invalid[2], invalid[3]); e == nil {
+		if _, e := Exposure(Settings{Listen: invalid[0], AllowFrom: invalid[1], ServerName: invalid[2], BrowserPort: invalid[3]}); e == nil {
 			t.Fatalf("%s exposure accepted", name)
+		}
+	}
+}
+
+// The gate that says who asks is one exact address, among those admitted.
+func TestTheNamedGateIsOneAdmittedAddress(t *testing.T) {
+	const lan, vpn = "192.168.1.10:8443", "10.8.0.1/32"
+	for _, valid := range []struct{ listen, allow, gate string }{
+		{lan, vpn, "10.8.0.1"},
+		{lan, "192.168.1.0/24," + vpn, "10.8.0.1"},
+		{lan, "192.168.1.0/24", "192.168.1.5"},
+		{lan, "192.168.1.10/32", "192.168.1.10"}, // on this host
+		{"[fd00:1::10]:8443", "fd00:1::/64", "fd00:1::1"},
+	} {
+		exposed, e := Exposure(Settings{Listen: valid.listen, AllowFrom: valid.allow, Gate: valid.gate})
+		if e != nil || exposed.Gate.String() != valid.gate {
+			t.Fatalf("%+v refused or misread: %v", valid, exposed.Gate)
+		}
+	}
+	for name, invalid := range map[string]Settings{
+		"not-admitted":  {Listen: lan, AllowFrom: vpn, Gate: "10.8.0.2"},
+		"no-networks":   {Listen: lan, Gate: "10.8.0.1"},
+		"on-loopback":   {Listen: "127.0.0.1:8443", Gate: "127.0.0.1"},
+		"loopback-gate": {Listen: "127.0.0.1:8443", Gate: "10.8.0.1"},
+		"network":       {Listen: lan, AllowFrom: vpn, Gate: "10.8.0.1/32"},
+		"two":           {Listen: lan, AllowFrom: "10.8.0.0/24", Gate: "10.8.0.1,10.8.0.2"},
+		"port":          {Listen: lan, AllowFrom: vpn, Gate: "10.8.0.1:443"},
+		"name":          {Listen: lan, AllowFrom: vpn, Gate: "gate.lan"},
+		"spaced":        {Listen: lan, AllowFrom: vpn, Gate: " 10.8.0.1"},
+		"padded":        {Listen: lan, AllowFrom: vpn, Gate: "10.8.0.01"},
+		"mapped":        {Listen: lan, AllowFrom: vpn, Gate: "::ffff:10.8.0.1"},
+		"another-text":  {Listen: "[fd00:1::10]:8443", AllowFrom: "fd00:1::/64", Gate: "FD00:1::1"},
+		"zone":          {Listen: "[fd00:1::10]:8443", AllowFrom: "fd00:1::/64", Gate: "fd00:1::1%eth0"},
+		"all":           {Listen: lan, AllowFrom: vpn, Gate: "0.0.0.0"},
+	} {
+		if exposed, e := Exposure(invalid); e == nil {
+			t.Fatalf("%s gate accepted: %v", name, exposed.Gate)
 		}
 	}
 }

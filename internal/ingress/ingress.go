@@ -1,7 +1,8 @@
 // Package ingress admits TCP connections to a non-loopback listener: only from
 // networks the operator listed, and only a bounded number at once per source
 // and in total. A refused connection is closed before any TLS or HTTP byte is
-// read. It is not a firewall and does not replace one.
+// read. It is not a firewall and does not replace one. It also reads who a
+// request is from when the operator named a gate that says so.
 package ingress
 
 import (
@@ -23,7 +24,11 @@ const (
 	// PerSource leaves room for several tabs, each with a terminal or desktop
 	// socket, from one machine (or one IPv6 /64).
 	PerSource = 64
-	Total     = 1024
+	// PerGate is what the gate an operator names holds instead, for everybody
+	// behind it: a dozen people at PerSource each. A quarter of Total is left
+	// to whoever does not come through it.
+	PerGate = 768
+	Total   = 1024
 )
 
 // ParseSources reads a comma-separated list of networks such as
@@ -70,21 +75,94 @@ func Source(addr netip.Addr) netip.Addr {
 	return addr
 }
 
+// Forwarded reads who a request is from out of the X-Forwarded-For headers it
+// came with. Only the gate an operator named may be believed about that. It
+// says exactly one ordinary address, without a port: a list also holds what
+// the device wrote itself, and a gate that says nothing leaves nobody to count.
+func Forwarded(said []string) (netip.Addr, bool) {
+	if len(said) != 1 {
+		return netip.Addr{}, false
+	}
+	addr, e := netip.ParseAddr(said[0])
+	if e != nil || addr.Zone() != "" || !addr.Unmap().IsGlobalUnicast() {
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
+}
+
+// unit is what a limit counts by: a Source, or the gate, which is told from
+// the other addresses of its own IPv6 /64.
+type unit struct {
+	addr netip.Addr
+	gate bool
+}
+
+// room counts what each unit holds open, and all of them together.
+type room struct {
+	total int
+	mu    sync.Mutex
+	open  map[unit]int
+	count int
+}
+
+func newRoom(total int) *room { return &room{total: total, open: make(map[unit]int)} }
+
+func (r *room) enter(who unit, limit int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.count >= r.total || r.open[who] >= limit {
+		return false
+	}
+	r.count++
+	r.open[who]++
+	return true
+}
+
+func (r *room) leave(who unit) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.count--
+	if r.open[who]--; r.open[who] == 0 {
+		delete(r.open, who)
+	}
+}
+
+// People counts the requests each person behind a gate has open at once, a
+// terminal's or a desktop's socket among them. Without a gate each of these is
+// a connection of their own, which the Listener counts.
+type People struct{ room *room }
+
+func NewPeople() *People { return &People{newRoom(Total)} }
+
+// Enter lets one more request of addr's in, unless PerSource are open. The
+// caller calls leave once, when the request is over.
+func (p *People) Enter(addr netip.Addr) (leave func(), ok bool) {
+	who := unit{addr: Source(addr)}
+	if !p.room.enter(who, PerSource) {
+		return nil, false
+	}
+	return func() { p.room.leave(who) }, true
+}
+
+// Limits are how many connections a Listener holds at once: from one Source,
+// from the gate, and in all.
+type Limits struct{ Source, Gate, All int }
+
 // Listener wraps an accepted-connection stream with Allowed and the limits.
 type Listener struct {
 	net.Listener
-	sources          []netip.Prefix
-	perSource, total int
-	mu               sync.Mutex
-	open             map[netip.Addr]int
-	count            int
+	sources []netip.Prefix
+	gate    netip.Addr // the zero address: none
+	limits  Limits
+	room    *room
 }
 
-func Wrap(inner net.Listener, sources []netip.Prefix, perSource, total int) (*Listener, error) {
-	if inner == nil || len(sources) == 0 || len(sources) > MaxSources || perSource < 1 || total < perSource {
+func Wrap(inner net.Listener, sources []netip.Prefix, gate netip.Addr, limits Limits) (*Listener, error) {
+	if inner == nil || len(sources) == 0 || len(sources) > MaxSources || gate.IsValid() && !Allowed(sources, gate) ||
+		limits.Source < 1 || limits.Gate < limits.Source || limits.All < limits.Gate {
 		return nil, ErrIngress
 	}
-	return &Listener{Listener: inner, sources: slices.Clone(sources), perSource: perSource, total: total, open: make(map[netip.Addr]int)}, nil
+	return &Listener{Listener: inner, sources: slices.Clone(sources), gate: gate, limits: limits, room: newRoom(limits.All)}, nil
 }
 
 func (l *Listener) Accept() (net.Conn, error) {
@@ -93,40 +171,27 @@ func (l *Listener) Accept() (net.Conn, error) {
 		if e != nil {
 			return nil, e
 		}
-		if source, ok := l.admit(c.RemoteAddr()); ok {
-			return &conn{Conn: c, release: func() { l.release(source) }}, nil
+		if who, ok := l.admit(c.RemoteAddr()); ok {
+			return &conn{Conn: c, release: func() { l.room.leave(who) }}, nil
 		}
 		_ = c.Close()
 	}
 }
 
-func (l *Listener) admit(remote net.Addr) (netip.Addr, bool) {
+func (l *Listener) admit(remote net.Addr) (unit, bool) {
 	tcp, ok := remote.(*net.TCPAddr)
 	if !ok {
-		return netip.Addr{}, false
+		return unit{}, false
 	}
 	addr, ok := netip.AddrFromSlice(tcp.IP)
 	if !ok || tcp.Zone != "" || !Allowed(l.sources, addr) {
-		return netip.Addr{}, false
+		return unit{}, false
 	}
-	source := Source(addr)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.count >= l.total || l.open[source] >= l.perSource {
-		return netip.Addr{}, false
+	who, limit := unit{addr: Source(addr)}, l.limits.Source
+	if addr.Unmap() == l.gate {
+		who, limit = unit{addr: l.gate, gate: true}, l.limits.Gate
 	}
-	l.count++
-	l.open[source]++
-	return source, true
-}
-
-func (l *Listener) release(source netip.Addr) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.count--
-	if l.open[source]--; l.open[source] == 0 {
-		delete(l.open, source)
-	}
+	return who, l.room.enter(who, limit)
 }
 
 type conn struct {
@@ -196,33 +261,53 @@ func OriginHost(text string) (string, bool) {
 	return host, port(number) && origin(host, number) == text
 }
 
-// Exposure checks a gateway's listener and returns the origin browsers use.
-// A loopback listener takes no networks, name or browser port. Any other must
-// be a specific global-unicast address (so never all interfaces) with the
-// networks it admits; its origin is the server name, if given, or the address,
-// with the port people open: the listener's, unless a gate in front of it
-// takes another and browserPort says which.
-func Exposure(listen, allowFrom, serverName, browserPort string) (string, []netip.Prefix, error) {
-	host, opened, e := net.SplitHostPort(listen)
+// Settings are how a gateway is reached, in the operator's words.
+type Settings struct{ Listen, AllowFrom, ServerName, BrowserPort, Gate string }
+
+// Exposed is what they come to: the origin browsers use, and for a listener
+// that is not loopback the networks it admits and the gate it believes about
+// who asks, if one is named.
+type Exposed struct {
+	Origin  string
+	Sources []netip.Prefix
+	Gate    netip.Addr
+}
+
+// Exposure checks a gateway's listener. A loopback one takes no networks,
+// name, browser port or gate. Any other must be a specific global-unicast
+// address (so never all interfaces) with the networks it admits; its origin is
+// the server name, if given, or the address, with the port people open: the
+// listener's, unless a gate in front of it takes another and BrowserPort says
+// which. Gate is that gate's own address, one of those admitted, when it says
+// itself who each request is from (Forwarded).
+func Exposure(s Settings) (Exposed, error) {
+	host, opened, e := net.SplitHostPort(s.Listen)
 	ip, pe := netip.ParseAddr(host)
 	if e != nil || pe != nil || !port(opened) || ip.Zone() != "" || ip.String() != host || ip.Is4In6() {
-		return "", nil, ErrIngress
+		return Exposed{}, ErrIngress
 	}
 	if ip.IsLoopback() {
-		if allowFrom != "" || serverName != "" || browserPort != "" {
-			return "", nil, ErrIngress
+		if s.AllowFrom != "" || s.ServerName != "" || s.BrowserPort != "" || s.Gate != "" {
+			return Exposed{}, ErrIngress
 		}
-		return origin(host, opened), nil, nil
+		return Exposed{Origin: origin(host, opened)}, nil
 	}
-	sources, e := ParseSources(allowFrom)
-	if e != nil || !ip.IsGlobalUnicast() || serverName != "" && !Name(serverName) || browserPort != "" && !port(browserPort) {
-		return "", nil, ErrIngress
+	sources, e := ParseSources(s.AllowFrom)
+	if e != nil || !ip.IsGlobalUnicast() || s.ServerName != "" && !Name(s.ServerName) || s.BrowserPort != "" && !port(s.BrowserPort) {
+		return Exposed{}, ErrIngress
 	}
-	if serverName != "" {
-		host = serverName
+	var gate netip.Addr
+	if s.Gate != "" {
+		gate, e = netip.ParseAddr(s.Gate)
+		if e != nil || gate.String() != s.Gate || gate.Is4In6() || !gate.IsGlobalUnicast() || !Allowed(sources, gate) {
+			return Exposed{}, ErrIngress
+		}
 	}
-	if browserPort != "" {
-		opened = browserPort
+	if s.ServerName != "" {
+		host = s.ServerName
 	}
-	return origin(host, opened), sources, nil
+	if s.BrowserPort != "" {
+		opened = s.BrowserPort
+	}
+	return Exposed{Origin: origin(host, opened), Sources: sources, Gate: gate}, nil
 }

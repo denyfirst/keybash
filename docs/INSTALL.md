@@ -188,6 +188,7 @@ programs and units.
 | `--listen=IP:PORT` | default `127.0.0.1:8443`; another address needs `--allow-from` (`LAN-INGRESS.md`). Never a port the kernel keeps for root, below 1024 unless the host says otherwise |
 | `--allow-from=NETS`, `--server-name=NAME` | exposed listener only |
 | `--browser-port=PORT` | exposed listener only: the port people open, when a gate in front takes another than `--listen`, such as 443. Kept by `upgrade.sh` |
+| `--gate=ADDRESS` | exposed listener only: the one address of a gate that says in `X-Forwarded-For` who each request is from (`LAN-INGRESS.md`, "A gate that says who asks"). Without a gate, leave it out. Kept by `upgrade.sh` |
 | `--target-networks=NETS` | the networks the gateway may reach, such as `192.168.1.0/24`; the kernel denies every other address to its unit. Required without `--catalog`; with one, the default is one host network per server in it. Each must hold every server in the file and touch no protected network, loopback, link-local or metadata address |
 | `--cpu-percent`, `--memory-mib`, `--tasks` | aggregate limits for every Keybash service together. CPU defaults to every processor but one, at least 200% (a desktop at 200% scale keeps more than two busy while it scrolls); memory to half the machine's memory, at least 1024 MiB (such a desktop peaks near 700 MB with the graphics pipeline); tasks 512. `upgrade.sh` can change them later |
 | `--gateway-id`, `--worker-id` | otherwise picked |

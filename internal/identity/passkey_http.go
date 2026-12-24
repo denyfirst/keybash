@@ -280,14 +280,14 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 401)
 		return
 	}
-	raw, e := l.issueLocked(name, requestToken(r))
+	raw, e := l.issueLocked(name, source, requestToken(r))
 	if e != nil {
 		identityError(w, e)
 		return
 	}
 	newID, _ := tokenID(raw)
 	signedIn := l.sessions[newID]
-	signedIn.stage, signedIn.source = "ready", source
+	signedIn.stage = "ready"
 	// The passkey proved the person and their device just now.
 	signedIn.reauthUntil = now.Add(freshProof)
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
@@ -473,11 +473,11 @@ func (l *Lab) removePasskeyLocked(w http.ResponseWriter, r *http.Request, s *ses
 func (l *Lab) reissueLocked(w http.ResponseWriter, s *session, until time.Time) {
 	name, source := s.username, s.source
 	l.refreshLocked(name)
-	raw, e := l.issueLocked(name, "")
+	raw, e := l.issueLocked(name, source, "")
 	if e == nil {
 		newID, _ := tokenID(raw)
 		again := l.sessions[newID]
-		again.stage, again.source, again.reauthUntil = "ready", source, until
+		again.stage, again.reauthUntil = "ready", until
 	}
 	l.mu.Unlock()
 	if e != nil {

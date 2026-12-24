@@ -24,10 +24,10 @@ type Config struct {
 	MemoryMiB                         uint64
 	Tasks                             uint64
 	// The gateway's listener: loopback by default, or an exposed LAN/VPN
-	// address with the networks it admits, an optional server name and the
-	// port people open, held to exactly the rules the gateway itself applies
-	// (ingress.Exposure).
-	Listen, AllowFrom, ServerName, BrowserPort string
+	// address with the networks it admits, an optional server name, the port
+	// people open and the gate that says who asks, held to exactly the rules
+	// the gateway itself applies (ingress.Exposure).
+	Listen, AllowFrom, ServerName, BrowserPort, Gate string
 	// The networks the gateway may reach, as root set them. When given, the
 	// gateway unit denies every other address in the kernel, so the gateway's
 	// own checks no longer stand alone. Empty keeps an older install's unit
@@ -53,7 +53,7 @@ func (c Config) Valid() bool {
 			return false
 		}
 	}
-	if _, _, err := ingress.Exposure(c.Listen, c.AllowFrom, c.ServerName, c.BrowserPort); err != nil {
+	if _, err := ingress.Exposure(ingress.Settings{Listen: c.Listen, AllowFrom: c.AllowFrom, ServerName: c.ServerName, BrowserPort: c.BrowserPort, Gate: c.Gate}); err != nil {
 		return false
 	}
 	if c.TargetNetworks != "" {
@@ -86,6 +86,9 @@ func Render(c Config) (map[string]string, error) {
 	}
 	if c.BrowserPort != "" {
 		exposed += " --browser-port=" + c.BrowserPort
+	}
+	if c.Gate != "" {
+		exposed += " --gate=" + c.Gate
 	}
 	// Allowed beside loopback: the networks the listener admits and the
 	// networks servers are in. systemd enforces both directions in the kernel.

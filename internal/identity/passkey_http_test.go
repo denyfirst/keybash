@@ -29,7 +29,7 @@ type passkeyLab struct {
 	codes recoveryCodes // alice's recovery codes
 }
 
-func newPasskeyLab(t *testing.T, origin string) *passkeyLab {
+func newPasskeyLab(t *testing.T, origin string, options ...Option) *passkeyLab {
 	t.Helper()
 	s, _, _, code := custodyFixture(t)
 	now := time.Now()
@@ -38,7 +38,7 @@ func newPasskeyLab(t *testing.T, origin string) *passkeyLab {
 		t.Fatal("fixture account failed")
 	}
 	_, seed, codes := enrollFixture(t, s, "alice", now)
-	l, e := NewPersistent(origin, s, FromSources([]netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}))
+	l, e := NewPersistent(origin, s, append(options, FromSources([]netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}))...)
 	if e != nil {
 		t.Fatal("persistent lab refused")
 	}
@@ -56,6 +56,7 @@ func (f *passkeyLab) advance(d time.Duration) { advance(f.l, f.now, d) }
 type passkeyClient struct {
 	f       *passkeyLab
 	from    string
+	said    []string // the X-Forwarded-For headers it comes with
 	cookies map[string]*http.Cookie
 	csrf    string
 }
@@ -73,6 +74,9 @@ func (c *passkeyClient) call(method, path, body string) *httptest.ResponseRecord
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Keybash-Request", "1")
 	r.Header.Set("X-Keybash-CSRF", c.csrf)
+	for _, said := range c.said {
+		r.Header.Add("X-Forwarded-For", said)
+	}
 	for _, cookie := range c.cookies {
 		r.AddCookie(cookie)
 	}

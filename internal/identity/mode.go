@@ -146,9 +146,9 @@ func (s *Store) setMode(actor, to string, choosing bool, note activityEntry) err
 // teamForNewPerson shows the team pages when a second person gets an
 // account: in Personal mode, or before the question is answered, nobody's
 // access may be out of the administrator's sight. It is called in the
-// transaction that makes the account, and records the move; actor is empty
-// for the server's console.
-func (s *Store) teamForNewPerson(tx *bolt.Tx, now time.Time, actor string) error {
+// transaction that makes the account, and records the move: by actor, from
+// source, or with both empty for the server's console.
+func (s *Store) teamForNewPerson(tx *bolt.Tx, now time.Time, actor, source string) error {
 	mode, revision, e := s.mode(tx)
 	if e != nil || mode == modeTeam {
 		// A record that cannot be read shows as a team already.
@@ -157,7 +157,7 @@ func (s *Store) teamForNewPerson(tx *bolt.Tx, now time.Time, actor string) error
 	if e = s.putMode(tx, modeTeam, revision); e != nil {
 		return e
 	}
-	return s.appendActivity(tx, now, activityEntry{Time: now.Unix(), Kind: "mode-changed", Actor: actor, Detail: map[string]string{"to": modeTeam}})
+	return s.appendActivity(tx, now, activityEntry{Time: now.Unix(), Kind: "mode-changed", Actor: actor, Source: source, Detail: map[string]string{"to": modeTeam}})
 }
 
 // modeHTTP serves the one question and the moves, to administrators only:

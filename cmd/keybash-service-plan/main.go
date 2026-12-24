@@ -27,6 +27,7 @@ func main() {
 	flag.StringVar(&c.AllowFrom, "allow-from", "", "networks an exposed gateway admits")
 	flag.StringVar(&c.ServerName, "server-name", "", "DNS name browsers use for an exposed gateway")
 	flag.StringVar(&c.BrowserPort, "browser-port", "", "port people open for an exposed gateway, when a gate in front of it takes another than --listen")
+	flag.StringVar(&c.Gate, "gate", "", "address of a gate that says in X-Forwarded-For who each request is from")
 	flag.StringVar(&c.TargetNetworks, "target-networks", "", "networks the gateway may reach; the kernel denies every other address")
 	output := flag.String("output", "", "new staging directory; must not exist")
 	flag.Parse()

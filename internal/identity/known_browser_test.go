@@ -515,7 +515,7 @@ func TestASignInOutlivesTheSessionItReplaces(t *testing.T) {
 				l.mu.Lock()
 				clear(l.attempts)
 				l.refreshLocked("alice")
-				previous, e := l.issueLocked("alice", "")
+				previous, e := l.issueLocked("alice", "", "")
 				if e != nil {
 					l.mu.Unlock()
 					t.Fatal("fixture session refused")

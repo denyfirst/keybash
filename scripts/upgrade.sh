@@ -155,7 +155,7 @@ for word in ${pre}; do
 done
 for word in ${start}; do
   case "${word}" in
-    --listen=* | --allow-from=* | --server-name=* | --browser-port=*)
+    --listen=* | --allow-from=* | --server-name=* | --browser-port=* | --gate=*)
       printf '%s\n' "${word#*=}" | grep -Eqx '[][A-Za-z0-9.:,/_-]{1,255}' || refuse "unexpected setting in the gateway unit: ${word}"
       case "${word}" in --listen=*) listen="${word#*=}" ;; *) exposure="${exposure} ${word}" ;; esac
       ;;

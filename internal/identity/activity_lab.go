@@ -119,8 +119,8 @@ func (l *Lab) personNoteLocked(s *session, kind, person string) activityEntry {
 
 // keyUsedNote records that a key made here opened its first session: the
 // server took it, so its line is on the server.
-func (l *Lab) keyUsedNote(owner, server, account string) activityEntry {
-	return activityEntry{Time: l.now().Unix(), Kind: "account-key-used", Actor: owner, Server: server, Account: account}
+func (l *Lab) keyUsedNote(lease *remoteLease) activityEntry {
+	return activityEntry{Time: l.now().Unix(), Kind: "account-key-used", Actor: lease.owner, Server: lease.target, Account: lease.accountID, Source: lease.source}
 }
 
 // sessionRecord is a session's start, kept to write its end.

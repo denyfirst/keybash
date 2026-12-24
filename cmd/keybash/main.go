@@ -101,10 +101,12 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	flags.SetOutput(io.Discard)
 	data := flags.String("data", "", "existing owned 0700 data directory")
 	key := flags.String("key-file", "", "separate owned 0600 instance key path")
-	address := flags.String("listen", "127.0.0.1:8443", "numeric TLS listener address; loopback unless --allow-from is given")
-	allowFrom := flags.String("allow-from", "", "networks an exposed listener admits, e.g. 192.168.1.0/24")
-	serverName := flags.String("server-name", "", "DNS name browsers use for an exposed listener; its TLS certificate must cover it")
-	browserPort := flags.String("browser-port", "", "port people open for an exposed listener, when a gate in front of it takes another than --listen")
+	var reached ingress.Settings
+	flags.StringVar(&reached.Listen, "listen", "127.0.0.1:8443", "numeric TLS listener address; loopback unless --allow-from is given")
+	flags.StringVar(&reached.AllowFrom, "allow-from", "", "networks an exposed listener admits, e.g. 192.168.1.0/24")
+	flags.StringVar(&reached.ServerName, "server-name", "", "DNS name browsers use for an exposed listener; its TLS certificate must cover it")
+	flags.StringVar(&reached.BrowserPort, "browser-port", "", "port people open for an exposed listener, when a gate in front of it takes another than --listen")
+	flags.StringVar(&reached.Gate, "gate", "", "address of a gate in front of an exposed listener that says in X-Forwarded-For who each request is from")
 	cert := flags.String("tls-cert", "", "operator TLS certificate path")
 	tlsKey := flags.String("tls-key", "", "operator TLS private key path")
 	lost := flags.Bool("lost-mfa", false, "offline recovery also clears a lost factor")
@@ -118,7 +120,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	targetNetworks := flags.String("target-networks", "", "networks the gateway may reach; every catalog server must lie inside them")
 	printNetworks := flags.Bool("print-host-networks", false, "check-targets: print one host network per catalog server address")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || (*lost || *admin) && command != "account-recover" || (*out != "") != (command == "backup") || (*in != "") != (command == "restore") ||
-		(*allowFrom != "" || *serverName != "" || *browserPort != "") && !strings.HasPrefix(command, "serve-") && command != "check-tls" || *sshOnlyCatalog && command != "check-targets" ||
+		(reached.AllowFrom != "" || reached.ServerName != "" || reached.BrowserPort != "" || reached.Gate != "") && !strings.HasPrefix(command, "serve-") && command != "check-tls" || *sshOnlyCatalog && command != "check-targets" ||
 		*targetNetworks != "" && command != "check-targets" && command != "serve-ssh-lab" && command != "serve-remote-lab" ||
 		*printNetworks && (command != "check-targets" || *targetNetworks != "") {
 		return refused
@@ -159,17 +161,17 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		// gateway loads it and covers the origin browsers will use, now.
 		validFlags := true
 		flags.Visit(func(f *flag.Flag) {
-			validFlags = validFlags && (f.Name == "tls-cert" || f.Name == "tls-key" || f.Name == "listen" || f.Name == "allow-from" || f.Name == "server-name" || f.Name == "browser-port")
+			validFlags = validFlags && (f.Name == "tls-cert" || f.Name == "tls-key" || f.Name == "listen" || f.Name == "allow-from" || f.Name == "server-name" || f.Name == "browser-port" || f.Name == "gate")
 		})
-		origin, _, e := ingress.Exposure(*address, *allowFrom, *serverName, *browserPort)
+		exposed, e := ingress.Exposure(reached)
 		if !validFlags || e != nil || *cert == "" || *tlsKey == "" {
 			return refused
 		}
 		pair, e := tls.LoadX509KeyPair(*cert, *tlsKey)
-		if e != nil || !covers(pair, origin, time.Now()) {
+		if e != nil || !covers(pair, exposed.Origin, time.Now()) {
 			return refused
 		}
-		_, e = fmt.Fprintf(output, "TLS certificate valid for %s.\n", origin)
+		_, e = fmt.Fprintf(output, "TLS certificate valid for %s.\n", exposed.Origin)
 		return e
 	}
 	if *data == "" || *key == "" || command != "serve-ssh-lab" && command != "serve-remote-lab" && (*catalog != "" || *manager != "" || *rdpManager != "") || command != "serve-remote-lab" && *rdpManager != "" {
@@ -295,7 +297,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		}
 		return e
 	case "serve-lab", "serve-ssh-lab", "serve-remote-lab":
-		origin, sources, e := ingress.Exposure(*address, *allowFrom, *serverName, *browserPort)
+		exposed, e := ingress.Exposure(reached)
 		if e != nil || *cert == "" || *tlsKey == "" {
 			return refused
 		}
@@ -305,15 +307,18 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		}
 		// An exposed origin must be one the certificate covers, today; a loopback
 		// lab keeps its operator-managed certificate as before.
-		if sources != nil && !covers(pair, origin, time.Now()) {
+		if exposed.Sources != nil && !covers(pair, exposed.Origin, time.Now()) {
 			return refused
 		}
 		// Administrators may ask the update checker install.sh set up, and
 		// alerts go out through the sender it set up (ADR 0024); on a host
 		// without them, a check or a test says so and nothing else changes.
 		options := []identity.Option{identity.CheckReleases(updates.Socket), identity.SendAlerts(alerts.Socket)}
-		if sources != nil {
-			options = append(options, identity.FromSources(sources))
+		if exposed.Sources != nil {
+			options = append(options, identity.FromSources(exposed.Sources))
+		}
+		if exposed.Gate.IsValid() {
+			options = append(options, identity.BehindGate(exposed.Gate))
 		}
 		if webServers != nil {
 			options = append(options, webServers)
@@ -327,15 +332,15 @@ func run(args []string, input io.Reader, output io.Writer) error {
 				// journal through standard error (identity.Journal).
 				options = append(options, identity.WatchCertificates(time.Hour), identity.Journal(os.Stderr))
 			}
-			lab, e = identity.NewRemoteLabWithLimits(origin, store, targets, sshtransport.ManagerWorker{SocketPath: *manager}, worker, limits, options...)
+			lab, e = identity.NewRemoteLabWithLimits(exposed.Origin, store, targets, sshtransport.ManagerWorker{SocketPath: *manager}, worker, limits, options...)
 		} else {
-			lab, e = identity.NewPersistent(origin, store, options...)
+			lab, e = identity.NewPersistent(exposed.Origin, store, options...)
 		}
 		if e != nil {
 			return refused
 		}
 		defer lab.Close()
-		listener, e := listen(*address, sources)
+		listener, e := listen(reached.Listen, exposed)
 		if e != nil {
 			return refused
 		}
@@ -396,13 +401,13 @@ func covers(pair tls.Certificate, origin string, now time.Time) bool {
 }
 
 // listen opens the TCP listener; an exposed one admits only its networks,
-// within the per-source and total connection limits.
-func listen(address string, sources []netip.Prefix) (net.Listener, error) {
+// within the connection limits for a source, for the gate and for all.
+func listen(address string, exposed ingress.Exposed) (net.Listener, error) {
 	listener, e := net.Listen("tcp", address)
-	if e != nil || sources == nil {
+	if e != nil || exposed.Sources == nil {
 		return listener, e
 	}
-	wrapped, e := ingress.Wrap(listener, sources, ingress.PerSource, ingress.Total)
+	wrapped, e := ingress.Wrap(listener, exposed.Sources, exposed.Gate, ingress.Limits{Source: ingress.PerSource, Gate: ingress.PerGate, All: ingress.Total})
 	if e != nil {
 		_ = listener.Close()
 		return nil, e
