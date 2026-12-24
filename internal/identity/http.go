@@ -48,7 +48,7 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		previous := requestToken(r)
-		raw, err := l.loginFrom(r.Context(), l.source(r), fields["username"], fields["password"], previous)
+		raw, err := l.loginFrom(r.Context(), l.source(r), "", fields["username"], fields["password"], previous)
 		clear(fields)
 		if err != nil {
 			identityError(w, err)

@@ -262,8 +262,11 @@ try {
   await page.locator('#stepup-dialog').waitFor({ state: 'visible' }); await page.locator('#stepup-cancel').click(); await page.locator('#notice').filter({ hasText: 'Confirmation cancelled' }).waitFor(); await settled();
   assert(!(await page.locator('#recovery').isVisible()));
   const cookie = (await context.cookies()).find(c => c.name === '__Host-keybash-session'); assert(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Strict');
+  // The browser is known for 30 days (ADR 0028), also once signed out.
+  const known = async () => (await context.cookies()).find(c => c.name === '__Host-keybash-browser');
+  const mark = await known(), days = (mark?.expires - Date.now() / 1000) / 86400; assert(mark?.secure && mark.httpOnly && mark.sameSite === 'Strict' && days > 29 && days < 30.1, 'a signed-in browser is not known for 30 days');
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0); assert.equal(await page.evaluate(() => document.cookie), '');
-  await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login'); await login(); await page.locator('#challenge').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login'); assert.equal((await known())?.value, mark.value, 'signing out forgot the browser'); await login(); await page.locator('#challenge').waitFor({ state: 'visible' }); await settled();
   await alone(); await checkBackdrop(page, 'print', 'the code page'); await page.locator('#focus-logout').click(); await page.waitForURL(config.Origin + '/login'); await login(); await page.locator('#challenge').waitFor({ state: 'visible' });
   assert.equal((await page.request.get(config.Origin + '/api/access')).status(), 403);
   // The code is typed straight into the six boxes, with no click into them, and

@@ -356,7 +356,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			refuse(w, 400)
 			return
 		}
-		raw, e := l.loginFrom(r.Context(), l.source(r), fields["username"], fields["password"], requestToken(r))
+		raw, e := l.loginFrom(r.Context(), l.source(r), cookieValue(r, browserCookie), fields["username"], fields["password"], requestToken(r))
 		clear(fields)
 		if e != nil {
 			identityError(w, e)
@@ -515,12 +515,15 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		}
 		raw, codes, e := l.confirmEnrollmentLocked(id, fields["code"])
 		clear(fields)
+		if e == nil {
+			http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
+			l.rememberBrowserLocked(w, s.owner)
+		}
 		l.mu.Unlock()
 		if e != nil {
 			identityError(w, e)
 			return
 		}
-		http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
 		jsonReply(w, struct {
 			Codes recoveryCodes `json:"codes"`
 		}{codes})
@@ -535,12 +538,15 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		}
 		raw, e := l.finishFactorLocked(id, fields["code"])
 		clear(fields)
+		if e == nil {
+			http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
+			l.rememberBrowserLocked(w, s.owner)
+		}
 		l.mu.Unlock()
 		if e != nil {
 			identityError(w, e)
 			return
 		}
-		http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
 		w.WriteHeader(204)
 		return
 	}
@@ -770,6 +776,11 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.SetCookie(w, sessionCookie("", -1))
+		// Every browser this person used is unknown now, but for the one that
+		// just showed the old password and, within ten minutes, a factor.
+		l.mu.Lock()
+		l.rememberBrowserLocked(w, s.owner)
+		l.mu.Unlock()
 		w.WriteHeader(204)
 	case r.URL.Path == "/api/mfa/reset" && r.Method == "POST":
 		if _, ok := readFields(w, r, 1024); !ok {
