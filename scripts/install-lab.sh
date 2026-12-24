@@ -22,7 +22,13 @@ reset_host() {
     sudo -n groupdel "${account}" 2>/dev/null || true
   done
 }
-trap 'reset_host; sudo -n rm -rf -- "${work}"' EXIT
+forward=''
+no_forward() {
+  # shellcheck disable=SC2086 # forward holds this script's own rule
+  test -z "${forward}" || sudo -n iptables -t nat -D ${forward} || true
+  forward=''
+}
+trap 'no_forward; reset_host; sudo -n rm -rf -- "${work}"' EXIT
 installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-alerts.socket'
 
 stage="${work}/stage"
@@ -33,6 +39,7 @@ else
 fi
 "${stage}/bin/keybash-test-tls" --address 127.0.0.1 --output "${work}/tls" >/dev/null
 "${stage}/bin/keybash-test-tls" --name other.lan --output "${work}/other-tls" >/dev/null
+"${stage}/bin/keybash-test-tls" --name keybash.lan --output "${work}/gate-tls" >/dev/null
 "${stage}/bin/keybash-test-tls" --name rdp.invalid --output "${work}/rdp-tls" >/dev/null
 ssh-keygen -q -t ed25519 -N '' -C '' -f "${work}/host"
 hostkey="$(cut -d ' ' -f 1,2 "${work}/host.pub")"
@@ -80,6 +87,38 @@ no_networks_refused() {
   refused "$1" "$2" --stage="${stage}" --tls-cert="${work}/tls/cert.pem" --tls-key="${work}/tls/key.pem" &&
     grep -q '^install refused: name the networks your servers are in, for example --target-networks=' "${work}/refused.err"
 }
+# The gateway has none of root's rights, so a port the kernel keeps for root is
+# refused by name, before any change.
+root_port_refused() {
+  refused "$1" "$2" --stage="${stage}" --tls-cert="${work}/tls/cert.pem" --tls-key="${work}/tls/key.pem" --target-networks=10.44.0.0/24 --listen=127.0.0.1:443 &&
+    grep -q '^install refused: the gateway cannot listen on port 443: .* add --browser-port=443$' "${work}/refused.err"
+}
+# An install behind a gate: people open https://keybash.lan, port 443, and the
+# gate passes them to this host's own address on 8443. curl stands in for the
+# browser and the gate: it sends the Host a browser sends for 443.
+own_address="$(ip -o -4 route get 192.0.2.1 | sed -n 's/.* src \([0-9.]*\) .*/\1/p')"
+test -n "${own_address}"
+gate="--stage=${stage} --tls-cert=${work}/gate-tls/cert.pem --tls-key=${work}/gate-tls/key.pem --target-networks=10.44.0.0/24 --listen=${own_address}:8443 --allow-from=${own_address}/32 --server-name=keybash.lan"
+through_gate() {
+  curl --silent --show-error --cacert "${work}/gate-tls/ca.pem" --connect-to "::${own_address}:8443" -o /dev/null -w '%{http_code}' "$@"
+}
+gate_serves() {
+  test "$(through_gate https://keybash.lan/login)" = 200 && test "$(through_gate https://keybash.lan:8443/login)" = 403 &&
+    test "$(through_gate -H 'Host: keybash.lan:443' https://keybash.lan/login)" = 403 &&
+    grep -q -- ' --server-name=keybash.lan --browser-port=443 --target-networks=10.44.0.0/24$' /etc/systemd/system/keybash-gateway.service
+}
+# shellcheck disable=SC2086 # gate holds fixed, space-free lab paths and one address
+gate_install_ok() {
+  sudo -n sh "$1" ${gate} --browser-port=443 >"${work}/install.out" 2>"${work}/install.err" &&
+    grep -q '^Keybash is installed and running at https://keybash.lan$' "${work}/install.out" &&
+    grep -q '^Open https://keybash.lan/login and create the first account' "${work}/install.out" && gate_serves
+}
+gate_failed() {
+  echo "$1" >&2
+  cat "${work}/install.err" >&2
+  sudo -n journalctl --no-pager -n 60 -u keybash-gateway.service >&2 || true
+  exit 1
+}
 bare_install_ok() {
   if ! sudo -n sh "$1" --stage="${stage}" --tls-cert="${work}/tls/cert.pem" --tls-key="${work}/tls/key.pem" --target-networks=10.44.0.0/24 >"${work}/install.out" 2>"${work}/install.err"; then
     cat "${work}/install.err" >&2
@@ -102,6 +141,10 @@ fi
   refused lan-without-networks scripts/install.sh ${base} --listen=192.0.2.10:8443
   refused all-interfaces scripts/install.sh ${base} --listen=0.0.0.0:8443 --allow-from=192.0.2.0/24
   refused injected-name scripts/install.sh ${base} --listen=192.0.2.10:8443 --allow-from=192.0.2.0/24 '--server-name=keybash.lan --tls-key=/tmp/x'
+  root_port_refused root-port scripts/install.sh || { echo 'a port only root can take was not refused by name' >&2; cat "${work}/refused.err" >&2; exit 1; }
+  refused loopback-browser-port scripts/install.sh ${base} --browser-port=443
+  refused padded-browser-port scripts/install.sh ${gate} --browser-port=0443
+  refused injected-browser-port scripts/install.sh ${gate} '--browser-port=443 --tls-key=/tmp/x'
   refused tiny-cpu scripts/install.sh ${base} --cpu-percent=5
   refused word-in-limit scripts/install.sh ${base} '--tasks=512 --output=/etc'
   refused nobody-id scripts/install.sh ${base} --gateway-id=65534
@@ -603,6 +646,36 @@ serves
 reset_host
 echo 'A new install with no server file starts inside its named networks, and an upgrade keeps them'
 
+# Behind a gate: the address people open has no port, and only that address is
+# answered. The first account is made through it, and an upgrade keeps it.
+gate_install_ok scripts/install.sh || gate_failed 'an install behind a gate does not answer at the address people open'
+bootstrap="$(sed -n 's/^Bootstrap code (first account, valid 15 minutes): \([A-Za-z0-9_-]\{43\}\)$/\1/p' "${work}/install.out")"
+through_gate_post() {
+  through_gate -H "Origin: $1" -H 'X-Keybash-Request: 1' -H 'Content-Type: application/json' --data "$3" "https://keybash.lan$2"
+}
+first_account="{\"code\":\"${bootstrap}\",\"username\":\"installlab\",\"password\":\"Install lab synthetic passphrase 42!\"}"
+sign_in='{"username":"installlab","password":"Install lab synthetic passphrase 42!"}'
+test "$(through_gate_post https://keybash.lan:443 /api/bootstrap "${first_account}")" = 403
+test "$(through_gate_post https://keybash.lan:8443 /api/bootstrap "${first_account}")" = 403
+test "$(through_gate_post https://keybash.lan /api/bootstrap "${first_account}")" = 204
+unset bootstrap first_account
+# The host's own firewall is such a gate too: here port 443 is really open.
+forward="OUTPUT -p tcp -d ${own_address} --dport 443 -j DNAT --to-destination ${own_address}:8443"
+# shellcheck disable=SC2086 # the rule's words
+sudo -n iptables -t nat -A ${forward}
+status="$(curl --silent --show-error --cacert "${work}/gate-tls/ca.pem" --resolve "keybash.lan:443:${own_address}" -o /dev/null -w '%{http_code} %{remote_port}' https://keybash.lan/login)" || true
+no_forward
+test "${status}" = '200 443' || { echo "https://keybash.lan on port 443 answered ${status}" >&2; exit 1; }
+# Refusing direction: an upgrader that does not know the port must not go on.
+fresh_upgrader
+mutate_upgrader ' | --browser-port=*)' ')'
+if upgrade_ok "${work}/upgrader.sh" "${stage_b}" 2>/dev/null; then escaped_upgrade forget-browser-port; fi
+upgrade_ok scripts/upgrade.sh "${stage_b}"
+gate_serves || { echo 'an upgrade lost the port people open' >&2; exit 1; }
+test "$(through_gate_post https://keybash.lan /api/session "${sign_in}")" = 204
+reset_host
+echo 'Behind a gate, an install answers at https://keybash.lan alone, and an upgrade keeps it'
+
 # Mutations on a copy of the installer, never the repository file. Each must
 # make the check above that it targets fail; the host is reset after each.
 fresh_mutant() { cp scripts/install.sh "${work}/mutant.sh"; }
@@ -616,10 +689,21 @@ escaped() { echo "installer mutation escaped: $1" >&2; exit 1; }
 
 # Refusing direction: a wrong certificate must stop the install first.
 fresh_mutant
-mutate '"${stage}/bin/keybash" check-tls ' 'true '
+mutate '"${stage}/bin/keybash" check-tls ' 'sh -c "echo TLS certificate valid for https://127.0.0.1:8443." '
 if refused other-name-certificate "${work}/mutant.sh" --stage="${stage}" --catalog="${catalog}" --tls-cert="${work}/other-tls/cert.pem" --tls-key="${work}/other-tls/key.pem" >/dev/null 2>&1; then
   escaped skip-tls-check
 fi
+reset_host
+# Refusing direction: a port only root can take must stop the install before
+# its first change, not leave a gateway that cannot start.
+fresh_mutant
+mutate 'test "${listen##*:}" -ge "${first}" ||' 'true ||'
+if root_port_refused root-port "${work}/mutant.sh" >/dev/null 2>&1; then escaped skip-port-check; fi
+reset_host
+# Accepting direction: the port people open must reach the gateway.
+fresh_mutant
+mutate 'set -- "$@" --browser-port="${opened}"' 'true'
+if gate_install_ok "${work}/mutant.sh"; then escaped drop-browser-port; fi
 reset_host
 if test -z "${runtime}"; then
   fresh_mutant

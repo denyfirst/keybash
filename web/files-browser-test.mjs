@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 const config = JSON.parse(readFileSync(0, 'utf8'));
-assert.equal(new URL(config.Origin).hostname, '127.0.0.1');
-const browser = await chromium.launch({ headless: true, args: ['--disable-3d-apis'], ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
+// Reached by a name on port 443, as behind a gate: the browser maps
+// keybash.test to the test's own loopback server and its port.
+assert.equal(config.Origin, 'https://keybash.test'); assert.match(config.Address, /^127\.0\.0\.1:\d+$/);
+const browser = await chromium.launch({ headless: true, args: ['--disable-3d-apis', `--host-resolver-rules=MAP keybash.test ${config.Address}`], ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
 const context = await browser.newContext({ ignoreHTTPSErrors: true, acceptDownloads: true, viewport: { width: 1280, height: 900 } });
 const page = await context.newPage(); const errors = [], external = [];
 context.on('page', opened => { opened.on('pageerror', error => errors.push(error.name)); });
@@ -23,7 +25,7 @@ function otp(seed, counter) {
 }
 async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled); }
 const fixture = async path => {
-  const response = await context.request.post(config.Origin + path, { headers: { 'X-Fixture-Control': config.Control } });
+  const response = await context.request.post('https://' + config.Address + path, { headers: { 'X-Fixture-Control': config.Control } });
   assert.equal(response.status(), 200, `fixture ${path}`);
   return response.json();
 };
@@ -306,7 +308,8 @@ try {
   // A page counting by this browser's clock would say the end has come.
   let shift = 0;
   await files.route(config.Origin + '/api/access', async route => {
-    const response = await route.fetch(), rows = await response.json(), date = Date.parse(response.headers().date) - 3600e3;
+    // This answer comes through Node, which does not know the browser's map.
+    const response = await route.fetch({ url: `https://${config.Address}/api/access`, headers: { ...route.request().headers(), host: 'keybash.test' } }), rows = await response.json(), date = Date.parse(response.headers().date) - 3600e3;
     for (const row of rows) if (row.account === account) { if (shift) row.until = Math.floor(date / 1000) + shift; else delete row.until; }
     await route.fulfill({ response, headers: { ...response.headers(), date: new Date(date).toUTCString() }, body: JSON.stringify(rows) });
   });

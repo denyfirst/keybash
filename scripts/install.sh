@@ -14,7 +14,7 @@ export PATH
 
 refuse() { printf 'install refused: %s\n' "$1" >&2; exit 1; }
 
-stage='' catalog='' cert='' key='' listen=127.0.0.1:8443 allow='' name='' networks=''
+stage='' catalog='' cert='' key='' listen=127.0.0.1:8443 allow='' name='' opened='' networks=''
 cpu=auto memory=auto tasks=512 gateway_id='' worker_id=''
 for argument in "$@"; do
   case "${argument}" in
@@ -25,6 +25,7 @@ for argument in "$@"; do
     --listen=*) listen="${argument#*=}" ;;
     --allow-from=*) allow="${argument#*=}" ;;
     --server-name=*) name="${argument#*=}" ;;
+    --browser-port=*) opened="${argument#*=}" ;;
     --target-networks=*) networks="${argument#*=}" ;;
     --cpu-percent=*) cpu="${argument#*=}" ;;
     --memory-mib=*) memory="${argument#*=}" ;;
@@ -171,8 +172,18 @@ fi
 set -- --listen="${listen}"
 test -z "${allow}" || set -- "$@" --allow-from="${allow}"
 test -z "${name}" || set -- "$@" --server-name="${name}"
-"${stage}/bin/keybash" check-tls --tls-cert="${cert}" --tls-key="${key}" "$@" >/dev/null ||
-  refuse 'TLS pair refused: it must load, be valid now and cover the address or --server-name browsers use'
+test -z "${opened}" || set -- "$@" --browser-port="${opened}"
+# The check prints the address people open, as the gateway will hold them to it.
+origin="$("${stage}/bin/keybash" check-tls --tls-cert="${cert}" --tls-key="${key}" "$@")" ||
+  refuse 'the TLS pair or the listener was refused: the pair must load, be valid now and cover the address or --server-name browsers use; ports are plain numbers, and --server-name and --browser-port need --allow-from'
+origin="${origin#TLS certificate valid for }"
+origin="${origin%.}"
+case "${origin}" in https://*) ;; *) refuse 'keybash check-tls did not name the address people open' ;; esac
+# The gateway runs without root's rights, so it cannot take a port the kernel
+# keeps for root, such as 443.
+first="$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null)" || first=1024
+test "${listen##*:}" -ge "${first}" ||
+  refuse "the gateway cannot listen on port ${listen##*:}: it has none of root's rights. Keep --listen on a port such as 8443; if a gate in front of it takes port ${listen##*:}, add --browser-port=${listen##*:}"
 # The gateway reaches only these networks: the kernel denies every other
 # address to its unit, and the Servers page adds servers inside them only.
 # Without --target-networks it reaches exactly the catalog's servers; with no
@@ -273,7 +284,6 @@ done
 # shellcheck disable=SC2086
 for unit in ${enabled}; do systemctl is-active --quiet "${unit}" || refuse "${unit} is not running"; done
 
-origin="https://${name:-${listen%:*}}:${listen##*:}"
 printf '%s\n' "Keybash is installed and running at ${origin}" \
   "Mode: $(test "${rdp}" = yes && echo 'SSH and RDP' || echo 'SSH only'); gateway ID ${gateway_id}, worker ID ${worker_id}." \
   'Update check: off. An administrator can check, or turn on a daily check, on the Installation page.' \

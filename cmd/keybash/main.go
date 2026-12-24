@@ -104,6 +104,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	address := flags.String("listen", "127.0.0.1:8443", "numeric TLS listener address; loopback unless --allow-from is given")
 	allowFrom := flags.String("allow-from", "", "networks an exposed listener admits, e.g. 192.168.1.0/24")
 	serverName := flags.String("server-name", "", "DNS name browsers use for an exposed listener; its TLS certificate must cover it")
+	browserPort := flags.String("browser-port", "", "port people open for an exposed listener, when a gate in front of it takes another than --listen")
 	cert := flags.String("tls-cert", "", "operator TLS certificate path")
 	tlsKey := flags.String("tls-key", "", "operator TLS private key path")
 	lost := flags.Bool("lost-mfa", false, "offline recovery also clears a lost factor")
@@ -117,7 +118,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	targetNetworks := flags.String("target-networks", "", "networks the gateway may reach; every catalog server must lie inside them")
 	printNetworks := flags.Bool("print-host-networks", false, "check-targets: print one host network per catalog server address")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || (*lost || *admin) && command != "account-recover" || (*out != "") != (command == "backup") || (*in != "") != (command == "restore") ||
-		(*allowFrom != "" || *serverName != "") && !strings.HasPrefix(command, "serve-") && command != "check-tls" || *sshOnlyCatalog && command != "check-targets" ||
+		(*allowFrom != "" || *serverName != "" || *browserPort != "") && !strings.HasPrefix(command, "serve-") && command != "check-tls" || *sshOnlyCatalog && command != "check-targets" ||
 		*targetNetworks != "" && command != "check-targets" && command != "serve-ssh-lab" && command != "serve-remote-lab" ||
 		*printNetworks && (command != "check-targets" || *targetNetworks != "") {
 		return refused
@@ -158,9 +159,9 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		// gateway loads it and covers the origin browsers will use, now.
 		validFlags := true
 		flags.Visit(func(f *flag.Flag) {
-			validFlags = validFlags && (f.Name == "tls-cert" || f.Name == "tls-key" || f.Name == "listen" || f.Name == "allow-from" || f.Name == "server-name")
+			validFlags = validFlags && (f.Name == "tls-cert" || f.Name == "tls-key" || f.Name == "listen" || f.Name == "allow-from" || f.Name == "server-name" || f.Name == "browser-port")
 		})
-		origin, _, e := ingress.Exposure(*address, *allowFrom, *serverName)
+		origin, _, e := ingress.Exposure(*address, *allowFrom, *serverName, *browserPort)
 		if !validFlags || e != nil || *cert == "" || *tlsKey == "" {
 			return refused
 		}
@@ -294,7 +295,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		}
 		return e
 	case "serve-lab", "serve-ssh-lab", "serve-remote-lab":
-		origin, sources, e := ingress.Exposure(*address, *allowFrom, *serverName)
+		origin, sources, e := ingress.Exposure(*address, *allowFrom, *serverName, *browserPort)
 		if e != nil || *cert == "" || *tlsKey == "" {
 			return refused
 		}

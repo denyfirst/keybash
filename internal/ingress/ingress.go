@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -161,30 +162,67 @@ func Name(host string) bool {
 	return strings.Trim(labels[len(labels)-1], "0123456789") != ""
 }
 
+// port reports whether text is a port written the one canonical way.
+func port(text string) bool {
+	number, e := strconv.ParseUint(text, 10, 16)
+	return e == nil && number != 0 && strconv.FormatUint(number, 10) == text
+}
+
+// origin writes an https origin as a browser does. A browser leaves port 443
+// out of an address, and so out of the Host and Origin it sends.
+func origin(host, port string) string {
+	if port != "443" {
+		return "https://" + net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return "https://" + host
+}
+
+// OriginHost returns the host of an https origin written exactly as a browser
+// writes it, so each address has one text: a written ":443", another case, a
+// path or anything else beside the host and the port is refused. Whether the
+// host is one Keybash may have is for the caller to check.
+func OriginHost(text string) (string, bool) {
+	u, e := url.Parse(text)
+	if e != nil || u.Hostname() == "" {
+		return "", false
+	}
+	host, number := u.Hostname(), u.Port()
+	if number == "" {
+		number = "443"
+	}
+	return host, port(number) && origin(host, number) == text
+}
+
 // Exposure checks a gateway's listener and returns the origin browsers use.
-// A loopback listener takes no networks or name. Any other must be a specific
-// global-unicast address (so never all interfaces) with the networks it
-// admits; its origin is the server name, if given, or the address.
-func Exposure(listen, allowFrom, serverName string) (string, []netip.Prefix, error) {
-	host, port, e := net.SplitHostPort(listen)
+// A loopback listener takes no networks, name or browser port. Any other must
+// be a specific global-unicast address (so never all interfaces) with the
+// networks it admits; its origin is the server name, if given, or the address,
+// with the port people open: the listener's, unless a gate in front of it
+// takes another and browserPort says which.
+func Exposure(listen, allowFrom, serverName, browserPort string) (string, []netip.Prefix, error) {
+	host, opened, e := net.SplitHostPort(listen)
 	ip, pe := netip.ParseAddr(host)
-	number, ne := strconv.ParseUint(port, 10, 16)
-	if e != nil || pe != nil || ne != nil || number == 0 || strconv.FormatUint(number, 10) != port || ip.Zone() != "" || ip.String() != host || ip.Is4In6() {
+	if e != nil || pe != nil || !port(opened) || ip.Zone() != "" || ip.String() != host || ip.Is4In6() {
 		return "", nil, ErrIngress
 	}
 	if ip.IsLoopback() {
-		if allowFrom != "" || serverName != "" {
+		if allowFrom != "" || serverName != "" || browserPort != "" {
 			return "", nil, ErrIngress
 		}
-		return "https://" + listen, nil, nil
+		return origin(host, opened), nil, nil
 	}
 	sources, e := ParseSources(allowFrom)
-	if e != nil || !ip.IsGlobalUnicast() || serverName != "" && !Name(serverName) {
+	if e != nil || !ip.IsGlobalUnicast() || serverName != "" && !Name(serverName) || browserPort != "" && !port(browserPort) {
 		return "", nil, ErrIngress
 	}
-	name := host
 	if serverName != "" {
-		name = serverName
+		host = serverName
 	}
-	return "https://" + net.JoinHostPort(name, port), sources, nil
+	if browserPort != "" {
+		opened = browserPort
+	}
+	return origin(host, opened), sources, nil
 }

@@ -144,7 +144,16 @@ func TestServicePlanListenerFollowsTheGatewayRule(t *testing.T) {
 	if files, e = Render(c); e != nil || !strings.Contains(files["keybash-gateway.service"], "--rdp-manager=/run/keybash-rdp-manager/control.sock --allow-from=192.168.1.0/24,10.8.0.0/16 --server-name=keybash.lan\n") {
 		t.Fatal("exposed listener lost with RDP")
 	}
+	c.BrowserPort = "443"
+	if files, e = Render(c); e != nil || !strings.Contains(files["keybash-gateway.service"], " --allow-from=192.168.1.0/24,10.8.0.0/16 --server-name=keybash.lan --browser-port=443\n") {
+		t.Fatal("the port people open is missing from the gateway unit")
+	}
 	for name, bad := range map[string]func(*Config){
+		"loopback-port":  func(c *Config) { c.Listen, c.AllowFrom, c.ServerName = "127.0.0.1:8443", "", "" },
+		"port-injection": func(c *Config) { c.BrowserPort = "443\nExecStartPre=/bin/sh" },
+		"port-argument":  func(c *Config) { c.BrowserPort = "443 --tls-key=/tmp/k" },
+		"port-specifier": func(c *Config) { c.BrowserPort = "%n" },
+		"port-padded":    func(c *Config) { c.BrowserPort = "0443" },
 		"empty":          func(c *Config) { c.Listen, c.AllowFrom, c.ServerName = "", "", "" },
 		"all-interfaces": func(c *Config) { c.Listen = "0.0.0.0:8443" },
 		"no-networks":    func(c *Config) { c.AllowFrom, c.ServerName = "", "" },

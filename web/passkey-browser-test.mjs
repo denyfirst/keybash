@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 // Passkeys on the pages (ADR 0022 part 2), with Chromium's virtual
-// authenticator, on a copy reached by a name: the browser maps keybash.test
-// to the test's own loopback server, and to nothing else.
+// authenticator, on a copy reached by a name on port 443, which no browser
+// writes in Host or Origin: the browser maps keybash.test to the test's own
+// loopback server and its port, and to nothing else.
 const config = JSON.parse(readFileSync(0, 'utf8'));
-assert.equal(new URL(config.Origin).hostname, 'keybash.test');
-const address = config.Address.split(':')[0]; assert.equal(address, '127.0.0.1');
+assert.equal(config.Origin, 'https://keybash.test');
+const address = config.Address; assert.match(address, /^127\.0\.0\.1:\d+$/);
 const browser = await chromium.launch({ headless: true, args: [`--host-resolver-rules=MAP keybash.test ${address}`], ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
 const errors = [], external = [];
 // The gateway's clock moves only when the test moves it.

@@ -94,6 +94,11 @@ sudo sh scripts/install.sh --stage="$HOME/keybash-stage" --target-networks=192.1
   --listen=192.168.1.10:8443 --allow-from=192.168.1.0/24 --server-name=keybash.lan
 ```
 
+People then open `https://keybash.lan:8443`. To leave the port out, put
+something in front that takes port 443, and add `--browser-port=443`
+(`LAN-INGRESS.md`, "Behind a gate"). Keybash itself cannot listen on 443: it
+has none of root's rights, and the installer refuses such a `--listen`.
+
 The name is also what passkeys belong to (ADR 0022). Keybash offers them only
 when browsers reach it by a name with a dot, such as `keybash.lan`, never by
 its address. Choose the name to keep: a later change of name makes every
@@ -147,7 +152,8 @@ sudo systemctl start keybash-gateway
    pair counting down from 65533; never 65534, never equal). The catalog passes
    `keybash check-targets`, with `--ssh-only` when the stage has no RDP runtime.
    The TLS pair passes `keybash check-tls`: it loads, is valid now, and covers
-   the address or `--server-name` browsers use. The limits and listener pass
+   the address or `--server-name` browsers use. The port to listen on is one
+   the gateway can take. The limits and listener pass
    the service plan itself. A refusal before this point leaves the host
    untouched and says `install refused: …`.
 2. **Installs.** Programs go to `/usr/local/libexec/keybash` (root, 0755),
@@ -179,8 +185,9 @@ programs and units.
 | `--stage=/abs/stage` | from `build-stage.sh` (required) |
 | `--catalog=/abs/targets.json` | an existing server file (`OPERATOR-CATALOG-LAB.md`); its servers move into the Servers page at the first start. Optional |
 | `--tls-cert=…`, `--tls-key=…` | the gateway's HTTPS pair (required) |
-| `--listen=IP:PORT` | default `127.0.0.1:8443`; another address needs `--allow-from` (`LAN-INGRESS.md`) |
+| `--listen=IP:PORT` | default `127.0.0.1:8443`; another address needs `--allow-from` (`LAN-INGRESS.md`). Never a port the kernel keeps for root, below 1024 unless the host says otherwise |
 | `--allow-from=NETS`, `--server-name=NAME` | exposed listener only |
+| `--browser-port=PORT` | exposed listener only: the port people open, when a gate in front takes another than `--listen`, such as 443. Kept by `upgrade.sh` |
 | `--target-networks=NETS` | the networks the gateway may reach, such as `192.168.1.0/24`; the kernel denies every other address to its unit. Required without `--catalog`; with one, the default is one host network per server in it. Each must hold every server in the file and touch no protected network, loopback, link-local or metadata address |
 | `--cpu-percent`, `--memory-mib`, `--tasks` | aggregate limits for every Keybash service together. CPU defaults to every processor but one, at least 200% (a desktop at 200% scale keeps more than two busy while it scrolls); memory to half the machine's memory, at least 1024 MiB (such a desktop peaks near 700 MB with the graphics pipeline); tasks 512. `upgrade.sh` can change them later |
 | `--gateway-id`, `--worker-id` | otherwise picked |
@@ -597,7 +604,7 @@ sudo groupdel keybash-gateway; sudo groupdel keybash-worker
 
 `scripts/install-lab.sh` runs in CI on a disposable systemd runner, SSH-only at
 the end of `service-lab.sh` and, at the end of `native-rdp-lab.sh`, with the
-RDP runtime. It checks 13
+RDP runtime. It checks more than 20
 refusals that leave the host untouched, a non-root refusal, and a full install:
 - units active and enabled;
 - `/login` over HTTPS verified through the test authority;
