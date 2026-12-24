@@ -49,6 +49,10 @@ const fixture = async action => {
   assert(answer.ok(), `${action} was refused`);
   return action === 'endings' ? answer.json() : null;
 };
+// The network stops, and the pages' clock moves on. What was on its way as it
+// stopped still arrives, and is given time to: handled after the clock moved,
+// it would count as heard only then, and rightly.
+const silence = async ms => { await fixture('hold'); await new Promise(resolve => setTimeout(resolve, 500)); await context.clock.fastForward(ms); };
 const quiet = 'No answer from Keybash. The session goes on if it comes back soon.';
 const lost = 'The connection to Keybash was lost, so this session ended.';
 const pages = {};
@@ -72,8 +76,7 @@ try {
   assert.deepEqual(await pages.desktop.evaluate(() => handed), ['object'], 'the gateway\'s word reached IronRDP');
 
   stage = 'no answer';
-  await fixture('hold');
-  await context.clock.fastForward(16_000);
+  await silence(16_000);
   await each(async (page, name) => {
     await status(page, 'No answer'); await said(page, words[name], quiet);
     assert(await page.locator('#status').evaluate(el => el.classList.contains('waiting') && el.checkVisibility()), `${name} does not show that it waits`);
@@ -91,14 +94,14 @@ try {
   await fixture('release');
   await each(async (page, name) => { await status(page, 'Connected'); await said(page, words[name], 'The connection is back.'); assert.equal(await page.locator('#status').evaluate(el => el.classList.contains('waiting')), false); });
   await type(pages.terminal, 'after-the-break');
-  await pages.files.locator('#refresh').click(); await pages.files.locator('#entries, .files-list, table').first().waitFor();
+  await pages.files.locator('#refresh').click(); await pages.files.waitForFunction(() => !('busy' in document.body.dataset), null, { timeout: 8000 });
+  assert.equal(await pages.files.locator('#message').textContent(), 'The connection is back.', 'the folder was not listed again');
   assert.deepEqual(await fixture('endings'), [], 'a short break ended a session');
 
   // The pages give up on their own clock; the gateway, which hears nothing of
   // it, on its own.
   stage = 'lost';
-  await fixture('hold'); const since = Date.now();
-  await context.clock.fastForward(61_000);
+  const since = Date.now(); await silence(61_000);
   await each(async (page, name) => {
     await said(page, '#notice', lost);
     assert.deepEqual(await page.evaluate(() => { const o = document.querySelector('.opening'); return [o.dataset.state, 'lost' in o.dataset, o.checkVisibility()]; }), ['closed', true, true], `${name} is drawn otherwise`);
