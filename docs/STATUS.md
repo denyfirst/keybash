@@ -38,6 +38,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   then nothing phishable signs them in. Keybash's own sign-in is the only one
   in this edition: sign-in through an organisation's provider (OpenID
   Connect) is a Business candidate (ADR 0020; ADR 0025, withdrawn).
+- Limits on sign-in attempts for each address, name and browser. A browser
+  someone signed in with in the last 30 days counts on its own (ADR 0028), so
+  others behind the same VPN or gate cannot keep them out of it.
 - Roles: user, approver, administrator and auditor. Administrators invite
   people with a one-time code from the People page, and change roles, block,
   reset access and delete accounts there. Every change ends that person's

@@ -55,7 +55,12 @@ keybash serve-remote-lab ... \
   many sources together still guess slowly; behind the password, every
   session also needs the second factor. The source is checked first, so a
   refused source creates no per-name counter. A loopback lab has one shared
-  source and keeps five attempts per name per minute.
+  source and keeps five attempts per name per minute. Invite and reset codes
+  have a count of their own, 30 a minute from one source.
+- **A browser you signed in with counts on its own** (ADR 0028). For 30 days
+  after a complete sign-in, that browser has its own five attempts a minute for
+  that person, and spends neither the source's nor the name's. So nobody at the
+  same address, and nobody trying their name, keeps them out of it.
 
 ## Behind a gate
 
@@ -78,10 +83,11 @@ a VPN server, or the host's own firewall.
 - **Everyone behind one address is one source.** A gate that opens its own
   connections, and a VPN that hides its clients behind its address
   (masquerading, NAT), give Keybash one address for everybody. They share the
-  limits below, 30 sign-in attempts a minute (right ones count too) and 64
-  connections, so one device can keep the others from signing in. Activity
-  shows that one address for all of them. Where you can, let the VPN pass
-  people's own addresses on.
+  limits above. One device there can use up the 30 sign-in attempts a minute;
+  people still sign in on browsers they used in the last 30 days, but a new
+  browser waits. It can also use up the 64 connections, and then nobody there
+  opens a page. Activity shows that one address for all of them. Where you can,
+  let the VPN pass people's own addresses on.
 - **A gate that forgets a connection tells nobody.** Both sides notice it by
   themselves within a minute (`docs/OWNED-REMOTE-LAB.md`). The beat also keeps
   an open session from looking idle to a gate that drops quiet connections, as
@@ -108,6 +114,7 @@ a VPN server, or the host's own firewall.
 `TestOriginsAreExactForLoopbackAndExposedLabs`, `TestAnOriginHasOneText`,
 `TestPort443IsExpectedAsBrowsersSendIt`,
 `TestExposedLabAdmitsOnlyListedNetworks`, `TestExposedLoginCountsPerSource`,
+`TestAKnownBrowserIsNotLockedOutByOthers`, `TestCodesCountApartFromSignIns`,
 `TestExposureNeedsNetworksAndASpecificAddress`,
 `TestExposedCertificateMustCoverTheOrigin` and
 `TestExposedListenerAdmitsOnlyItsNetworks`. `TestBrowserPasskeys` and

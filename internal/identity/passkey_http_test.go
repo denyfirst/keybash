@@ -52,7 +52,7 @@ func newPasskeyLab(t *testing.T, origin string) *passkeyLab {
 func (f *passkeyLab) advance(d time.Duration) { advance(f.l, f.now, d) }
 
 // passkeyClient is one browser at one address. It keeps the session cookie
-// and the passkey sign-in cookie, as a browser does.
+// the passkey sign-in cookie and the known browser's, as a browser does.
 type passkeyClient struct {
 	f       *passkeyLab
 	from    string
@@ -79,7 +79,7 @@ func (c *passkeyClient) call(method, path, body string) *httptest.ResponseRecord
 	w := httptest.NewRecorder()
 	c.f.l.ServeHTTP(w, r)
 	for _, cookie := range w.Result().Cookies() {
-		if cookie.Name != cookieName && cookie.Name != passkeyCookie {
+		if cookie.Name != cookieName && cookie.Name != passkeyCookie && cookie.Name != browserCookie {
 			continue
 		}
 		if cookie.MaxAge < 0 {

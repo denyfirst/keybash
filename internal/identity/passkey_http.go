@@ -45,6 +45,7 @@ type passkeyWaiting struct {
 	challenge []byte
 	handle    []byte // adding: the handle the new passkey carries
 	source    string // signing in: the address it was given to
+	browser   string // and the known browser, if it is one (knownBrowser.key)
 	end       time.Time
 }
 
@@ -173,18 +174,24 @@ func (l *Lab) passkeySignInOptionsHTTP(w http.ResponseWriter, r *http.Request) {
 	if old, valid := tokenID(cookieValue(r, passkeyCookie)); valid {
 		delete(l.passkeySignIns, old)
 	}
+	// A known browser (ADR 0028) has one challenge of its own, whoever else at
+	// its address keeps the others waiting.
+	own := l.knownBrowserLocked(cookieValue(r, browserCookie))
 	from := 0
-	for _, waiting := range l.passkeySignIns {
-		if waiting.source == source {
+	for old, waiting := range l.passkeySignIns {
+		switch {
+		case own.key != "" && waiting.browser == own.key:
+			delete(l.passkeySignIns, old)
+		case waiting.browser == "" && waiting.source == source:
 			from++
 		}
 	}
-	if l.closed || len(l.passkeySignIns) >= maxPasskeySignIns || from >= maxSourceSignIns {
+	if l.closed || len(l.passkeySignIns) >= maxPasskeySignIns || own.key == "" && from >= maxSourceSignIns {
 		l.mu.Unlock()
 		identityError(w, errLimited)
 		return
 	}
-	l.passkeySignIns[key] = passkeyWaiting{challenge: challenge, source: source, end: now.Add(passkeySignInLife)}
+	l.passkeySignIns[key] = passkeyWaiting{challenge: challenge, source: source, browser: own.key, end: now.Add(passkeySignInLife)}
 	l.mu.Unlock()
 	http.SetCookie(w, passkeyCookieOf(raw, int(passkeySignInLife.Seconds())))
 	jsonReply(w, struct {
@@ -224,8 +231,11 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 401)
 		return
 	}
-	// The address first, so a refused address makes no count for a person.
-	if source != "" && !l.attemptLocked("source:"+source, sourceAttempts) {
+	// The address first, so a refused address makes no count for a person. A
+	// known browser counts on its own instead (ADR 0028).
+	own := l.knownBrowserLocked(cookieValue(r, browserCookie))
+	allowed := own.key != "" && l.attemptLocked(own.key, loginAttempts) || own.key == "" && l.addressAllowedLocked(source)
+	if !allowed {
 		l.mu.Unlock()
 		identityError(w, errLimited)
 		return
@@ -240,11 +250,8 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := owner.Username
-	allowed := l.attemptLocked("login:"+name, loginAttempts)
-	if source != "" {
-		allowed = l.attemptLocked("login:"+name+"@"+source, loginAttempts) && l.attemptLocked("login:"+name, loginNameAttempts)
-	}
-	if !allowed {
+	// Known for someone else, the browser counts here like any other.
+	if own.owner != owner.ID && (own.key != "" && !l.addressAllowedLocked(source) || !l.nameAllowedLocked(source, name)) {
 		identityError(w, errLimited)
 		return
 	}
@@ -284,6 +291,7 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	// The passkey proved the person and their device just now.
 	signedIn.reauthUntil = now.Add(freshProof)
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
+	l.rememberBrowserLocked(w, owner.ID)
 	w.WriteHeader(204)
 }
 

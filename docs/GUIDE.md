@@ -840,6 +840,12 @@ release by hand.
   much and which way. If your device's time is right, an administrator sets
   the Keybash server's clock (`INSTALL.md`, "The server's clock"). A recovery
   code does not follow the time, but works only once.
+- **When it says "Too many attempts":** sign-ins are limited to a few a minute,
+  so that nobody can guess passwords. A browser you signed in with in the last
+  30 days has its own five, so other people's wrong tries do not make you wait
+  there. In a new browser they can, when you share an address with them, as
+  behind a VPN. Try again in a minute. A new password or a new phone makes your
+  other browsers new ones too.
 - **Recovery codes:** one-time codes for signing in when your phone is lost.
   Making new ones stops the old ones at once.
 - **Passkeys:** where browsers reach Keybash by a name, a passkey signs you

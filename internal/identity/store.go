@@ -57,6 +57,7 @@ type Store struct {
 	recoveryKey        [32]byte
 	backupKey          [32]byte
 	activityKey        [32]byte // chains the activity record (ADR 0012)
+	browserKey         [32]byte // signs known browsers' cookies (ADR 0028)
 	closed             bool
 	// Tests only (ADR 0015): the free space a copy sees, a change to a copy
 	// between writing it and reading it back (nil: the disk's own), a look
@@ -411,7 +412,7 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 	for _, item := range []struct {
 		name   string
 		target *[32]byte
-	}{{"index", &s.indexKey}, {"check", &s.checkKey}, {"recovery", &s.recoveryKey}, {"backup", &s.backupKey}, {"activity", &s.activityKey}} {
+	}{{"index", &s.indexKey}, {"check", &s.checkKey}, {"recovery", &s.recoveryKey}, {"backup", &s.backupKey}, {"activity", &s.activityKey}, {"browser", &s.browserKey}} {
 		b, e := instanceSubkey(key, s.instance, item.name)
 		if e != nil {
 			return nil, errRefused
@@ -481,6 +482,7 @@ func (s *Store) Close() error {
 	clear(s.checkKey[:])
 	clear(s.recoveryKey[:])
 	clear(s.backupKey[:])
+	clear(s.browserKey[:])
 	s.wrap = nil
 	if e != nil {
 		return errRefused
