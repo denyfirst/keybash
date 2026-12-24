@@ -866,6 +866,13 @@ body:not([data-owned-remote]) .opening { display: none; }
 }
 .opening:is([data-state="failed"]:is([data-made="1"], [data-made="2"]), [data-state="closed"]) .rack-live { stroke: var(--goal-live, var(--tool)); }
 body:not(:has(#reconnect:hover)) .opening[data-state="closed"]:not([data-lit]) .rack-live:last-of-type { stroke: var(--tool); animation: opening-standby 3.6s 1.4s 17; }
+/* The connection was lost between this browser and Keybash: the stop comes
+   home as well, but there it is red and calls, as the trouble is on this side.
+   The server sleeps with no light on. */
+body:not(:has(#reconnect:hover)) .opening.opening[data-state="closed"][data-lost]:not([data-lit]) { --tool: var(--insecure); }
+.opening[data-state="closed"][data-lost] .opening-halo { display: inline; transition: stroke-dashoffset 0.95s cubic-bezier(0.5, 0, 0.2, 1); animation: opening-breathe 2.8s 0.95s 22; }
+.opening[data-state="closed"][data-lost] .opening-home { animation: opening-home 2.8s 0.95s 22; }
+body:not(:has(#reconnect:hover)) .opening[data-state="closed"][data-lost]:not([data-lit]) .rack-live:last-of-type { stroke: var(--goal-live); animation: none; }
 @keyframes opening-standby { 50% { stroke: color-mix(in srgb, var(--ink-faint) 34%, var(--paper)); } }
 /* A screen on its side has little height: the reason and the way on get more. */
 @media (max-height: 30rem) {

@@ -37,33 +37,59 @@ const (
 	// was sent to it. It ends a session only before it starts: a terminal
 	// or Files says it as an ended message, a desktop by CloseIdentityChanged.
 	ReasonIdentityChanged Reason = "identity-changed"
+	// The session ended for none of the reasons above: the person left the
+	// shell, or the remote side closed it. The page is told, so an end that
+	// comes without any word is a connection that was lost.
+	ReasonClosed Reason = "closed"
+	// Nothing came from the browser any more (pulse). It goes to the activity
+	// record; the page notices by itself, as nothing reaches it either.
+	ReasonLost Reason = "connection-lost"
 )
 
 var reasons = map[Reason]bool{ReasonIdle: true, ReasonExpired: true, ReasonSignedOut: true, ReasonAccessChanged: true,
 	ReasonCredentials: true, ReasonAccount: true, ReasonTakenOver: true, ReasonRemoteEnded: true,
 	ReasonUnreachable: true, ReasonNotResponding: true, ReasonRefused: true, ReasonKey: true, ReasonUnrecorded: true, ReasonAdminEnded: true,
-	ReasonBlocked: true, ReasonAccessEnded: true}
+	ReasonBlocked: true, ReasonAccessEnded: true, ReasonClosed: true, ReasonLost: true}
 
 // A Reasoned stream can say why it ended by itself.
 type Reasoned interface{ Reason() Reason }
 
 // endReason prefers the session's cause, which also explains why the stream
-// stopped; a stream's own word counts only when the session did not end it.
-func endReason(ctx context.Context, stream Stream) Reason {
-	var cause Reason
-	if errors.As(context.Cause(ctx), &cause) && reasons[cause] {
-		return cause
+// stopped, then the relay's own; a stream's word counts only when neither
+// ended it.
+func endReason(session, relay context.Context, stream any) Reason {
+	for _, ctx := range []context.Context{session, relay} {
+		var cause Reason
+		if errors.As(context.Cause(ctx), &cause) && reasons[cause] {
+			return cause
+		}
 	}
 	if r, ok := stream.(Reasoned); ok && reasons[r.Reason()] {
 		return r.Reason()
 	}
-	return ""
+	return ReasonClosed
+}
+
+// sayEnded tells the page why, for at most a second. Nobody is there to be
+// told of a lost connection.
+func sayEnded(conn *websocket.Conn, reason Reason) {
+	if reason == ReasonLost {
+		return
+	}
+	say, done := context.WithTimeout(context.Background(), time.Second)
+	defer done()
+	_ = conn.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"`+string(reason)+`"}`))
 }
 
 // Relay transports an ALREADY authorized socket/stream. The caller owns HTTP
 // origin, MFA, CSRF, ownership and one-use admission. Cancellation closes both
 // sides and joins the bounded relay workers. It adds no lab bootstrap cookie.
-func Relay(ctx context.Context, conn *websocket.Conn, stream Stream) {
+// It returns why the session ended.
+func Relay(ctx context.Context, conn *websocket.Conn, stream Stream) Reason {
+	return relay(ctx, conn, stream, beatEvery, lostAfter)
+}
+
+func relay(ctx context.Context, conn *websocket.Conn, stream Stream, every, lost time.Duration) Reason {
 	if ctx == nil || conn == nil || stream == nil {
 		if conn != nil {
 			_ = conn.CloseNow()
@@ -71,14 +97,14 @@ func Relay(ctx context.Context, conn *websocket.Conn, stream Stream) {
 		if stream != nil {
 			_ = stream.Close()
 		}
-		return
+		return ReasonClosed
 	}
 	// The reason is read from the caller's context, never from the relay's
 	// own: a stream that stops the moment its session ends can make run end
 	// the relay's context before the session's cause reaches it.
 	session := ctx
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	defer conn.CloseNow()
 	defer stream.Close()
 	conn.SetReadLimit(32768)
@@ -86,16 +112,15 @@ func Relay(ctx context.Context, conn *websocket.Conn, stream Stream) {
 	// the socket for at most a second, then closes it. run cancels ctx on every
 	// way out, so this always runs, and Relay waits for it.
 	closed := make(chan struct{})
+	var reason Reason // set before closed is closed, read after
 	context.AfterFunc(ctx, func() {
 		defer close(closed)
 		_ = stream.Close()
-		if reason := endReason(session, stream); reason != "" {
-			say, done := context.WithTimeout(context.Background(), time.Second)
-			_ = conn.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"`+string(reason)+`"}`))
-			done()
-		}
+		reason = endReason(session, ctx, stream)
+		sayEnded(conn, reason)
 		_ = conn.CloseNow()
 	})
-	run(ctx, cancel, conn, stream, 0, creditTimeout)
+	run(ctx, cancel, newPulse(conn, every, lost), stream, 0, creditTimeout)
 	<-closed
+	return reason
 }

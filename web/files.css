@@ -71,6 +71,7 @@ body.files-page { --folder: var(--tool); min-height: 100vh; }
 .files-status::before { content: ""; width: 0.5rem; height: 0.5rem; background: var(--ink-faint); border-radius: 50%; }
 body[data-stage="ready"] .files-status::before { background: var(--strong); box-shadow: 0 0 0 3px color-mix(in srgb, var(--strong) 20%, transparent); }
 body[data-stage="ended"] .files-status::before { background: var(--insecure); }
+body[data-stage="ready"] .files-status.waiting::before { background: var(--weak); box-shadow: 0 0 0 3px color-mix(in srgb, var(--weak) 20%, transparent); }
 .files-mode[hidden] { display: none; }
 /* When access to this account ends (ADR 0016), as on a terminal's bar and
    on the card it was opened from: quiet past the hour, amber within it, and

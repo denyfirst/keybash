@@ -228,5 +228,5 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 	observe := func(r terminalweb.FileRequest, failure terminalweb.FileFailure, size uint64) error {
 		return l.fileRecorded(started, r, failure, size)
 	}
-	terminalweb.FilesRelay(ctx, socket, stream, mode, activity, observe)
+	why = string(terminalweb.FilesRelay(ctx, socket, stream, mode, activity, observe))
 }

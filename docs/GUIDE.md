@@ -45,6 +45,15 @@ the server goes to sleep, with the reason and **Connect again** under them.
 Nothing of the terminal or the desktop stays on the page. On a Files page the
 folder stays to be read, greyed, and the same drawing stands small above it.
 
+A connection can also be lost without a word, when a computer leaves its
+network or a VPN goes down. After 15 seconds of silence the page says **No
+answer** in amber. If the connection comes back soon, the session goes on where
+it was. After a minute it is over on both sides, the server's session too, and
+the page says that the connection to Keybash was lost. Here the point comes
+back to our name in red, because the trouble is between you and Keybash and not
+at the server. Until that minute has passed, the lost session still counts
+towards how many a person may have open.
+
 Who signs in with an account, administrators included, is chosen on its
 server's page under **Servers**. An administrator sees a server here only
 after putting themselves on one of its accounts.

@@ -258,18 +258,22 @@ func TestUnadmittedAndOversizedMessagesNeverReachTheProxy(t *testing.T) {
 	}
 }
 
-// Every reason has its own close code in the private range, and the
-// identity notice has one apart from them.
+// Every reason has its own close code in the private range, and the identity
+// notice has one apart from them. A lost connection has none: nobody is there
+// to be told.
 func TestEveryReasonHasItsOwnCloseCode(t *testing.T) {
 	seen := map[websocket.StatusCode]bool{CloseIdentityChanged: true}
 	for reason := range reasons {
 		code, ok := closeCodes[reason]
+		if reason == ReasonLost && !ok {
+			continue
+		}
 		if !ok || code < 4000 || code > 4999 || seen[code] {
 			t.Fatalf("%s has close code %d", reason, code)
 		}
 		seen[code] = true
 	}
-	if _, ok := closeCodes["anything else"]; ok || len(closeCodes) != len(reasons) {
+	if _, ok := closeCodes["anything else"]; ok || len(closeCodes) != len(reasons)-1 {
 		t.Fatal("a word that is no reason has a close code")
 	}
 }

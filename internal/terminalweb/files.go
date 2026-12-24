@@ -368,7 +368,12 @@ func (f *fileOperation) current() uint32 {
 // runs before each operation and upload chunk and ends the session when it
 // fails (a sign-in that is no longer ready). Mode is enforced here again for
 // every operation, and the worker enforces it a third time.
-func FilesRelay(ctx context.Context, conn *websocket.Conn, stream FilesStream, mode FilesMode, activity func() error, observe FileObserver) {
+// It returns why the session ended.
+func FilesRelay(ctx context.Context, conn *websocket.Conn, stream FilesStream, mode FilesMode, activity func() error, observe FileObserver) Reason {
+	return filesRelay(ctx, conn, stream, mode, activity, observe, beatEvery, lostAfter)
+}
+
+func filesRelay(ctx context.Context, conn *websocket.Conn, stream FilesStream, mode FilesMode, activity func() error, observe FileObserver, every, lost time.Duration) Reason {
 	if ctx == nil || conn == nil || stream == nil || activity == nil || !ValidFilesMode(mode) {
 		if conn != nil {
 			_ = conn.CloseNow()
@@ -376,7 +381,7 @@ func FilesRelay(ctx context.Context, conn *websocket.Conn, stream FilesStream, m
 		if stream != nil {
 			_ = stream.Close()
 		}
-		return
+		return ReasonClosed
 	}
 	session := ctx
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -385,27 +390,18 @@ func FilesRelay(ctx context.Context, conn *websocket.Conn, stream FilesStream, m
 	defer stream.Close()
 	conn.SetReadLimit(fileRequestLimit + FileChunk)
 	closed := make(chan struct{})
+	var reason Reason // set before closed is closed, read after
 	context.AfterFunc(ctx, func() {
 		defer close(closed)
 		_ = stream.Close()
-		reason := endReason(session, nil)
-		if reason == "" {
-			if own, ok := context.Cause(ctx).(Reason); ok && reasons[own] {
-				reason = own
-			} else if r, ok := stream.(Reasoned); ok && reasons[r.Reason()] {
-				reason = r.Reason()
-			}
-		}
-		if reason != "" {
-			say, done := context.WithTimeout(context.Background(), time.Second)
-			_ = conn.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"`+string(reason)+`"}`))
-			done()
-		}
+		reason = endReason(session, ctx, stream)
+		sayEnded(conn, reason)
 		_ = conn.CloseNow()
 	})
-	runFiles(ctx, cancel, conn, stream, mode, activity, observe, creditTimeout)
+	runFiles(ctx, cancel, newPulse(conn, every, lost), stream, mode, activity, observe, creditTimeout)
 	cancel(nil)
 	<-closed
+	return reason
 }
 
 // runFiles relays until either half stops. Ending goes through end, whose
@@ -413,7 +409,8 @@ func FilesRelay(ctx context.Context, conn *websocket.Conn, stream FilesStream, m
 // which is what stops a read or write in progress. The socket is never read
 // or written with a context the ending cancels: that would close it before
 // the page heard why.
-func runFiles(ctx context.Context, end context.CancelCauseFunc, conn *websocket.Conn, stream FilesStream, mode FilesMode, activity func() error, observe FileObserver, wait time.Duration) {
+func runFiles(ctx context.Context, end context.CancelCauseFunc, life *pulse, stream FilesStream, mode FilesMode, activity func() error, observe FileObserver, wait time.Duration) {
+	conn := life.conn
 	var op fileOperation
 	// record tells the observer how an operation ended; a record that cannot
 	// be written ends the session with its own word.
@@ -438,6 +435,7 @@ func runFiles(ctx context.Context, end context.CancelCauseFunc, conn *websocket.
 		}
 		return conn.Write(socket, websocket.MessageText, data) == nil
 	}
+	workers.Go(func() { life.keep(ctx, func() { end(ReasonLost) }) })
 	// The writer: every reply from the worker, in order.
 	workers.Go(func() {
 		defer end(nil)
@@ -464,7 +462,7 @@ func runFiles(ctx context.Context, end context.CancelCauseFunc, conn *websocket.
 	workers.Go(func() {
 		defer end(nil)
 		for {
-			kind, data, err := conn.Read(socket)
+			kind, data, err := life.read(socket)
 			if err != nil || ctx.Err() != nil {
 				return
 			}

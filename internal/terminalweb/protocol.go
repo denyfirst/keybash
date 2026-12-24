@@ -107,7 +107,7 @@ const (
 
 // outputLimit <= 0 means no lifetime ceiling; the window, the bounded queues
 // and the session's idle/absolute lifetime bound an owned stream instead.
-func run(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, stream Stream, outputLimit int, wait time.Duration) {
+func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, stream Stream, outputLimit int, wait time.Duration) {
 	chunks := make(chan []byte, 2)
 	var readers, workers sync.WaitGroup
 	// Never block the socket reader on remote input writes: output credits
@@ -119,8 +119,9 @@ func run(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, s
 		columns, rows uint32
 	}
 	input := make(chan inputFrame, 32)
+	workers.Go(func() { socket.keep(ctx, func() { cancel(ReasonLost) }) })
 	workers.Go(func() {
-		defer cancel()
+		defer cancel(nil)
 		for {
 			select {
 			case <-ctx.Done():
@@ -152,7 +153,7 @@ func run(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, s
 			}
 			if err != nil {
 				if !errors.Is(err, io.EOF) {
-					cancel()
+					cancel(nil)
 				}
 				return
 			}
@@ -164,7 +165,7 @@ func run(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, s
 	workers.Go(func() { readers.Wait(); close(chunks) })
 	window := &flow{credit: make(chan struct{}, 1)}
 	workers.Go(func() {
-		defer cancel()
+		defer cancel(nil)
 		sentBytes := 0
 		for {
 			select {
@@ -199,8 +200,9 @@ func run(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, s
 				binary.BigEndian.PutUint32(frame, sequence)
 				copy(frame[4:], data)
 				// Not ctx: a write whose context ends closes the socket at once.
-				writeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-				err := conn.Write(writeCtx, websocket.MessageBinary, frame)
+				// It waits as long as a lost connection may come back.
+				writeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), socket.lost)
+				err := socket.conn.Write(writeCtx, websocket.MessageBinary, frame)
 				stop()
 				if err != nil {
 					return
@@ -211,11 +213,11 @@ func run(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn, s
 	// The caller closes conn once ctx ends (Relay after saying why), which
 	// also ends the read below and any write still waiting on a slow browser.
 	// Reading with ctx itself would close the socket the moment ctx ended.
-	defer func() { cancel(); _ = stream.Close(); workers.Wait() }()
+	defer func() { cancel(nil); _ = stream.Close(); workers.Wait() }()
 	reading := context.WithoutCancel(ctx)
 	start, frames, inputBytes := time.Now(), 0, 0
 	for {
-		kind, data, err := conn.Read(reading)
+		kind, data, err := socket.read(reading)
 		if err != nil {
 			return
 		}

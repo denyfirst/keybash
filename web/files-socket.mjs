@@ -5,6 +5,7 @@
 
 import { endingMessage, remoteErrorMessage } from './remote.mjs';
 import { opening } from './opening.mjs';
+import { watchConnection, cutOff, lostMessage } from './connection.mjs';
 
 const CHUNK = 32 * 1024;
 const MAX_FILE = 2 * 1024 ** 3;
@@ -34,7 +35,7 @@ function entryOK(entry) {
     Number.isSafeInteger(entry.size) && entry.size >= 0 && Number.isSafeInteger(entry.time) && entry.time >= 0;
 }
 
-export async function openFiles(account, { ended }) {
+export async function openFiles(account, { ended, quiet, back }) {
   if (!/^[a-f0-9]{32}$/.test(account)) throw new Error('This page does not name an account.');
   let csrf, lease;
   try {
@@ -56,6 +57,10 @@ export async function openFiles(account, { ended }) {
   const waiting = [];
   let closed = false;
   let why = null;
+  let watch = null; // once the session is open
+  // This page closes the socket itself.
+  let parting = false;
+  const close = () => { parting = true; socket.close(); };
 
   const finish = (operation, error, value) => {
     if (current === operation) current = null;
@@ -100,85 +105,97 @@ export async function openFiles(account, { ended }) {
   }
 
   function message(data) {
-    if (data.type === 'ended') { why = endingMessage(data.reason); socket.close(); return; }
+    if (data.type === 'ended') { why = endingMessage(data.reason); close(); return; }
     const operation = current;
-    if (!operation || data.id !== operation.message.id) { socket.close(); return; }
+    if (!operation || data.id !== operation.message.id) { close(); return; }
     switch (data.type) {
       case 'entries':
-        if (operation.message.type !== 'list' || !Array.isArray(data.entries) || !data.entries.every(entryOK) || operation.entries.length + data.entries.length > MAX_ENTRIES) { socket.close(); return; }
+        if (operation.message.type !== 'list' || !Array.isArray(data.entries) || !data.entries.every(entryOK) || operation.entries.length + data.entries.length > MAX_ENTRIES) { close(); return; }
         operation.entries.push(...data.entries);
         return;
       case 'file':
-        if (operation.message.type !== 'get' || operation.accepted || !Number.isSafeInteger(data.size) || data.size < 0 || data.size > MAX_FILE) { socket.close(); return; }
+        if (operation.message.type !== 'get' || operation.accepted || !Number.isSafeInteger(data.size) || data.size < 0 || data.size > MAX_FILE) { close(); return; }
         operation.accepted = true;
         operation.size = data.size;
         return;
       case 'accept':
-        if (!['put', 'replace'].includes(operation.message.type) || operation.accepted) { socket.close(); return; }
+        if (!['put', 'replace'].includes(operation.message.type) || operation.accepted) { close(); return; }
         operation.accepted = true;
         sendFile(operation);
         return;
       case 'done':
         if (operation.message.type === 'list') {
-          if (typeof data.path !== 'string' || !data.path.startsWith('/') || data.path.length > 4096) { socket.close(); return; }
+          if (typeof data.path !== 'string' || !data.path.startsWith('/') || data.path.length > 4096) { close(); return; }
           finish(operation, null, { path: data.path, entries: operation.entries });
         } else if (operation.message.type === 'get') {
-          if (!operation.accepted || data.size !== operation.received) { socket.close(); return; }
+          if (!operation.accepted || data.size !== operation.received) { close(); return; }
           finish(operation, null, new Blob(operation.parts));
         } else finish(operation, null);
         return;
       case 'failed':
-        if (!reasons.has(data.reason)) { socket.close(); return; }
+        if (!reasons.has(data.reason)) { close(); return; }
         operation.failed = true;
         finish(operation, fail(data.reason));
         return;
     }
-    socket.close();
+    close();
   }
 
   function chunk(buffer) {
     // Every frame is acknowledged in order, even one for a download that was
     // just cancelled, so the window stays honest.
-    if (buffer.byteLength <= 4 || buffer.byteLength > 4 + CHUNK) { socket.close(); return; }
+    if (buffer.byteLength <= 4 || buffer.byteLength > 4 + CHUNK) { close(); return; }
     const sequence = new DataView(buffer).getUint32(0);
-    if (sequence !== expected) { socket.close(); return; }
+    if (sequence !== expected) { close(); return; }
     expected += 1;
     socket.send(JSON.stringify({ type: 'ack', sequence }));
     const operation = current;
     if (!operation || operation.message.type !== 'get' || !operation.accepted) return;
     operation.received += buffer.byteLength - 4;
-    if (operation.received > MAX_FILE) { socket.close(); return; }
+    if (operation.received > MAX_FILE) { close(); return; }
     operation.parts.push(new Uint8Array(buffer, 4));
     operation.progress?.(operation.received);
   }
 
   return new Promise((resolve, reject) => {
     let ready = false;
-    const timer = setTimeout(() => socket.close(), 15000);
+    const timer = setTimeout(close, 15000);
+    // The end: once, whether the socket closed or the connection was lost.
+    const over = lost => {
+      if (closed) return;
+      clearTimeout(timer); watch?.stop();
+      closed = true;
+      const message = lost ? lostMessage : why ?? 'The connection to the server closed.';
+      for (const operation of [current, ...waiting.splice(0)]) if (operation) operation.reject(fail('failed'));
+      current = null;
+      if (ready) ended(message, { lost }); else reject(new Error(message));
+    };
     socket.onopen = () => { opening.made(3); socket.send(JSON.stringify({ csrf, lease })); };
     socket.onmessage = event => {
+      if (closed || watch?.heard(event.data)) return;
       if (typeof event.data !== 'string') {
-        if (!ready) { socket.close(); return; }
+        if (!ready) { close(); return; }
         chunk(event.data);
         return;
       }
       let data;
       try { data = event.data.length <= 1024 * 1024 ? JSON.parse(event.data) : null; } catch { data = null; }
-      if (!data || typeof data !== 'object' || typeof data.type !== 'string') { socket.close(); return; }
+      if (!data || typeof data !== 'object' || typeof data.type !== 'string') { close(); return; }
       if (ready) { message(data); return; }
-      if (data.type === 'ended') { why = endingMessage(data.reason); socket.close(); return; }
+      if (data.type === 'ended') { why = endingMessage(data.reason); close(); return; }
       if (data.type !== 'ready' || !['download', 'both'].includes(data.mode) || typeof data.server !== 'string' || typeof data.account !== 'string' || typeof data.host !== 'string' ||
           data.server.length > 160 || data.account.length > 128 || data.host.length > 253 ||
-          (data.system !== undefined && (typeof data.system !== 'string' || !/^[a-z]{1,32}$/.test(data.system)))) { socket.close(); return; }
+          (data.system !== undefined && (typeof data.system !== 'string' || !/^[a-z]{1,32}$/.test(data.system)))) { close(); return; }
       ready = true;
       clearTimeout(timer);
+      watch = watchConnection({ quiet, back, lost: () => { over(true); close(); } });
       resolve({
         // The mark is only a name; the page draws it from its own table.
         server: { name: data.server, address: data.host, system: data.system ?? '' },
         account: data.account,
         mode: data.mode,
         // Disconnect: the person ended it, and the page says so.
-        close: () => { why = 'You disconnected.'; socket.close(); },
+        close: () => { why = 'You disconnected.'; close(); },
         list: path => run({ type: 'list', path }),
         mkdir: path => run({ type: 'mkdir', path }),
         rename: (path, to) => run({ type: 'rename', path, to }),
@@ -191,13 +208,8 @@ export async function openFiles(account, { ended }) {
         },
       });
     };
-    socket.onclose = () => {
-      clearTimeout(timer);
-      closed = true;
-      const message = why ?? 'The connection to the server closed.';
-      for (const operation of [current, ...waiting.splice(0)]) if (operation) operation.reject(fail('failed'));
-      current = null;
-      if (ready) ended(message); else reject(new Error(message));
-    };
+    // The gateway says why before it closes a session, so an open one that is
+    // cut off without a word lost its connection.
+    socket.onclose = event => over(ready && !parting && cutOff(event));
   });
 }

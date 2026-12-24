@@ -11,7 +11,8 @@
 // live at once, and it leaves the moment there is something to see. It comes
 // back with the session's end, over the reason: in red when the session never
 // started, at the server, or at our own stop when it never got past Keybash;
-// and with the stop on its way home when it did start.
+// and with the stop on its way home when it did start. Of a session whose
+// connection was lost, the stop at home is red: that is where the trouble is.
 const screen = document.querySelector('.opening');
 const title = screen.querySelector('.opening-title'), how = screen.querySelector('.opening-how'), kind = how.textContent;
 let over = false, leaving = [];
@@ -40,8 +41,9 @@ export const opening = {
   },
   // The session ended, or never started. place is where the drawing goes when
   // the page keeps what the session showed; asked is the person's own end,
-  // which is no failure, however far the way had come.
-  ended({ place = null, asked = false } = {}) {
+  // which is no failure, however far the way had come; lost is a connection
+  // that broke between this browser and Keybash.
+  ended({ place = null, asked = false, lost = false } = {}) {
     const was = screen.dataset.state;
     if (!screen.isConnected || was === 'failed' || was === 'closed') return;
     over = true;
@@ -57,6 +59,7 @@ export const opening = {
     // Still lit for a moment, as it was in use; then it goes home. The
     // browser works out the lit drawing first, so there is a way back.
     if (!still()) screen.dataset.lit = '';
+    if (lost) screen.dataset.lost = '';
     screen.dataset.state = 'closed'; screen.hidden = false;
     screen.getBoundingClientRect();
     setTimeout(() => { delete screen.dataset.lit; }, 250);
