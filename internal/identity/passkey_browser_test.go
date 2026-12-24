@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -30,12 +29,9 @@ func TestBrowserPasskeys(t *testing.T) {
 	defer cancel()
 	store, _, _, code := custodyFixture(t)
 	server := httptest.NewUnstartedServer(nil)
-	_, port, e := net.SplitHostPort(server.Listener.Addr().String())
-	if e != nil {
-		t.Fatal("fixture listener has no port")
-	}
-	origin := "https://keybash.test:" + port
-	// Reached by a name, as an exposed copy is; the browser comes from loopback.
+	// Reached by a name on port 443, as a copy behind a gate is; the browser
+	// comes from loopback and carries that port to the fixture's own.
+	origin := "https://keybash.test"
 	l, e := NewPersistent(origin, store, FromSources([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}))
 	if e != nil {
 		t.Fatal("passkey browser fixture refused")

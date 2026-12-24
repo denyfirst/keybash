@@ -182,13 +182,15 @@ func (p *softPasskey) next(t *testing.T, challenge, handle []byte) passkeyAssert
 func TestPasskeysBelongToTheExactName(t *testing.T) {
 	for origin, want := range map[string]string{
 		passkeyOrigin:                     passkeyRPID,
-		"https://keybash.lan:443":         "keybash.lan",
+		"https://keybash.lan":             "keybash.lan", // port 443, as a browser writes it
+		"https://keybash.lan:443":         "",
 		"https://192.168.1.10:8443":       "",
 		"https://[2001:db8::1]:8443":      "",
 		"https://127.0.0.1:8443":          "",
 		"https://keybash:8443":            "", // no dot
 		"http://keybash.lan:8443":         "",
-		"https://keybash.lan":             "", // Keybash's origins carry their port
+		"https://192.168.1.10":            "",
+		"https://keybash":                 "",
 		"https://keybash.lan:8443/":       "",
 		"https://user@keybash.lan:8443":   "",
 		"https://KEYBASH.lan:8443":        "",

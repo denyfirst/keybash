@@ -3,8 +3,8 @@
 By default every `serve-*` command listens on a loopback address and admits
 loopback clients only; reaching it from another machine needs an SSH tunnel.
 An operator can instead expose it on a LAN or VPN address, for the networks
-they name. The operator's steps are in `INSTALL.md` (the `--listen`, `--allow-from` and
-`--server-name` options) and `TEST-SETUP.md` ("From the local network").
+they name. The operator's steps are in `INSTALL.md` (the `--listen`, `--allow-from`,
+`--server-name` and `--browser-port` options) and `TEST-SETUP.md` ("From the local network").
 
 ```sh
 keybash serve-remote-lab ... \
@@ -22,10 +22,17 @@ keybash serve-remote-lab ... \
   networks, written canonically (host bits zero), none of them loopback or
   unspecified (so never `0.0.0.0/0` or `::/0`), none repeated.
 - **The origin** browsers use is `https://` plus `--server-name` (or the
-  listener's address) and the port. A name must be canonical lowercase LDH
+  listener's address) and the port, written as a browser writes it: port 443
+  is left out, since no browser sends it. So each address has one text
+  (`ingress.OriginHost`), and `https://keybash.lan:443` is refused as any
+  other text is. A name must be canonical lowercase LDH
   labels; it may not be `localhost` or under `.localhost`, and its last label
   may not be all digits (`10.1` would be an IPv4 address to a browser). An
   address origin must be global unicast and written canonically.
+- **`--browser-port`** is the port people open, when a gate in front of
+  Keybash takes another than `--listen`. It needs `--allow-from`, and it
+  changes the origin alone: what Keybash listens on, and whom it admits, stay
+  as they were. Without it, people open the listener's own port.
 - **The TLS certificate** must cover the origin's name or address and be valid
   at start-up; otherwise the command refuses to serve.
 
@@ -50,13 +57,39 @@ keybash serve-remote-lab ... \
   refused source creates no per-name counter. A loopback lab has one shared
   source and keeps five attempts per name per minute.
 
+## Behind a gate
+
+People can open `https://keybash.lan`, with no port, although the gateway has
+none of root's rights and so cannot listen on 443 itself. Something in front
+takes port 443 and passes the connection to Keybash's own port: a gate such as
+a VPN server, or the host's own firewall.
+
+```sh
+--listen=192.168.1.10:8443 --allow-from=10.8.0.1/32 \
+  --server-name=keybash.lan --browser-port=443
+```
+
+- `--allow-from` names the addresses Keybash sees. A gate that opens its own
+  connections to Keybash is one address, as above. One that only forwards
+  packets leaves people's own addresses, and then those networks are named.
+- **Keybash still ends TLS itself.** A gate that opens HTTPS connections of its
+  own must check Keybash's certificate, and pass `Host`, `Origin` and
+  WebSockets on unchanged.
+- **Everyone behind one address is one source.** A gate that opens its own
+  connections, and a VPN that hides its clients behind its address
+  (masquerading, NAT), give Keybash one address for everybody. They share the
+  limits below, 30 sign-in attempts a minute (right ones count too) and 64
+  connections, so one device can keep the others from signing in. Activity
+  shows that one address for all of them. Where you can, let the VPN pass
+  people's own addresses on.
+
 ## Limits
 
 - This is LAN and VPN ingress, not public Internet exposure. The listed networks
   are the boundary; there is no DDoS protection, geo or reputation filtering,
   and the limits assume a bounded set of clients.
-- There is no reverse-proxy mode. The client address must be the real peer:
-  `X-Forwarded-For` is never read, and a proxy would share one source.
+- The client address is the connection's own. `X-Forwarded-For` is never
+  read, whoever sends it.
 - Clients inside a listed network can still reach the login page. Pre-auth
   attack surface is the same as on loopback, with the per-source limit added.
 - The certificate and its renewal are the operator's (a private CA or their
@@ -68,8 +101,11 @@ keybash serve-remote-lab ... \
 
 `TestParseSourcesIsExactAndBounded`, `TestAllowedAndSourceUnits`,
 `TestListenerAdmitsOnlyListedSourcesWithinLimits`, `TestWrapRefusesBadLimits`,
-`TestOriginsAreExactForLoopbackAndExposedLabs`,
+`TestOriginsAreExactForLoopbackAndExposedLabs`, `TestAnOriginHasOneText`,
+`TestPort443IsExpectedAsBrowsersSendIt`,
 `TestExposedLabAdmitsOnlyListedNetworks`, `TestExposedLoginCountsPerSource`,
 `TestExposureNeedsNetworksAndASpecificAddress`,
 `TestExposedCertificateMustCoverTheOrigin` and
-`TestExposedListenerAdmitsOnlyItsNetworks`.
+`TestExposedListenerAdmitsOnlyItsNetworks`. `TestBrowserPasskeys` and
+`TestBrowserFilesPage` open `https://keybash.test`, with no port, in a real
+browser, and `scripts/install-lab.sh` installs behind a gate and upgrades it.

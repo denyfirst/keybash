@@ -217,19 +217,36 @@ func TestWrapRefusesBadLimits(t *testing.T) {
 }
 
 func TestExposureNeedsNetworksAndASpecificAddress(t *testing.T) {
-	for _, valid := range []struct{ listen, allow, name, origin string }{
-		{"127.0.0.1:8443", "", "", "https://127.0.0.1:8443"},
-		{"192.168.1.10:8443", "192.168.1.0/24", "", "https://192.168.1.10:8443"},
-		{"192.168.1.10:8443", "192.168.1.0/24,10.8.0.0/16", "keybash.lan", "https://keybash.lan:8443"},
-		{"[fd00:1::10]:8443", "fd00:1::/64", "", "https://[fd00:1::10]:8443"},
-		{"192.168.1.10:65535", "192.168.1.0/24", "keybash", "https://keybash:65535"},
+	for _, valid := range []struct{ listen, allow, name, port, origin string }{
+		{"127.0.0.1:8443", "", "", "", "https://127.0.0.1:8443"},
+		{"192.168.1.10:8443", "192.168.1.0/24", "", "", "https://192.168.1.10:8443"},
+		{"192.168.1.10:8443", "192.168.1.0/24,10.8.0.0/16", "keybash.lan", "", "https://keybash.lan:8443"},
+		{"[fd00:1::10]:8443", "fd00:1::/64", "", "", "https://[fd00:1::10]:8443"},
+		{"192.168.1.10:65535", "192.168.1.0/24", "keybash", "", "https://keybash:65535"},
+		// A browser leaves port 443 out, so the origin does too.
+		{"127.0.0.1:443", "", "", "", "https://127.0.0.1"},
+		{"[::1]:443", "", "", "", "https://[::1]"},
+		{"192.168.1.10:443", "192.168.1.0/24", "", "", "https://192.168.1.10"},
+		{"[fd00:1::10]:443", "fd00:1::/64", "", "", "https://[fd00:1::10]"},
+		{"192.168.1.10:443", "192.168.1.0/24", "keybash.lan", "", "https://keybash.lan"},
+		// A gate in front takes the port people open.
+		{"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "443", "https://keybash.lan"},
+		{"192.168.1.10:8443", "192.168.1.0/24", "", "443", "https://192.168.1.10"},
+		{"[fd00:1::10]:8443", "fd00:1::/64", "", "443", "https://[fd00:1::10]"},
+		{"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "9443", "https://keybash.lan:9443"},
+		{"192.168.1.10:443", "192.168.1.0/24", "keybash.lan", "8443", "https://keybash.lan:8443"},
+		{"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "8443", "https://keybash.lan:8443"},
 	} {
-		origin, sources, e := Exposure(valid.listen, valid.allow, valid.name)
+		origin, sources, e := Exposure(valid.listen, valid.allow, valid.name, valid.port)
 		if e != nil || origin != valid.origin || (sources == nil) != (valid.allow == "") {
-			t.Fatalf("%s with %q refused or misread", valid.listen, valid.allow)
+			t.Fatalf("%s with %q, %q and port %q refused or misread: %q", valid.listen, valid.allow, valid.name, valid.port, origin)
+		}
+		// What the gateway is given to check is what browsers will send.
+		if host, ok := OriginHost(origin); !ok || host == "" {
+			t.Fatalf("the origin %q is not one a browser writes", origin)
 		}
 	}
-	for name, invalid := range map[string][3]string{
+	for name, invalid := range map[string][4]string{
 		"loopback-networks": {"127.0.0.1:8443", "192.168.1.0/24", ""},
 		"loopback-name":     {"127.0.0.1:8443", "", "keybash.lan"},
 		"lan-no-networks":   {"192.168.1.10:8443", "", ""},
@@ -251,9 +268,51 @@ func TestExposureNeedsNetworksAndASpecificAddress(t *testing.T) {
 		"spaced-name":       {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan --listen=0.0.0.0:1"},
 		"localhost-name":    {"192.168.1.10:8443", "192.168.1.0/24", "localhost"},
 		"numeric-name":      {"192.168.1.10:8443", "192.168.1.0/24", "10.1"},
+		"loopback-opened":   {"127.0.0.1:8443", "", "", "443"},
+		"opened-only":       {"192.168.1.10:8443", "", "", "443"},
+		"opened-no-nets":    {"192.168.1.10:8443", "", "keybash.lan", "443"},
+		"opened-zero":       {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "0"},
+		"opened-big":        {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "65536"},
+		"opened-padded":     {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "0443"},
+		"opened-signed":     {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "+443"},
+		"opened-spaced":     {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "443 "},
+		"opened-word":       {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "https"},
+		"opened-path":       {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "443/login"},
+		"opened-two":        {"192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "443,8443"},
 	} {
-		if _, _, e := Exposure(invalid[0], invalid[1], invalid[2]); e == nil {
+		if _, _, e := Exposure(invalid[0], invalid[1], invalid[2], invalid[3]); e == nil {
 			t.Fatalf("%s exposure accepted", name)
+		}
+	}
+}
+
+// One address has one text, the one browsers send, so comparing it whole is
+// enough everywhere it is checked.
+func TestAnOriginHasOneText(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://keybash.lan":        "keybash.lan",
+		"https://keybash.lan:8443":   "keybash.lan",
+		"https://keybash.lan:80":     "keybash.lan",
+		"https://192.168.1.10":       "192.168.1.10",
+		"https://[fd00:1::10]":       "fd00:1::10",
+		"https://[fd00:1::10]:65535": "fd00:1::10",
+	} {
+		if host, ok := OriginHost(origin); !ok || host != want {
+			t.Fatalf("%s: host %q, %v", origin, host, ok)
+		}
+	}
+	for _, origin := range []string{
+		"", "https://", "https://:8443", "https://:443", "keybash.lan", "//keybash.lan", "null",
+		"https://keybash.lan:443", "https://192.168.1.10:443", "https://[fd00:1::10]:443", "https://keybash.lan:",
+		"https://keybash.lan:0", "https://keybash.lan:0443", "https://keybash.lan:08443", "https://keybash.lan:65536", "https://keybash.lan:+443", "https://keybash.lan:https",
+		"http://keybash.lan", "http://keybash.lan:443", "HTTPS://keybash.lan", "wss://keybash.lan",
+		"https://keybash.lan/", "https://keybash.lan?", "https://keybash.lan?x=1", "https://keybash.lan#", "https://keybash.lan#a", "https://keybash.lan:8443/",
+		"https://user@keybash.lan", "https://@keybash.lan", "https://user:@keybash.lan:8443",
+		"https://fd00:1::10", "https://[fe80::1%25eth0]", "https://[fe80::1%25eth0]:8443",
+		" https://keybash.lan", "https://keybash.lan ", "https://keybash.lan\n", "https://key%62ash.lan",
+	} {
+		if host, ok := OriginHost(origin); ok {
+			t.Fatalf("%q accepted with host %q", origin, host)
 		}
 	}
 }

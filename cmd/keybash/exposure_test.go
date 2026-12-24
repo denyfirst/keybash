@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -123,19 +122,29 @@ func TestCheckTLSBeforeInstalling(t *testing.T) {
 		e := run(append([]string{"check-tls", "--tls-cert", cert, "--tls-key", key}, extra...), nil, &out)
 		return out.String(), e
 	}
-	for _, args := range [][]string{
-		nil,
-		{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24"},
-		{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "keybash.lan"},
+	// scripts/install.sh prints the address this line names.
+	for _, valid := range []struct {
+		origin string
+		args   []string
+	}{
+		{"https://127.0.0.1:8443", nil},
+		{"https://127.0.0.1", []string{"--listen", "127.0.0.1:443"}},
+		{"https://192.168.1.10:8443", []string{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24"}},
+		{"https://keybash.lan:8443", []string{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "keybash.lan"}},
+		{"https://keybash.lan", []string{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "keybash.lan", "--browser-port", "443"}},
+		{"https://192.168.1.10", []string{"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--browser-port", "443"}},
 	} {
-		if out, e := check(args...); e != nil || !strings.HasPrefix(out, "TLS certificate valid for https://") {
-			t.Fatalf("valid TLS refused with %v", args)
+		if out, e := check(valid.args...); e != nil || out != "TLS certificate valid for "+valid.origin+".\n" {
+			t.Fatalf("valid TLS refused or misnamed with %v: %q", valid.args, out)
 		}
 	}
 	for name, args := range map[string][]string{
 		"other-name":      {"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "vault.lan"},
 		"other-address":   {"--listen", "192.168.1.11:8443", "--allow-from", "192.168.1.0/24"},
 		"lan-no-networks": {"--listen", "192.168.1.10:8443"},
+		"port-other-name": {"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "vault.lan", "--browser-port", "443"},
+		"port-loopback":   {"--browser-port", "443"},
+		"port-not-one":    {"--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--browser-port", "0443"},
 		"other-flag":      {"--data", t.TempDir()},
 	} {
 		if out, e := check(args...); e == nil || out != "" {

@@ -26,7 +26,18 @@ func TestOriginsAreExactForLoopbackAndExposedLabs(t *testing.T) {
 		"https://keybash.lan.:8443":            {false, false},
 		"https://-keybash.lan:8443":            {false, false},
 		"https://keybash_lan:8443":             {false, false},
-		"https://keybash.lan":                  {false, false},
+		"https://keybash.lan":                  {false, true}, // port 443, as a browser writes it
+		"https://192.168.1.10":                 {false, true},
+		"https://[fd00:1::10]":                 {false, true},
+		"https://127.0.0.1":                    {true, false},
+		"https://[::1]":                        {true, false},
+		"https://keybash.lan:443":              {false, false}, // no browser sends it
+		"https://192.168.1.10:443":             {false, false},
+		"https://127.0.0.1:443":                {false, false},
+		"https://keybash.lan:":                 {false, false},
+		"https://localhost":                    {false, false},
+		"https://10.1":                         {false, false},
+		"https://keybash.lan/":                 {false, false},
 		"https://keybash.lan:0":                {false, false},
 		"https://keybash.lan:08443":            {false, false},
 		"http://keybash.lan:8443":              {false, false},
@@ -42,8 +53,13 @@ func TestOriginsAreExactForLoopbackAndExposedLabs(t *testing.T) {
 		"https://keybash.lan:8443?next=/vault": {false, false},
 	} {
 		for i, exposed := range []bool{false, true} {
-			if _, ok := originHost(origin, exposed); ok != want[i] {
+			host, ok := originHost(origin, exposed)
+			if ok != want[i] {
 				t.Fatalf("%s exposed=%v accepted=%v", origin, exposed, ok)
+			}
+			// The Host a browser sends is what follows https:// in the address.
+			if ok && "https://"+host != origin {
+				t.Fatalf("%s is expected with Host %q", origin, host)
 			}
 		}
 	}
@@ -110,6 +126,43 @@ func TestExposedLabAdmitsOnlyListedNetworks(t *testing.T) {
 	defer loopback.Close()
 	if respond(loopback, from(loopback, "192.168.1.7:50000")).Code != http.StatusForbidden || respond(loopback, from(loopback, "127.0.0.1:50000")).Code == http.StatusForbidden {
 		t.Fatal("a loopback lab admitted a LAN client or refused a local one")
+	}
+}
+
+// On port 443 a browser sends neither Host nor Origin with a port, and the
+// gateway expects exactly that: the same name with a port written is another
+// address, as any other name is.
+func TestPort443IsExpectedAsBrowsersSendIt(t *testing.T) {
+	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}
+	for _, host := range []string{"keybash.lan", "192.168.1.10", "[fd00:1::10]"} {
+		l, e := NewLab("https://"+host, accounts(t), FromSources(lan))
+		if e != nil {
+			t.Fatalf("%s on port 443 refused", host)
+		}
+		send := func(method, path, body, as, origin string) int {
+			r := request(l, method, path, body, "")
+			r.RemoteAddr, r.Host = "192.168.1.7:50000", as
+			r.Header.Set("Origin", origin)
+			return respond(l, r).Code
+		}
+		signIn := fmt.Sprintf(`{"username":"alice","password":%q}`, alicePassword)
+		if code := send("GET", "/login", "", host, ""); code != http.StatusOK {
+			t.Fatalf("%s: the sign-in page answered %d", host, code)
+		}
+		if code := send("POST", "/api/session", signIn, host, "https://"+host); code != http.StatusNoContent {
+			t.Fatalf("%s: signing in answered %d", host, code)
+		}
+		for _, other := range []string{host + ":443", host + ":8443", host + ":", host + ".", "vault.lan", ""} {
+			if code := send("GET", "/login", "", other, ""); code != http.StatusForbidden {
+				t.Fatalf("%s: Host %q answered %d", host, other, code)
+			}
+		}
+		for _, other := range []string{"https://" + host + ":443", "https://" + host + ":8443", "http://" + host, "https://" + host + "/", "https://vault.lan", "null", ""} {
+			if code := send("POST", "/api/session", signIn, host, other); code != http.StatusForbidden {
+				t.Fatalf("%s: Origin %q answered %d", host, other, code)
+			}
+		}
+		_ = l.Close()
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path"
@@ -242,10 +243,13 @@ func TestBrowserFilesPage(t *testing.T) {
 	defer cancel()
 	store, _, _, code := custodyFixture(t)
 	server := httptest.NewUnstartedServer(nil)
-	origin := "https://" + server.Listener.Addr().String()
+	// Reached by a name on port 443, as a copy behind a gate is, so its page
+	// and its socket carry no port; the browser comes from loopback.
+	origin := "https://keybash.test"
 	catalog := catalogSSHFixture(t)
 	folder := newMemoryFolder()
-	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{catalog}, folder, nil, sessionlimits.Default(), TargetNetworks(serverNetworks, serverProtected))
+	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{catalog}, folder, nil, sessionlimits.Default(), TargetNetworks(serverNetworks, serverProtected),
+		FromSources([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}))
 	if e != nil {
 		t.Fatal("files browser fixture refused")
 	}
@@ -299,7 +303,7 @@ func TestBrowserFilesPage(t *testing.T) {
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	server.StartTLS()
 	defer server.Close()
-	config, _ := json.Marshal(struct{ Origin, Code, Password, Control string }{origin, code, alicePassword, control})
+	config, _ := json.Marshal(struct{ Origin, Address, Code, Password, Control string }{origin, server.Listener.Addr().String(), code, alicePassword, control})
 	command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", "files-browser-test.mjs")) // #nosec G204 -- fixed synthetic browser driver and stdin-only fixture data.
 	command.Stdin = bytes.NewReader(config)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr

@@ -228,8 +228,8 @@ accepted; other connections are closed before TLS. Details: `LAN-INGRESS.md`.
    files) and open `https://keybash.lan:8443` in the browser.
 
 One source may make at most 30 sign-in attempts a minute and hold 64
-connections at once. Do not run it behind a reverse proxy: every user would
-count as one source.
+connections at once. Behind a gate or a VPN that gives everyone one address,
+everyone counts as one source (`LAN-INGRESS.md`, "Behind a gate").
 
 Check these tasks and write down the expected and the actual result:
 

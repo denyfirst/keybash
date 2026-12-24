@@ -7,11 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"io"
-	"net"
 	"net/netip"
-	"net/url"
 	"slices"
-	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -154,30 +152,24 @@ func FromSources(sources []netip.Prefix) Option {
 	}
 }
 
-// originHost checks an exact https origin and returns its host:port. A
+// originHost checks an exact https origin and returns the Host a browser
+// sends with it: the host and the port, or the host alone on port 443. A
 // loopback origin is numeric. An exposed one is a numeric global-unicast
 // address or a canonical DNS name that no URL parser would read as an IPv4
 // address, never localhost.
 func originHost(origin string, exposed bool) (string, bool) {
-	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.String() != origin {
-		return "", false
-	}
-	host, port, err := net.SplitHostPort(u.Host)
-	portNum, portErr := strconv.ParseUint(port, 10, 16)
-	if err != nil || portErr != nil || portNum < 1 || strconv.FormatUint(portNum, 10) != port {
+	host, ok := ingress.OriginHost(origin)
+	if !ok {
 		return "", false
 	}
 	if ip, e := netip.ParseAddr(host); e == nil {
 		if ip.Zone() != "" || ip.String() != host || ip.Is4In6() || ip.IsLoopback() == exposed || exposed && !ip.IsGlobalUnicast() {
 			return "", false
 		}
-		return u.Host, true
-	}
-	if !exposed || !ingress.Name(host) {
+	} else if !exposed || !ingress.Name(host) {
 		return "", false
 	}
-	return u.Host, true
+	return strings.TrimPrefix(origin, "https://"), true
 }
 
 func NewLab(origin string, accounts []Account, options ...Option) (*Lab, error) {

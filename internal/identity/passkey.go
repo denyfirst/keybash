@@ -14,9 +14,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/netip"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -90,12 +88,8 @@ type passkeyAssertion struct {
 // browsers refuse passkeys there; and the exact host is used, never a parent
 // domain, so a passkey is useless to any other host under it.
 func passkeyRP(origin string) (string, bool) {
-	u, e := url.Parse(origin)
-	if e != nil || u.Scheme != "https" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.String() != origin {
-		return "", false
-	}
-	host, _, e := net.SplitHostPort(u.Host)
-	if e != nil {
+	host, ok := ingress.OriginHost(origin)
+	if !ok {
 		return "", false
 	}
 	if _, e := netip.ParseAddr(host); e == nil || !strings.Contains(host, ".") || !ingress.Name(host) {
