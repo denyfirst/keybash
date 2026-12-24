@@ -15,7 +15,8 @@ import (
 
 // The checks main requires, by the names GitHub knows them by. The list is
 // kept in the repository's settings; a change here needs the same change
-// there, or no pull request can merge.
+// there, or no pull request can merge. main requires CodeQL too, which GitHub
+// runs by itself: no job here is it.
 var requiredChecks = []string{
 	"Build and test", "Commit signatures", "IronRDP browser build", "RDP proxy", "Static and vulnerability analysis",
 }

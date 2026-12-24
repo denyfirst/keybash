@@ -60,6 +60,11 @@ nor this one waits for, `TestEveryLabTestIsRunBySomething` a test behind a lab's
 build tag that nothing runs, and `TestEveryFuzzTargetRunsInCI` a fuzz target
 that `scripts/fuzz.sh` does not find.
 
+`main` requires CodeQL too. GitHub runs it by itself, as the repository's code
+scanning, and no workflow file here names it. Now and then it does not start on
+a pull request: it then shows as expected, never as failed. An empty signed
+commit starts it.
+
 A test that fails now and then fails for a reason. Find it; do not run the job
 again until it is green. The service labs meet the real Telegram, with a token it
 never issued. Like the gateway, they ask again when no answer comes.
