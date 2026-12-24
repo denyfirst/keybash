@@ -156,11 +156,17 @@ try {
   assert(await page.locator('#rail-update').isVisible(), 'no mark on Installation in the menu');
   await page.locator('#update-way .segment[data-way=release]').click();
   assert(await page.locator('#update-release-steps').isVisible() && await page.locator('#update-source').isHidden(), 'the release steps do not show');
-  const fetchRelease = await page.locator('#command-release-get').textContent();
-  assert(fetchRelease.startsWith('V=v0.2.0 && ') && fetchRelease.includes(`'releases@denyfirst.dev namespaces="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases' > allowed_signers`) &&
-    fetchRelease.includes('ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n file -s SHA256SUMS.sig < SHA256SUMS &&') &&
-    fetchRelease.includes('grep -qF "_${V}_" SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS &&') && !fetchRelease.includes('rdp-runtime'), `the release steps: ${fetchRelease}`);
-  assert.equal(await page.locator('#command-release-upgrade').textContent(), 'cd ~/keybash-releases/v0.2.0 &&\n  sudo sh keybash_v0.2.0_linux_amd64/scripts/upgrade.sh --stage=$HOME/keybash-releases/v0.2.0/keybash_v0.2.0_linux_amd64');
+  // The lines are docs/VERIFY.md's, which CI runs as they are written, for the
+  // release found: without the RDP runtime here, and with it where there is one.
+  const documented = marker => { const block = readFileSync(new URL('../docs/VERIFY.md', import.meta.url), 'utf8').split(`<!-- scripts/release-lines-test.sh runs these lines ${marker} -->\n\`\`\`sh\n`)[1].split('\n```')[0]; assert.match(block, /^V=v0\.1\.0$/m); return block.replace(/^V=v0\.1\.0$/m, 'V=v0.2.0'); };
+  const releaseLines = () => page.locator('#command-release-get, #command-release-upgrade').allTextContents();
+  assert.deepEqual(await releaseLines(), [documented('as they are, without RDP.'), documented('after each of the two above.')], 'the release steps are not the lines of docs/VERIFY.md');
+  await page.route(config.Origin + '/api/installation', async route => { const response = await route.fetch(); await route.fulfill({ response, json: { ...await response.json(), rdp: true } }); });
+  await page.locator('.rail-item[data-page=account]').click(); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('.rail-item[data-page=installation]').click(); await page.locator('#installation-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#command-release-get').filter({ hasText: 'keybash-rdp-runtime' }).waitFor();
+  assert.deepEqual(await releaseLines(), [documented('as they are, with RDP.'), documented('after each of the two above.')], 'the release steps with RDP are not the lines of docs/VERIFY.md');
+  await page.unroute(config.Origin + '/api/installation');
   await page.locator('#update-way .segment[data-way=source]').click();
   await page.locator('label[for=release-daily] .switch').click(); await page.locator('#notice').filter({ hasText: 'The daily check is on' }).waitFor(); await settled();
   assert(await page.locator('#release-daily').isChecked(), 'the daily check did not turn on');

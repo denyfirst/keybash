@@ -59,6 +59,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# What the signature is for. The release key signs every Denyfirst product, so
+# this name is what keeps another product's list from passing as Keybash's. A
+# constant, not a parameter: a list signed for another use is one nobody takes.
+$Namespace = 'keybash-release@denyfirst.dev'
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 
@@ -261,7 +266,7 @@ try {
     # ── Sign ───────────────────────────────────────────────────────────────
     # Only SHA256SUMS: one verification then covers every archive.
     Write-Host "`nSigning SHA256SUMS" -ForegroundColor Cyan
-    ssh-keygen -Y sign -f $SigningKey -n file $checksums
+    ssh-keygen -Y sign -f $SigningKey -n $Namespace $checksums
     if ($LASTEXITCODE -ne 0) {
         Remove-Item -Force "$checksums.sig" -ErrorAction SilentlyContinue
         throw 'Signing failed.'
@@ -271,7 +276,7 @@ try {
     Write-Host 'Verifying the signature as a user would' -ForegroundColor Cyan
     # cmd's redirection, not a PowerShell pipeline, which would turn LF into
     # CRLF and change the bytes the signature covers. Every value is quoted.
-    cmd /c "ssh-keygen -Y verify -f `"$allowed`" -I `"$Identity`" -n file -s `"$checksums.sig`" < `"$checksums`""
+    cmd /c "ssh-keygen -Y verify -f `"$allowed`" -I `"$Identity`" -n `"$Namespace`" -s `"$checksums.sig`" < `"$checksums`""
     if ($LASTEXITCODE -ne 0) {
         Remove-Item -Force "$checksums.sig" -ErrorAction SilentlyContinue
         throw 'The signature did not verify against .allowed_signers. It was removed, so there is nothing to upload.'

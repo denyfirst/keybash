@@ -60,9 +60,11 @@ decision, with its own ADR.
     vX.Y.Z -Compare`. It downloads the draft and checks `BUILD` against the
     tag and the build script. It rebuilds what a Windows computer can rebuild
     and requires those bytes to be identical. Only then does it sign
-    `SHA256SUMS` with `ssh-keygen -Y sign -n file` and the release key. It
-    verifies the signature as a user would, uploads it with the notes, and
-    publishes.
+    `SHA256SUMS` with `ssh-keygen -Y sign -n keybash-release@denyfirst.dev` and
+    the release key. It verifies the signature as a user would, uploads it with
+    the notes, and publishes. (Until 24 December 2026 the name was `file`,
+    shared with other Denyfirst products, whose lists then passed the same
+    check. No Keybash release was ever signed for it.)
   - **The reproduce workflow** (`reproduce.yml`) runs when a release is
     published. It verifies the signature and requires the tag's
     `.allowed_signers` to match `main`'s. It rebuilds everything and requires
@@ -194,15 +196,17 @@ decision, with its own ADR.
   - downloads the release's archives and signed list into
     `~/keybash-releases/vX.Y.Z`;
   - writes the release signer line that the page carries, never one fetched;
-  - verifies the signature, and requires that version's name in the list, so
-    a moved "latest" cannot bring an older signed release;
+  - verifies the signature, and requires the list to name that version's
+    archives, each exactly once, so a moved "latest" cannot bring an older
+    signed release;
   - checks every sum and unpacks.
 
-  Each step runs only if the one before it passed, so a failed check stops
-  before anything is unpacked. The second runs the release's own
-  `upgrade.sh` on the unpacked directory. A copy built from source keeps its
-  two steps (pull and build, then `upgrade.sh`), and the page shows them
-  first for it.
+  A failed check prints `STOP` and removes what was downloaded and any copy
+  unpacked before, so the second command has nothing to run. They are the lines
+  of `docs/VERIFY.md`, and CI runs those as they are written. The second
+  command runs the release's own `upgrade.sh` on the unpacked directory. A copy
+  built from source keeps its two steps (pull and build, then `upgrade.sh`),
+  and the page shows them first for it.
 - **What `upgrade.sh` adds.** It keeps the previous version and puts it back
   if the new one does not start, as now.
 - **One button.** A root helper that installs only a newer release signed with

@@ -80,12 +80,12 @@ jobs:
           ssh-keygen -Y verify \
             -f .allowed_signers \
             -I releases@denyfirst.dev \
-            -n file \
+            -n keybash-release@denyfirst.dev \
             -s published/SHA256SUMS.sig \
             < published/SHA256SUMS
 
-      # docs/VERIFY.md tells a reader to fetch the default branch's copy, so
-      # the tag's copy must be the same file.
+      # The key an installed Keybash carries is the tag's. If the default branch
+      # trusted another one, one of the two would be wrong.
       - name: Check that the tag trusts the same keys as the default branch
         run: |
           set -euo pipefail

@@ -437,11 +437,12 @@ sudo sh scripts/upgrade.sh --stage=$HOME/keybash-stage-$(git rev-parse --short H
 ```
 
 **From a signed release** instead, the Installation page gives the two
-commands for the release a check found (below). They download it into
-`~/keybash-releases/vX.Y.Z`, verify its signature with the key this Keybash
-carries, check every file and unpack it, stopping at the first thing that
-fails; then, as root, run the release's own `upgrade.sh` with `--stage=` set
-to the unpacked directory. `VERIFY.md` does the same by hand.
+commands for the release a check found (below). The first downloads it into
+`~/keybash-releases/vX.Y.Z`, verifies its signature with the key this Keybash
+carries, checks every file and unpacks it. If anything fails, it prints `STOP`
+and removes the download. The second, as root, runs the release's own
+`upgrade.sh` with `--stage=` set to the unpacked directory. `VERIFY.md` has the
+same lines and says what each part proves.
 
 `upgrade.sh --target-networks=NETS` changes the networks the gateway may reach; an
 install from before that boundary gets one host network per catalog server.
