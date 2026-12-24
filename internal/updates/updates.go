@@ -45,8 +45,10 @@ import (
 // fetched: a key fetched beside the files it vouches for vouches for nothing.
 const ReleaseKey = "AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR"
 
-// Namespace is the one ssh-keygen -Y sign -n names for a release's list.
-const Namespace = "file"
+// Namespace is what a release's list is signed for (ssh-keygen -Y sign -n).
+// The Denyfirst key signs every product; this name says that a list is
+// Keybash's, so another product's list does not verify here at all.
+const Namespace = "keybash-release@denyfirst.dev"
 
 // MaxSums bounds the list read. A release lists four files; anything near
 // this is not one.
@@ -78,8 +80,7 @@ var version = regexp.MustCompile(`^v(\d{1,4})\.(\d{1,4})\.(\d{1,4})$`)
 
 // artifact is a release file whose name carries the version, matched whole:
 // the programs' archive or the RDP runtime's (scripts/build-release.sh).
-// Another product's list, signed with the same Denyfirst key, names none of
-// these, so it is never read as Keybash's.
+// Another product's list does not verify (Namespace), and names none of these.
 var artifact = regexp.MustCompile(`^(?:keybash|keybash-rdp-runtime)_(v\d{1,4}\.\d{1,4}\.\d{1,4})_linux_amd64\.tar\.gz$`)
 
 // Read checks the list's signature with the release key and returns the

@@ -293,6 +293,12 @@ jobs:
           sh scripts/freshness-issue-test.sh
           sh scripts/main-checks-test.sh
 
+      # The lines of docs/VERIFY.md, which the Installation page shows too: a
+      # good release passes, and every bad one stops before root is handed
+      # anything.
+      - name: Paste the lines that check a release
+        run: sh scripts/release-lines-test.sh
+
       - name: Install pinned analysis tools outside the repository
         run: |
           set -eu

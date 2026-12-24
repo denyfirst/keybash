@@ -325,11 +325,11 @@ func TestTheGatewayReadsOnlyASignedAnswer(t *testing.T) {
 		return func(c net.Conn) { _ = WriteAnswer(c, status, sums, sig); c.Close() }
 	}
 	ctx := context.Background()
-	if v, err := ask(ctx, serve(t, write(Fetched, list, sign(priv, "file", list))), read); err != nil || v != "v0.5.0" {
+	if v, err := ask(ctx, serve(t, write(Fetched, list, sign(priv, Namespace, list))), read); err != nil || v != "v0.5.0" {
 		t.Fatalf("ask = %q, %v", v, err)
 	}
 	changed := bytes.Replace(list, []byte("v0.5.0"), []byte("v0.6.0"), 1)
-	if _, err := ask(ctx, serve(t, write(Fetched, changed, sign(priv, "file", list))), read); !errors.Is(err, ErrNotVerified) {
+	if _, err := ask(ctx, serve(t, write(Fetched, changed, sign(priv, Namespace, list))), read); !errors.Is(err, ErrNotVerified) {
 		t.Fatalf("a changed list: %v", err)
 	}
 	if _, err := ask(ctx, serve(t, write(NoRelease, nil, nil)), read); !errors.Is(err, ErrNoRelease) {

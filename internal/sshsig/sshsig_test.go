@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,8 +22,8 @@ func releaseKey(t *testing.T) ed25519.PublicKey {
 	return key
 }
 
-// allowedKey reads the releases@denyfirst.dev line: the principal, Keybash's
-// namespaces="file" restriction, then the key type and the key.
+// allowedKey reads the releases@denyfirst.dev line. The key follows its type,
+// wherever the line's options put the two.
 func allowedKey() (ed25519.PublicKey, error) {
 	body, err := os.ReadFile(filepath.Join("..", "..", ".allowed_signers"))
 	if err != nil {
@@ -30,8 +31,9 @@ func allowedKey() (ed25519.PublicKey, error) {
 	}
 	for _, line := range strings.Split(string(body), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 4 && fields[0] == "releases@denyfirst.dev" && fields[1] == `namespaces="file"` && fields[2] == "ssh-ed25519" {
-			return ParseKey(fields[3])
+		at := slices.Index(fields, "ssh-ed25519")
+		if at > 0 && at+1 < len(fields) && fields[0] == "releases@denyfirst.dev" {
+			return ParseKey(fields[at+1])
 		}
 	}
 	return nil, errors.New(".allowed_signers names no release key")
@@ -49,7 +51,8 @@ func testdata(t *testing.T, name string) []byte {
 // A real release's list verifies with the release key, as `ssh-keygen -Y
 // verify -n file` says it does. Keybash has no release yet, so the list is
 // Porch's v0.27.1, published, reproduced and signed with the same Denyfirst
-// key; internal/updates proves such a list is never read as Keybash's.
+// key. It is signed for "file", which says nothing about the product;
+// internal/updates proves that such a list is never read as Keybash's.
 func TestAReleaseSignatureVerifies(t *testing.T) {
 	key := releaseKey(t)
 	sums, sig := testdata(t, "SHA256SUMS"), testdata(t, "SHA256SUMS.sig")

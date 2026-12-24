@@ -11,7 +11,7 @@ they are different questions (ADR 0013).
 Downloading over HTTPS answers neither. TLS says the file came from GitHub,
 and GitHub is not the party you need to trust.
 
-## Check the signature
+## Check it and unpack it
 
 Every release carries these files:
 
@@ -22,67 +22,109 @@ Only the list is signed. One check then covers every file, and the list is the
 record of what was released. `ssh-keygen` comes with OpenSSH, so you install
 nothing.
 
+Set `V` to the release you chose, and paste the lines on the server, as your
+usual user. For a Keybash without remote desktops (RDP):
+
+<!-- scripts/release-lines-test.sh runs these lines as they are, without RDP. -->
 ```sh
-# The release you are checking. Every command below reads it.
 V=v0.1.0
-
-# The public key that signs releases, from this repository.
-curl -fsSLO https://raw.githubusercontent.com/denyfirst/keybash/main/.allowed_signers
-
-# The list and its signature, from the release.
-curl -fsSLO "https://github.com/denyfirst/keybash/releases/download/${V}/SHA256SUMS"
-curl -fsSLO "https://github.com/denyfirst/keybash/releases/download/${V}/SHA256SUMS.sig"
-
-ssh-keygen -Y verify -f .allowed_signers -I releases@denyfirst.dev -n file -s SHA256SUMS.sig < SHA256SUMS
+mkdir -p ~/keybash-releases/"${V}" && cd ~/keybash-releases/"${V}"
+for f in SHA256SUMS SHA256SUMS.sig "keybash_${V}_linux_amd64.tar.gz"; do
+  for try in 1 2 3; do
+    curl -fsSLO "https://github.com/denyfirst/keybash/releases/download/${V}/${f}" && break
+    sleep 2
+  done
+done
+echo 'releases@denyfirst.dev namespaces="keybash-release@denyfirst.dev" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases' > allowed_signers
+{
+  ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n keybash-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS &&
+  awk -v v="${V}" 'length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { exit !(n["keybash_" v "_linux_amd64.tar.gz"] == 1) }' SHA256SUMS &&
+  sha256sum --ignore-missing -c SHA256SUMS &&
+  rm -rf "keybash_${V}_linux_amd64" &&
+  tar -xzf "keybash_${V}_linux_amd64.tar.gz"
+} || {
+  rm -rf "keybash_${V}_linux_amd64" "keybash_${V}_linux_amd64.tar.gz" SHA256SUMS SHA256SUMS.sig
+  echo 'STOP: the release did not verify, and was removed'
+}
 ```
 
-A pass prints:
+For a Keybash with them, whose runtime is an archive of its own:
+
+<!-- scripts/release-lines-test.sh runs these lines as they are, with RDP. -->
+```sh
+V=v0.1.0
+mkdir -p ~/keybash-releases/"${V}" && cd ~/keybash-releases/"${V}"
+for f in SHA256SUMS SHA256SUMS.sig "keybash_${V}_linux_amd64.tar.gz" "keybash-rdp-runtime_${V}_linux_amd64.tar.gz"; do
+  for try in 1 2 3; do
+    curl -fsSLO "https://github.com/denyfirst/keybash/releases/download/${V}/${f}" && break
+    sleep 2
+  done
+done
+echo 'releases@denyfirst.dev namespaces="keybash-release@denyfirst.dev" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases' > allowed_signers
+{
+  ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n keybash-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS &&
+  awk -v v="${V}" 'length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { exit !(n["keybash_" v "_linux_amd64.tar.gz"] == 1 && n["keybash-rdp-runtime_" v "_linux_amd64.tar.gz"] == 1) }' SHA256SUMS &&
+  sha256sum --ignore-missing -c SHA256SUMS &&
+  rm -rf "keybash_${V}_linux_amd64" &&
+  tar -xzf "keybash_${V}_linux_amd64.tar.gz" && tar -xzf "keybash-rdp-runtime_${V}_linux_amd64.tar.gz"
+} || {
+  rm -rf "keybash_${V}_linux_amd64" "keybash_${V}_linux_amd64.tar.gz" "keybash-rdp-runtime_${V}_linux_amd64.tar.gz" SHA256SUMS SHA256SUMS.sig
+  echo 'STOP: the release did not verify, and was removed'
+}
+```
+
+A pass prints this, and then `OK` beside each archive:
 
 ```
-Good "file" signature for releases@denyfirst.dev with ED25519 key SHA256:ut6bginhZ4lZINMSXNDv3vJ6fyvmDHhtnoBJH0/Nr9Y
+Good "keybash-release@denyfirst.dev" signature for releases@denyfirst.dev with ED25519 key SHA256:ut6bginhZ4lZINMSXNDv3vJ6fyvmDHhtnoBJH0/Nr9Y
 ```
 
-Anything else means stop. A missing signature, a key that does not match and
-a changed list all get the same answer.
+Anything else ends in `STOP`, and what was downloaded is removed. A missing
+signature, a key that does not match and a changed list all get the same
+answer. Each file is asked for three times: a `curl:` error above a good check
+is a try that was repeated. `STOP` below such errors means that a download kept
+failing, or that `V` names no release.
+
+- **The key is written out, not fetched.** A key fetched from GitHub comes from
+  the same place as the release, and whoever could replace one could replace
+  the other. An installed Keybash gives these same lines on its Installation
+  page, for the release a signed check found, with the key it carries.
+- **The release is named, not GitHub's "latest".** A signature says who made a
+  release, not that it is the newest.
+- **The `awk` line** makes sure that the signed list names each archive of this
+  version exactly once, as a whole line, compared as plain text. A list that
+  does not name a file cannot vouch for it, and `sha256sum` alone would pass
+  over it without a word.
+- **The files are yours until root copies them.** A program that runs under
+  your account on the server could change them before that, as it could change
+  what you type.
 
 **About the key.** It is the Denyfirst release key, which also signs Porch's
-and Rootwell's releases. It is not the key that pushes to GitHub, and it is
-never stored there. So taking the GitHub account does not let anyone sign a
-release.
-
-## Check the archives against the list
-
-```sh
-curl -fsSLO "https://github.com/denyfirst/keybash/releases/download/${V}/keybash_${V}_linux_amd64.tar.gz"
-# With RDP, the runtime too:
-curl -fsSLO "https://github.com/denyfirst/keybash/releases/download/${V}/keybash-rdp-runtime_${V}_linux_amd64.tar.gz"
-
-grep -qF "_${V}_" SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS
-```
-
-Every file it prints must say `OK`. A file it does not print was not
-downloaded. The `grep` makes sure the list is this version's, so a list for an
-older release cannot stand in for it.
+and Rootwell's releases. Each product signs for itself: Keybash's lists are
+signed for `keybash-release@denyfirst.dev` alone, so another product's list
+does not pass here. The same key is in `.allowed_signers` in this repository.
+It is not the key that pushes to GitHub, and it is never stored there. So
+taking the GitHub account does not let anyone sign a release.
 
 ## Install or update from it
 
-Both archives unpack into one directory, `keybash_${V}_linux_amd64`. That
+The archives unpack into one directory, `keybash_${V}_linux_amd64`. That
 directory is a stage that `install.sh` and `upgrade.sh` take as they are. It
 holds their scripts too, so the server needs no checkout. Keybash's licence is
-there as `LICENSE`, and those of the work it contains are in `licences/`:
+there as `LICENSE`, and those of the work it contains are in `licences/`.
 
+To update, with the same `V`:
+
+<!-- scripts/release-lines-test.sh runs these lines after each of the two above. -->
 ```sh
-tar -xzf "keybash_${V}_linux_amd64.tar.gz"
-tar -xzf "keybash-rdp-runtime_${V}_linux_amd64.tar.gz"   # with RDP
-sudo sh "keybash_${V}_linux_amd64/scripts/upgrade.sh" --stage="$PWD/keybash_${V}_linux_amd64"
+V=v0.1.0
+cd ~/keybash-releases/"${V}" && sudo sh "keybash_${V}_linux_amd64/scripts/upgrade.sh" --stage="${PWD}/keybash_${V}_linux_amd64"
 ```
+
+After `STOP` there is no such directory, so this line has nothing to run.
 
 A first install runs `scripts/install.sh` from the same directory, with the
 options `INSTALL.md` gives.
-
-An installed Keybash gives these commands on its Installation page, for the
-release a signed check found. It writes the signer line from the key it
-carries, rather than fetching one beside the files it vouches for.
 
 ## Rebuild it yourself
 

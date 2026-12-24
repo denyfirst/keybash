@@ -2,11 +2,12 @@
 // for the one kind this project makes: an Ed25519 key signing a file.
 //
 // The format is OpenSSH's PROTOCOL.sshsig. A release's SHA256SUMS is signed
-// with `ssh-keygen -Y sign -n file` on the maintainer's machine, and every
-// stranger checks it with `ssh-keygen -Y verify`. This is the same check,
-// written so that the gateway can make it without a shell, a binary on the
-// PATH, or a dependency: the standard library has Ed25519 and SHA-512, and
-// the envelope around them is a few length-prefixed strings.
+// with `ssh-keygen -Y sign` on the maintainer's machine, for the use the
+// caller names (updates.Namespace), and every stranger checks it with
+// `ssh-keygen -Y verify`. This is the same check, written so that the gateway
+// can make it without a shell, a binary on the PATH, or a dependency: the
+// standard library has Ed25519 and SHA-512, and the envelope around them is a
+// few length-prefixed strings.
 //
 // It is Porch's internal/sshsig, copied unchanged but for this comment (ADR
 // 0013): the Denyfirst release key signs both projects' releases.

@@ -3538,7 +3538,7 @@ click('mode-move', async () => {
 // line is the key this Keybash was built with, not one fetched beside the
 // files it vouches for.
 const releaseName = /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/;
-const signerLine = 'releases@denyfirst.dev namespaces="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases';
+const signerLine = 'releases@denyfirst.dev namespaces="keybash-release@denyfirst.dev" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases';
 const releaseOutcomes = ['', 'found', 'none', 'unverified', 'no-name', 'unreachable', 'unreadable', 'unavailable'];
 let installRDP = false, runningVersion = '', knownUpdate = '', updateWayChosen = false, releaseTimer = 0;
 function releasesOK(d) {
@@ -3547,17 +3547,32 @@ function releasesOK(d) {
     (d.checked === '' || !Number.isNaN(Date.parse(d.checked))) && typeof d.checking === 'boolean' && typeof d.daily === 'boolean' &&
     Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 60;
 }
+// The lines of docs/VERIFY.md for this release, with the RDP runtime where this
+// installation has one. scripts/release-lines-test.sh runs those as they are
+// written, and the browser test holds these equal to them.
 function releaseCommands(v) {
-  const base = `https://github.com/denyfirst/keybash/releases/download/$V`;
-  const files = ['SHA256SUMS', 'SHA256SUMS.sig', 'keybash_${V}_linux_amd64.tar.gz', ...(installRDP ? ['keybash-rdp-runtime_${V}_linux_amd64.tar.gz'] : [])];
-  const get = [`V=${v} && mkdir -p ~/keybash-releases/$V && cd ~/keybash-releases/$V &&`,
-    `  printf '%s\\n' '${signerLine}' > allowed_signers &&`,
-    `  curl -fsSL --remote-name-all \\`, ...files.map((file, i) => `    "${base}/${file}"${i === files.length - 1 ? ' &&' : ' \\'}`),
-    '  ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n file -s SHA256SUMS.sig < SHA256SUMS &&',
-    '  grep -qF "_${V}_" SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS &&',
-    `  tar -xzf "keybash_\${V}_linux_amd64.tar.gz"${installRDP ? ' && tar -xzf "keybash-rdp-runtime_${V}_linux_amd64.tar.gz"' : ''}`];
-  const stage = `$HOME/keybash-releases/${v}/keybash_${v}_linux_amd64`;
-  return [get.join('\n'), `cd ~/keybash-releases/${v} &&\n  sudo sh keybash_${v}_linux_amd64/scripts/upgrade.sh --stage=${stage}`];
+  const folder = '"keybash_${V}_linux_amd64"', names = ['keybash', ...(installRDP ? ['keybash-rdp-runtime'] : [])];
+  const archives = names.map(name => `"${name}_\${V}_linux_amd64.tar.gz"`);
+  const get = `V=${v}
+mkdir -p ~/keybash-releases/"\${V}" && cd ~/keybash-releases/"\${V}"
+for f in SHA256SUMS SHA256SUMS.sig ${archives.join(' ')}; do
+  for try in 1 2 3; do
+    curl -fsSLO "https://github.com/denyfirst/keybash/releases/download/\${V}/\${f}" && break
+    sleep 2
+  done
+done
+echo '${signerLine}' > allowed_signers
+{
+  ssh-keygen -Y verify -f allowed_signers -I releases@denyfirst.dev -n keybash-release@denyfirst.dev -s SHA256SUMS.sig < SHA256SUMS &&
+  awk -v v="\${V}" 'length($1) == 64 && $1 !~ /[^0-9a-f]/ && $0 == $1 "  " $2 { n[$2]++ } END { exit !(${names.map(name => `n["${name}_" v "_linux_amd64.tar.gz"] == 1`).join(' && ')}) }' SHA256SUMS &&
+  sha256sum --ignore-missing -c SHA256SUMS &&
+  rm -rf ${folder} &&
+  ${archives.map(archive => `tar -xzf ${archive}`).join(' && ')}
+} || {
+  rm -rf ${folder} ${archives.join(' ')} SHA256SUMS SHA256SUMS.sig
+  echo 'STOP: the release did not verify, and was removed'
+}`;
+  return [get, `V=${v}\ncd ~/keybash-releases/"\${V}" && sudo sh "keybash_\${V}_linux_amd64/scripts/upgrade.sh" --stage="\${PWD}/keybash_\${V}_linux_amd64"`];
 }
 function showUpdateWay(way) {
   for (const segment of $('update-way').querySelectorAll('.segment')) segment.setAttribute('aria-pressed', String(segment.dataset.way === way));
