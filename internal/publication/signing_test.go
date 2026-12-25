@@ -39,7 +39,7 @@ var places = map[string]struct{ commands, signers int }{
 var otherUses = []string{
 	".github/commit-signers", ".github/workflows/ci.yml",
 	"internal/publication/signing_test.go", "internal/sshsig/sshsig_test.go", "internal/updates/updates_test.go",
-	"scripts/release-lines-test.sh",
+	"scripts/release-lines-test.sh", "scripts/test-release-script.sh", "scripts/test-release-tag.sh",
 }
 
 func TestEveryPlaceNamesKeybashsOwnSignature(t *testing.T) {

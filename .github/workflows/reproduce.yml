@@ -1,8 +1,9 @@
 name: Reproduce
 
-# Rebuilds a published release (ADR 0013) from its tag and checks that the
-# result is byte-identical to what was uploaded, after checking the signature
-# and that the tag trusts the same release key as the default branch.
+# Rebuilds a published release (ADR 0013, ADR 0030) from its tag and checks that
+# the result is byte-identical to what was uploaded, after checking the tag,
+# every file against the list, the signature over it, and that the tag trusts
+# the same release key as main.
 #
 # What it cannot confirm on its own is that the source was not altered before
 # the build. That is what the signature is for, and the two together are the
@@ -25,8 +26,52 @@ on:
 permissions: {}
 
 jobs:
+  # The check build-release.yml and release.ps1 make, said again in public once
+  # the release is out. main's copy of it, in a job that holds no token and
+  # shares nothing with the rebuild but its answer.
+  tag:
+    name: Check the release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+    steps:
+      - name: Refuse a tag that is not a signed release tag on main
+        id: check
+        run: |
+          set -euo pipefail
+          # Its characters first, before it goes into a refspec: grep reads line
+          # by line, and would take a name with a line break in it for its
+          # first line.
+          case "${TAG}" in
+          '' | *[!A-Za-z0-9.-]*)
+            echo "::error::A release tag holds only letters, digits, dots and hyphens." >&2
+            exit 1
+            ;;
+          esac
+          if ! printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'; then
+            echo "::error::'${TAG}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
+            exit 1
+          fi
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          # The tag itself, so its signature can be read, and main with its
+          # history, for its signers and to find the tag in it.
+          git fetch -q --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}" \
+            "+refs/heads/main:refs/remotes/origin/main"
+          git show refs/remotes/origin/main:scripts/check-release-tag.sh > "${RUNNER_TEMP}/check-release-tag.sh"
+          sh "${RUNNER_TEMP}/check-release-tag.sh" "${TAG}" refs/remotes/origin/main
+          # The commit this answer is about, for the job that builds from it.
+          printf 'commit=%s\n' "$(git rev-parse "refs/tags/${TAG}^{commit}")" >> "${GITHUB_OUTPUT}"
+
   reproduce:
     name: Reproduce the release
+    needs: tag
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -37,24 +82,46 @@ jobs:
 
     steps:
       - name: Check out the tagged source
+        env:
+          CHECKED: ${{ needs.tag.outputs.commit }}
         run: |
           set -euo pipefail
-          printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'
+          # The tag job has checked the name; this job does not lean on another
+          # for what reaches its own commands.
+          case "${TAG}" in
+          '' | *[!A-Za-z0-9.-]*)
+            echo "::error::A release tag holds only letters, digits, dots and hyphens." >&2
+            exit 1
+            ;;
+          esac
+          if ! printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'; then
+            echo "::error::'${TAG}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
+            exit 1
+          fi
           git init -q
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin "refs/tags/${TAG}"
-          git checkout -q FETCH_HEAD
+          git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          git checkout -q --detach "refs/tags/${TAG}"
           echo "commit $(git rev-parse HEAD)"
+          # The tag is read again here. One that moved in between is not used.
+          if [ "$(git rev-parse HEAD)" != "${CHECKED}" ]; then
+            echo "::error::${TAG} is not on the commit the tag job checked." >&2
+            exit 1
+          fi
+          # Every Go step uses the toolchain go.mod names, never a newer one of
+          # the runner's.
+          echo "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)" >> "${GITHUB_ENV}"
 
-      - name: Fetch the published checksums, build record and signature
+      # Every file of the release, not only the list: the files are what a user
+      # downloads. The tag's own copy of the check, which the tag job has shown
+      # to be the maintainer's, so it names the files that tag's build makes.
+      - name: Fetch the published release and check every file against its list
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p published
-          for name in SHA256SUMS SHA256SUMS.sig BUILD; do
-            gh release download "${TAG}" --pattern "${name}" --dir published --clobber
-          done
+          gh release download "${TAG}" --dir published
+          sh scripts/check-release-list.sh published "${TAG}"
           echo "── how the release was built ──"
           cat published/BUILD
 
@@ -77,6 +144,10 @@ jobs:
       - name: Check that the release is actually signed
         run: |
           set -euo pipefail
+          if [ ! -f published/SHA256SUMS.sig ]; then
+            echo "::error::${TAG} is published without SHA256SUMS.sig." >&2
+            exit 1
+          fi
           ssh-keygen -Y verify \
             -f .allowed_signers \
             -I releases@denyfirst.dev \
@@ -84,17 +155,17 @@ jobs:
             -s published/SHA256SUMS.sig \
             < published/SHA256SUMS
 
-      # The key an installed Keybash carries is the tag's. If the default branch
-      # trusted another one, one of the two would be wrong.
-      - name: Check that the tag trusts the same keys as the default branch
+      # The key an installed Keybash carries is the tag's. If main trusted another
+      # one, one of the two would be wrong. main's file is compared, never run.
+      - name: Check that the tag trusts the same keys as main
         run: |
           set -euo pipefail
           curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/.allowed_signers" -o "${RUNNER_TEMP}/allowed_signers.main"
           if ! diff -u .allowed_signers "${RUNNER_TEMP}/allowed_signers.main"; then
-            echo "::error::This tag trusts a different set of release keys from the default branch." >&2
+            echo "::error::This tag trusts a different set of release keys from main." >&2
             exit 1
           fi
-          echo "The tag and the default branch trust the same keys."
+          echo "The tag and main trust the same keys."
 
       - name: Install the pinned Rust toolchain outside the repository
         run: |
@@ -107,17 +178,16 @@ jobs:
       - name: Compare
         run: |
           set -euo pipefail
-          (cd rebuilt && sha256sum -- * | sort -k2) > rebuilt.sums
+          (cd rebuilt && sha256sum -- * | LC_ALL=C sort -k2) > rebuilt.sums
           # Matched on the whole name, so no asset merely containing "BUILD"
           # can be added and ignored.
-          awk '$2 != "SHA256SUMS" && $2 != "BUILD"' published/SHA256SUMS | sort -k2 > published.sums
+          awk '$2 != "BUILD"' published/SHA256SUMS | LC_ALL=C sort -k2 > published.sums
           if diff -u published.sums rebuilt.sums; then
             echo "The published archives match a build of the tagged source."
             exit 0
           fi
           echo "The published archives do NOT match a build of the tagged source."
-          echo "Before assuming tampering, compare the toolchain, rust, runner and"
-          echo "buildscript lines of BUILD with this run's. The RDP proxy is made"
-          echo "with the runner's C compiler, so a newer runner image can change it;"
-          echo "the programs' archive must match whatever the runner."
+          echo "Every compiler is one the tag names, so no newer runner explains it."
+          echo "Compare the lines of BUILD above with this run's, then treat it as"
+          echo "a changed release until somebody finds another reason."
           exit 1

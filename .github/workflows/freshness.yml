@@ -1,9 +1,9 @@
 name: Freshness
 
 # Scheduled checks on main (docs/STAYING-CURRENT.md). Nightly, the Go module and
-# the crates of both Rust programs are scanned for advisories, and the watched
-# projects' own advisories are read, and main's own last CI run is looked at;
-# weekly, every pinned version is compared with its newest upstream release, and
+# the crates of both Rust programs are scanned for advisories, on main and in
+# the newest release, the watched projects' own advisories are read, and main's
+# own last CI run is looked at; weekly, every pinned version is compared with its newest upstream release, and
 # every written decision with its day.
 # Each job owns one issue: it is opened, or updated, while a run finds
 # something, and closed once a run finds nothing. A run fails when its issue is
@@ -165,6 +165,133 @@ jobs:
           case "${found}" in
             no) sh scripts/freshness-issue.sh close 'Nightly scan of the Rust programs found something' ;;
             yes) sh scripts/freshness-issue.sh open 'Nightly scan of the Rust programs found something' "${report}" 3 ;;
+          esac
+
+  # A release keeps the modules, the crates and the Go it was built with. main
+  # moving on fixes nothing on a server that runs it (ADR 0030).
+  release:
+    name: Nightly scan of the newest release
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 3 * * *'
+    runs-on: ubuntu-24.04
+    # As the two scans of main: about 10 minutes.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the exact event commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            fetch -q --depth 1 origin "${GITHUB_SHA}"
+          unset auth
+          git checkout -q FETCH_HEAD
+
+      - name: Check out the newest release beside it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ -z "${tag}" ]; then
+            echo "No release is published yet: there is nothing to scan."
+            exit 0
+          fi
+          # Its characters first: grep reads line by line.
+          case "${tag}" in
+          '' | *[!A-Za-z0-9.-]*)
+            echo "::error::A release tag holds only letters, digits, dots and hyphens." >&2
+            exit 1
+            ;;
+          esac
+          if ! printf '%s\n' "${tag}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}'; then
+            echo "::error::'${tag}' is not vX.Y.Z." >&2
+            exit 1
+          fi
+          release="${RUNNER_TEMP}/release"
+          git init -q "${release}"
+          git -C "${release}" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git -C "${release}" fetch -q --depth 1 origin "+refs/tags/${tag}:refs/tags/${tag}"
+          git -C "${release}" checkout -q --detach "refs/tags/${tag}"
+          echo "scanning ${tag} at commit $(git -C "${release}" rev-parse HEAD)"
+          echo "RELEASE=${tag}" >> "${GITHUB_ENV}"
+
+      # main's scanners, and the compilers the release names.
+      - name: Install the tools outside the repository
+        if: env.RELEASE != ''
+        run: |
+          set -eu
+          tools="${RUNNER_TEMP}/keybash-tools"
+          release="${RUNNER_TEMP}/release"
+          rust="$(sed -n 's/^rust=\([0-9.]*\)$/\1/p' "${release}/scripts/build-ironrdp-web.sh")"
+          bindgen="$(sed -n 's/^bindgen=\([0-9.]*\)$/\1/p' "${release}/scripts/build-ironrdp-web.sh")"
+          test -n "${rust}"
+          test -n "${bindgen}"
+          rustup toolchain install "${rust}" --profile minimal --target wasm32-unknown-unknown
+          RUSTUP_TOOLCHAIN="${rust}" cargo install --locked wasm-bindgen-cli --version "${bindgen}" --root "${tools}"
+          rustup toolchain install 1.94.1 --profile minimal
+          RUSTUP_TOOLCHAIN=1.94.1 cargo install --locked cargo-audit --version 0.23.0 --root "${tools}"
+          GOTOOLCHAIN="$(awk '$1 == "go" {print "go" $2}' go.mod)" GOBIN="${tools}/bin" \
+            go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          echo "${tools}/bin" >> "${GITHUB_PATH}"
+
+      - name: Scan its Go module and its compiled crates
+        if: env.RELEASE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tools="${RUNNER_TEMP}/keybash-tools"
+          release="${RUNNER_TEMP}/release"
+          report="${RUNNER_TEMP}/keybash-release.md"
+          found=no
+          status=0
+          (
+            cd "${release}"
+            # With the Go it was built with: its own library is scanned too.
+            GOTOOLCHAIN="$(awk '$1 == "go" {print "go" $2}' go.mod)"
+            export GOTOOLCHAIN
+            "${tools}/bin/govulncheck" ./...
+          ) > "${RUNNER_TEMP}/go.txt" 2>&1 || status=$?
+          cat "${RUNNER_TEMP}/go.txt"
+          case "${status}" in
+            0) ;;
+            3) found=yes ;;
+            *) exit "${status}" ;;
+          esac
+          (cd "${release}" && sh scripts/build-rdp-proxy.sh "${RUNNER_TEMP}/proxy")
+          (cd "${release}" && sh scripts/build-ironrdp-web.sh "${RUNNER_TEMP}/module")
+          for program in proxy module; do
+            out="${RUNNER_TEMP}/${program}"
+            cargo audit --json --file "${out}/Cargo.lock" > "${out}.json" || true
+            status=0
+            # main's decisions: one written since the release holds for it too.
+            python3 scripts/rust-advisories.py check --built "${out}/BUILT.txt" "${out}.json" > "${out}.txt" || status=$?
+            cat "${out}.txt"
+            case "${status}" in
+              0) ;;
+              3) found=yes ;;
+              *) exit "${status}" ;;
+            esac
+          done
+          {
+            printf 'The newest release is %s.\n\n' "${RELEASE}"
+            for part in go proxy module; do
+              printf '%s:\n\n~~~~text\n' "${part}"
+              head -c 18000 "${RUNNER_TEMP}/${part}.txt"
+              printf '\n~~~~\n\n'
+            done
+          } > "${report}"
+          case "${found}" in
+            no) sh scripts/freshness-issue.sh close 'Nightly scan of the newest release found something' ;;
+            yes) sh scripts/freshness-issue.sh open 'Nightly scan of the newest release found something' "${report}" 3 ;;
           esac
 
   main:

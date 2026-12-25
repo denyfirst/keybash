@@ -1,14 +1,14 @@
 name: Build release artifacts
 
-# Builds a release (ADR 0013) from the maintainer's signed tag, on a machine
-# the maintainer does not control, in a log anyone can read, and leaves it in
-# a draft release for signing. Porch's method (Porch docs/releasing.md).
+# Builds a release (ADR 0013, ADR 0030) from the maintainer's signed tag, on a
+# machine the maintainer does not control, in a log anyone can read, and leaves
+# it in a draft release for signing.
 #
 # A signature says a release came from whoever holds the key; it says nothing
 # about whether the programs correspond to the source. So the two are done by
 # different parties: this workflow builds and cannot sign, the maintainer
-# rebuilds what their computer can, compares, and signs. Compromising either
-# alone yields nothing. The key is deliberately absent from GitHub.
+# rebuilds, compares, and signs. Compromising either alone yields nothing. The
+# key is deliberately absent from GitHub.
 #
 # Every step is a shell command: no third-party action runs here, so the only
 # thing to audit is this repository. A draft is invisible to anyone but the
@@ -26,11 +26,66 @@ on:
 
 permissions: {}
 
+# One build of a tag at a time. Two, one from the push and one started by hand,
+# would delete and replace each other's draft half way. The second waits; a
+# build that has begun is never cancelled.
+concurrency:
+  group: build-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  # A tag is a release only if the maintainer made it, on main. Anyone able to
+  # push a tag could otherwise put one on any commit and have this build it.
+  # main's copy of the check, never the tag's own: a tag must not bring the
+  # script that decides whether it is trusted. And a job of its own, with no
+  # token and nothing shared with the build but its answer: inside the build,
+  # a commit to main could change what is built. At most it gets the answer
+  # wrong, and release.ps1 asks again with the tag's own copy before anything
+  # is signed.
+  tag:
+    name: Check the release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Refuse a tag that is not a signed release tag on main
+        id: check
+        run: |
+          set -euo pipefail
+          # Its characters first, before it goes into a refspec: grep reads line
+          # by line, and would take a name with a line break in it for its
+          # first line.
+          case "${TAG}" in
+          '' | *[!A-Za-z0-9.-]*)
+            echo "::error::A release tag holds only letters, digits, dots and hyphens." >&2
+            exit 1
+            ;;
+          esac
+          if ! printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'; then
+            echo "::error::'${TAG}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
+            exit 1
+          fi
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          # The tag itself, so its signature can be read, and main with its
+          # history, for its signers and to find the tag in it.
+          git fetch -q --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}" \
+            "+refs/heads/main:refs/remotes/origin/main"
+          git show refs/remotes/origin/main:scripts/check-release-tag.sh > "${RUNNER_TEMP}/check-release-tag.sh"
+          sh "${RUNNER_TEMP}/check-release-tag.sh" "${TAG}" refs/remotes/origin/main
+          # The commit this answer is about, for the job that builds from it.
+          printf 'commit=%s\n' "$(git rev-parse "refs/tags/${TAG}^{commit}")" >> "${GITHUB_OUTPUT}"
+
   build:
     name: Build
-    # The RDP proxy is linked against this system's C library, so the version
-    # is pinned and matches the system the tests and installations run on.
+    needs: tag
+    # The system the tests and installations run on.
     runs-on: ubuntu-24.04
     # Three builds of the RDP proxy (two compared, one audited) and the tests.
     timeout-minutes: 90
@@ -47,19 +102,41 @@ jobs:
 
     steps:
       - name: Check out the tagged source
+        env:
+          CHECKED: ${{ needs.tag.outputs.commit }}
         run: |
           set -euo pipefail
-          printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'
+          # The tag job has checked the name; this job does not lean on another
+          # for what reaches its own commands.
+          case "${TAG}" in
+          '' | *[!A-Za-z0-9.-]*)
+            echo "::error::A release tag holds only letters, digits, dots and hyphens." >&2
+            exit 1
+            ;;
+          esac
+          if ! printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'; then
+            echo "::error::'${TAG}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
+            exit 1
+          fi
           git init -q
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth 1 origin "refs/tags/${TAG}"
-          git checkout -q FETCH_HEAD
+          git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          git checkout -q --detach "refs/tags/${TAG}"
           echo "commit $(git rev-parse HEAD)"
+          # The tag is read again here. One that moved in between is not used.
+          if [ "$(git rev-parse HEAD)" != "${CHECKED}" ]; then
+            echo "::error::${TAG} is not on the commit the tag job checked." >&2
+            exit 1
+          fi
+          # Every Go step uses the toolchain go.mod names, never a newer one of
+          # the runner's.
+          echo "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)" >> "${GITHUB_ENV}"
 
       # A tag pushed while a pull request waits on main is usually cut one
       # merge early: every check after this would pass on a source nobody
       # meant to release. Tags cannot be moved or deleted, so the cure is the
-      # next number. Only for a pushed tag; a dispatched rebuild already passed.
+      # next number. Only for a pushed tag: a build started by hand is the
+      # maintainer's own decision, after reading which one stopped the push.
       - name: Refuse to build while a pull request waits on main
         if: github.event_name == 'push'
         env:
@@ -71,7 +148,7 @@ jobs:
           if [ -n "${open}" ]; then
             echo "::error::A pull request is open against main. Nothing is built for ${TAG}." >&2
             echo "${open}" >&2
-            echo "Merge or close it, then cut the next number." >&2
+            echo "What to do: docs/RELEASING.md, 'If the build stopped'." >&2
             exit 1
           fi
           echo "no pull request waits on main"
@@ -89,14 +166,15 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.94.1 --profile minimal
+          # The C compiler's packages, kept between the builds below; each use
+          # checks them against scripts/pinned-cc.sh.
+          echo "KEYBASH_CC_CACHE=${RUNNER_TEMP}/keybash-cc" >> "${GITHUB_ENV}"
 
       - name: Build
         run: sh scripts/build-release.sh "${TAG}" dist
 
-      # The maintainer's computer rebuilds the programs but not the RDP
-      # runtime, made with this system's compiler. So this runner builds
-      # everything a second time, in other directories, and requires the same
-      # bytes; BUILD says so, and release.ps1 refuses to sign without it.
+      # In other directories, so a build that depends on where it runs stops
+      # here, and not on the day somebody else rebuilds it.
       - name: Build again elsewhere and require the same bytes
         run: |
           set -euo pipefail
@@ -112,9 +190,8 @@ jobs:
           set -euo pipefail
           script_hash="$(sha256sum scripts/build-release.sh | cut -d' ' -f1)"
           commit="$(git rev-parse HEAD)"
-          pinned="go$(sed -n 's/^go \([0-9.]*\)$/\1/p' go.mod)"
-          toolchain="$(GOTOOLCHAIN="${pinned}" go version)"
-          goroot="$(GOTOOLCHAIN="${pinned}" go env GOROOT)"
+          toolchain="$(go version)"
+          goroot="$(go env GOROOT)"
           rust="$(RUSTUP_TOOLCHAIN=1.94.1 rustc --version)"
           cd dist
           # BUILD is written before the checksums, so the signature covers it.
@@ -132,8 +209,10 @@ jobs:
           } > BUILD
           # Written outside and moved in: `sha256sum * > SHA256SUMS` can list
           # itself, half the time, with the hash of an empty file.
-          sha256sum -- * | sort -k2 > ../SHA256SUMS
+          sha256sum -- * | LC_ALL=C sort -k2 > ../SHA256SUMS
           mv ../SHA256SUMS SHA256SUMS
+          # As release.ps1 and reproduce.yml will read it.
+          sh ../scripts/check-release-list.sh . "${TAG}"
           echo "── SHA256SUMS ──"
           cat SHA256SUMS
           echo "── BUILD ──"
@@ -188,8 +267,8 @@ jobs:
 
           This draft has no signature yet. It becomes a release once the
           maintainer has checked every hash against SHA256SUMS, rebuilt and
-          compared the programs, signed that file, and uploaded SHA256SUMS.sig."
+          compared both archives, signed that file, and uploaded SHA256SUMS.sig."
           echo
           echo "Draft staged. The maintainer signs it with:"
-          printf '  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag %s -Compare\n' "${TAG}"
+          printf '  powershell.exe -ExecutionPolicy Bypass -File .\\scripts\\release.ps1 -Tag %s\n' "${TAG}"
           echo "The procedure, including the dry run, is docs/RELEASING.md."

@@ -101,12 +101,11 @@ bundled and locally served; external CDN and telemetry are not required.
 
 ## Releases
 
-No release tag, binary release, image, or production service is created by
-the foundation PR. Release tooling must later verify a signed tag, run gates,
-produce a checksum/build manifest on a separate CI builder, reproduce bytes,
-and obtain a local signature from the maintainer's release key. Signing never
-skips a failed comparison. Tag deletion/movement and unsigned release paths
-must be blocked before release automation is enabled.
+The procedure is `docs/RELEASING.md`, and only the maintainer runs it. A signed
+tag is checked, a separate CI builder makes the archives and their list, the
+maintainer rebuilds both, and the release key signs on their own computer.
+Signing never skips a failed comparison. Release tags cannot be deleted or
+moved, and no path publishes a release unsigned.
 
 Before first public release of credential custody or remote access, obtain
 independent security review of an exact candidate commit and resolve material
