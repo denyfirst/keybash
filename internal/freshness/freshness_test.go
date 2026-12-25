@@ -61,8 +61,9 @@ func TestEveryPlaceNamesTheSamePin(t *testing.T) {
 	}
 	files = append(files, "../../scripts/build-ironrdp-web.sh", "../../scripts/build-rdp-proxy.sh", "../../scripts/build-rdp-testpeer.sh")
 	for tool, pattern := range map[string]string{
-		"Rust":         `(?m)(?:rustup toolchain install |RUSTUP_TOOLCHAIN=|^rust=)([0-9]\S*)`,
-		"wasm-bindgen": `(?m)(?:wasm-bindgen-cli --version |^bindgen=)(\S+)`,
+		"Rust": `(?m)(?:rustup toolchain install |RUSTUP_TOOLCHAIN=|^rust=)([0-9]\S*)`,
+		// The scan of the newest release reads its version from that release.
+		"wasm-bindgen": `(?m)(?:wasm-bindgen-cli --version |^bindgen=)([0-9]\S*)`,
 		"cargo-audit":  `cargo-audit --version (\S+)`,
 		"govulncheck":  `cmd/govulncheck@(\S+)`,
 	} {

@@ -17,11 +17,11 @@ concurrency:
 # Private-repository checkout: the short-lived job token is supplied only to
 # fetch, not persisted in git configuration. There are no third-party actions.
 jobs:
-  # The name main requires. The work is in the three jobs it waits for, which
-  # run at the same time; this one passes only when each of them did.
+  # The name main requires. The work is in the jobs it waits for, which run at
+  # the same time; this one passes only when each of them did.
   build:
     name: Build and test
-    needs: [labs, tests, fuzz]
+    needs: [labs, tests, release, release-windows, fuzz]
     # Without always() a failed part would skip this job, and GitHub counts a
     # skipped required check as passed.
     if: always()
@@ -34,7 +34,7 @@ jobs:
           PARTS: ${{ toJSON(needs) }}
         run: |
           printf '%s' "${PARTS}" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          printf '%s' "${PARTS}" | jq -e 'length == 3 and all(.[]; .result == "success")' > /dev/null
+          printf '%s' "${PARTS}" | jq -e 'length == 5 and all(.[]; .result == "success")' > /dev/null
 
   labs:
     name: Services and desktops on a real systemd
@@ -200,17 +200,37 @@ jobs:
             GOOS="${platform}" go build -trimpath ./...
           done
 
+  release:
+    name: Release build and its checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      programs: ${{ steps.release.outputs.programs }}
+    steps:
+      - *checkout
+
       # ADR 0013: the release build is the same bytes twice, unpacks into a
       # stage owned by root and dated by the commit, its programs say what
-      # they are, and a checkout with changes is refused. The RDP runtime is
-      # built twice by the RDP proxy job and by build-release.yml.
+      # they are, and a checkout with changes or added files is refused. The RDP
+      # runtime's proxy is built twice by the RDP proxy job, and the runtime by
+      # build-release.yml.
       - name: The release build is the same bytes twice
+        id: release
         run: |
           set -eu
           tag=v0.0.0-rc1
           name="keybash_${tag}_linux_amd64"
           sh scripts/build-release.sh "${tag}" "${RUNNER_TEMP}/release-a" --no-rdp
-          sh scripts/build-release.sh "${tag}" "${RUNNER_TEMP}/release-b" --no-rdp
+          # The second time on a machine whose owner has set up Go otherwise,
+          # in the environment, in `go env -w`'s file and in a go.work.
+          printf '%s\n' GOAMD64=v3 GOFLAGS=-gcflags=-l GOEXPERIMENT=cgocheck2 > "${RUNNER_TEMP}/go-env"
+          printf 'go 1.27\n\nuse ./nowhere\n' > ../go.work
+          GOENV="${RUNNER_TEMP}/go-env" GOAMD64=v3 GOFIPS140=latest GOEXPERIMENT=cgocheck2 GOTOOLCHAIN=go1.21.0 \
+            CGO_ENABLED=1 GOFLAGS=-gcflags=-l GOOS=plan9 GOARCH=arm GODEBUG=http2client=0 \
+            sh scripts/build-release.sh "${tag}" "${RUNNER_TEMP}/release-b" --no-rdp
+          rm ../go.work
           test "$(ls "${RUNNER_TEMP}/release-a")" = "${name}.tar.gz"
           cmp "${RUNNER_TEMP}/release-a/${name}.tar.gz" "${RUNNER_TEMP}/release-b/${name}.tar.gz"
           listing="$(tar -tvzf "${RUNNER_TEMP}/release-a/${name}.tar.gz")"
@@ -241,6 +261,68 @@ jobs:
             exit 1
           fi
           git checkout -- internal/version/version.go
+          echo 'package version' > internal/version/added.go
+          if sh scripts/build-release.sh "${tag}" "${RUNNER_TEMP}/release-c" --no-rdp; then
+            echo "a checkout with a file its commit does not have was built" >&2
+            exit 1
+          fi
+          rm internal/version/added.go
+          # For the Windows job, which has to build the same.
+          echo "programs=$(sha256sum "${RUNNER_TEMP}/release-a/${name}.tar.gz" | cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"
+
+      # What build-release.yml, reproduce.yml and release.ps1 ask before a
+      # release is built, signed or called reproduced. Each runs once per
+      # release, so a mistake in one would show on the day it matters.
+      - name: The tag and list checks refuse what they must
+        run: |
+          set -eu
+          sh scripts/test-release-tag.sh
+          sh scripts/test-release-list.sh
+
+      # Here in PowerShell on Linux, up to where it needs Windows.
+      - name: The signing script runs only the tag's files
+        run: sh scripts/test-release-script.sh
+
+  # The maintainer rebuilds and signs on Windows. A build that came out
+  # otherwise there, or a script that did not work there, would show on the day
+  # of a release.
+  release-windows:
+    name: Release on Windows, where it is signed
+    needs: release
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+
+      - name: Windows builds the bytes Linux built
+        env:
+          LINUX: ${{ needs.release.outputs.programs }}
+        run: |
+          set -eu
+          tag=v0.0.0-rc1
+          sh scripts/build-release.sh "${tag}" dist-local --no-rdp
+          here="$(sha256sum --text "dist-local/keybash_${tag}_linux_amd64.tar.gz" | cut -d ' ' -f 1)"
+          echo "Linux   ${LINUX}"
+          echo "Windows ${here}"
+          test -n "${LINUX}"
+          test "${here}" = "${LINUX}"
+
+      # In Windows PowerShell with throwaway keys, against a stand-in for
+      # GitHub: what is refused, and what is signed.
+      - name: The signing script signs a draft only if it is what the tag builds
+        run: sh scripts/test-release-script.sh
+
+      # The lines of docs/RELEASING.md, as they are pasted.
+      - name: The publish block publishes only what was signed
+        run: sh scripts/test-publish-block.sh
+
+      - name: A release tag goes only to its own repository, on GitHub's main
+        run: sh scripts/test-tag-push.sh
 
   fuzz:
     name: Fuzz targets (${{ matrix.part }})

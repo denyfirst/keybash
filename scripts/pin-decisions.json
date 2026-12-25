@@ -51,6 +51,12 @@
       "reason": "govulncheck 1.10.0 and 1.11.0, built with Go 1.27.5, cannot load the standard library's math/rand/v2 ('generic method requires go1.27 or later') and stop with exit 1 before scanning anything, on Linux and Windows, for Keybash and for a module of five lines. 1.9.0 scans the same code and finds nothing. A scanner that stops would leave every gate and nightly run without a vulnerability scan. No upstream report existed on this date. Move when a release scans a Go 1.27 module."
     },
     {
+      "what": "The C compiler's packages, against Ubuntu's newest",
+      "decided": "2026-12-25",
+      "again": "2027-03-25",
+      "reason": "scripts/pinned-cc.sh names 19 Ubuntu 24.04 packages (gcc-13, binutils, the C library) by version and SHA-256, the newest on this date. Nothing watches them: Ubuntu publishes an update every few weeks, and what those fix is a compiler or assembler fed hostile input, while ours reads only sources pinned by hash. What ships of them is the C library's start-up code and libgcc, a few hundred bytes linked into the RDP proxy; the library itself is the server's own, which its operator updates. On this day read what changed in gcc-13, binutils and glibc for 24.04 since, and take the newest (docs/STAYING-CURRENT.md). Sooner if an advisory names start-up code, libgcc, or code gcc generates wrongly."
+    },
+    {
       "what": "IronRDP's master, read for fixes worth taking early",
       "decided": "2026-12-21",
       "again": "2027-03-20",

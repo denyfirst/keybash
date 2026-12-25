@@ -209,7 +209,7 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 **Engineering**
 - Signed commits checked in CI, CodeQL, staticcheck, gosec and govulncheck.
 - Every night the Go module and the crates of both Rust programs are scanned for
-  advisories; every week every pin is compared with its newest release. A
+  advisories, on `main` and in the newest release; every week every pin is compared with its newest release. A
   finding has a time limit, and an exception a reason and an end (ADR 0027).
 - Linux CI that installs, upgrades, rolls back and uninstalls on a real
   systemd runner.
@@ -219,9 +219,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 
 ## Not ready yet
 
-- **A first signed release.** The release tooling is in place (ADR 0013,
-  `RELEASING.md`, `VERIFY.md`): a public build, the maintainer's rebuild and
-  signature, and a reproduction. No release is published yet, so an upgrade
+- **A first signed release.** The release tooling is in place (ADR 0013, ADR
+  0030, `RELEASING.md`, `VERIFY.md`): a public build, the maintainer's rebuild
+  of both archives, the signature, and a reproduction. No release is published yet, so an upgrade
   from source still trusts the code GitHub serves over HTTPS (KB-10).
 - **An independent security audit of an exact release candidate.** CI and the
   maintainer's own review do not count as one.
@@ -252,7 +252,7 @@ Each step is accepted on evidence, not on a date:
 2. Load, poor connections, upgrade and restore, and cross-account attack
    tests.
 3. Signed tags, a separate reproducible build with published checksums, and
-   `VERIFY.md`: the tooling exists (ADR 0013); a dry run and a first release
+   `VERIFY.md`: the tooling exists (ADR 0013, ADR 0030); a dry run and a first release
    remain.
 4. An independent audit of the exact candidate commit, with material findings
    resolved before an authorized release.

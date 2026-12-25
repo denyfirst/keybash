@@ -477,6 +477,27 @@ uses the build from step 3.
   its own page around the module (step 3). wasm-bindgen's output alone needs
   neither, nor their dependency trees.
 
+## The C compiler of the RDP proxy (2026-12-25)
+
+ring's cryptography is C and assembly, and every Linux program is linked with
+the C library's start-up code, so the RDP proxy needs a C compiler. Until now
+it was the machine's own. ADR 0030 pins it: 19 packages of Ubuntu 24.04, by
+version and SHA-256, in `scripts/pinned-cc.sh`.
+
+- **What they are:** gcc 13.3.0-6ubuntu2~24.04.2, binutils 2.42-4ubuntu2.12, the C
+  library 2.39-0ubuntu8.14 with its headers and the kernel's, libgcc, and the
+  libraries gcc and binutils load (gmp, isl, mpc, mpfr, jansson, zstd, zlib).
+  They were Ubuntu's newest on this date.
+- **Where the hashes come from:** each package was fetched from Launchpad,
+  where the build fetches it, and compared with the SHA-512 in Ubuntu's signed
+  index for 24.04.
+- **What ships of them:** the C library's start-up code and libgcc, linked into
+  the proxy. Both have licence exceptions for exactly that, and nothing else of
+  gcc or the C library is in a release. As before, the proxy loads the server's
+  own C library.
+- **What does not change:** the same compiler family built the proxy before.
+  The proxy's tests run against the program the pinned one makes.
+
 ## OTP and QR in the standard library (2026-11-01)
 
 `github.com/pquerna/otp` and `github.com/boombuler/barcode` (a 2019

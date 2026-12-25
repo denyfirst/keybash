@@ -135,7 +135,9 @@ about the maintainer's account rather than about the download.
 The build is reproducible:
 
 - `-trimpath` removes local paths;
-- `CGO_ENABLED=0` removes the host's C toolchain;
+- `CGO_ENABLED=0` keeps a C compiler out of the Go programs, and the RDP
+  proxy's is pinned by hash (`scripts/pinned-cc.sh`);
+- the machine's own Go, cargo and compiler settings are not read;
 - `-buildvcs=false` keeps the version stamp from depending on the checkout;
 - the archives are written the same way everywhere: sorted names, the commit's
   time, and owner root.
@@ -143,20 +145,19 @@ The build is reproducible:
 ```sh
 git clone https://github.com/denyfirst/keybash && cd keybash
 git checkout "${V}"
-# BUILD, from the release, records the Go and Rust toolchains, the runner and
-# the build script's SHA-256. Read it before concluding anything from a
-# mismatch.
 sh scripts/build-release.sh "${V}" rebuilt --no-rdp
-(cd rebuilt && sha256sum *)
 ```
 
-Compare that line with the release's `SHA256SUMS`.
+It ends with the archive's SHA-256. Compare that line with the release's
+`SHA256SUMS`. If they differ, `BUILD`, from the release, records the Go and Rust
+toolchains, the commit and the build script's SHA-256. Read it before
+concluding anything.
 
-- **Without `--no-rdp`**, on Linux x86-64 with Rust 1.94.1, it also builds
-  the RDP runtime.
-- **The runtime** holds Keybash's RDP proxy, which the build machine's C
-  compiler and linker help to make. It matches only when built on Ubuntu 24.04
-  with the packages the release's runner had.
+- **It needs** Git and Go, any version from 1.21: the build fetches the one
+  `go.mod` names. Windows, in Git's Bash, gives the same bytes as Linux.
+- **Without `--no-rdp`** it also builds the RDP runtime, on Linux x86-64 with
+  `curl`, `dpkg-deb`, `python3` and Rust 1.94.1 from `rustup`. It fetches the
+  C compiler it uses, so your own does not matter.
 
 ## Ask Keybash what it is
 

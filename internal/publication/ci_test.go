@@ -46,10 +46,15 @@ func repositoryFile(t *testing.T, name string) string {
 
 func ciJobs(t *testing.T) (string, []ciJob) {
 	t.Helper()
-	text := repositoryFile(t, ".github/workflows/ci.yml")
+	return workflow(t, ".github/workflows/ci.yml")
+}
+
+func workflow(t *testing.T, file string) (string, []ciJob) {
+	t.Helper()
+	text := repositoryFile(t, file)
 	_, jobs, found := strings.Cut(text, "\njobs:\n")
 	if !found {
-		t.Fatal("ci.yml has no jobs")
+		t.Fatalf("%s has no jobs", file)
 	}
 	var all []ciJob
 	starts := jobLine.FindAllStringSubmatchIndex(jobs, -1)

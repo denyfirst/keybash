@@ -1,6 +1,7 @@
 # 0013 — Versions and updates: signed releases, and knowing of a newer one
 
-Date: 2026-11-29. Status: accepted. The maintainer approved the privileged-
+Date: 2026-11-29. Status: accepted; ADR 0030 (25 December 2026) amends how a
+release is checked, rebuilt and signed. The maintainer approved the privileged-
 access roadmap on 27 November with versions and updates second. On 29
 November they asked for every feature to be finished before production, in
 the order this work proposes. This ADR closes KB-10 for releases. It follows
@@ -57,9 +58,10 @@ decision, with its own ADR.
     its own tests or carries a known vulnerability. It leaves a **draft**
     release that says it has no signature yet. It holds no key.
   - **The maintainer**, on their own computer, runs `scripts/release.ps1 -Tag
-    vX.Y.Z -Compare`. It downloads the draft and checks `BUILD` against the
-    tag and the build script. It rebuilds what a Windows computer can rebuild
-    and requires those bytes to be identical. Only then does it sign
+    vX.Y.Z`. It downloads the draft and checks `BUILD` against the
+    tag and the build script. It rebuilds the programs, requires those bytes to
+    be identical, and requires the RDP runtime to be the one the maintainer's
+    own Linux machine built. Only then does it sign
     `SHA256SUMS` with `ssh-keygen -Y sign -n keybash-release@denyfirst.dev` and
     the release key. It verifies the signature as a user would, uploads it with
     the notes, and publishes. (Until 24 December 2026 the name was `file`,
@@ -77,8 +79,8 @@ decision, with its own ADR.
     checkout. The archive is made the same way every time: sorted names, the
     commit's time, owner 0, and gzip without a name or time.
   - `keybash-rdp-runtime_vX.Y.Z_linux_amd64.tar.gz`: the RDP proxy and the
-    runtime around it, for an installation with RDP. It is built on the
-    runner's Ubuntu 24.04. Since 20 December 2026 it carries none of that
+    runtime around it, for an installation with RDP. It is built with Ubuntu
+    24.04's compiler, pinned by hash (ADR 0030). Since 20 December 2026 it carries none of that
     system's libraries (ADR 0026).
   - `BUILD`: the tag, commit, Go toolchain, Rust toolchain, runner, the build
     script's hash and the workflow run.
@@ -86,6 +88,8 @@ decision, with its own ADR.
 - **The key never enters GitHub.** No secret, workflow or CI step can sign.
 - **Repository setting.** Before the first release, a rule must stop release
   tags from being deleted or moved. Only the repository's owner can set it.
+  (On since December 2026, with a rule that only an administrator creates one,
+  and immutable releases.)
 
 ### The version a copy runs
 
@@ -153,14 +157,14 @@ decision, with its own ADR.
   sum of those bounds, and believes none of it until the signature verifies.
 - **What the gateway believes.** The checker is only a carrier. The gateway
   believes nothing it hands back unless all of these hold:
-  - the signature verifies with the release key compiled into Keybash, in the
-    `file` namespace, with SHA-512 and Ed25519. The verifier is Porch's
+  - the signature verifies with the release key compiled into Keybash, for
+    `keybash-release@denyfirst.dev`, with SHA-512 and Ed25519. The verifier is Porch's
     `sshsig`. A test ties the compiled key to `.allowed_signers`.
   - every release file named in the list names the same version;
   - that version is a release name, newer by number than the one running.
     `v0.1.10` is newer than `v0.1.9`. A build from source is never "behind".
-- **The same key signs Porch's and Rootwell's releases.** Their signed lists
-  verify, and name no Keybash archive, so they are never read as Keybash's.
+- **The same key signs Porch's and Rootwell's releases**, each for its own name,
+  so their signed lists do not verify as Keybash's.
 - **A list that does not verify.** If a list does not verify with the key, the
   page says **Do not update**, with no commands, and forgets the release it
   knew. Activity records it, with the administrator who asked, or none for
@@ -258,11 +262,9 @@ Each is sabotaged both ways before it merges.
 
 ## Limits
 
-- **The maintainer's computer rebuilds the Go programs, not the RDP runtime.**
-  The runtime's proxy is made with Ubuntu 24.04's compiler and linker, which a
-  Windows computer does not have. The build workflow builds it twice and compares the bytes, and
-  the reproduce workflow builds it again after publishing. Both are GitHub's
-  runners.
+- **The computer that signs rebuilds the Go programs, not the RDP runtime.** A
+  Linux machine of the maintainer's does that, and its hash is required (ADR
+  0030).
 - **Releases are for Linux on x86-64,** built against Ubuntu 24.04 LTS's
   libraries, the system the tests run on.
 - **GitHub sees the server's address and the time of each check.**

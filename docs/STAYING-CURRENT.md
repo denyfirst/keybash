@@ -1,8 +1,9 @@
 # Staying current
 
 Keybash pins every version it builds or tests with: Go and its modules,
-IronRDP and the Rust crates locked with it, Rust itself, Node.js, pnpm, the
-browser test packages and the analysis tools. A pin keeps builds exact, so it
+IronRDP and the Rust crates locked with it, Rust itself, the C compiler that
+helps build the RDP proxy, Node.js, pnpm, the browser test packages and the
+analysis tools. A pin keeps builds exact, so it
 also has to be moved on purpose. ADR 0027 decides how. This page is how it
 works.
 
@@ -15,6 +16,7 @@ They run on `main` (`.github/workflows/freshness.yml`). Each owns one issue.
 | Nightly, 03:23 | govulncheck scans the Go module | Nightly vulnerability scan found something | 3 days |
 | Nightly, 03:23 | RustSec, for the crates the RDP proxy and the browser module really compile | Nightly scan of the Rust programs found something | 3 days |
 | Nightly, 03:23 | New security advisories of the projects named in `scripts/pin-decisions.json` | A project Keybash ships published an advisory | 3 days |
+| Nightly, 03:23 | The first two again, in the newest release: it keeps what it was built with, whatever `main` moves to | Nightly scan of the newest release found something | 3 days |
 | Nightly, 03:23 | How CI ended on `main` the last time: a pull request is merged on its own checks, and `main` runs them again after it | CI on main did not pass | 3 days |
 | Weekly, Monday 04:41 | Every pin against its newest release, and every written decision against its day | Pinned versions behind upstream | 14 days |
 
@@ -44,6 +46,7 @@ as 1, so the workflow builds it first and runs the binary.
 
 - If it does, or if it is not clear: move to the fixed version, merge, and
   release.
+- If it is in the newest release alone, `main` has moved on already: release.
 - If it does not: write a decision that names the functions affected and why
   nothing calls them.
 
@@ -95,6 +98,9 @@ other. Rust is watched all the same, and a decision says why it stays.
 wasm-bindgen is not. A version named in several workflows must be the same in
 all of them (`TestEveryPlaceNamesTheSamePin`).
 
+The C compiler's 19 packages (`scripts/pinned-cc.sh`) are not looked up. A
+written decision brings them back on its day (below).
+
 The bundled typeface and the system marks are drawings, not code. They are
 copied once, with their digests (`DEPENDENCIES.md`), and nothing watches them.
 
@@ -137,6 +143,14 @@ Dependabot alerts stay on, as a second opinion on the committed lock files.
    signed pull request. `DEPENDENCIES.md` and `NATIVE-RDP-LAB.md` hold the
    review. Small pins can move together.
 4. Run the local gates; CI's native, browser and service labs decide.
+
+The C compiler moves as a set. On an Ubuntu 24.04 machine that is up to date,
+run `sudo apt-get update`, then for each package named in
+`scripts/pinned-cc.sh` read its newest version, its file name and its SHA-512
+from Ubuntu's signed index with `apt-get download --print-uris`. Download each
+from Launchpad, as the script does, check it against that SHA-512, and write
+its SHA-256 into the script. The RDP proxy's bytes change with it; its tests in
+CI decide.
 
 IronRDP moves alone. Measure the picture's quality and the speed of the old and
 the new module on the same recorded session, and put the numbers in the pull
