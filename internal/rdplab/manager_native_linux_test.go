@@ -269,6 +269,34 @@ func tryManagedGateway(c ManagerConfig, address string, pin *Identity, mode stri
 	return managedGateway(ctx, c, address, pin, mode, uid).CombinedOutput()
 }
 
+// keptFromJournal looks at where a desktop's process writes its standard
+// error. The manager reads the sandbox's words for its journal, and nothing of
+// a session may be among them, not even the last words of a crash. The
+// worker's go to /dev/null; the proxy's go to the worker, which drops them.
+func keptFromJournal(manager, pid string) error {
+	said, e := os.Stat("/proc/" + pid + "/fd/2")
+	if e != nil {
+		return e
+	}
+	if said.Sys().(*syscall.Stat_t).Rdev == unix.Mkdev(1, 3) {
+		return nil
+	}
+	line, e := os.ReadFile("/proc/" + pid + "/cmdline")
+	if e != nil || !bytes.HasPrefix(line, []byte("/opt/keybash-rdp/bin/keybash-rdp-proxy")) {
+		return errors.New("an RDP worker's standard error does not go to /dev/null")
+	}
+	held, e := os.ReadDir("/proc/" + manager + "/fd")
+	if e != nil || len(held) == 0 {
+		return errors.New("the RDP manager's files cannot be read")
+	}
+	for _, fd := range held {
+		if own, e := os.Stat("/proc/" + manager + "/fd/" + fd.Name()); e == nil && os.SameFile(own, said) {
+			return errors.New("the RDP manager reads what the proxy writes")
+		}
+	}
+	return nil
+}
+
 // journalFixture stands in for the manager's journal.
 type journalFixture struct {
 	mu   sync.Mutex

@@ -281,6 +281,7 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 		if e != nil {
 			t.Fatal("RDP service cgroup missing")
 		}
+		manager := strings.TrimSpace(string(run("/usr/bin/systemctl", "show", "--property=MainPID", "--value", "keybash-rdp-manager.service")))
 		found := false
 		for _, pid := range strings.Fields(string(procs)) {
 			status, e := os.ReadFile("/proc/" + pid + "/status")
@@ -295,10 +296,8 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 				if !strings.Contains(string(status), "CapEff:\t0000000000000000") || !strings.Contains(string(status), "NoNewPrivs:\t1") {
 					t.Fatal("RDP descendant retained privileges")
 				}
-				// What the worker or its proxy writes, even as it crashes, goes
-				// nowhere: the journal takes the sandbox's words only.
-				if said, e := os.Stat("/proc/" + pid + "/fd/2"); e != nil || said.Sys().(*syscall.Stat_t).Rdev != 1<<8|3 {
-					t.Fatalf("an RDP descendant's standard error does not go to /dev/null: %v", e)
+				if e := keptFromJournal(manager, pid); e != nil {
+					t.Fatal(e)
 				}
 				found = true
 			}
