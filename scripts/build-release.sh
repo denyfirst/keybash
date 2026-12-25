@@ -45,6 +45,9 @@ test "${toolchain}" != go || refuse 'go.mod names no Go version'
 export GOTOOLCHAIN="${toolchain}" GOFLAGS=-mod=readonly CGO_ENABLED=0
 export GOENV=off GOWORK=off GOEXPERIMENT='' GOFIPS140=off GOAMD64=v1
 unset GOOS GOARCH GOROOT GODEBUG GOCACHEPROG
+# Nor may it switch off the public record a downloaded toolchain or module is
+# checked against. Where they are fetched from, GOPROXY, stays the machine's.
+unset GOSUMDB GONOSUMDB GONOPROXY GOPRIVATE GOINSECURE
 test "$(go env GOVERSION)" = "${toolchain}" || refuse "Go ${toolchain} is not the one building"
 go mod verify >/dev/null
 

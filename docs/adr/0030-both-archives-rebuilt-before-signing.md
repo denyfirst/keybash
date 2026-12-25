@@ -33,7 +33,8 @@ standard, it left these open:
 19 packages of Ubuntu 24.04 by version and SHA-256, fetches them from
 Launchpad, which keeps every version, and lays them out in a folder of the
 build's own. The proxy is compiled, assembled and linked by them, against their
-C library. Nothing is installed.
+C library. Nothing is installed, and a server that builds Keybash from source
+needs no compiler of its own any more.
 
 **Nothing of the machine reaches a build.** The proxy is built with an
 environment that holds only what the script names, and not at all where a
@@ -94,9 +95,10 @@ a server that runs it.
   `TestATagsCharactersAreReadBeforeItsForm`,
   `TestAReleaseIsBuiltTheSameEverywhere`,
   `TestTheNewestReleaseIsScannedEveryNight`: what only GitHub can run.
-- On one machine the proxy came out the same from two folders, one of them with
-  another compiler, flags, a wrapper and an optimisation level set in the
-  environment. With the packages Ubuntu had before December it came out
+- On one machine the proxy came out the same three times: from two folders, one
+  of them with another compiler, flags, a wrapper and an optimisation level set
+  in the environment, and where every compiler and linker of the machine's own
+  had been replaced by one that only fails. With the packages Ubuntu had before December it came out
   otherwise, which is what the pin is for.
 
 ## Limits

@@ -51,11 +51,13 @@ mkdir -p -- "${cache}"
 packages | while read -r sum file; do
   kept="${cache}/${file}"
   matches "${sum}" "${kept}" || {
+    rm -f -- "${kept}.part"
     for try in 1 2 3 4; do
       curl -fsSL --proto '=https' --connect-timeout 20 --max-time 300 -o "${kept}.part" \
         "https://launchpad.net/ubuntu/+archive/primary/+files/$(printf '%s' "${file}" | sed 's/+/%2B/g')" && break
       sleep "$((try * 5))"
     done
+    test -f "${kept}.part" || { echo "pinned-cc: ${file} could not be fetched from launchpad.net" >&2; exit 1; }
     mv -- "${kept}.part" "${kept}"
   }
   matches "${sum}" "${kept}" || { echo "pinned-cc: ${file} is not the package this script names" >&2; exit 1; }

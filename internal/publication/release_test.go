@@ -156,6 +156,7 @@ func TestAReleaseIsBuiltTheSameEverywhere(t *testing.T) {
 		"\nexport GOTOOLCHAIN=\"${toolchain}\" GOFLAGS=-mod=readonly CGO_ENABLED=0\n",
 		"\nexport GOENV=off GOWORK=off GOEXPERIMENT='' GOFIPS140=off GOAMD64=v1\n",
 		"\nunset GOOS GOARCH GOROOT GODEBUG GOCACHEPROG\n",
+		"\nunset GOSUMDB GONOSUMDB GONOPROXY GOPRIVATE GOINSECURE\n",
 	} {
 		if !strings.Contains(build, line) {
 			t.Errorf("scripts/build-release.sh lacks %q", strings.TrimSpace(line))

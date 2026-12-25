@@ -18,8 +18,9 @@
 #   - the lines of docs/RELEASING.md sign in a folder of the tag's own, from a
 #     folder that would be refused, and take the new one away again.
 #
-#   sh scripts/test-release-script.sh
+#   sh scripts/test-release-script.sh [GROUP...]
 #
+# GROUP is one of the functions below, to try a part alone; CI runs them all.
 # What needs a draft needs Windows, where a release is signed: release.ps1
 # reads git's bytes through cmd there. Elsewhere they are skipped, and say
 # so. Git runs with no global or system configuration, so no key or setting
@@ -266,7 +267,7 @@ signers() {
 	git update-ref refs/remotes/origin/main "${trusting}"
 	git checkout -q --detach "${tag}"
 	run none
-	if [ "${status}" = 0 ] || ! has "is not signed by a key in refs/remotes/origin/main's"; then
+	if [ "${status}" = 0 ] || ! has "is not signed by a key in refs/remotes/origin/main's" || has 'Downloading'; then
 		wrong 'it checked the tag against signers main no longer trusts'
 	else
 		echo 'ok    the signers are the ones main has now, whatever tags the server has'
@@ -461,6 +462,7 @@ groups='checkout signers runtime_hash'
 if [ "${windows}" = yes ]; then
 	groups="${groups} added_meanwhile drafts records signs pasted"
 fi
+[ "$#" = 0 ] || groups="$*"
 cd "${tmp}"
 for group in ${groups}; do
 	(in_a_copy "${group}") >"${tmp}/${group}.log" 2>&1 &

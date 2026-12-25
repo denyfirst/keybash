@@ -57,7 +57,10 @@ clean() {
 test "$(clean rustc --version | cut -d ' ' -f 2)" = "${rust}" || { echo "rustup has no Rust ${rust} toolchain" >&2; exit 1; }
 
 cd "${repo}/rdp-proxy"
-clean cargo fetch --locked
+# The way out through a network's own proxy is let through for this step alone:
+# what comes back is checked against Cargo.lock.
+way="${https_proxy:-${HTTPS_PROXY:-}}"
+clean ${way:+"https_proxy=${way}"} cargo fetch --locked
 clean python3 "${repo}/scripts/rust-licences.py" --manifest "${repo}/rdp-proxy/Cargo.toml" --package keybash-rdp-proxy \
   --target x86_64-unknown-linux-gnu > "${work}/crates.txt"
 if test "${tests}" = yes; then

@@ -28,11 +28,11 @@ sh scripts/build-stage.sh "$HOME/keybash-stage"
 ```
 
 To reach Windows servers over RDP as well, add `--with-rdp`. It builds Keybash's
-RDP proxy (`BROWSER-RDP-PROXY.md`) and the small runtime around it, and needs a
-C compiler and rustup with the toolchain IronRDP pins:
+RDP proxy (`BROWSER-RDP-PROXY.md`) and the small runtime around it, and needs
+rustup with the toolchain IronRDP pins. It fetches the C compiler it uses,
+checked by hash, and installs none:
 
 ```sh
-sudo apt-get install --no-install-recommends build-essential
 rustup toolchain install 1.94.1 --profile minimal
 sh scripts/build-stage.sh "$HOME/keybash-stage" --with-rdp
 ```
