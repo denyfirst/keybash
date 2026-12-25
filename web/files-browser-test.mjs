@@ -349,7 +349,7 @@ try {
   for (const text of ['alice blocked alice on deploy', 'alice unblocked alice on deploy', 'alice removed the end of alice’s access to deploy']) {
     assert(sentences.some(line => line.startsWith(text)), `not in the record: ${text}`);
   }
-  assert(sentences.some(line => /^alice let alice use deploy on .+ until [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/.test(line)), 'the end set is not in the record');
+  assert(sentences.some(line => new RegExp(`^alice let alice use deploy on .+ until ${day}, \\d{2}:\\d{2}$`).test(line)), 'the end set is not in the record');
   assert(sentences.some(line => /Files page on deploy on .+, when an administrator blocked them on it$/.test(line)), 'the Files page ending is not in the record');
 
   stage = 'a failed first load';

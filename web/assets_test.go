@@ -637,6 +637,29 @@ func TestEveryPageGuideSectionExists(t *testing.T) {
 	}
 }
 
+// A browser's own short dates differ between browsers and over the year, and
+// from the ones session-ends.mjs writes: "Fri, 1 Jan 2027", "3 Sept". So no
+// page asks a browser for one.
+func TestNoPageAsksTheBrowserForAShortDate(t *testing.T) {
+	entries, err := Assets.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".mjs") {
+			continue
+		}
+		read++
+		if text := sheet(t, entry.Name()); strings.Contains(text, "month: 'short'") || strings.Contains(text, "month:'short'") {
+			t.Errorf("%s asks the browser for a short date", entry.Name())
+		}
+	}
+	if read < 10 {
+		t.Fatalf("read %d scripts", read)
+	}
+}
+
 // The Files page shows names a server chose, so its scripts never parse
 // markup or evaluate code, and never open what they download: a file is only
 // ever saved (ADR 0011).

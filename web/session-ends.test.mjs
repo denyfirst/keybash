@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gatewayTime, accountEnd, momentText, pillState, titleLead, warning, changeWords, readEvery } from './session-ends.mjs';
+import { gatewayTime, accountEnd, dateText, utcDateText, momentText, pillState, titleLead, warning, changeWords, readEvery } from './session-ends.mjs';
 
 // Moments are built in this machine's own time, as the page shows them.
 const at = (...parts) => new Date(...parts).getTime();
@@ -37,6 +37,18 @@ test('the moment is the time today, and the day otherwise', () => {
   assert.equal(momentText(seconds(at(2026, 11, 4, 8, 5)), now), 'Fri 4 Dec, 08:05');
   assert.equal(momentText(seconds(at(2027, 0, 2, 8, 5)), now), 'Sat 2 Jan 2027, 08:05');
   assert.equal(momentText(seconds(at(2026, 11, 3, 18, 0)), now, true), 'Thu 3 Dec, 18:00', 'the whole moment when asked');
+});
+
+test('a day is written the same everywhere, all year', () => {
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  names.forEach((name, month) => {
+    assert.equal(dateText(new Date(2027, month, 3)), `3 ${name}`);
+    assert.equal(dateText(new Date(2027, month, 3), true), `3 ${name} 2027`);
+    assert.equal(utcDateText(Date.UTC(2027, month, 3) / 1000), `3 ${name} 2027`);
+    assert.equal(utcDateText(Date.UTC(2027, month, 3, 23, 59, 59) / 1000), `3 ${name} 2027`, 'the day is UTC\'s');
+  });
+  // Seven days after 25 December is another year, and says so.
+  assert.equal(momentText(seconds(at(2027, 0, 1, 3, 23)), at(2026, 11, 25, 3, 23), true), 'Fri 1 Jan 2027, 03:23');
 });
 
 test('the pill is quiet past the hour, amber within it, and counts seconds in the last minute', () => {
