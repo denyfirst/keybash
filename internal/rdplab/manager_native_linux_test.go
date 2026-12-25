@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/workerstart"
 	"golang.org/x/sys/unix"
 )
 
@@ -457,5 +458,57 @@ func TestNativeRDPManagerPublicPreflight(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("public preflight transport remained open")
+	}
+}
+
+// A desktop ended at any moment of its start leaves nothing: not a process, not
+// the server's connection, and not a desktop that is open beside it.
+func TestNativeRDPManagerEndedWhileStartingLeavesNothing(t *testing.T) {
+	c := nativeManagerFixture(t)
+	journal := &journalFixture{}
+	c.Journal = journal
+	image, err := openRDPImage(c)
+	if err != nil {
+		t.Fatal("worker image refused")
+	}
+	defer image.Close()
+	parent, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		t.Fatal("network namespace unreadable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := workerstart.EndedWhileStarting(func(input, output *os.File) (context.CancelFunc, <-chan struct{}, error) {
+		near, closeFar, err := workerstart.Loopback(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer closeFar()
+		defer near.Close()
+		transport, err := near.(*net.TCPConn).File()
+		if err != nil {
+			return nil, nil, err
+		}
+		defer transport.Close()
+		var given [3]*os.File // the filter, the certificate and the name
+		for i, data := range [][]byte{rdpSeccomp(), []byte("certificate"), []byte("name")} {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				return nil, nil, err
+			}
+			defer reader.Close()
+			_, err = writer.Write(data)
+			if writer.Close() != nil || err != nil {
+				return nil, nil, errNative
+			}
+			given[i] = reader
+		}
+		_, end, done, err := startRDPProcess(ctx, parent, c, transport, image, given[0], input, output, given[1], given[2])
+		return end, done, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if said := journal.String(); said != "" {
+		t.Fatalf("desktops that were ended left words in the journal: %q", said)
 	}
 }
