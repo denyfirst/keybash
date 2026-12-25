@@ -118,7 +118,6 @@ PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
-RestrictSUIDSGID=yes
 LockPersonality=yes
 LimitCORE=0
 LimitNOFILE=4096
@@ -142,6 +141,7 @@ User=%d
 Group=%d
 %sCapabilityBoundingSet=
 RestrictNamespaces=yes
+RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 %sMemoryDenyWriteExecute=yes
 ReadWritePaths=/var/lib/keybash
@@ -159,6 +159,9 @@ Description=Keybash fixed SSH worker manager
 User=root
 Group=root
 %sPrivateNetwork=yes
+# No RestrictSUIDSGID here, in the managers alone: systemd cannot see what
+# openat2 is asked for, so with it every call is answered "not implemented",
+# and a Bubblewrap built for that call starts no session at all.
 # Bubblewrap uses netlink for private loopback setup and mknod for private /dev.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_PTRACE CAP_NET_ADMIN CAP_MKNOD CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL

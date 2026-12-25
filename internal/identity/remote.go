@@ -289,8 +289,9 @@ func (l *Lab) redeemRemoteLocked(id [32]byte, raw string) (*remoteLease, RemoteT
 // tellFailedStart tells a terminal's or a Files page, by one fixed word, why
 // its session did not start, and returns the word for the activity record. A
 // server that refused the account's key or password, or showed another
-// identity than its approved one, is told by its own word. Everything else is
-// told alike, as a server that could not be reached.
+// identity than its approved one, is told by its own word, and so is a worker
+// Keybash itself could not start. Everything else is told alike, as a server
+// that could not be reached.
 func tellFailedStart(ctx context.Context, socket *websocket.Conn, failure error) string {
 	if ctx.Err() != nil {
 		return ""
@@ -300,7 +301,7 @@ func tellFailedStart(ctx context.Context, socket *websocket.Conn, failure error)
 	if errors.As(failure, &reason) && reason != "" {
 		why = reason
 		switch reason {
-		case terminalweb.ReasonKey, terminalweb.ReasonCredentials, terminalweb.ReasonIdentityChanged:
+		case terminalweb.ReasonKey, terminalweb.ReasonCredentials, terminalweb.ReasonIdentityChanged, terminalweb.ReasonNotStarted:
 			told = reason
 		}
 	}

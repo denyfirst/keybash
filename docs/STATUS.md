@@ -15,6 +15,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - An upgrader that keeps accounts, settings and data, copies the old version
   first, and puts it back if the new one does not start. There is also an
   uninstaller that keeps the data.
+- Both check that a session can start on this host before they finish, and a
+  session that Keybash itself cannot start says so instead of blaming the
+  server (ADR 0031).
 - Separate service identities for the gateway and the workers, with systemd
   units and checked cgroup v2 CPU, memory and task limits
   (`LINUX-SERVICE-LAB.md`).

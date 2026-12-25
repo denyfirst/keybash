@@ -5,6 +5,7 @@ package sshtransport
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/workerstart"
 	"golang.org/x/sys/unix"
 )
 
@@ -179,7 +181,7 @@ func ServeSSHManager(ctx context.Context, config ManagerConfig) error {
 		}
 		select {
 		case slots <- struct{}{}:
-			workers.Go(func() { defer func() { <-slots }(); serveManagerLease(ctx, conn, config.Worker) })
+			workers.Go(func() { defer func() { <-slots }(); serveManagerLease(ctx, conn, config.Worker, config.Journal) })
 		default:
 			_ = conn.Close()
 		}
@@ -213,17 +215,18 @@ func validManagerFiles(files []*os.File) bool {
 	return pipes[0].Dev != pipes[1].Dev || pipes[0].Ino != pipes[1].Ino
 }
 
-func serveManagerLease(life context.Context, conn *net.UnixConn, w ProcessWorker) {
+func serveManagerLease(life context.Context, conn *net.UnixConn, w ProcessWorker, journal io.Writer) {
 	defer conn.Close()
 	ctx, cancel := context.WithCancel(life)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	if conn.SetDeadline(time.Now().Add(5*time.Second)) != nil {
+	if conn.SetDeadline(time.Now().Add(workerstart.ManagerWait)) != nil {
 		return
 	}
 	binary, err := openWorkerBinary(w)
 	if err != nil {
+		workerstart.Tell(journal, journalSession, "its program, Bubblewrap, setpriv or a system library is missing, changed or not root's alone")
 		return
 	}
 	defer binary.Close()
@@ -249,7 +252,7 @@ func serveManagerLease(life context.Context, conn *net.UnixConn, w ProcessWorker
 	if err != nil {
 		return
 	}
-	_, kill, done, err := startSSHProcess(ctx, parentNS, w, files[0], binary, filter, files[1], files[2])
+	_, kill, done, err := startSSHProcess(ctx, parentNS, w, journal, files[0], binary, filter, files[1], files[2])
 	if err != nil {
 		return
 	}
@@ -276,27 +279,31 @@ func serveManagerLease(life context.Context, conn *net.UnixConn, w ProcessWorker
 	<-monitor
 }
 
-func connectSSHManager(life, setup context.Context, path, host string, dial func(context.Context) (net.Conn, error), pin []byte, user, method string, secret []byte, session workerKind) (*processStream, error) {
+// startManagedWorker has the manager start one worker over the connection dial
+// returns. The worker has said nothing yet (awaitWorkerHello). ErrProcess is a
+// connection that could not be made; ErrWorker is everything else, all of it
+// Keybash's own.
+func startManagedWorker(life, setup context.Context, path string, dial func(context.Context) (net.Conn, error)) (*processStream, error) {
 	// The public gateway must never run as root or the sandbox's worker UID.
 	if os.Geteuid() == 0 || os.Geteuid() == 65534 || managerDirectory(path) != nil {
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0660 {
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != 0 {
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	connection, err := (&net.Dialer{}).DialContext(setup, "unixpacket", path)
 	if err != nil {
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	conn, ok := connection.(*net.UnixConn)
 	if !ok {
 		_ = connection.Close()
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	owned := true
 	defer func() {
@@ -307,10 +314,11 @@ func connectSSHManager(life, setup context.Context, path, host string, dial func
 	cred, err := peerCredentials(conn)
 	deadline, _ := setup.Deadline()
 	if err != nil || cred.Uid != 0 || conn.SetDeadline(deadline) != nil || expectManagerPacket(conn, managerHello) != nil {
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	stop := context.AfterFunc(setup, func() { _ = conn.Close() })
 	defer stop()
+	asked := time.Now()
 	raw, err := dial(setup)
 	if raw != nil {
 		defer raw.Close()
@@ -321,24 +329,27 @@ func connectSSHManager(life, setup context.Context, path, host string, dial func
 	}
 	transport, err := tcp.File()
 	if err != nil {
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	defer transport.Close()
 	childInput, in, err := os.Pipe()
 	if err != nil {
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	defer childInput.Close()
 	out, childOutput, err := os.Pipe()
 	if err != nil {
 		_ = in.Close()
-		return nil, ErrProcess
+		return nil, ErrWorker
 	}
 	defer childOutput.Close()
-	if writeManagerPacket(conn, managerStart, transport, childInput, childOutput) != nil || expectManagerPacket(conn, managerActive) != nil || !stop() || conn.SetDeadline(time.Time{}) != nil {
+	if late := workerstart.Late(asked); writeManagerPacket(conn, managerStart, transport, childInput, childOutput) != nil || expectManagerPacket(conn, managerActive) != nil || !stop() || conn.SetDeadline(time.Time{}) != nil {
 		_ = in.Close()
 		_ = out.Close()
-		return nil, ErrProcess
+		if late {
+			return nil, ErrProcess
+		}
+		return nil, ErrWorker
 	}
 	_ = childInput.Close()
 	_ = childOutput.Close()
@@ -359,8 +370,19 @@ func connectSSHManager(life, setup context.Context, path, host string, dial func
 		}
 	}()
 	owned = false
+	return s, nil
+}
+
+func connectSSHManager(life, setup context.Context, path, host string, dial func(context.Context) (net.Conn, error), pin []byte, user, method string, secret []byte, session workerKind) (*processStream, error) {
+	s, err := startManagedWorker(life, setup, path, dial)
+	if err != nil {
+		return nil, err
+	}
 	if err := finishProcessSetup(s, setup, host, pin, user, method, secret, session); err != nil {
 		_ = s.Close()
+		if errors.Is(err, ErrWorker) {
+			return nil, ErrWorker
+		}
 		if errors.Is(err, ErrRefused) {
 			return nil, ErrRefused
 		}

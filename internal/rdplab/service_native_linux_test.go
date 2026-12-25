@@ -267,12 +267,21 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 	for _, unit := range units[:3] {
 		run("/usr/bin/systemctl", "is-active", "--quiet", unit)
 	}
+	// The gateway's account checks that sessions of both kinds start, as the
+	// installer does.
+	check := exec.CommandContext(ctx, "/usr/local/libexec/keybash/keybash", "check-sessions", "--ssh-manager=/run/keybash-manager/control.sock", "--rdp-manager=/run/keybash-rdp-manager/control.sock")
+	check.Env = []string{}
+	check.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65533, Gid: 65533}}
+	if raw, e := check.CombinedOutput(); e != nil || string(raw) != "SSH sessions start.\nRemote desktops start.\n" {
+		t.Fatalf("the installed managers start no session: %v: %s", e, raw)
+	}
 	fixture.SocketPath = "/run/keybash-rdp-manager/control.sock"
 	runManagedGateway(t, fixture, address, pin, "service", 65533, func() {
 		procs, e := os.ReadFile("/sys/fs/cgroup/keybash.slice/keybash-rdp-manager.service/cgroup.procs")
 		if e != nil {
 			t.Fatal("RDP service cgroup missing")
 		}
+		manager := strings.TrimSpace(string(run("/usr/bin/systemctl", "show", "--property=MainPID", "--value", "keybash-rdp-manager.service")))
 		found := false
 		for _, pid := range strings.Fields(string(procs)) {
 			status, e := os.ReadFile("/proc/" + pid + "/status")
@@ -286,6 +295,9 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 				}
 				if !strings.Contains(string(status), "CapEff:\t0000000000000000") || !strings.Contains(string(status), "NoNewPrivs:\t1") {
 					t.Fatal("RDP descendant retained privileges")
+				}
+				if e := keptFromJournal(manager, pid); e != nil {
+					t.Fatal(e)
 				}
 				found = true
 			}

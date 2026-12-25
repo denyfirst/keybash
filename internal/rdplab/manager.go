@@ -20,6 +20,10 @@ type ManagerConfig struct {
 	GatewayUID, GatewayGID          uint32
 	WorkerUID, WorkerGID            uint32
 	MaxSessions                     int
+	// Journal takes one line for each desktop whose sandbox did not start:
+	// the words of the sandbox's own tools, never the worker's. It takes
+	// lines from several desktops at once.
+	Journal io.Writer
 }
 
 func (c ManagerConfig) valid() bool {

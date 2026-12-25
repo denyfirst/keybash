@@ -7,7 +7,7 @@ import { createRenderer } from './remote-desktop-gfx.mjs';
 import { scanCode, sendsRepeat, modifierChanges, ctrlAltDel, ctrlV, mouseButton, desktopPoint, wheelPixels, wheelStep, pointerPNG, closeReason } from './remote-desktop-input.mjs';
 import { pictureScale, scaledSize, nearestScale, pointerCursor, pastePacer, windowsLines, pictureWait, pictureLimit, reopenWait, againMark, endWithoutPicture, pasteWait, pasteNotice } from './desktop-workspace.mjs';
 import { inspectPaste } from './paste.mjs';
-import { remoteProof, savePicture, saveZoom, remoteErrorMessage, identityChangedMessage, endingMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
+import { remoteProof, savePicture, saveZoom, remoteErrorMessage, identityChangedMessage, endingMessage, notStarted, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
 import { opening } from './opening.mjs';
 import { watchConnection, cutOff, quietMessage, backMessage, lostMessage } from './connection.mjs';
 
@@ -493,7 +493,7 @@ async function finish(fallback, how = null) {
   $('notice').textContent = message || 'Session ended.';
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   $('status').textContent = 'Session ended';
-  chrome.end({ asked: userEnded, lost });
+  chrome.end({ asked: userEnded, lost, ours: message === notStarted });
 }
 
 const notOpened = 'The desktop could not be opened. Connect again to try once more.';

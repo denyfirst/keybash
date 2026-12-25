@@ -22,6 +22,9 @@ var (
 	ErrInvalidConfig = errors.New("invalid SSH configuration")
 	ErrHostKey       = errors.New("SSH server identity rejected")
 	ErrUnavailable   = errors.New("SSH connection unavailable")
+	// ErrWorker: Keybash's own worker did not start; nothing was sent to the
+	// server.
+	ErrWorker = errors.New("SSH worker did not start")
 	// ErrRefused: the pinned server took no method the credential offered.
 	ErrRefused      = errors.New("SSH server refused the credential")
 	ErrSession      = errors.New("SSH session unavailable")

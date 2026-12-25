@@ -37,6 +37,10 @@ const (
 	// was sent to it. It ends a session only before it starts: a terminal
 	// or Files says it as an ended message, a desktop by CloseIdentityChanged.
 	ReasonIdentityChanged Reason = "identity-changed"
+	// Keybash could not start the session's own worker, so the server is not
+	// the reason and was sent nothing. Like the one above it ends a session
+	// only before it starts; a desktop says it by CloseNotStarted.
+	ReasonNotStarted Reason = "not-started"
 	// The session ended for none of the reasons above: the person left the
 	// shell, or the remote side closed it. The page is told, so an end that
 	// comes without any word is a connection that was lost.

@@ -11,7 +11,8 @@ import (
 
 // The gateway's side of the worker pipe tells a refused credential and a
 // changed server identity apart from every other end of setup, and only by
-// their own empty frames.
+// their own empty frames. A worker that never says its sandbox stands is told
+// apart too, before it was given anything.
 func TestProcessSetupTellsRefusalApart(t *testing.T) {
 	for name, answer := range map[string][]byte{
 		"refused":         {frameRefused, 0, 0, 0, 0},
@@ -20,6 +21,8 @@ func TestProcessSetupTellsRefusalApart(t *testing.T) {
 		"refused, padded": {frameRefused, 0, 0, 0, 1, 42},
 		"changed, padded": {frameChanged, 0, 0, 0, 1, 42},
 		"closed":          nil,
+		"no worker":       nil,
+		"another hello":   nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			out, workerOut, err := os.Pipe()
@@ -36,10 +39,21 @@ func TestProcessSetupTellsRefusalApart(t *testing.T) {
 			s := newProcessStream(ctx, cancel, in, out, make(chan struct{}))
 			go func() {
 				defer workerOut.Close()
-				if writeWorkerFrame(workerOut, frameHello, []byte(workerHello)) != nil {
+				hello := workerHello
+				switch name {
+				case "no worker":
+					return
+				case "another hello":
+					hello += "?"
+				}
+				if writeWorkerFrame(workerOut, frameHello, []byte(hello)) != nil {
 					return
 				}
-				if kind, _, err := readWorkerFrame(workerIn); err != nil || kind != frameStart {
+				kind, _, err := readWorkerFrame(workerIn)
+				if err == nil && hello != workerHello {
+					t.Error("a worker that did not say its sandbox stands was given a session")
+				}
+				if err != nil || kind != frameStart {
 					return
 				}
 				_, _ = workerOut.Write(answer)
@@ -53,6 +67,8 @@ func TestProcessSetupTellsRefusalApart(t *testing.T) {
 				want = ErrRefused
 			case "changed":
 				want = ErrHostKey
+			case "no worker", "another hello":
+				want = ErrWorker
 			}
 			if err != want {
 				t.Fatalf("got %v, want %v", err, want)

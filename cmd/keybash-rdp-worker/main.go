@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/denyfirst/keybash/internal/rdplab"
+	"github.com/denyfirst/keybash/internal/workerstart"
 	"os"
 )
 
@@ -9,7 +10,7 @@ import (
 // UID and GID, and nothing else; it starts Keybash's RDP proxy. Anything else
 // exits.
 func main() {
-	if len(os.Args) != 4 {
+	if len(os.Args) != 4 || workerstart.Quiet() != nil {
 		os.Exit(1)
 	}
 	u, e := rdplab.ParseWorkerID(os.Args[2])

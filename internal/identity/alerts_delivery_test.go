@@ -117,6 +117,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		{"sign-in-refused", map[string]string{"count": "0", "step": "passkeys-only"}, "", 0},
 		{"passkey-counter", map[string]string{"passkey": "laptop"}, "passkey-copy", 1},
 		{"session-ended", map[string]string{"why": string(terminalweb.ReasonIdentityChanged)}, "identity-changed", 1},
+		{"session-ended", map[string]string{"why": string(terminalweb.ReasonNotStarted)}, "not-started", 1},
 		{"session-ended", map[string]string{"why": "unreachable"}, "", 0},
 		{"session-ended", map[string]string{"why": "refused"}, "", 0},
 		{"person-invited", map[string]string{"role": roleAdmin}, "new-admin", 1},
@@ -164,7 +165,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		}
 		words[kind.word] = true
 	}
-	if len(words) != 11 {
+	if len(words) != 12 {
 		t.Fatalf("%d kinds", len(words))
 	}
 }
@@ -503,7 +504,7 @@ func TestTheLongestMessageFits(t *testing.T) {
 	}
 	telegram := alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Text: text}
 	mail := alerts.Request{Channel: alerts.Mail, Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", From: "a@example.com", To: []string{"b@example.com"}, Subject: subject, Text: text}
-	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 11 kinds of alert" {
+	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 12 kinds of alert" {
 		t.Fatalf("the longest message (%d bytes, subject %q) is refused", len(text), subject)
 	}
 	subject, text = l.alertMore()

@@ -2815,7 +2815,7 @@ const endWords = {
   closed: '', idle: ', when Keybash signed them out after 15 minutes without use', expired: ', at the end of their 8-hour sign-in',
   'signed-out': ', when they were signed out', 'access-changed': ', because the server or their access changed', credentials: ': the server refused the password',
   key: ': the server refused the key', account: ': the server refused the account', 'taken-over': ': another connection took it over',
-  'remote-ended': ': the remote computer ended it', unreachable: ': the server could not be reached', 'not-responding': ': the remote side stopped responding',
+  'remote-ended': ': the remote computer ended it', unreachable: ': the server could not be reached', 'not-started': ': Keybash itself could not start it', 'not-responding': ': the remote side stopped responding',
   refused: ': the server sent something Keybash does not accept', unrecorded: ': Keybash could not write its record', 'identity-changed': ': the server showed another identity than the approved one', 'admin-ended': ', when an administrator ended it', 'connection-lost': ': the connection to their browser was lost',
   blocked: ', when an administrator blocked them on it', 'access-ended': ', when their access ended at the time set',
 };

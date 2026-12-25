@@ -87,6 +87,11 @@ and denies new sockets through its own seccomp policy before secret input.
 The fixed root setup exec chain explicitly inherits SETUID/SETGID/SETPCAP;
 the final setpriv handoff clears bounding/inheritable/ambient sets and verifies
 zero worker capabilities. NoNewPrivileges stays enabled on both service units.
+`RestrictSUIDSGID` is set on every other service and left out of the managers:
+systemd cannot see what `openat2` is asked for, so with it every such call is
+answered "not implemented", and a Bubblewrap built to need that call builds no
+sandbox (ADR 0031). A manager can write only its own runtime directory and its
+private `/tmp`, and with `NoNewPrivileges` no setuid file gives it anything.
 The manager and host/root administrator remain trusted. The child keeps its separate
 empty network/filesystem/PID namespace and inherited authorized TCP stream.
 This does not turn a compromised root manager into an untrusted principal.

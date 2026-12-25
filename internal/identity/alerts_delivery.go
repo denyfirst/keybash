@@ -54,6 +54,7 @@ var alertKinds = []alertKind{
 	{"new-admin", "security", "someone became an administrator", "/activity"},
 	{"console", "security", "an account was recovered on the server's console", "/activity"},
 	{"restored", "security", "a backup was restored", "/activity"},
+	{"not-started", "health", "a session did not start because of a fault in Keybash itself", "/activity"},
 	{"request", "requests", "a request for access waits for an answer", "/requests"},
 	{"backup-failed", "health", "a backup failed", "/backups"},
 	{"release-unverified", "health", "a release list did not verify with the release key: do not update", "/installation"},
@@ -91,6 +92,9 @@ func alertOf(e activityEntry) (string, int) {
 	case "session-ended":
 		if e.Detail["why"] == string(terminalweb.ReasonIdentityChanged) {
 			return "identity-changed", 1
+		}
+		if e.Detail["why"] == string(terminalweb.ReasonNotStarted) {
+			return "not-started", 1
 		}
 	case "person-invited", "role-changed":
 		if e.Detail["role"] == roleAdmin {

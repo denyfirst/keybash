@@ -64,7 +64,7 @@ all ten two-million-execution fuzz gates remain required.
 
 The public preflight never sends native select/connect or credentials. Failure
 diagnostics use separate Go overlay binaries and cannot turn a failed normal
-candidate into acceptance. Normal runtime/native stderr remains discarded.
+candidate into acceptance. The worker's and the proxy's stderr remain discarded.
 
 Adversarial maintainer self-review covered privilege and descriptor lifetime,
 target/identity binding, parser limits, clipboard/stream ownership, cancellation

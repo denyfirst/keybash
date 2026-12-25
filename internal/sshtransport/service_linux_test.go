@@ -32,6 +32,7 @@ import (
 	"github.com/denyfirst/keybash/internal/servicepolicy"
 	"github.com/denyfirst/keybash/internal/updates"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 )
 
 // This gate installs only synthetic source-built fixtures on a disposable CI
@@ -336,6 +337,47 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	if raw := checkerProbe("checker-denied", gatewayFixtureUID, senderBoundary...); !bytes.Contains(raw, []byte("checker-denied")) {
 		t.Fatalf("the sender's kernel boundary is missing: %s", raw)
 	}
+	// The managers' units let a program use openat2, which Bubblewrap opens its
+	// mounts with and some systems build it to need. The probe runs under the
+	// SSH manager's own settings; with RestrictSUIDSGID, which the managers
+	// alone leave out, the same probe is refused.
+	var settings []string
+	_, service, _ := strings.Cut(files["keybash-ssh-manager.service"], "[Service]\n")
+	service, _, _ = strings.Cut(service, "\n[Install]")
+	for _, line := range strings.Split(service, "\n") {
+		key, _, _ := strings.Cut(line, "=")
+		switch key {
+		case "NoNewPrivileges", "ProtectSystem", "ProtectHome", "ProtectControlGroups", "PrivateTmp", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs",
+			"LockPersonality", "PrivateNetwork", "RestrictAddressFamilies", "RestrictSUIDSGID", "RestrictNamespaces", "RestrictRealtime", "MemoryDenyWriteExecute", "SystemCallFilter", "SystemCallArchitectures":
+			settings = append(settings, "--property="+line)
+		}
+	}
+	if len(settings) != 11 {
+		t.Fatalf("the manager's settings the probe takes: %q", settings)
+	}
+	openat2Probe := func(properties ...string) []byte {
+		args := append([]string{"--quiet", "--wait", "--pipe", "--collect", "--unit=keybash-openat2-probe", "--property=User=65533", "--property=Group=65533",
+			"--property=BindReadOnlyPaths=" + build, "--setenv=KEYBASH_SERVICE_PROBE=openat2"}, properties...)
+		raw, _ := command("/usr/bin/systemd-run", append(args, os.Args[0], "-test.run=^TestKeybashServiceResourceProbeChild$", "-test.timeout=12s")...)
+		return raw
+	}
+	if raw := openat2Probe(settings...); !bytes.Contains(raw, []byte("openat2-works")) {
+		t.Fatalf("the manager's settings refuse openat2: %s", raw)
+	}
+	if raw := openat2Probe(append(settings, "--property=RestrictSUIDSGID=yes")...); !bytes.Contains(raw, []byte("openat2-refused")) {
+		t.Fatalf("openat2 probe control failed: %s", raw)
+	}
+	// The gateway's account checks that sessions start, as the installer does.
+	check := exec.CommandContext(ctx, "/usr/local/libexec/keybash/keybash", "check-sessions", "--ssh-manager=/run/keybash-manager/control.sock")
+	check.Env = []string{}
+	check.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: gatewayFixtureUID, Gid: gatewayFixtureUID}}
+	if raw, e := check.CombinedOutput(); e != nil || string(raw) != "SSH sessions start.\n" {
+		t.Fatalf("the installed manager starts no session: %v: %s", e, raw)
+	}
+	// Root is told to ask as the gateway, not that sessions do not start.
+	if raw, e := command("/usr/local/libexec/keybash/keybash", "check-sessions", "--ssh-manager=/run/keybash-manager/control.sock"); e == nil || !bytes.HasPrefix(raw, []byte("Not checked: run this as keybash-gateway, not as root.\n")) {
+		t.Fatalf("root was told: %v: %s", e, raw)
+	}
 	serviceSSH := func() {
 		t.Helper()
 		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestKeybashServiceSSHChild$", "-test.timeout=15s") // #nosec G204 -- fixed synthetic test executable.
@@ -362,6 +404,11 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 				membership, _ := os.ReadFile("/proc/" + pid + "/cgroup")
 				if string(membership) != "0::/keybash.slice/keybash-ssh-manager.service\n" {
 					t.Fatal("worker escaped aggregate cgroup")
+				}
+				// What a worker writes, even as it crashes, goes nowhere: the
+				// journal takes the sandbox's words only.
+				if said, e := os.Stat("/proc/" + pid + "/fd/2"); e != nil || said.Sys().(*syscall.Stat_t).Rdev != 1<<8|3 {
+					t.Fatalf("the worker's standard error does not go to /dev/null: %v", e)
 				}
 				found = true
 			}
@@ -569,6 +616,17 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 			fmt.Println("checker-open")
 		default:
 			t.Fatalf("%s: %d of %d private addresses refused", mode, denied, len(targets))
+		}
+	case "openat2":
+		fd, err := unix.Openat2(unix.AT_FDCWD, "/usr", &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC})
+		switch {
+		case err == nil:
+			_ = unix.Close(fd)
+			fmt.Println("openat2-works")
+		case errors.Is(err, unix.ENOSYS):
+			fmt.Println("openat2-refused")
+		default:
+			t.Fatalf("openat2: %v", err)
 		}
 	case "network":
 		// 192.0.2.1 is documentation space and never a target. A datagram to

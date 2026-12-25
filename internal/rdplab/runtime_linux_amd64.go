@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/workerstart"
 	"golang.org/x/sys/unix"
 )
 
@@ -253,6 +254,10 @@ func runtimeHasProxy(c ManagerConfig) bool {
 	return ok && stat.Uid == 0
 }
 
+// journalSession is what the manager's journal calls a desktop: neither whose
+// it was nor to which server, which the manager is never told.
+const journalSession = "remote desktop"
+
 // This is a denylist, not a syscall allowlist. The private network deliberately
 // permits native loopback sockets. The only external transport is inherited FD3.
 func rdpSeccomp() []byte {
@@ -281,7 +286,8 @@ func startRDPProcess(life context.Context, parent string, c ManagerConfig, trans
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", rdpSandboxArgs(parent, c)...) // #nosec G204 -- fixed root tool and validated operator configuration; no IPC commands or credentials.
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
 	cmd.ExtraFiles = []*os.File{transport, image, filter, cert, name}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, io.Discard
+	words := &workerstart.Words{}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, words
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
 	cmd.WaitDelay = time.Second
 	done, started := make(chan struct{}), make(chan error, 1)
@@ -289,11 +295,14 @@ func startRDPProcess(life context.Context, parent string, c ManagerConfig, trans
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		defer close(done)
-		err := cmd.Start()
-		started <- err
-		if err == nil {
-			_ = cmd.Wait()
+		if err := cmd.Start(); err != nil {
+			workerstart.Tell(c.Journal, journalSession, "Bubblewrap could not be run")
+			started <- err
+			return
 		}
+		started <- nil
+		_ = cmd.Wait()
+		words.Tell(c.Journal, journalSession)
 	}()
 	if <-started != nil {
 		cancel()

@@ -10,9 +10,35 @@ Once it runs, `GUIDE.md` says what each page is for.
 This is a source installer for test and small self-hosted use, not a package
 or a release; signed releases remain a gate. Keep only test data on it for now.
 
+## Where it runs
+
+On x86-64, on a system Keybash was really installed and used on, and no other:
+
+| System | What to know |
+|---|---|
+| Ubuntu 24.04 | Every change is tested on it. |
+| Debian 13 | See below. |
+| Debian 12 | See below. Its Go is too old to build the stage. Use a signed release, or build the stage on another machine with Debian 13 or Ubuntu 24.04 and copy the directory over: the programs need nothing of the machine they were built on. |
+
+On Debian:
+
+- **`sudo`** is there only when root was given no password at Debian's own
+  install. Otherwise `apt-get install sudo` as root and add yourself to the
+  group `sudo`, or run the lines that begin with `sudo` as root.
+- **Security updates** do not install themselves until you turn them on
+  ("Keeping the server itself current").
+- **A DNS server on your own network** is not enough for the release check and
+  for alerts: they need systemd-resolved, which Debian does not install, or a
+  public DNS server ("Checking for a newer release").
+
+The servers people connect to can run anything that speaks SSH or RDP.
+
+Fedora, Red Hat and their family keep the system's libraries elsewhere, and
+the installer refuses there before it changes anything (ADR 0031).
+
 ## Step by step
 
-For a **fresh** Ubuntu 24.04 x86-64 VM with systemd and cgroup v2. The
+For a **fresh** machine with one of these systems, systemd and cgroup v2. The
 installer writes over no file, service or account; it checks everything first
 and stops without touching anything when something is wrong.
 
@@ -164,14 +190,19 @@ sudo systemctl start keybash-gateway
    IDs are confirmed. `/etc/keybash` is root 0755 with the catalog root 0644;
    `/etc/keybash/keys`, `/etc/keybash/tls` and `/var/lib/keybash` are
    gateway-owned 0700, the TLS pair 0600.
-3. **Initializes as the gateway**, through `setpriv` with a clean environment
+3. **Checks that a session can start.** After `systemd-analyze verify` it
+   starts the managers and has them start one worker of each kind, the way a
+   session's is, and end it (`keybash check-sessions`). No server is
+   contacted. On a host where that fails the install stops here, before there
+   is any data, and says what the sandbox said.
+4. **Initializes as the gateway**, through `setpriv` with a clean environment
    and no supplementary groups: `init`, then `key-export`.
-4. **Starts** the managers, the update checker's and the alert sender's
-   sockets and the gateway after `systemd-analyze verify`, and waits until
-   the gateway is active and listening. The checker itself starts only when
-   an administrator checks for a release (see "Checking for a newer
-   release"), the sender only to send an alert (see "Sending alerts").
-5. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
+5. **Starts** the update checker's and the alert sender's sockets and the
+   gateway, and waits until the gateway is active and listening. The checker
+   itself starts only when an administrator checks for a release (see
+   "Checking for a newer release"), the sender only to send an alert (see
+   "Sending alerts").
+6. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
    the instance key's recovery code (`BACKUP-RESTORE.md`).
 
 It never replaces a file, unit or account. If a step fails after the first
@@ -216,7 +247,7 @@ seconds and a minute, some are. The refusal on the page then says how far
 the server's clock is from the device's, and which way (`GUIDE.md`,
 "Account").
 
-Keep the clock set from the network. On Ubuntu 24.04, `timedatectl` shows
+Keep the clock set from the network. `timedatectl` shows
 `System clock synchronized: yes`, and `timedatectl timesync-status` shows the
 time server and the last offset.
 
@@ -478,8 +509,8 @@ commands too, for a release or for a source checkout.
     and an RDP install to RDP.
 - It copies the old programs, units, runtime and database to
   `/var/backups/keybash/<UTC time>` (root, 0700), stops the services, swaps the
-  files and starts them. If they do not come up, it puts the copies back and
-  starts the old version.
+  files and starts them. If they do not come up, or no session can start with
+  them, it says why, puts the copies back and starts the old version.
 - Upgrading closes open sessions. One upgrade runs at a time.
 - The backup holds the sealed database, not the instance key. Remove it once
   the new version works.
@@ -527,9 +558,10 @@ journalctl -u keybash-updates.service -u keybash-updates.socket
 ```
 
 It needs:
-- **DNS** through systemd-resolved (Ubuntu's default) or a public DNS
-  server. A DNS server on the host's own network is refused, and the page
-  says github.com could not be resolved.
+- **DNS** through systemd-resolved (Ubuntu's default; on Debian,
+  `apt-get install systemd-resolved`) or a public DNS server. Without
+  systemd-resolved, a DNS server on the host's own network is refused, and
+  the page says github.com could not be resolved.
 - **Direct HTTPS** to `github.com` and GitHub's file hosts. It uses no proxy.
 
 ### Sending alerts
@@ -566,13 +598,21 @@ such as one on the host's own network, is refused.
 
 ## Keeping the server itself current
 
-Keybash's programs carry everything they need, so an Ubuntu update does not
-change them, and a Keybash upgrade does not update Ubuntu. Sessions also run on
-the server's own kernel, systemd, Bubblewrap, `setpriv` and C library. Those
-are Ubuntu's to keep current.
+Keybash's programs carry everything they need, so an update of Ubuntu or
+Debian does not change them, and a Keybash upgrade does not update the system.
+Sessions also run on the server's own kernel, systemd, Bubblewrap, `setpriv`
+and C library. Those are the system's to keep current.
 
-Ubuntu Server installs security updates by itself every day. To check that it
-does, this must say `enabled`, and both settings must be `"1"`:
+Ubuntu Server installs security updates by itself every day. Debian does once
+you turn it on:
+
+```sh
+sudo apt-get install unattended-upgrades
+sudo dpkg-reconfigure -plow unattended-upgrades
+```
+
+To check that it does, this must say `enabled`, and both settings must be
+`"1"`:
 
 ```sh
 systemctl is-enabled unattended-upgrades
@@ -582,9 +622,30 @@ cat /etc/apt/apt.conf.d/20auto-upgrades
 - **A new library** serves the next session. An open one keeps the files it
   started with.
 - **A new kernel** needs a restart. `/var/run/reboot-required` exists when
-  Ubuntu waits for one. A restart closes every session, and Keybash starts again
+  the system waits for one. A restart closes every session, and Keybash starts again
   by itself.
 - **Other updates** wait for you: `sudo apt update && sudo apt upgrade`.
+
+## When no session starts
+
+Every session's worker runs in a sandbox that the server's own Bubblewrap
+builds, and Bubblewrap changes with the server's updates. When that sandbox
+does not start, the page says "Keybash could not start this session: the fault
+is in Keybash itself, not in the server", Activity says so too, and a Health
+alert goes out. No password or key was used. To try it on the server, as the
+gateway's account:
+
+```sh
+sudo setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups \
+  /usr/local/libexec/keybash/keybash check-sessions --ssh-manager=/run/keybash-manager/control.sock
+```
+
+With remote desktops, add `--rdp-manager=/run/keybash-rdp-manager/control.sock`.
+What the sandbox said is in the managers' journal:
+
+```sh
+sudo journalctl -u keybash-ssh-manager -u keybash-rdp-manager | grep 'did not start'
+```
 
 ## Uninstall
 
@@ -603,10 +664,22 @@ sudo groupdel keybash-gateway; sudo groupdel keybash-worker
 
 ## Evidence
 
+On 2026-12-25 Keybash was installed on Debian 13 (Bubblewrap 0.12.0, systemd
+257) and Debian 12 (Bubblewrap 0.12.0, systemd 252), each a whole system
+booted in a container on an Ubuntu 24.04 machine: the install, the first
+account, both kinds of session starting, an SSH sign-in to a test server
+through the sandbox, an upgrade, a second boot and an uninstall. On Debian 13
+the stage was also built from source, byte for byte the one built on Ubuntu.
+With the setting of ADR 0031 put back, `check-sessions` failed on both. The
+kernel was Ubuntu's, 6.8. Debian's own kernels, and a desktop on a real
+Windows server from Debian, were not tried.
+
 `scripts/install-lab.sh` runs in CI on a disposable systemd runner, SSH-only at
 the end of `service-lab.sh` and, at the end of `native-rdp-lab.sh`, with the
 RDP runtime. It checks more than 20
-refusals that leave the host untouched, a non-root refusal, and a full install:
+refusals that leave the host untouched, a non-root refusal, a host whose
+Bubblewrap builds no sandbox (refused in its own words, with no data made),
+and a full install:
 - units active and enabled;
 - `/login` over HTTPS verified through the test authority;
 - the printed bootstrap code creating the first account;
@@ -629,10 +702,13 @@ It then upgrades that install:
   unit and an empty limit are refused before any change.
 - **A failed upgrade:** a stage whose gateway passes every check but never
   serves. Programs, units, runtime and database must be byte-identical
-  afterwards, and the old version must serve and sign in.
+  afterwards, and the old version must serve and sign in. The same for an
+  upgrade that serves, on a host whose Bubblewrap has stopped building the
+  sandbox since.
 - **Mutations of a copy of the upgrader:** each must fail its intended check:
   - skipping the unit check (an edited unit is upgraded over);
   - skipping the restore (a failed upgrade leaves the host down);
+  - skipping the check that a session starts, and asking for it wrongly;
   - pinning the installed worker's digest (a valid upgrade no longer pins
     what it installs).
 
@@ -642,6 +718,7 @@ of a copy of the installer must fail their intended checks in both directions:
 - skipping the TLS check;
 - skipping `--ssh-only`;
 - skipping every fresh-host check;
+- skipping the check that a session starts, and asking for it wrongly;
 - never finding a free ID.
 
 Go tests: `TestExposureNeedsNetworksAndASpecificAddress`,

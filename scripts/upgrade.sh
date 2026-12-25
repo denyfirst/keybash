@@ -62,7 +62,7 @@ backups=/var/backups/keybash
 test "$(id -u)" = 0 || refuse 'run as root'
 test "$(uname -sm)" = 'Linux x86_64' || refuse 'Linux x86-64 only'
 test "$(cat /proc/1/comm)" = systemd || refuse 'systemd must be PID 1'
-for tool in systemctl systemd-analyze sha256sum install find ss cmp date; do
+for tool in systemctl systemd-analyze sha256sum install find ss cmp date setpriv; do
   command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
 done
 
@@ -192,6 +192,20 @@ ready() {
   done
   # shellcheck disable=SC2086 # enabled holds fixed unit names
   for unit in ${enabled}; do systemctl is-active --quiet "${unit}" || return 1; done
+}
+# What the managers' journal says since "$1" of a session that did not start.
+# The managers write it quoted, so it holds no control character.
+why_not() {
+  journalctl --sync 2>/dev/null || true
+  journalctl --quiet --no-pager --output=cat --since="@$1" -u keybash-ssh-manager.service -u keybash-rdp-manager.service 2>/dev/null |
+    grep ' did not start: ' | tail -n 1 || true
+}
+# One worker of each kind, started the way a session's is and ended before it is
+# given anything, by the installed keybash as the gateway's account.
+sessions_start() {
+  set -- --ssh-manager=/run/keybash-manager/control.sock
+  test "${rdp}" = no || set -- "$@" --rdp-manager=/run/keybash-rdp-manager/control.sock
+  setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups --reset-env -- "${libexec}/keybash" check-sessions "$@" >/dev/null 2>&1
 }
 # Puts back what the backup holds and starts it. Each step is checked here,
 # since a failing command in a condition does not stop the script.
@@ -362,6 +376,11 @@ started=yes
 # shellcheck disable=SC2086
 systemctl start ${enabled} || fail 'the new version did not start'
 ready || fail 'the new version did not come up'
+asked="$(date +%s)"
+sessions_start || {
+  why="$(why_not "${asked}")"
+  fail "no session can start with the new version (keybash check-sessions). ${why:-See journalctl -u keybash-ssh-manager -u keybash-rdp-manager}"
+}
 if test "${rdp}" = yes; then rm -rf -- "${runtime}.old"; fi
 
 printf '%s\n' "Keybash is upgraded and running${revision:+ (source ${revision})}." \

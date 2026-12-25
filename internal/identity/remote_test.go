@@ -44,9 +44,13 @@ type fixtureRDPWorker struct {
 	once     sync.Once             // closed is closed once, however many desktops a test opens
 	messages chan *fixtureMessages // each desktop opened, for the test to inspect
 	expected string
+	fails    error // what opening a desktop ends with, whatever it is asked
 }
 
 func (f *fixtureRDPWorker) OpenBrowserRDP(ctx context.Context, r RDPRequest) (terminalweb.MessageStream, error) {
+	if f.fails != nil {
+		return nil, f.fails
+	}
 	if r.Password != f.expected || r.Username != "synthetic-user" || r.Target.Hostname() != "rdp.invalid" {
 		return nil, errRefused
 	}

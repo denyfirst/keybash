@@ -211,6 +211,44 @@ func TestOpenBrowserRDPRefusesBeforeAnyManager(t *testing.T) {
 	}
 }
 
+// A check asks a proxy for the one refusal it must know: that of a setup it
+// cannot read. Any other answer, or none, is a proxy that does not run.
+func TestACheckKnowsTheProxysOwnRefusal(t *testing.T) {
+	if refusal := proxyRefusal(refusedSetup[0], refusedSetup[1]); refusal != (terminalweb.Refusal{Side: "keybash", What: "setup"}) {
+		t.Fatalf("a refused setup is told as %+v", refusal)
+	}
+	for name, c := range map[string]struct {
+		kind    byte
+		payload []byte
+		runs    bool
+	}{
+		"its refusal of the setup": {proxyEnded, []byte{proxyRefused, refusedSetup[0], refusedSetup[1]}, true},
+		"another refusal":          {proxyEnded, []byte{proxyRefused, refusedSetup[0], refusedSetup[1] + 1}, false},
+		"another end":              {proxyEnded, []byte{proxyRefused + 1}, false},
+		"another frame":            {proxySetup, []byte{0}, false},
+		"nothing":                  {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			near, far := net.Pipe()
+			defer near.Close()
+			go func() {
+				defer far.Close()
+				if kind, payload, err := readProxyFrame(far); err != nil || kind != proxySetup || !bytes.Equal(payload, []byte{0}) {
+					t.Errorf("the check asked %d %v %v", kind, payload, err)
+				}
+				if c.payload != nil {
+					_ = writeProxyFrame(far, c.kind, c.payload)
+				}
+			}()
+			setup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			if err := refusesSetup(near, setup); (err == nil) != c.runs {
+				t.Fatalf("the check ended with %v", err)
+			}
+		})
+	}
+}
+
 // The setup frame carries only credentials credentialsAllowed accepts, and
 // turns the clipboard on: the desktop page asks for it (cliprdr), and the
 // proxy refuses a channel the setup did not allow.

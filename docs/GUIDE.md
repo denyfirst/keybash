@@ -622,9 +622,10 @@ on once a channel is set up:
   server's console); an account recovered on the console; a backup restored.
 - **Requests:** a request for access waits for an answer. In Just me nobody
   asks, so the page leaves this group out.
-- **Health:** a backup failed; a release list did not verify with the release
-  key ("Do not update"); a newer signed release is out, found by the daily
-  check on [Installation](#installation) when it is on.
+- **Health:** a session did not start because of a fault in Keybash itself,
+  not in the server; a backup failed; a release list did not verify with the
+  release key ("Do not update"); a newer signed release is out, found by the
+  daily check on [Installation](#installation) when it is on.
 
 Nothing else is sent: not ordinary sign-ins, sessions, commands or files.
 
