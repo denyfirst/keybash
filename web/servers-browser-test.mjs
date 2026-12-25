@@ -347,8 +347,13 @@ try {
   assert.equal(await accessCard.locator('.screen-lock').count(), 1, 'the blocked line has no lock');
   assert.equal(await accessCard.locator('.cursor').count(), 0, 'the blocked line still waits with a cursor');
   await page.unroute(config.Origin + '/api/access');
-  await answerAccess([{ ...listed, until: at + 3 * 86400 }]); await page.reload(); await accessCard.waitFor(); await settled();
-  assert.match(await accessCard.locator('.term-chip').textContent(), /^Until [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
+  // An end in another year says which: the far one always, the near one in
+  // the last days of December.
+  for (const days of [400, 3]) {
+    await answerAccess([{ ...listed, until: at + days * 86400 }]); await page.reload(); await accessCard.waitFor(); await settled();
+    const year = new Date((at + days * 86400) * 1000).getFullYear();
+    assert.match(await accessCard.locator('.term-chip').textContent(), new RegExp(`^Until [A-Z][a-z]{2} \\d{1,2} [A-Z][a-z]{2}${year === new Date().getFullYear() ? '' : ` ${year}`}, \\d{2}:\\d{2}$`));
+  }
   assert.equal(await accessCard.locator('.term-chip').getAttribute('data-term'), 'until');
   assert.equal(await accessCard.getByRole('link', { name: 'Connect', exact: true }).count(), 1, 'a card with an end does not connect');
   await page.unroute(config.Origin + '/api/access');
@@ -1429,7 +1434,7 @@ try {
   const own = carol.locator('#requests-waiting .request-row');
   assert.equal(await own.count(), 1); assert.equal(await own.locator('.record-name').textContent(), 'carol (you) asks for kbtest');
   assert.deepEqual(await own.locator('.record-actions button').allTextContents(), ['Withdraw'], 'her own request could be answered by her');
-  assert.match(await own.locator('.request-after').textContent(), /^Yours: it goes to an administrator; no approver can answer it\. It expires [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2} if nobody answers\.$/, 'carol, the only approver, was told another could answer');
+  assert.match(await own.locator('.request-after').textContent(), /^Yours: it goes to an administrator; no approver can answer it\. It expires [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}(?: \d{4})?, \d{2}:\d{2} if nobody answers\.$/, 'carol, the only approver, was told another could answer');
   assert(await carol.locator('#rail-requests').isHidden(), 'her own request is counted for her to answer');
 
   // Alice sees it waiting, and approves it.
@@ -1464,7 +1469,7 @@ try {
   assert.equal(await running.count(), 1); assert(await page.locator('#requests-running-head').isVisible());
   assert.equal(await running.locator('.record-name').textContent(), 'carol on kbtest');
   assert.equal(await running.locator('.record-meta').textContent(), 'On Desk and Side · Approved by alice · for 8 hours');
-  assert.match(await running.locator('.running-left').textContent(), /^(8 h|7 h 5\d min) left · ends [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{2}:\d{2}$/);
+  assert.match(await running.locator('.running-left').textContent(), /^(8 h|7 h 5\d min) left · ends [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}(?: \d{4})?, \d{2}:\d{2}$/);
   const bar = await running.locator('progress').evaluate(p => ({ max: p.max, value: p.value, label: p.getAttribute('aria-label') }));
   assert(bar.max === 28800 && bar.value > 28700 && bar.label === 'Time left', `the bar: ${JSON.stringify(bar)}`);
   assert.equal(await open.count(), 1, 'running access is also listed as answered');

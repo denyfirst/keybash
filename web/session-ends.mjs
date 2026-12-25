@@ -35,12 +35,18 @@ export function accountEnd(rows, account) {
 
 // A moment in the viewer's own time: "18:00" on the day it is now, else
 // "Thu 3 Dec, 18:00", with the year when it is not this one. Spelled out
-// here, so every browser writes it the same.
+// here, for every page, so every browser writes it the same: a browser's own
+// words put a comma after the day once there is a year, and say "Sept".
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const two = n => String(n).padStart(2, '0');
 const clock = when => `${two(when.getHours())}:${two(when.getMinutes())}`;
-const dayText = (when, today) => `${weekdays[when.getDay()]} ${when.getDate()} ${months[when.getMonth()]}${when.getFullYear() === today.getFullYear() ? '' : ` ${when.getFullYear()}`}`;
+// A day alone: "3 Dec", or "3 Dec 2026".
+export const dateText = (when, year) => `${when.getDate()} ${months[when.getMonth()]}${year ? ` ${when.getFullYear()}` : ''}`;
+// A day that is the same for everyone who reads it: a certificate's last.
+export const utcDateText = seconds => { const when = new Date(seconds * 1000); return `${when.getUTCDate()} ${months[when.getUTCMonth()]} ${when.getUTCFullYear()}`; };
+const thisYear = (when, today) => when.getFullYear() === today.getFullYear();
+const dayText = (when, today) => `${weekdays[when.getDay()]} ${dateText(when, !thisYear(when, today))}`;
 const sameDay = (when, today) => when.toDateString() === today.toDateString();
 export function momentText(until, now, always = false) {
   const when = new Date(until * 1000), today = new Date(now);
@@ -55,8 +61,7 @@ export function pillState(until, now) {
   const left = until * 1000 - now;
   if (left > hour) {
     const when = new Date(until * 1000), today = new Date(now);
-    const at = sameDay(when, today) ? clock(when)
-      : `${when.getDate()} ${months[when.getMonth()]}${when.getFullYear() === today.getFullYear() ? '' : ` ${when.getFullYear()}`}`;
+    const at = sameDay(when, today) ? clock(when) : dateText(when, !thisYear(when, today));
     return { phase: 'until', text: `Until ${sameDay(when, today) ? at : dayText(when, today)}`, short: at };
   }
   if (left >= lastAt) { const minutes = Math.ceil(left / 60000); return { phase: 'soon', text: `Ends in ${minutes} min`, short: `${minutes} min` }; }

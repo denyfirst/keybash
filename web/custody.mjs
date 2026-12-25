@@ -1,5 +1,6 @@
 import { systems } from '/systems.mjs';
 import { clockGap, clockWords, sixDigits } from '/clock.mjs';
+import { dateText, momentText, utcDateText } from '/session-ends.mjs';
 const $ = id => document.getElementById(id);
 let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '', myName = '';
 // Who this Keybash is for (ADR 0021), told to administrators only: 'ask'
@@ -455,12 +456,10 @@ function serverScreen(who, where, protocol, locked = false) {
   return screen;
 }
 // A moment in the viewer's own time, "Thu 3 Dec, 18:00", with the year when
-// it is not this one (ADR 0016).
-function momentWords(seconds) {
-  const when = new Date(seconds * 1000), day = { weekday: 'short', day: 'numeric', month: 'short' };
-  if (when.getFullYear() !== new Date().getFullYear()) day.year = 'numeric';
-  return `${when.toLocaleDateString('en-GB', day)}, ${when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
-}
+// it is not this one (ADR 0016), as an open session's bar writes it.
+const momentWords = seconds => momentText(seconds, Date.now(), true);
+// "3 Dec 2026, 18:00", for what happened once and is kept.
+const dayAndTime = value => { const when = new Date(value); return `${dateText(when, true)}, ${when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
 // How long is left of access that ends within the hour.
 const soon = 3600;
 function leftWords(seconds) {
@@ -481,7 +480,7 @@ const termOf = (account, person) => account.terms.find(t => t.person === person)
 function chipTerm(term) {
   const tag = make('span', 'chip-term');
   if (term.blocked) tag.append(glyph('lock', 'chip-glyph'), make('span', '', 'blocked'));
-  else tag.append(glyph('clock', 'chip-glyph'), make('span', '', `until ${new Date(term.until * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`));
+  else tag.append(glyph('clock', 'chip-glyph'), make('span', '', `until ${dateText(new Date(term.until * 1000))}`));
   tag.title = term.blocked ? 'Blocked on this account' : `Access ends ${momentWords(term.until)}`;
   return tag;
 }
@@ -504,7 +503,7 @@ function pageLink(path, text, className) {
   return link;
 }
 const kindWords = protocol => protocol === 'rdp' ? 'Desktop (RDP)' : 'Terminal (SSH)';
-const dayOf = seconds => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const dayOf = utcDateText;
 // An IPv6 address is written in brackets before its port.
 const hostPort = (host, port) => `${host.includes(':') ? `[${host}]` : host}:${port}`;
 
@@ -2956,7 +2955,7 @@ function sentence(e, oneServer = false) {
     case 'console-account-recovered': return ['On the server’s console, ', person, `’s password was replaced${(d.what ?? '').includes('phone') ? ' and their authenticator reset' : ''}${(d.what ?? '').includes('admin') ? ', and they were made an administrator' : ''}`];
     case 'console-setup-code': return ['On the server’s console, a new setup code was made'];
     case 'restored': return ['Keybash was restored from a backup'];
-    case 'record-trimmed': return [`${d.count ?? 'Some'} older entries, up to ${d.until ? new Date(Number(d.until) * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'then'}, left the record: it keeps a year and about 90,000 entries`];
+    case 'record-trimmed': return [`${d.count ?? 'Some'} older entries, up to ${d.until ? dateText(new Date(Number(d.until) * 1000), true) : 'then'}, left the record: it keeps a year and about 90,000 entries`];
     case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
     case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
     case 'release-newer': return ['The daily update check found a newer signed release, ', { code: d.release ?? '' }];
@@ -3258,7 +3257,7 @@ let liveTimer = 0;
 function since(started) {
   const when = new Date(started * 1000), now = new Date();
   const clock = when.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  const day = when.toDateString() === now.toDateString() ? '' : `${when.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, `;
+  const day = when.toDateString() === now.toDateString() ? '' : `${dateText(when)}, `;
   return `since ${day}${clock} (${duration(Math.max(0, Math.floor((now - when) / 1000)))})`;
 }
 function liveRow(row) {
@@ -3487,7 +3486,7 @@ async function loadInstallation() {
     const link = document.createElement('a'); link.href = `https://github.com/denyfirst/keybash/commit/${data.revision}`; link.target = '_blank'; link.rel = 'noopener noreferrer';
     link.append(make('code', '', data.revision.slice(0, 7)));
     const notes = [];
-    if (data.built) notes.push(`${data.version ? '' : 'built '}${new Date(data.built).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}`);
+    if (data.built) notes.push(`${data.version ? '' : 'built '}${dayOf(Date.parse(data.built) / 1000)}`);
     if (data.modified) notes.push('with local changes');
     // A release says its name first; a dry run says it is not a release.
     const lead = !data.version ? ['Built from source, commit '] : /-rc/.test(data.version) ? [make('strong', '', data.version), ', a dry run, not a release · commit '] : [make('strong', '', data.version), ' · commit '];
@@ -3607,7 +3606,7 @@ function showReleases(d) {
   $('release-pill').dataset.state = state; $('release-pill').textContent = pill;
   $('release-state').replaceChildren(...words.map(part => typeof part === 'string' ? part : make('strong', '', part.b)));
   $('release-checked').hidden = !d.checked;
-  if (d.checked) $('release-checked').textContent = `Last checked ${new Date(d.checked).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.`;
+  if (d.checked) $('release-checked').textContent = `Last checked ${dayAndTime(d.checked)}.`;
   // Said with aria-disabled, which run() leaves alone: it frees every button
   // when an action ends, and this one waits for the check and the minute.
   $('release-check').setAttribute('aria-disabled', String(!d.available || d.checking || d.wait > 0));
@@ -3675,7 +3674,7 @@ function backupsOK(d) {
     (d.next === '' || isoOK(d.next)) && Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 60 && Array.isArray(d.copies) && d.copies.length <= 4096 &&
     d.copies.every(c => typeof c === 'object' && c !== null && backupName.test(c.name) && isoOK(c.made) && Number.isSafeInteger(c.size) && c.size >= 0);
 }
-const backupWhen = value => new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const backupWhen = dayAndTime;
 // The pill and the line under the title: how the last copy went.
 function backupWords(d) {
   if (d.making) return ['checking', 'Making a copy…', 'Making a copy, then reading it back to check it.'];
@@ -4305,7 +4304,7 @@ click('regenerate-recovery', async () => { showCodes(await request('/api/mfa/rec
 const passkeyMost = 10;
 const passkeyNameOK = name => name.length > 0 && [...name].length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(name);
 const passkeyOK = p => passkeyValueOK(p?.id, 1023) && typeof p.name === 'string' && passkeyNameOK(p.name) && typeof p.synced === 'boolean' && Number.isSafeInteger(p.added) && p.added > 0 && (p.used === undefined || Number.isSafeInteger(p.used) && p.used > 0);
-const addedWords = seconds => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const addedWords = seconds => dateText(new Date(seconds * 1000), true);
 function passkeyRow(p) {
   const row = make('article', 'record passkey'); row.dataset.passkey = p.id;
   const tile = make('span', 'record-icon'); tile.setAttribute('aria-hidden', 'true'); tile.append(glyph('passkey', 'server-glyph'));

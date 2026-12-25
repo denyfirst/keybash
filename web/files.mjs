@@ -5,7 +5,7 @@
 
 import { openFiles } from './files-socket.mjs';
 import { systems } from './systems.mjs';
-import { followEnd } from './session-ends.mjs';
+import { dateText, followEnd } from './session-ends.mjs';
 import { opening } from './opening.mjs';
 import { quietMessage, backMessage } from './connection.mjs';
 
@@ -84,7 +84,6 @@ function bytes(size) {
   return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
-const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 function when(seconds) {
   if (!seconds) return '—';
   const date = new Date(seconds * 1000);
@@ -92,7 +91,7 @@ function when(seconds) {
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (date.toDateString() === today.toDateString()) return `Today, ${clock.format(date)}`;
   if (date.toDateString() === yesterday.toDateString()) return `Yesterday, ${clock.format(date)}`;
-  return `${day.format(date)}, ${clock.format(date)}`;
+  return `${dateText(date, true)}, ${clock.format(date)}`;
 }
 
 // ── What a row is ──────────────────────────────────────────────────────────
