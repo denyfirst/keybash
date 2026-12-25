@@ -69,3 +69,5 @@ to an installation that worked the day before.
 - Paths of the system's libraries are fixed in the programs as Debian and Ubuntu
   have them. Fedora, Red Hat and their family have others, and SELinux; Keybash
   does not run there yet, and the installer says so before it changes anything.
+- Debian 13 and 12 were tried by hand, in containers on Ubuntu's kernel
+  (`INSTALL.md`, "Evidence"). Every change is tested on Ubuntu 24.04 only.

@@ -68,7 +68,7 @@ func TestACheckOfSessionsNamesEachKindThatDoesNotStart(t *testing.T) {
 		socket: "SSH sessions do not start.\nRemote desktops do not start.\n",
 	} {
 		var output bytes.Buffer
-		if checkSessions(&output, socket, rdp, 0) == nil || output.String() != want {
+		if checkSessions(&output, socket, rdp, 0) != errTold || output.String() != want {
 			t.Errorf("the check said %q, want %q and a failure", output.String(), want)
 		}
 	}

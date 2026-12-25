@@ -34,8 +34,14 @@ import (
 	"github.com/denyfirst/keybash/internal/version"
 )
 
+// errTold is a refusal whose reason the command has already printed.
+var errTold = errors.New("told")
+
 func main() {
-	if run(os.Args[1:], os.Stdin, os.Stdout) != nil {
+	if e := run(os.Args[1:], os.Stdin, os.Stdout); e != nil {
+		if errors.Is(e, errTold) {
+			os.Exit(1)
+		}
 		fmt.Fprintln(os.Stderr, "Keybash refused the operation. Check private Linux paths, exclusive DB ownership, input and TLS configuration.")
 		os.Exit(1)
 	}
@@ -187,7 +193,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		// would only look like a fault.
 		if os.Geteuid() == 0 {
 			_, _ = fmt.Fprintln(output, "Not checked: run this as keybash-gateway, not as root.")
-			return refused
+			return errTold
 		}
 		return checkSessions(output, *manager, *rdpManager, 10*time.Second)
 	}
@@ -405,7 +411,7 @@ func checkSessions(output io.Writer, ssh, rdp string, wait time.Duration) error 
 		e = say("Remote desktops", rdplab.ManagerWorker{SocketPath: rdp}.CheckStart, rdp)
 	}
 	if e == nil && failed {
-		e = errors.New("sessions do not start")
+		e = errTold
 	}
 	return e
 }
