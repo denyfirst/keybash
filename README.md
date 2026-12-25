@@ -111,7 +111,9 @@ AGPL-3.0. See [`LICENSE`](LICENSE). Third-party licences are listed in
 - **A Business edition** for organisations (directory sign-in, provisioning,
   reports) may be built later, as new code in a private repository.
 - **Contributing:** Keybash's code is written by Denyfirst; pull requests with
-  code from outside are not taken. Bug reports, ideas and security reports are
-  welcome; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+  code from outside are not taken. Bug reports and ideas are welcome; see
+  [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **A security problem** is reported in private, never in an issue; see
+  [`SECURITY.md`](SECURITY.md).
 - **The names "Keybash" and "Denyfirst"** belong to Denyfirst and are not part
   of the code's licence; see [`TRADEMARKS.md`](TRADEMARKS.md).

@@ -3,6 +3,8 @@
 Keybash follows the Denyfirst signed development workflow read from Porch's
 `CONTRIBUTING.md` and `docs/releasing.md`, and Rootwell's `docs/ENGINEERING.md`.
 These are read-only references, not shared worktrees or runtime dependencies.
+The rules for every change are in [`CONTRIBUTING.md`](../CONTRIBUTING.md); this
+page is how they are carried out.
 
 ## Development
 
@@ -18,7 +20,9 @@ These are read-only references, not shared worktrees or runtime dependencies.
    maintainer self-review records evidence and limitations. It is not an
    independent audit. Resolve findings and actual required approvals.
 8. Merge with a merge commit only; never squash, rebase, auto-merge, `--admin`,
-   or a ruleset bypass. Do not change old signed commits to fix failures.
+   or a ruleset bypass. Merge the commit whose checks you read, by its full
+   hash (`gh pr merge N --merge --match-head-commit HASH`), and read back that
+   it is merged. Do not change old signed commits to fix failures.
 9. Read how CI ended on `main` after the merge, and before the next change. A
    red run there is found out and fixed first: a green pull request says nothing
    of it.
@@ -52,10 +56,10 @@ gosec, govulncheck, actionlint, and invariant citations are CI gates. Linux,
 macOS, and Windows compilation is checked; this does not promise a Windows or
 macOS deployment package. The first deployment target remains Linux.
 
-"Build and test", the name `main` requires, waits for three jobs that run at
-the same time: the services and desktops on a real systemd, the tests with the
-browser tests and builds, and the fuzz targets. It passes only when each of
-them did. `TestEveryJobOfCICanStopAMerge` refuses a job that neither `main`
+"Build and test", the name `main` requires, waits for the jobs that run at the
+same time: the services and desktops on a real systemd, the tests with the
+browser tests and builds, the release build with its checks, the same on
+Windows, and the fuzz targets. It passes only when each of them did. `TestEveryJobOfCICanStopAMerge` refuses a job that neither `main`
 nor this one waits for, `TestEveryLabTestIsRunBySomething` a test behind a lab's
 build tag that nothing runs, and `TestEveryFuzzTargetRunsInCI` a fuzz target
 that `scripts/fuzz.sh` does not find.
