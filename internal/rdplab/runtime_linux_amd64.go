@@ -12,13 +12,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/denyfirst/keybash/internal/workerstart"
 	"golang.org/x/sys/unix"
@@ -282,33 +279,5 @@ func rdpSeccomp() []byte {
 }
 
 func startRDPProcess(life context.Context, parent string, c ManagerConfig, transport, image, filter, input, output, cert, name *os.File) (context.Context, context.CancelFunc, <-chan struct{}, error) {
-	ctx, cancel := context.WithCancel(life)
-	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", rdpSandboxArgs(parent, c)...) // #nosec G204 -- fixed root tool and validated operator configuration; no IPC commands or credentials.
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
-	cmd.ExtraFiles = []*os.File{transport, image, filter, cert, name}
-	words := &workerstart.Words{}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, words
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
-	cmd.WaitDelay = time.Second
-	done, started := make(chan struct{}), make(chan error, 1)
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		defer close(done)
-		if err := cmd.Start(); err != nil {
-			workerstart.Tell(c.Journal, journalSession, "Bubblewrap could not be run")
-			started <- err
-			return
-		}
-		started <- nil
-		_ = cmd.Wait()
-		words.Tell(c.Journal, journalSession)
-	}()
-	if <-started != nil {
-		cancel()
-		return nil, nil, nil, errNative
-	}
-	_ = input.Close()
-	_ = output.Close()
-	return ctx, cancel, done, nil
+	return workerstart.StartSandbox(life, rdpSandboxArgs(parent, c), input, output, []*os.File{transport, image, filter, cert, name}, c.Journal, journalSession)
 }

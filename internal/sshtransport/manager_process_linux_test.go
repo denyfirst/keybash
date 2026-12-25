@@ -574,3 +574,50 @@ func testManagerAbuse(t *testing.T, path string) {
 		t.Fatal("stalled manager setup did not expire")
 	}
 }
+
+// A session ended at any moment of its start leaves nothing: not a process, not
+// the server's connection, and not a session that is open beside it.
+func TestSSHProcessEndedWhileStartingLeavesNothing(t *testing.T) {
+	w := processFixtureManager(t)
+	image, err := openWorkerBinary(w)
+	if err != nil {
+		t.Fatal("worker image refused")
+	}
+	defer image.Close()
+	parentNS, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		t.Fatal("network namespace unreadable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	journal := &journalFixture{}
+	if err := workerstart.EndedWhileStarting(func(input, output *os.File) (context.CancelFunc, <-chan struct{}, error) {
+		near, closeFar, err := workerstart.Loopback(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer closeFar()
+		defer near.Close()
+		transport, err := near.(*net.TCPConn).File()
+		if err != nil {
+			return nil, nil, err
+		}
+		defer transport.Close()
+		filter, writer, err := os.Pipe()
+		if err != nil {
+			return nil, nil, err
+		}
+		defer filter.Close()
+		_, err = writer.Write(sshSeccomp())
+		if writer.Close() != nil || err != nil {
+			return nil, nil, ErrProcess
+		}
+		_, end, done, err := startSSHProcess(ctx, parentNS, w, journal, transport, image, filter, input, output)
+		return end, done, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if said := journal.String(); said != "" {
+		t.Fatalf("sessions that were ended left words in the journal: %q", said)
+	}
+}
