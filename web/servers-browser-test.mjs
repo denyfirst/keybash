@@ -664,8 +664,20 @@ try {
   off.on('pageerror', error => errors.push(error.name));
   await off.locator('#notice').filter({ hasText: /^The server could not be reached, or it refused the connection\.$/ }).waitFor();
   assert.equal(await off.locator('.opening').getAttribute('data-state'), 'failed');
+  assert.deepEqual(await off.evaluate(() => [document.querySelector('.opening').dataset.made, getComputedStyle(document.querySelector('.opening-knock')).display === 'none']), ['3', false]);
   await off.close();
   assert.equal((await serversOff(false)).status(), 204);
+  stage = 'a worker Keybash could not start';
+  // The fault is Keybash's own: the page says so, and the drawing's red is our
+  // own stop, home at the end of the word, with the server left asleep.
+  const workerOff = on => page.request.post(`${config.Origin}/__fixture/worker-off?on=${on ? 1 : 0}`, { headers: { 'X-Fixture-Control': config.Control } });
+  assert.equal((await workerOff(true)).status(), 204);
+  const [ours] = await Promise.all([page.waitForEvent('popup'), connect.click()]);
+  ours.on('pageerror', error => errors.push(error.name));
+  await ours.locator('#notice').filter({ hasText: /^Keybash could not start this session: the fault is in Keybash itself, not in the server, and no password or key was used\. Your administrator can see this\.$/ }).waitFor();
+  assert.deepEqual(await ours.evaluate(() => { const o = document.querySelector('.opening'); return [o.dataset.state, o.dataset.made, getComputedStyle(document.querySelector('.opening-knock')).display]; }), ['failed', '2', 'none']);
+  await ours.close();
+  assert.equal((await workerOff(false)).status(), 204);
   stage = 'a changed identity';
   // A server that shows another identity than its approved one is named so,
   // and nothing was used on it.

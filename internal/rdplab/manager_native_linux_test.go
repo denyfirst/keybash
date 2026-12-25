@@ -269,6 +269,24 @@ func tryManagedGateway(c ManagerConfig, address string, pin *Identity, mode stri
 	return managedGateway(ctx, c, address, pin, mode, uid).CombinedOutput()
 }
 
+// journalFixture stands in for the manager's journal.
+type journalFixture struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (j *journalFixture) Write(b []byte) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.text.Write(b)
+}
+
+func (j *journalFixture) String() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.text.String()
+}
+
 type rdpServiceOutput struct {
 	mu    sync.Mutex
 	text  string
@@ -329,6 +347,19 @@ func TestNativeRDPManagerGatewayChild(t *testing.T) {
 		}
 		return
 	}
+	if os.Getenv("KEYBASH_MANAGED_MODE") == "check" {
+		// The worker and the proxy start in their sandbox and end, twice in one
+		// manager; no server is asked for.
+		for range 2 {
+			if (ManagerWorker{SocketPath: path}).CheckStart(ctx) != nil {
+				t.Fatal("a manager that starts desktops failed its check")
+			}
+		}
+		if (ManagerWorker{SocketPath: path + ".none"}).CheckStart(ctx) == nil {
+			t.Fatal("a check passed without a manager")
+		}
+		return
+	}
 	nativeProxyChild(t, ctx, cancel, path, dial, &dialed, pin, os.Getenv("KEYBASH_MANAGED_MODE"))
 }
 
@@ -336,6 +367,8 @@ func TestNativeRDPManagerGatewayChild(t *testing.T) {
 // TCP capability. Native select/connect and credentials are never sent.
 func TestNativeRDPManagerPublicPreflight(t *testing.T) {
 	c := nativeManagerFixture(t)
+	journal := &journalFixture{}
+	c.Journal = journal
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -385,6 +418,10 @@ func TestNativeRDPManagerPublicPreflight(t *testing.T) {
 		peerDone <- nil
 	}()
 	runManagedGateway(t, c, l.Addr().String(), labIdentity(t), "preflight", 65533)
+	runManagedGateway(t, c, l.Addr().String(), labIdentity(t), "check", 65533)
+	if said := journal.String(); said != "" {
+		t.Fatalf("desktops that started and ended left words in the journal: %q", said)
+	}
 	select {
 	case e := <-peerDone:
 		if e != nil {

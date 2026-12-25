@@ -17,6 +17,7 @@ import (
 
 	"github.com/denyfirst/keybash/internal/identity"
 	"github.com/denyfirst/keybash/internal/targetguard"
+	"github.com/denyfirst/keybash/internal/terminalweb"
 )
 
 // windowsCertificate is what Windows Server 2025 makes for itself: self-signed,
@@ -162,8 +163,8 @@ func TestIdentityGoesOnlyWithItsKindOfTarget(t *testing.T) {
 	if s, e := worker.OpenBrowserRDP(opening, request); s != nil || e != errNative || reached.Load() {
 		t.Fatal("Windows' own certificate went on towards a server reached by name")
 	}
-	request.Target = literal
-	if s, e := worker.OpenBrowserRDP(opening, request); s != nil || e != errNative || !reached.Load() {
+	request.Target = literal // no manager listens there, which is Keybash's own fault
+	if s, e := worker.OpenBrowserRDP(opening, request); s != nil || e != terminalweb.ReasonNotStarted || !reached.Load() {
 		t.Fatal("Windows' own certificate did not go on towards its address")
 	}
 	// The setup takes the exact mark; the manager's name file has room for it.

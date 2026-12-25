@@ -208,6 +208,42 @@ func TestADesktopThatCannotBeReachedSaysSo(t *testing.T) {
 	}
 }
 
+// A desktop whose worker Keybash itself could not start says that, and so does
+// the record; the server is not blamed.
+func TestADesktopKeybashCouldNotStartSaysSo(t *testing.T) {
+	server, origin := tlsFixture(t)
+	l, _, c, record, worker := remoteFixture(t, origin)
+	startTLS(t, server, l)
+	worker.fails = terminalweb.ReasonNotStarted
+	raw := grantFixture(t, c, record)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	socket, err := dialDesktop(ctx, server, origin, http.Header{"Origin": []string{origin}, "Cookie": []string{c.cookie.String()}})
+	if err != nil {
+		t.Fatal("a valid desktop socket was refused")
+	}
+	defer socket.CloseNow()
+	if socket.Write(ctx, websocket.MessageBinary, desktopRequest(t, c.csrf+"."+raw)) != nil {
+		t.Fatal("the request could not be sent")
+	}
+	if code, text := closeCode(ctx, socket); code != terminalweb.CloseNotStarted || text != "not-started" {
+		t.Fatalf("a worker that did not start closed the desktop with %d %q", code, text)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		for _, e := range readActivityPage(t, c, "").Entries {
+			if e.Kind == "session-ended" {
+				if e.Detail["why"] != "not-started" {
+					t.Fatalf("the record says %q", e.Detail["why"])
+				}
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no session-ended entry")
+		}
+	}
+}
+
 // A desktop derives nothing, so it opens at once while both derivation slots
 // are busy with other people's sign-ins.
 func TestADesktopOpensWhileSignInsHoldTheSlots(t *testing.T) {

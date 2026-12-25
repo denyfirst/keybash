@@ -50,6 +50,7 @@ func main() {
 		}
 		config.MaxSessions = snapshot.Capacity.Total
 	}
+	config.Journal = os.Stderr // systemd keeps it in the manager's journal
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if rdplab.ServeRDPManager(ctx, config) != nil {

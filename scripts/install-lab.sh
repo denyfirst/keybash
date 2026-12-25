@@ -1,6 +1,7 @@
 #!/bin/sh
 # CI only, on a disposable runner: builds a stage, checks that the installer
-# refuses bad input before changing anything, installs, checks the running
+# refuses bad input before changing anything and a host that starts no session
+# before there is data, installs, checks the running
 # service end to end, upgrades it (refusals first, a new worker digest, a
 # failed upgrade put back, upgrader mutations), refuses a second install,
 # uninstalls (keeping data), and runs installer mutations in both directions.
@@ -28,7 +29,15 @@ no_forward() {
   test -z "${forward}" || sudo -n iptables -t nat -D ${forward} || true
   forward=''
 }
-trap 'no_forward; reset_host; sudo -n rm -rf -- "${work}"' EXIT
+# A Bubblewrap that builds no sandbox, in the place of this host's own, which
+# is only covered: nothing on the host changes.
+broken=no
+break_bubblewrap() { sudo -n mount --bind "${work}/bwrap" /usr/bin/bwrap && broken=yes; }
+mend_bubblewrap() {
+  test "${broken}" = no || sudo -n umount /usr/bin/bwrap || return 1
+  broken=no
+}
+trap 'mend_bubblewrap; no_forward; reset_host; sudo -n rm -rf -- "${work}"' EXIT
 installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-alerts.socket'
 
 stage="${work}/stage"
@@ -80,6 +89,17 @@ install_ok() {
     sudo -n journalctl --no-pager -n 60 -u keybash-gateway.service -u keybash-ssh-manager.service -u keybash-rdp-manager.service >&2 || true
     return 1
   fi
+}
+# On a host where no session can start, the install stops, says why in
+# Bubblewrap's own words, and leaves no data behind.
+printf '#!/bin/sh\necho "bwrap: lab: no sandbox here" >&2\nexit 1\n' > "${work}/bwrap"
+chmod 755 "${work}/bwrap"
+sudo -n chown root:root "${work}/bwrap"
+# shellcheck disable=SC2086 # base holds fixed, space-free lab paths
+no_session_refused() {
+  if sudo -n sh "$1" ${base} >"${work}/install.out" 2>"${work}/install.err"; then return 1; fi
+  grep -q '^install refused: no session can start on this host (keybash check-sessions)\. .* did not start: its sandbox said "bwrap: lab: no sandbox here"$' "${work}/install.err" &&
+    grep -q '^Install stopped after it had changed this host' "${work}/install.err" && sudo -n test ! -e /var/lib/keybash/custody.db && test ! -s "${work}/install.out"
 }
 # Without a server file the networks must be named, and the refusal says so;
 # refused alone cannot tell this from a refusal for another reason.
@@ -169,6 +189,12 @@ fi
 sudo -n groupadd --system keybash-worker
 refused existing-account scripts/install.sh ${base}
 sudo -n groupdel keybash-worker
+
+break_bubblewrap
+no_session_refused scripts/install.sh || { echo 'a host that starts no session was not refused for that' >&2; cat "${work}/install.err" >&2; exit 1; }
+mend_bubblewrap
+reset_host
+echo 'A host whose Bubblewrap builds no sandbox is refused, in its own words, before there is any data'
 
 install_ok scripts/install.sh
 bootstrap="$(sed -n 's/^Bootstrap code (first account, valid 15 minutes): \([A-Za-z0-9_-]\{43\}\)$/\1/p' "${work}/install.out")"
@@ -479,6 +505,23 @@ broken_upgrade() {
 broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade did not put the previous version back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 echo 'A failed upgrade put the previous programs, units and database back and started them'
 
+# So must an upgrade after which no session can start, though the gateway
+# serves: here Bubblewrap changed since the last one.
+sessionless_upgrade() {
+  next_upgrade
+  before="$(snapshot)"
+  break_bubblewrap
+  if sudo -n sh "$1" --stage="${stage_b}" >"${work}/upgrade.out" 2>"${work}/upgrade.err"; then
+    mend_bubblewrap
+    return 1
+  fi
+  mend_bubblewrap
+  grep -q '^upgrade failed: no session can start with the new version (keybash check-sessions)\. .* did not start: its sandbox said "bwrap: lab: no sandbox here"$' "${work}/upgrade.err" &&
+    grep -q '^The previous version is back and running' "${work}/upgrade.err" && test "$(snapshot)" = "${before}" && serves && signs_in
+}
+sessionless_upgrade scripts/upgrade.sh || { echo 'an upgrade after which no session starts was not put back for that' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+echo 'An upgrade after which no session can start put the previous version back and said why'
+
 # An install from before the update checker has neither of its units. A
 # failed upgrade leaves it so; a good one adds both, and the checker works.
 no_checker() {
@@ -567,6 +610,14 @@ if broken_upgrade "${work}/upgrader.sh" >/dev/null 2>&1; then escaped_upgrade sk
 sudo -n rm -rf -- /usr/local/lib/keybash/rdp.old
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 pinned "${worker_b}"
+# Refusing direction: an upgrade that starts no session must not stay.
+fresh_upgrader
+mutate_upgrader 'sessions_start || {' 'true || {'
+if sessionless_upgrade "${work}/upgrader.sh" >/dev/null 2>&1; then escaped_upgrade skip-session-check; fi
+# Accepting direction: one that starts sessions must.
+fresh_upgrader
+mutate_upgrader 'check-sessions "$@"' 'check-session "$@"'
+if upgrade_ok "${work}/upgrader.sh" "${stage_b}" 2>/dev/null; then escaped_upgrade wrong-session-check; fi
 # Accepting direction: a valid upgrade must pin the worker it installs.
 fresh_upgrader
 mutate_upgrader '--worker-digest="${new_worker}" ${new_rdp}' '--worker-digest="${old_worker}" ${new_rdp}'
@@ -741,6 +792,18 @@ install_ok scripts/install.sh
 if ! sudo -n sh "${work}/mutant.sh" ${base} >/dev/null 2>"${work}/again.err" && grep -q '^install refused: .* already exists' "${work}/again.err"; then
   escaped skip-fresh-checks
 fi
+reset_host
+# Refusing direction: a host that starts no session must not be installed on.
+fresh_mutant
+mutate 'as_gateway "${libexec}/keybash" check-sessions' 'true "${libexec}/keybash" check-sessions'
+break_bubblewrap
+if no_session_refused "${work}/mutant.sh"; then escaped skip-session-check; fi
+mend_bubblewrap
+reset_host
+# Accepting direction: one that starts them must.
+fresh_mutant
+mutate '" check-sessions --ssh-manager=' '" check-session --ssh-manager='
+if install_ok "${work}/mutant.sh" 2>/dev/null; then escaped wrong-session-check; fi
 reset_host
 # Accepting direction: a valid install must succeed.
 fresh_mutant

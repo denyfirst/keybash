@@ -49,6 +49,39 @@ func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 	}
 }
 
+// systemd answers openat2 with "not implemented" under RestrictSUIDSGID, and
+// Bubblewrap from 0.12 opens every path of a sandbox with it. The managers
+// start Bubblewrap and go without; every other unit keeps the setting.
+func TestOnlyTheManagersMayUseOpenat2(t *testing.T) {
+	c := fixtureConfig()
+	c.RDPWorkerDigest, c.RDPRuntimeDigest = strings.Repeat("b", 64), strings.Repeat("c", 64)
+	files, e := Render(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	managers, others := 0, 0
+	for name, text := range files {
+		if !strings.HasSuffix(name, ".service") {
+			continue
+		}
+		set := strings.Contains(text, "\nRestrictSUIDSGID=")
+		if strings.HasSuffix(name, "-manager.service") {
+			managers++
+			if set || strings.Contains(text, "\nSystemCallFilter=") {
+				t.Errorf("%s keeps Bubblewrap from opening a path", name)
+			}
+			continue
+		}
+		others++
+		if !strings.Contains(text, "\nRestrictSUIDSGID=yes\n") {
+			t.Errorf("%s lost RestrictSUIDSGID", name)
+		}
+	}
+	if managers != 2 || others != 3 {
+		t.Fatalf("looked at %d managers and %d other services", managers, others)
+	}
+}
+
 func TestServicePlanFiniteIdentityAndInjection(t *testing.T) {
 	c := fixtureConfig()
 	files, err := Render(c)

@@ -4,12 +4,13 @@ package main
 
 import (
 	"github.com/denyfirst/keybash/internal/sshtransport"
+	"github.com/denyfirst/keybash/internal/workerstart"
 	"os"
 	"strconv"
 )
 
 func main() {
-	if len(os.Args) != 4 {
+	if len(os.Args) != 4 || workerstart.Quiet() != nil {
 		os.Exit(1)
 	}
 	uid, ue := strconv.ParseUint(os.Args[2], 10, 31)

@@ -3,6 +3,7 @@ package sshtransport
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/denyfirst/keybash/internal/sshkey"
 	"github.com/denyfirst/keybash/internal/targetguard"
 	"github.com/denyfirst/keybash/internal/terminalweb"
+	"github.com/denyfirst/keybash/internal/workerstart"
 )
 
 // ManagerConfig is local administrator configuration. It is never accepted
@@ -19,6 +21,10 @@ type ManagerConfig struct {
 	Worker                 ProcessWorker
 	GatewayUID, GatewayGID uint32
 	MaxSessions            int // zero selects the legacy default; never unlimited
+	// Journal takes one line for each session whose sandbox did not start:
+	// the words of the sandbox's own tools, never the worker's. It takes
+	// lines from several sessions at once.
+	Journal io.Writer
 }
 
 const managerSlots = sessionlimits.DefaultTotal
@@ -87,9 +93,41 @@ func (w ManagerWorker) openKind(ctx context.Context, host string, dial func(cont
 		if errors.Is(err, ErrHostKey) {
 			return nil, terminalweb.ReasonIdentityChanged
 		}
+		// A setup that ran out of time may have spent it waiting for the
+		// server, so only one that had time left is Keybash's own.
+		if errors.Is(err, ErrWorker) && setup.Err() == nil {
+			return nil, terminalweb.ReasonNotStarted
+		}
 		return nil, ErrProcess
 	}
 	return s, nil
+}
+
+// CheckStart asks the manager for one session's worker, waits until the worker
+// says from inside its sandbox that the sandbox stands, and ends it. It is a
+// session's own way up to where a credential would be sent: no server is
+// contacted, as the worker's connection is this program's own.
+func (w ManagerWorker) CheckStart(ctx context.Context) error {
+	if ctx == nil {
+		return ErrWorker
+	}
+	setup, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	near, closeFar, err := workerstart.Loopback(setup)
+	if err != nil {
+		return ErrWorker
+	}
+	defer closeFar()
+	s, err := startManagedWorker(ctx, setup, w.SocketPath, func(context.Context) (net.Conn, error) { return near, nil })
+	if err != nil {
+		_ = near.Close()
+		return ErrWorker
+	}
+	err = awaitWorkerHello(s, setup)
+	if s.Close() != nil || err != nil {
+		return ErrWorker
+	}
+	return nil
 }
 
 // refusedReason is the one word the page gets when the server refused the

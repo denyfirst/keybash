@@ -93,7 +93,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		return alerts.Serve(ctx, listener)
 	}
 	switch command {
-	case "init", "bootstrap-renew", "account-add", "account-recover", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls":
+	case "init", "bootstrap-renew", "account-add", "account-recover", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls", "check-sessions":
 	default:
 		return refused
 	}
@@ -173,6 +173,23 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		}
 		_, e = fmt.Fprintf(output, "TLS certificate valid for %s.\n", exposed.Origin)
 		return e
+	}
+	if command == "check-sessions" {
+		// Read-only, as the gateway's account: whether a session's worker
+		// starts on this server now, asked of the running managers as the
+		// gateway asks them. No server is contacted.
+		validFlags := true
+		flags.Visit(func(f *flag.Flag) { validFlags = validFlags && (f.Name == "ssh-manager" || f.Name == "rdp-manager") })
+		if !validFlags || *manager == "" {
+			return refused
+		}
+		// The managers admit the gateway's account alone, so root's answer
+		// would only look like a fault.
+		if os.Geteuid() == 0 {
+			_, _ = fmt.Fprintln(output, "Not checked: run this as keybash-gateway, not as root.")
+			return refused
+		}
+		return checkSessions(output, *manager, *rdpManager, 10*time.Second)
 	}
 	if *data == "" || *key == "" || command != "serve-ssh-lab" && command != "serve-remote-lab" && (*catalog != "" || *manager != "" || *rdpManager != "") || command != "serve-remote-lab" && *rdpManager != "" {
 		return refused
@@ -366,6 +383,47 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		return refused
 	}
 	return refused
+}
+
+// checkSessions starts and ends one worker of each kind a manager is named for,
+// and says which do not start; both are tried, so one answer names every fault.
+// It gives each manager that long to open its socket.
+func checkSessions(output io.Writer, ssh, rdp string, wait time.Duration) error {
+	ctx, stop := context.WithTimeout(context.Background(), 40*time.Second)
+	defer stop()
+	failed := false
+	say := func(what string, check func(context.Context) error, socket string) error {
+		word := "start"
+		if !managerListens(ctx, socket, wait) || check(ctx) != nil {
+			word, failed = "do not start", true
+		}
+		_, e := fmt.Fprintf(output, "%s %s.\n", what, word)
+		return e
+	}
+	e := say("SSH sessions", sshtransport.ManagerWorker{SocketPath: ssh}.CheckStart, ssh)
+	if e == nil && rdp != "" {
+		e = say("Remote desktops", rdplab.ManagerWorker{SocketPath: rdp}.CheckStart, rdp)
+	}
+	if e == nil && failed {
+		e = errors.New("sessions do not start")
+	}
+	return e
+}
+
+// managerListens waits for a manager that systemd has only just started: it
+// checks its programs first, and opens its socket to the gateway's group last.
+func managerListens(ctx context.Context, socket string, wait time.Duration) bool {
+	until := time.Now().Add(wait)
+	for {
+		info, e := os.Lstat(socket)
+		if e == nil && info.Mode()&os.ModeSocket != 0 && info.Mode().Perm() == 0o660 {
+			return true
+		}
+		if ctx.Err() != nil || time.Now().After(until) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // sshOnly reports whether no server needs the RDP runtime. A file with no

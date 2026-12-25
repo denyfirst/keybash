@@ -69,6 +69,13 @@ if test "${memory}" = auto; then
 fi
 test -x /usr/bin/bwrap || refuse 'missing /usr/bin/bwrap (apt-get install bubblewrap)'
 test -x /usr/bin/setpriv || refuse 'missing /usr/bin/setpriv'
+# Every session's sandbox runs setpriv on this server's own libraries, at the
+# paths Debian and Ubuntu keep them; a desktop's also runs the proxy on them.
+library_here() {
+  test -f "/usr/lib/x86_64-linux-gnu/$1" ||
+    refuse "missing /usr/lib/x86_64-linux-gnu/$1, where Debian and Ubuntu keep it; docs/INSTALL.md names the systems Keybash runs on"
+}
+for library in ld-linux-x86-64.so.2 libc.so.6 libcap-ng.so.0; do library_here "${library}"; done
 
 # --- Stage ------------------------------------------------------------------
 case "${stage}" in /*) ;; *) refuse '--stage must be an absolute path' ;; esac
@@ -79,10 +86,7 @@ if test -e "${stage}/runtime"; then
   rdp=yes
   programs="${programs} keybash-rdp-manager keybash-rdp-worker keybash-rdp-inventory"
   test -d "${stage}/runtime" && test ! -L "${stage}/runtime" || refuse 'stage runtime is not a directory'
-  # A desktop's sandbox runs on this server's own libraries.
-  for library in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libgcc_s.so.1 libcap-ng.so.0; do
-    test -f "/usr/lib/x86_64-linux-gnu/${library}" || refuse "missing /usr/lib/x86_64-linux-gnu/${library}"
-  done
+  for library in libm.so.6 libgcc_s.so.1; do library_here "${library}"; done
   test -z "$(find "${stage}/runtime" -type l -print -quit)" || refuse 'stage runtime contains a symlink'
   test -z "$(find "${stage}/runtime" -type f -links +1 -print -quit)" || refuse 'stage runtime contains a hard link'
 fi
@@ -195,7 +199,7 @@ if test -z "${networks}"; then
 fi
 if test -z "${networks}"; then
   local_network="$(ip -o -4 route show scope link 2>/dev/null | awk '$1 ~ /^[0-9.]+\/[0-9]+$/ {print $1; exit}')" || local_network=''
-  refuse "name the networks your servers are in, for example --target-networks=${local_network:-192.168.1.0/24}${local_network:+ (this host's own network)}"
+  refuse "name the networks your servers are in, for example --target-networks=${local_network:-192.168.1.0/24}${local_network:+ (the network this host is in)}"
 fi
 "${stage}/bin/keybash" check-targets --config="${work}/targets.json" --target-networks="${networks}" >/dev/null ||
   refuse 'target networks refused: every catalog server must lie inside them, and none may touch a protected network, loopback, link-local or a metadata address'
@@ -261,20 +265,38 @@ install -o keybash-gateway -g keybash-gateway -m 0600 "${key}" /etc/keybash/tls/
 as_gateway() {
   setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups --reset-env -- "$@"
 }
-bootstrap="$(as_gateway "${libexec}/keybash" init --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key)" ||
-  refuse 'database initialization failed'
-recovery="$(as_gateway "${libexec}/keybash" key-export --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key)" ||
-  refuse 'instance key recovery code failed'
-
-enabled='keybash-ssh-manager.service'
-test "${rdp}" = no || enabled="${enabled} keybash-rdp-manager.service"
+managers='keybash-ssh-manager.service'
+test "${rdp}" = no || managers="${managers} keybash-rdp-manager.service"
 # The update checker's and the alert sender's sockets; each program starts per
 # request.
-enabled="${enabled} keybash-updates.socket keybash-alerts.socket keybash-gateway.service"
+enabled="${managers} keybash-updates.socket keybash-alerts.socket keybash-gateway.service"
 # shellcheck disable=SC2086
 systemd-analyze verify /etc/systemd/system/keybash.slice /etc/systemd/system/keybash-updates.service /etc/systemd/system/keybash-alerts.service \
   $(printf '/etc/systemd/system/%s ' ${enabled})
 systemctl daemon-reload
+# The managers first, and one worker of each kind, started the way a session's
+# is and ended before it is given anything. A host whose Bubblewrap cannot
+# build the sandbox is refused here, before there is any data, and not at the
+# first Connect.
+# shellcheck disable=SC2086
+systemctl enable --now ${managers}
+# What the managers' journal says since "$1" of a session that did not start.
+# The managers write it quoted, so it holds no control character.
+why_not() {
+  journalctl --sync 2>/dev/null || true
+  journalctl --quiet --no-pager --output=cat --since="@$1" -u keybash-ssh-manager.service -u keybash-rdp-manager.service 2>/dev/null |
+    grep ' did not start: ' | tail -n 1 || true
+}
+asked="$(date +%s)"
+if test "${rdp}" = yes; then rdp_manager='--rdp-manager=/run/keybash-rdp-manager/control.sock'; else rdp_manager=''; fi
+as_gateway "${libexec}/keybash" check-sessions --ssh-manager=/run/keybash-manager/control.sock ${rdp_manager:+"${rdp_manager}"} >/dev/null 2>&1 || {
+  why="$(why_not "${asked}")"
+  refuse "no session can start on this host (keybash check-sessions). ${why:-See journalctl -u keybash-ssh-manager -u keybash-rdp-manager}"
+}
+bootstrap="$(as_gateway "${libexec}/keybash" init --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key)" ||
+  refuse 'database initialization failed'
+recovery="$(as_gateway "${libexec}/keybash" key-export --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key)" ||
+  refuse 'instance key recovery code failed'
 # shellcheck disable=SC2086
 systemctl enable --now ${enabled}
 attempt=0

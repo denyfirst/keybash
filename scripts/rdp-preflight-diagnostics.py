@@ -19,7 +19,7 @@ for name in ("runtime_linux_amd64.go", "worker_linux_amd64.go", "manager_native_
     path = repo / "internal/rdplab" / name
     text = path.read_text()
     if name == "runtime_linux_amd64.go":
-        anchor = "cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, io.Discard"
+        anchor = "cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, words"
         if text.count(anchor) != 1:
             raise SystemExit("diagnostic runtime anchor changed")
         text = text.replace(anchor, "cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, os.Stderr")
@@ -43,4 +43,8 @@ for name in ("runtime_linux_amd64.go", "worker_linux_amd64.go", "manager_native_
     output = stage / name
     output.write_text(text)
     changes[str(path)] = str(output)
+# The diagnostic worker keeps its standard error, which every other gives up.
+quiet = stage / "quiet_linux.go"
+quiet.write_text("package workerstart\n\nfunc Quiet() error { return nil }\n")
+changes[str(repo / "internal/workerstart/quiet_linux.go")] = str(quiet)
 (stage / "overlay.json").write_text(json.dumps({"Replace": changes}))

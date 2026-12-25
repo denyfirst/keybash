@@ -28,13 +28,16 @@ import (
 
 // refusingSSHWorker is the echo terminal, except that while refuse is set a
 // key is turned down, as the SSH worker reports a server that does not hold
-// it, while changed is set every server shows another identity, and while off
-// is set none answers.
-type refusingSSHWorker struct{ refuse, changed, off atomic.Bool }
+// it, while changed is set every server shows another identity, while off is
+// set none answers, and while broken is set Keybash cannot start its own worker.
+type refusingSSHWorker struct{ refuse, changed, off, broken atomic.Bool }
 
 func (w *refusingSSHWorker) OpenSSH(ctx context.Context, target *targetguard.NamedTarget, pin []byte, user string, c sshkey.Credential) (terminalweb.Stream, error) {
 	if w.off.Load() {
 		return nil, errRefused
+	}
+	if w.broken.Load() {
+		return nil, terminalweb.ReasonNotStarted
 	}
 	if w.changed.Load() {
 		return nil, terminalweb.ReasonIdentityChanged
@@ -91,9 +94,9 @@ func TestBrowserServersPage(t *testing.T) {
 	// ask, and the password itself is never in the answer.
 	sharedPassword := "Synthetic-desk-password-41c9"
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The driver turns the servers' refusal of keys, their other identity
-		// and the servers themselves on and off.
-		if flag := map[string]*atomic.Bool{"/__fixture/refuse-keys": &terminals.refuse, "/__fixture/identity-changed": &terminals.changed, "/__fixture/servers-off": &terminals.off}[r.URL.Path]; flag != nil {
+		// The driver turns the servers' refusal of keys, their other identity,
+		// the servers themselves and Keybash's own worker on and off.
+		if flag := map[string]*atomic.Bool{"/__fixture/refuse-keys": &terminals.refuse, "/__fixture/identity-changed": &terminals.changed, "/__fixture/servers-off": &terminals.off, "/__fixture/worker-off": &terminals.broken}[r.URL.Path]; flag != nil {
 			if r.Method != "POST" || r.Header.Get("X-Fixture-Control") != control {
 				w.WriteHeader(403)
 				return

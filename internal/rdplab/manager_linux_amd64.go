@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/workerstart"
 	"golang.org/x/sys/unix"
 )
 
@@ -228,11 +229,12 @@ func serveRDPLease(life context.Context, conn *net.UnixConn, w ManagerConfig) {
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	if conn.SetDeadline(time.Now().Add(5*time.Second)) != nil {
+	if conn.SetDeadline(time.Now().Add(workerstart.ManagerWait)) != nil {
 		return
 	}
 	binary, err := openRDPImage(w)
 	if err != nil {
+		workerstart.Tell(w.Journal, journalSession, "its programs, Bubblewrap, setpriv or a system library is missing, changed or not root's alone")
 		return
 	}
 	defer binary.Close()
@@ -285,27 +287,30 @@ func serveRDPLease(life context.Context, conn *net.UnixConn, w ManagerConfig) {
 	<-monitor
 }
 
+// connectRDPManager has the manager start one worker over the connection dial
+// returns, and waits until it and its proxy run. errNative is a connection that
+// could not be made; errWorker is everything else, all of it Keybash's own.
 func connectRDPManager(life, setup context.Context, path string, dial func(context.Context) (net.Conn, error), pin *Identity) (net.Conn, error) {
 	// The public gateway must never run as root or the sandbox's worker UID.
 	if os.Geteuid() == 0 || os.Geteuid() == 65534 || rdpManagerDirectory(path) != nil {
-		return nil, errNative
+		return nil, errWorker
 	}
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0660 {
-		return nil, errNative
+		return nil, errWorker
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != 0 {
-		return nil, errNative
+		return nil, errWorker
 	}
 	connection, err := (&net.Dialer{}).DialContext(setup, "unixpacket", path)
 	if err != nil {
-		return nil, errNative
+		return nil, errWorker
 	}
 	conn, ok := connection.(*net.UnixConn)
 	if !ok {
 		_ = connection.Close()
-		return nil, errNative
+		return nil, errWorker
 	}
 	owned := true
 	defer func() {
@@ -316,10 +321,11 @@ func connectRDPManager(life, setup context.Context, path string, dial func(conte
 	cred, err := rdpPeerCredentials(conn)
 	deadline, _ := setup.Deadline()
 	if err != nil || cred.Uid != 0 || conn.SetDeadline(deadline) != nil || expectRDPPacket(conn, managerHello) != nil {
-		return nil, errNative
+		return nil, errWorker
 	}
 	stop := context.AfterFunc(setup, func() { _ = conn.Close() })
 	defer stop()
+	asked := time.Now()
 	raw, err := dial(setup)
 	if raw != nil {
 		defer raw.Close()
@@ -330,38 +336,41 @@ func connectRDPManager(life, setup context.Context, path string, dial func(conte
 	}
 	transport, err := tcp.File()
 	if err != nil {
-		return nil, errNative
+		return nil, errWorker
 	}
 	defer transport.Close()
 	childInput, in, err := os.Pipe()
 	if err != nil {
-		return nil, errNative
+		return nil, errWorker
 	}
 	defer childInput.Close()
 	out, childOutput, err := os.Pipe()
 	if err != nil {
 		_ = in.Close()
-		return nil, errNative
+		return nil, errWorker
 	}
 	defer childOutput.Close()
 	certFile, err := sealedRDPFile(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pin.der}))
 	if err != nil {
 		_ = in.Close()
 		_ = out.Close()
-		return nil, errNative
+		return nil, errWorker
 	}
 	defer certFile.Close()
 	nameFile, err := sealedRDPFile([]byte(pin.name))
 	if err != nil {
 		_ = in.Close()
 		_ = out.Close()
-		return nil, errNative
+		return nil, errWorker
 	}
 	defer nameFile.Close()
-	if writeRDPPacket(conn, managerStartProxy, transport, childInput, childOutput, certFile, nameFile) != nil || expectRDPPacket(conn, managerActive) != nil || !stop() || conn.SetDeadline(time.Time{}) != nil {
+	if late := workerstart.Late(asked); writeRDPPacket(conn, managerStartProxy, transport, childInput, childOutput, certFile, nameFile) != nil || expectRDPPacket(conn, managerActive) != nil || !stop() || conn.SetDeadline(time.Time{}) != nil {
 		_ = in.Close()
 		_ = out.Close()
-		return nil, errNative
+		if late {
+			return nil, errNative
+		}
+		return nil, errWorker
 	}
 	_ = childInput.Close()
 	_ = childOutput.Close()
@@ -385,7 +394,7 @@ func connectRDPManager(life, setup context.Context, path string, dial func(conte
 	owned = false
 	if finishRDPSetup(s, setup) != nil {
 		_ = s.Close()
-		return nil, errNative
+		return nil, errWorker
 	}
 	return s, nil
 }

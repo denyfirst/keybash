@@ -1,5 +1,5 @@
 import { inspectPaste, pasteBytes, decodeOutput, MAX_INPUT } from './paste.mjs';
-import { ownedRemote, remoteProof, remoteErrorMessage, endedMessage, enterFullscreen, watchFullscreen, nameSession, sessionChrome, saveTextSize } from './remote.mjs';
+import { ownedRemote, remoteProof, remoteErrorMessage, endedMessage, notStarted, enterFullscreen, watchFullscreen, nameSession, sessionChrome, saveTextSize } from './remote.mjs';
 import { opening } from './opening.mjs';
 import { watchConnection, cutOff, quietMessage, backMessage, lostMessage } from './connection.mjs';
 
@@ -204,7 +204,7 @@ function connect(proof=null) {
     retireTerminal();
     for (const id of ['paste-review', 'clipboard-panel']) if ($(id).open) $(id).close();
     $('clipboard-text').value = ''; notice(lost ? lostMessage : why ?? (opened ? 'Session closed.' : 'The terminal could not be opened. Connect again to try once more.'));
-    chrome.end({ lost });
+    chrome.end({ lost, ours: why === notStarted });
   };
   const watched = () => watchConnection({
     quiet: () => { $('status').textContent = 'No answer'; $('status').classList.add('waiting'); notice(quietMessage); },

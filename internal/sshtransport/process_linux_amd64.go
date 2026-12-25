@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/keybash/internal/sandboxfilter"
+	"github.com/denyfirst/keybash/internal/workerstart"
 	"golang.org/x/sys/unix"
 )
 
@@ -188,7 +189,7 @@ func launchSSHProcess(life, setup context.Context, w ProcessWorker, host string,
 		return nil, ErrProcess
 	}
 	defer childOutput.Close()
-	ctx, cancel, done, err := startSSHProcess(life, parentNS, w, transport, binary, filter, childInput, childOutput)
+	ctx, cancel, done, err := startSSHProcess(life, parentNS, w, nil, transport, binary, filter, childInput, childOutput)
 	if err != nil {
 		_ = in.Close()
 		_ = out.Close()
@@ -208,9 +209,13 @@ func launchSSHProcess(life, setup context.Context, w ProcessWorker, host string,
 	return s, nil
 }
 
+// journalSession is what the manager's journal calls a session: neither whose
+// it was nor to which server, which the manager is never told.
+const journalSession = "SSH session"
+
 // startSSHProcess never reads the inherited pipes or transport. In manager
 // mode their endpoints belong to the unprivileged gateway, not root memory.
-func startSSHProcess(life context.Context, parentNS string, w ProcessWorker, transport, binary, filter, childInput, childOutput *os.File) (context.Context, context.CancelFunc, <-chan struct{}, error) {
+func startSSHProcess(life context.Context, parentNS string, w ProcessWorker, journal io.Writer, transport, binary, filter, childInput, childOutput *os.File) (context.Context, context.CancelFunc, <-chan struct{}, error) {
 	uid, gid, valid := workerIdentity(w.UID, w.GID)
 	if !valid {
 		return nil, nil, nil, ErrProcess
@@ -219,7 +224,8 @@ func startSSHProcess(life context.Context, parentNS string, w ProcessWorker, tra
 	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", sandboxSSHArgs(parentNS, uid, gid)...) // #nosec G204 -- fixed root-owned tool, fixed sandbox flags and inherited descriptors; no secret/browser command arguments.
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
 	cmd.ExtraFiles = []*os.File{transport, binary, filter}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = childInput, childOutput, io.Discard
+	words := &workerstart.Words{}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = childInput, childOutput, words
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
@@ -241,11 +247,13 @@ func startSSHProcess(life context.Context, parentNS string, w ProcessWorker, tra
 		defer runtime.UnlockOSThread()
 		defer close(done)
 		if err := cmd.Start(); err != nil {
+			workerstart.Tell(journal, journalSession, "Bubblewrap could not be run")
 			started <- err
 			return
 		}
 		started <- nil
 		_ = cmd.Wait()
+		words.Tell(journal, journalSession)
 	}()
 	if <-started != nil {
 		cancel()

@@ -234,8 +234,9 @@ desktop refused: side=windows reason="clipboard capabilities"
   gateway checks the words again (`terminalweb.Refusal.Line`): a side outside
   the four, or a word of anything but letters, digits, spaces and `.'-`, or
   over 64 bytes, is written as `unknown`, and the line is always one line.
-- The proxy's standard error, and the worker's, stay discarded: the codes are
-  the only way out. The gateway writes the line to its standard error, which
+- The proxy's standard error, and the worker's, stay discarded: the worker
+  points its own at `/dev/null` before anything else, and gives the proxy
+  none. The codes are the only way out. The gateway writes the line to its standard error, which
   the service keeps in the journal (`StandardError=journal`).
 
 Examples:

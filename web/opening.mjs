@@ -42,11 +42,13 @@ export const opening = {
   // The session ended, or never started. place is where the drawing goes when
   // the page keeps what the session showed; asked is the person's own end,
   // which is no failure, however far the way had come; lost is a connection
-  // that broke between this browser and Keybash.
-  ended({ place = null, asked = false, lost = false } = {}) {
+  // that broke between this browser and Keybash; ours is a fault of Keybash's
+  // own, found with the way already on: the way folds up, and our stop is red.
+  ended({ place = null, asked = false, lost = false, ours = false } = {}) {
     const was = screen.dataset.state;
     if (!screen.isConnected || was === 'failed' || was === 'closed') return;
     over = true;
+    if (ours) screen.dataset.made = '2';
     if (was !== 'ready' && !asked) {
       const parts = [...screen.querySelectorAll('.opening-stop, .opening-halo')], from = parts.map(part => getComputedStyle(part).strokeDashoffset);
       screen.dataset.state = 'failed';

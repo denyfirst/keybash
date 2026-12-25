@@ -27,8 +27,13 @@ shell, and refuses every terminal frame; a terminal worker refuses every file
 frame. It receives no DB path,
 instance key, login password, MFA seed, passphrase or other vault records. The
 gateway has already parsed/decrypted an encrypted imported key within its two-slot
-budget. Neither startup bytes nor native diagnostics are logged, written to a
-key file, placed in URLs/arguments/environment, or sent to browser storage.
+budget. Startup bytes are never logged, written to a key file, placed in
+URLs/arguments/environment, or sent to browser storage. The worker's first act,
+before it reads anything, is to point its standard error at `/dev/null`, so
+nothing it writes gets out, not even the last words of a crash. What Bubblewrap
+and setpriv say before that, when the sandbox does not start, goes to the
+manager's journal as one quoted line of at most 512 of their bytes, and names
+neither the person nor the server: the manager is told neither.
 Best-effort clearing reduces lifetime; guaranteed RAM erasure is not claimed.
 A compromised active worker can use its own session key/output; this is not
 zero knowledge or protection from a fully compromised host administrator.
@@ -55,7 +60,10 @@ password) and remote PTY/shell admission succeeded; a successful sandbox hello
 alone is not readiness. A host key other than the pin ends setup with its own
 empty frame (17), before any credential is offered: the gateway tells the
 terminal or Files page `identity-changed`, and the session's record ends with
-that word, apart from a server that could not be reached.
+that word, apart from a server that could not be reached. A worker that never
+says its sandbox hello was given nothing yet, so the fault is Keybash's own:
+the page and the record say `not-started`, and only a start that ran out of
+time after a server that was slow to answer stays `unreachable` (ADR 0031).
 
 ## Linux boundary
 

@@ -14,15 +14,35 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/denyfirst/keybash/internal/terminalweb"
+	"github.com/denyfirst/keybash/internal/workerstart"
 	"golang.org/x/crypto/ssh"
 )
 
 const gatewayFixtureUID = 65533
+
+// journalFixture stands in for the manager's journal.
+type journalFixture struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (j *journalFixture) Write(b []byte) (int, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.text.Write(b)
+}
+
+func (j *journalFixture) String() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.text.String()
+}
 
 func startManagerFixture(t *testing.T, capacity ...int) (ManagerConfig, context.CancelFunc, <-chan error) {
 	t.Helper()
@@ -32,7 +52,7 @@ func startManagerFixture(t *testing.T, capacity ...int) (ManagerConfig, context.
 		t.Fatal("manager directory failed")
 	}
 	t.Cleanup(func() { _ = os.Remove(dir) })
-	config := ManagerConfig{SocketPath: filepath.Join(dir, "control.sock"), Worker: w, GatewayUID: gatewayFixtureUID, GatewayGID: gatewayFixtureUID}
+	config := ManagerConfig{SocketPath: filepath.Join(dir, "control.sock"), Worker: w, GatewayUID: gatewayFixtureUID, GatewayGID: gatewayFixtureUID, Journal: &journalFixture{}}
 	if len(capacity) > 0 {
 		config.MaxSessions = capacity[0]
 	}
@@ -81,6 +101,54 @@ func TestSSHManagerUnprivilegedGateway(t *testing.T) {
 		t.Fatal("second manager replaced a live socket")
 	}
 	runGatewayFixture(t, config, "positive", gatewayFixtureUID, gatewayFixtureUID)
+	if said := config.Journal.(*journalFixture).String(); said != "" {
+		t.Fatalf("sessions that started and ended left words in the journal: %q", said)
+	}
+}
+
+// A check starts the worker a session would get and ends it: with one place in
+// the manager, the next check finds that place free again, and the journal has
+// nothing to say.
+func TestSSHManagerCheckStartsAWorkerAndEndsIt(t *testing.T) {
+	config, _, _ := startManagerFixture(t, 1)
+	runGatewayFixture(t, config, "check", gatewayFixtureUID, gatewayFixtureUID)
+	if said := config.Journal.(*journalFixture).String(); said != "" {
+		t.Fatalf("a check that passed left words in the journal: %q", said)
+	}
+}
+
+// A Bubblewrap that builds no sandbox is Keybash's own fault: the gateway is
+// told that before it sends a credential, a check fails, and the journal has
+// what Bubblewrap said. It takes this machine's place in a mount namespace of
+// the test's own.
+func TestSSHManagerSandboxThatDoesNotStart(t *testing.T) {
+	w := processFixtureManager(t)
+	const name, says = "^TestSSHManagerSandboxThatDoesNotStart$", "bwrap: lab: no sandbox here"
+	if os.Getenv("KEYBASH_LAB_BUBBLEWRAP") == "" {
+		dir, err := os.MkdirTemp(filepath.Dir(w.Path), "bubblewrap-")
+		if err != nil || os.Chmod(dir, 0755) != nil {
+			t.Fatal("Bubblewrap directory failed")
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		path := filepath.Join(dir, "bwrap")
+		if os.WriteFile(path, []byte("#!/bin/sh\necho '"+says+"' >&2\nexit 1\n"), 0755) != nil {
+			t.Fatal("Bubblewrap fixture failed")
+		} // #nosec G306 -- a public synthetic program.
+		ctx, stop := context.WithTimeout(context.Background(), time.Minute)
+		defer stop()
+		cmd := exec.CommandContext(ctx, "/usr/bin/unshare", "--mount", "--", "/bin/sh", "-c", `/usr/bin/mount --bind "$1" /usr/bin/bwrap && exec "$2" -test.run="$3" -test.timeout=50s -test.v`, "sh", path, os.Args[0], name) // #nosec G204 -- fixed tools and synthetic paths.
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "KEYBASH_LAB_BUBBLEWRAP=1", "KEYBASH_SSH_WORKER=" + w.Path}
+		if raw, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(raw, []byte("--- PASS: TestSSHManagerSandboxThatDoesNotStart")) {
+			t.Fatalf("a sandbox that does not start: %v: %s", err, raw)
+		}
+		return
+	}
+	config, _, _ := startManagerFixture(t)
+	runGatewayFixture(t, config, "broken", gatewayFixtureUID, gatewayFixtureUID)
+	line := "SSH session did not start: its sandbox said " + strconv.Quote(says) + "\n"
+	if said := config.Journal.(*journalFixture).String(); said != line+line {
+		t.Fatalf("the journal says %q, want %q twice", said, line)
+	}
 }
 
 func TestSSHManagerConfiguredCapacity(t *testing.T) {
@@ -224,6 +292,46 @@ func TestSSHManagerCrashRevokesGateway(t *testing.T) {
 	}
 }
 
+// testManagerCheck runs as the gateway: checks pass one after another, one of a
+// manager that is not there fails, and a server that cannot be reached, or
+// takes longer to answer than the manager waits, is never told as Keybash's
+// own fault.
+func testManagerCheck(t *testing.T, worker ManagerWorker) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	for i := range 3 {
+		err := worker.CheckStart(ctx)
+		// The place comes back a moment after the check has ended.
+		for until := time.Now().Add(time.Second); err != nil && i > 0 && time.Now().Before(until); err = worker.CheckStart(ctx) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatalf("check %d of a manager that starts sessions failed", i+1)
+		}
+	}
+	if (ManagerWorker{SocketPath: worker.SocketPath + ".none"}).CheckStart(ctx) == nil {
+		t.Fatal("a check passed without a manager")
+	}
+	user, _ := processFixtureKey(t)
+	near, far := net.Pipe()
+	defer far.Close()
+	for name, dial := range map[string]func(context.Context) (net.Conn, error){
+		"unreachable": func(context.Context) (net.Conn, error) { return nil, ErrProcess },
+		"slow": func(context.Context) (net.Conn, error) {
+			time.Sleep(5500 * time.Millisecond)
+			conn, _, err := workerstart.Loopback(ctx)
+			return conn, err
+		},
+		// A connection the worker cannot be given is our own.
+		"not a TCP connection": func(context.Context) (net.Conn, error) { return near, nil },
+	} {
+		if s, err := worker.open(ctx, "ssh.invalid", dial, syntheticSigner(t).PublicKey().Marshal(), "lab-user", user); err != ErrProcess || s != nil {
+			t.Fatalf("a server that is %s was told as %v", name, err)
+		}
+	}
+}
+
 func dialManagerFixture(t *testing.T, path string) *net.UnixConn {
 	t.Helper()
 	conn, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: path, Net: "unixpacket"})
@@ -258,6 +366,10 @@ func TestSSHManagerGatewayChild(t *testing.T) {
 		return
 	}
 	worker := ManagerWorker{SocketPath: path}
+	if mode == "check" {
+		testManagerCheck(t, worker)
+		return
+	}
 	user, _ := processFixtureKey(t)
 	host := syntheticSigner(t)
 	closed := make(chan struct{})
@@ -265,6 +377,15 @@ func TestSSHManagerGatewayChild(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s, err := worker.open(ctx, "ssh.invalid", func(context.Context) (net.Conn, error) { return f.client, nil }, host.PublicKey().Marshal(), "lab-user", user)
+	if mode == "broken" {
+		if err != terminalweb.ReasonNotStarted || s != nil {
+			t.Fatalf("a sandbox that does not start was told as %v", err)
+		}
+		if worker.CheckStart(ctx) == nil {
+			t.Fatal("a check passed without a sandbox")
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal("valid unprivileged gateway refused")
 	}

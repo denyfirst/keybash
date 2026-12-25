@@ -164,14 +164,19 @@ sudo systemctl start keybash-gateway
    IDs are confirmed. `/etc/keybash` is root 0755 with the catalog root 0644;
    `/etc/keybash/keys`, `/etc/keybash/tls` and `/var/lib/keybash` are
    gateway-owned 0700, the TLS pair 0600.
-3. **Initializes as the gateway**, through `setpriv` with a clean environment
+3. **Checks that a session can start.** After `systemd-analyze verify` it
+   starts the managers and has them start one worker of each kind, the way a
+   session's is, and end it (`keybash check-sessions`). No server is
+   contacted. On a host where that fails the install stops here, before there
+   is any data, and says what the sandbox said.
+4. **Initializes as the gateway**, through `setpriv` with a clean environment
    and no supplementary groups: `init`, then `key-export`.
-4. **Starts** the managers, the update checker's and the alert sender's
-   sockets and the gateway after `systemd-analyze verify`, and waits until
-   the gateway is active and listening. The checker itself starts only when
-   an administrator checks for a release (see "Checking for a newer
-   release"), the sender only to send an alert (see "Sending alerts").
-5. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
+5. **Starts** the update checker's and the alert sender's sockets and the
+   gateway, and waits until the gateway is active and listening. The checker
+   itself starts only when an administrator checks for a release (see
+   "Checking for a newer release"), the sender only to send an alert (see
+   "Sending alerts").
+6. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
    the instance key's recovery code (`BACKUP-RESTORE.md`).
 
 It never replaces a file, unit or account. If a step fails after the first
@@ -478,8 +483,8 @@ commands too, for a release or for a source checkout.
     and an RDP install to RDP.
 - It copies the old programs, units, runtime and database to
   `/var/backups/keybash/<UTC time>` (root, 0700), stops the services, swaps the
-  files and starts them. If they do not come up, it puts the copies back and
-  starts the old version.
+  files and starts them. If they do not come up, or no session can start with
+  them, it says why, puts the copies back and starts the old version.
 - Upgrading closes open sessions. One upgrade runs at a time.
 - The backup holds the sealed database, not the instance key. Remove it once
   the new version works.
@@ -586,6 +591,27 @@ cat /etc/apt/apt.conf.d/20auto-upgrades
   by itself.
 - **Other updates** wait for you: `sudo apt update && sudo apt upgrade`.
 
+## When no session starts
+
+Every session's worker runs in a sandbox that the server's own Bubblewrap
+builds, and Bubblewrap changes with the server's updates. When that sandbox
+does not start, the page says "Keybash could not start this session: the fault
+is in Keybash itself, not in the server", Activity says so too, and a Health
+alert goes out. No password or key was used. To try it on the server, as the
+gateway's account:
+
+```sh
+sudo setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups \
+  /usr/local/libexec/keybash/keybash check-sessions --ssh-manager=/run/keybash-manager/control.sock
+```
+
+With remote desktops, add `--rdp-manager=/run/keybash-rdp-manager/control.sock`.
+What the sandbox said is in the managers' journal:
+
+```sh
+sudo journalctl -u keybash-ssh-manager -u keybash-rdp-manager | grep 'did not start'
+```
+
 ## Uninstall
 
 `uninstall.sh` stops and disables the units (the update checker's and the
@@ -606,7 +632,9 @@ sudo groupdel keybash-gateway; sudo groupdel keybash-worker
 `scripts/install-lab.sh` runs in CI on a disposable systemd runner, SSH-only at
 the end of `service-lab.sh` and, at the end of `native-rdp-lab.sh`, with the
 RDP runtime. It checks more than 20
-refusals that leave the host untouched, a non-root refusal, and a full install:
+refusals that leave the host untouched, a non-root refusal, a host whose
+Bubblewrap builds no sandbox (refused in its own words, with no data made),
+and a full install:
 - units active and enabled;
 - `/login` over HTTPS verified through the test authority;
 - the printed bootstrap code creating the first account;
@@ -629,10 +657,13 @@ It then upgrades that install:
   unit and an empty limit are refused before any change.
 - **A failed upgrade:** a stage whose gateway passes every check but never
   serves. Programs, units, runtime and database must be byte-identical
-  afterwards, and the old version must serve and sign in.
+  afterwards, and the old version must serve and sign in. The same for an
+  upgrade that serves, on a host whose Bubblewrap has stopped building the
+  sandbox since.
 - **Mutations of a copy of the upgrader:** each must fail its intended check:
   - skipping the unit check (an edited unit is upgraded over);
   - skipping the restore (a failed upgrade leaves the host down);
+  - skipping the check that a session starts, and asking for it wrongly;
   - pinning the installed worker's digest (a valid upgrade no longer pins
     what it installs).
 
@@ -642,6 +673,7 @@ of a copy of the installer must fail their intended checks in both directions:
 - skipping the TLS check;
 - skipping `--ssh-only`;
 - skipping every fresh-host check;
+- skipping the check that a session starts, and asking for it wrongly;
 - never finding a free ID.
 
 Go tests: `TestExposureNeedsNetworksAndASpecificAddress`,

@@ -6,6 +6,7 @@
 import { openFiles } from './files-socket.mjs';
 import { systems } from './systems.mjs';
 import { dateText, followEnd } from './session-ends.mjs';
+import { notStarted } from './remote.mjs';
 import { opening } from './opening.mjs';
 import { quietMessage, backMessage } from './connection.mjs';
 
@@ -668,7 +669,7 @@ function paintTitle() {
 
 // ── Starting ───────────────────────────────────────────────────────────────
 function ended(reason, { lost = false } = {}) {
-  opening.ended({ place: $('ended'), lost });
+  opening.ended({ place: $('ended'), lost, ours: reason === notStarted });
   document.body.dataset.stage = 'ended';
   $('disconnect').disabled = true;
   $('status').textContent = 'Ended';

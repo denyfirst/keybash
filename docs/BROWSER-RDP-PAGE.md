@@ -100,7 +100,8 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
    proxy's own codes map as `OpenBrowserRDP` maps them now. A desktop whose
    server could not be reached never starts, and closes as `unreachable`
    (4009); until 22 December 2026 it closed without a word, and the page could
-   not say why.
+   not say why. One whose worker or proxy Keybash itself could not start closes
+   as `not-started` (4021, ADR 0031), and the server is not blamed.
 
 A desktop that has not answered within 20 seconds of being asked for ends with
 a clear message ("The desktop did not start"), and Connect again tries once
@@ -174,8 +175,9 @@ guacd and FreeRDP use leaves, each part in its own pull request:
   - `terminalweb.RelayMessages`: whole binary messages, today's input budget,
     a write limit of a lost connection's minute (`docs/OWNED-REMOTE-LAB.md`),
     and endings as WebSocket closes. Codes 4001 to 4018 carry the reason's word,
-    and 4020 a changed certificate. The one text message, the gateway's word
-    that it is still there, is taken out by the page before IronRDP sees it;
+    4020 a changed certificate, and 4021 a worker that did not start. The one
+    text message, the gateway's word that it is still there, is taken out by
+    the page before IronRDP sees it;
   - only fast-path input (keys, mouse) counts as activity for the idle limit.
   Tested against a test proxy. The real proxy's own path through the worker
   sandbox is the native lab's (2b); the whole path meets Windows with the

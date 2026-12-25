@@ -77,6 +77,10 @@ var proxyRefusals = map[byte]string{
 	64: "fast-path update too large",
 }
 
+// refusedSetup is the proxy's answer to a setup frame it cannot read: Keybash's
+// own side, and the setup.
+var refusedSetup = [2]byte{3, 60}
+
 // proxyFrameRefused is the gateway's own refusal of what the proxy sent: a
 // malformed frame, a kind the proxy never sends, or an end it cannot read.
 var proxyFrameRefused = terminalweb.Refusal{Side: "keybash", What: "proxy frame"}

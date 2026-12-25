@@ -31,9 +31,12 @@ const endings={
  'admin-ended':'An administrator ended this session.',
  'blocked':'An administrator blocked your access to this server.',
  'access-ended':'Your access to this server ended at the time an administrator set.',
+ 'not-started':'Keybash could not start this session: the fault is in Keybash itself, not in the server, and no password or key was used. Your administrator can see this.',
  'identity-changed':'This server now shows a different identity, so Keybash did not sign in and used no password or key. Your administrator can see this and has to check it.'
 };
 export function endingMessage(word){return typeof word==='string'&&Object.hasOwn(endings,word)?endings[word]:null;}
+// The one ending whose fault is Keybash's own: the drawing says so too.
+export const notStarted=endings['not-started'];
 export function endedMessage(data){
  const match=typeof data==='string'&&data.length<=64?/^\{"type":"ended","reason":"([a-z-]{1,16})"\}$/.exec(data):null;
  return match?endingMessage(match[1]):null;
@@ -96,7 +99,7 @@ export function sessionChrome(){
  const ended=()=>document.body.classList.contains('ended');
  new MutationObserver(()=>{clearTimeout(noticeTimer);const said=notice.textContent!=='';notice.classList.toggle('shown',said);if(said&&!ended())noticeTimer=setTimeout(()=>notice.classList.remove('shown'),6000);}).observe(notice,{childList:true,characterData:true,subtree:true});
  reconnect.addEventListener('click',()=>location.reload());
- return {end({asked=false,lost=false}={}){if(ended())return;opening.ended({asked,lost});document.body.classList.add('ended');clearTimeout(noticeTimer);notice.classList.toggle('shown',notice.textContent!=='');reconnect.hidden=!ownedRemote;}};
+ return {end({asked=false,lost=false,ours=false}={}){if(ended())return;opening.ended({asked,lost,ours});document.body.classList.add('ended');clearTimeout(noticeTimer);notice.classList.toggle('shown',notice.textContent!=='');reconnect.hidden=!ownedRemote;}};
 }
 // The server's own name, for the tab title, so several open sessions are told
 // apart: as which account, on which server (ADR 0010). A missing or oversized

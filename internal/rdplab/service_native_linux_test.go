@@ -267,6 +267,14 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 	for _, unit := range units[:3] {
 		run("/usr/bin/systemctl", "is-active", "--quiet", unit)
 	}
+	// The gateway's account checks that sessions of both kinds start, as the
+	// installer does.
+	check := exec.CommandContext(ctx, "/usr/local/libexec/keybash/keybash", "check-sessions", "--ssh-manager=/run/keybash-manager/control.sock", "--rdp-manager=/run/keybash-rdp-manager/control.sock")
+	check.Env = []string{}
+	check.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65533, Gid: 65533}}
+	if raw, e := check.CombinedOutput(); e != nil || string(raw) != "SSH sessions start.\nRemote desktops start.\n" {
+		t.Fatalf("the installed managers start no session: %v: %s", e, raw)
+	}
 	fixture.SocketPath = "/run/keybash-rdp-manager/control.sock"
 	runManagedGateway(t, fixture, address, pin, "service", 65533, func() {
 		procs, e := os.ReadFile("/sys/fs/cgroup/keybash.slice/keybash-rdp-manager.service/cgroup.procs")
@@ -286,6 +294,11 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 				}
 				if !strings.Contains(string(status), "CapEff:\t0000000000000000") || !strings.Contains(string(status), "NoNewPrivs:\t1") {
 					t.Fatal("RDP descendant retained privileges")
+				}
+				// What the worker or its proxy writes, even as it crashes, goes
+				// nowhere: the journal takes the sandbox's words only.
+				if said, e := os.Stat("/proc/" + pid + "/fd/2"); e != nil || said.Sys().(*syscall.Stat_t).Rdev != 1<<8|3 {
+					t.Fatalf("an RDP descendant's standard error does not go to /dev/null: %v", e)
 				}
 				found = true
 			}

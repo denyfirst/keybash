@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,6 +35,11 @@ func TestOperatorRemoteFlagsAndProtocolGate(t *testing.T) {
 		{"serve-lab", "--data", "x", "--key-file", "y", "--target-networks", "10.44.0.0/24"},
 		{"backup", "--data", "x", "--key-file", "y", "--out", "z", "--print-host-networks"},
 		{"check-targets", "--config", "z", "--print-host-networks", "--target-networks", "10.44.0.0/24"},
+		// A check of sessions names the managers and nothing else.
+		{"check-sessions"}, {"check-sessions", "--rdp-manager", "/run/x.sock"},
+		{"check-sessions", "--ssh-manager", "/run/x.sock", "--data", "x"},
+		{"check-sessions", "--ssh-manager", "/run/x.sock", "--config", "x"},
+		{"check-sessions", "--ssh-manager", "/run/x.sock", "extra"},
 	} {
 		var output bytes.Buffer
 		if run(args, bytes.NewReader(nil), &output) == nil || output.Len() != 0 {
@@ -47,6 +53,24 @@ func TestOperatorRemoteFlagsAndProtocolGate(t *testing.T) {
 	// A file with no server is valid: servers are added on the Servers page.
 	if !sshOnly([]identity.RemoteTarget{{Protocol: "ssh"}}) || !sshOnly(nil) {
 		t.Fatal("valid SSH-only catalog refused")
+	}
+}
+
+// A check with no manager to ask says so of every kind it was asked about, and
+// fails.
+func TestACheckOfSessionsNamesEachKindThatDoesNotStart(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "control.sock")
+	if os.WriteFile(socket, nil, 0o600) != nil {
+		t.Fatal("fixture failed")
+	}
+	for rdp, want := range map[string]string{
+		"":     "SSH sessions do not start.\n",
+		socket: "SSH sessions do not start.\nRemote desktops do not start.\n",
+	} {
+		var output bytes.Buffer
+		if checkSessions(&output, socket, rdp, 0) == nil || output.String() != want {
+			t.Errorf("the check said %q, want %q and a failure", output.String(), want)
+		}
 	}
 }
 

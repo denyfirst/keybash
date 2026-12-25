@@ -15,6 +15,7 @@ import (
 
 	"github.com/denyfirst/keybash/internal/identity"
 	"github.com/denyfirst/keybash/internal/terminalweb"
+	"github.com/denyfirst/keybash/internal/workerstart"
 )
 
 // Keybash's RDP proxy (rdp-proxy/, docs/BROWSER-RDP-PROXY.md) speaks frames on
@@ -33,7 +34,10 @@ const (
 )
 
 var (
-	errNative      = errors.New("RDP manager refused")
+	errNative = errors.New("RDP manager refused")
+	// errWorker: Keybash's own worker or proxy did not start; nothing was
+	// sent to the server.
+	errWorker      = errors.New("RDP worker did not start")
 	errProxyClosed = errors.New("rdp proxy closed")
 )
 
@@ -272,12 +276,61 @@ func (w ManagerWorker) openBrowserDial(ctx context.Context, dial func(context.Co
 	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	raw, err := connectRDPManager(ctx, setup, w.SocketPath, dial, pin)
-	if err != nil {
-		return nil, errNative
-	}
-	if writeProxyFrame(raw, proxySetup, payload) != nil {
+	if err == nil && writeProxyFrame(raw, proxySetup, payload) != nil {
 		_ = raw.Close()
+		err = errWorker
+	}
+	if err != nil {
+		// A setup that ran out of time may have spent it waiting for the
+		// server, so only one that had time left is Keybash's own.
+		if errors.Is(err, errWorker) && setup.Err() == nil {
+			return nil, terminalweb.ReasonNotStarted
+		}
 		return nil, errNative
 	}
 	return newProxyStream(raw), nil
+}
+
+// CheckStart asks the manager for one desktop's worker, waits until the worker
+// and the proxy run in their sandbox, and ends them. The proxy is a program of
+// its own on this machine's libraries, so it is asked something: a setup it
+// must refuse, in its own words. No server is contacted, as the worker's
+// connection is this program's own, and no account or certificate is used.
+func (w ManagerWorker) CheckStart(ctx context.Context) error {
+	if ctx == nil {
+		return errWorker
+	}
+	setup, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	near, closeFar, err := workerstart.Loopback(setup)
+	if err != nil {
+		return errWorker
+	}
+	defer closeFar()
+	raw, err := connectRDPManager(ctx, setup, w.SocketPath, func(context.Context) (net.Conn, error) { return near, nil }, &Identity{name: "check.invalid", der: []byte("no certificate")})
+	if err != nil {
+		_ = near.Close()
+		return errWorker
+	}
+	err = refusesSetup(raw, setup)
+	if raw.Close() != nil || err != nil {
+		return errWorker
+	}
+	return nil
+}
+
+// refusesSetup sends a setup frame no proxy accepts and waits for its refusal.
+func refusesSetup(raw net.Conn, setup context.Context) error {
+	deadline, _ := setup.Deadline()
+	if raw.SetDeadline(deadline) != nil || writeProxyFrame(raw, proxySetup, []byte{0}) != nil {
+		return errWorker
+	}
+	kind, payload, err := readProxyFrame(raw)
+	if err != nil || kind != proxyEnded {
+		return errWorker
+	}
+	if reason, refusal := proxyEnd(payload); reason != terminalweb.ReasonRefused || refusal != proxyRefusal(refusedSetup[0], refusedSetup[1]) {
+		return errWorker
+	}
+	return nil
 }

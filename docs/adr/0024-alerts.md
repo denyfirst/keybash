@@ -516,6 +516,7 @@ on every channel set up.
   | a backup failed | Health | `backup-failed` | Backups |
   | a release list did not verify with the release key | Health | `release-unverified` | Installation |
   | a newer signed release is out | Health | `release-newer` | Installation |
+  | a session did not start because of a fault in Keybash itself (since ADR 0031) | Health | `session-ended` with why `not-started` | Activity |
 
   Activity writes a group's first refused sign-in alone, with count 1, and
   the rest of its ten minutes in one entry when they end: a later entry of
@@ -550,7 +551,7 @@ on every channel set up.
   > Open: https://keybash.lan/requests
 
   Several kinds are a count, then a line each, with one link per page,
-  kinds of one page together. All eleven at once, with the longest name a
+  kinds of one page together. All twelve at once, with the longest name a
   host can have, stay under the sender's 3500 bytes. A mail subject that
   the copy's name would make longer than 200 bytes says "Keybash:" alone;
   so does the test message's.

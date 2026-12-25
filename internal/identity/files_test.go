@@ -345,9 +345,9 @@ func TestFilesLeaseIsCheckedAgainAtRedeem(t *testing.T) {
 
 // A server that shows another identity than its approved one ends a terminal
 // and a Files session before they start: the page is told by its own word,
-// and the record says why, apart from a server that cannot be reached, which
-// the page is told too, as is everything else that keeps a session from
-// starting.
+// and the record says why, and so do they of a worker Keybash itself could not
+// start, apart from a server that cannot be reached, which the page is told
+// too, as is everything else that keeps a session from starting.
 func TestAChangedServerIdentityIsToldAndRecorded(t *testing.T) {
 	f := filesFixture(t)
 	f.setFiles("both")
@@ -368,6 +368,7 @@ func TestAChangedServerIdentityIsToldAndRecorded(t *testing.T) {
 		why    string
 	}{
 		{terminalweb.ReasonIdentityChanged, `{"type":"ended","reason":"identity-changed"}`, "identity-changed"},
+		{terminalweb.ReasonNotStarted, `{"type":"ended","reason":"not-started"}`, "not-started"},
 		{errors.New("synthetic worker failure"), `{"type":"ended","reason":"unreachable"}`, "unreachable"},
 		// The record may say more than the page is told.
 		{terminalweb.ReasonRefused, `{"type":"ended","reason":"unreachable"}`, "refused"},

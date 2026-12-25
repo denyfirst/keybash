@@ -37,15 +37,19 @@ var closeCodes = map[Reason]websocket.StatusCode{
 // (ADR 0012); the close text is "unrecorded".
 const CloseUnrecorded websocket.StatusCode = 4013
 
-// CloseUnreachable ends a desktop whose server could not be reached, or that
-// did not start for a reason nobody is told apart; the close text is
-// "unreachable".
+// CloseUnreachable ends a desktop whose server could not be reached; the
+// close text is "unreachable".
 const CloseUnreachable websocket.StatusCode = 4009
 
 // CloseIdentityChanged ends a desktop before it starts: the server showed
 // another certificate than the approved one, which only an administrator can
 // settle. The close text is "identity-changed".
 const CloseIdentityChanged websocket.StatusCode = 4020
+
+// CloseNotStarted ends a desktop before it starts: Keybash could not start its
+// own worker for it, and the server is not the reason. The close text is
+// "not-started".
+const CloseNotStarted websocket.StatusCode = 4021
 
 // Desktop messages and bytes a browser's messages may carry each second. The
 // page sends at most one pointer move and one wheel step per display frame,

@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -201,8 +202,12 @@ func (l *Lab) remoteDesktop(w http.ResponseWriter, r *http.Request) {
 			why = string(terminalweb.ReasonIdentityChanged)
 			_ = socket.Close(terminalweb.CloseIdentityChanged, string(terminalweb.ReasonIdentityChanged))
 		} else if ctx.Err() == nil {
+			code := terminalweb.CloseUnreachable
 			why = string(terminalweb.ReasonUnreachable)
-			_ = socket.Close(terminalweb.CloseUnreachable, why)
+			if errors.Is(e, terminalweb.ReasonNotStarted) {
+				code, why = terminalweb.CloseNotStarted, string(terminalweb.ReasonNotStarted)
+			}
+			_ = socket.Close(code, why)
 		}
 		return
 	}
