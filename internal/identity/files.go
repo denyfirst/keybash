@@ -196,7 +196,7 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if credential.Generated && !credential.Used {
-		_ = l.store.markAccountUsed(lease.accountID, lease.target, credential.Fingerprint, l.keyUsedNote(lease.owner, lease.target, lease.accountID))
+		_ = l.store.markAccountUsed(lease.accountID, lease.target, credential.Fingerprint, l.keyUsedNote(lease))
 	}
 	l.mu.Lock()
 	info := l.remote.accounts[lease.account]

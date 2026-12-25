@@ -243,13 +243,14 @@ func TestBrowserFilesPage(t *testing.T) {
 	defer cancel()
 	store, _, _, code := custodyFixture(t)
 	server := httptest.NewUnstartedServer(nil)
-	// Reached by a name on port 443, as a copy behind a gate is, so its page
-	// and its socket carry no port; the browser comes from loopback.
+	// Reached by a name on port 443 through a gate the operator named, so its
+	// page and its socket carry no port and everything here passes a reverse
+	// proxy. TestBrowserPasskeys opens a copy with nothing in front.
 	origin := "https://keybash.test"
 	catalog := catalogSSHFixture(t)
 	folder := newMemoryFolder()
 	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{catalog}, folder, nil, sessionlimits.Default(), TargetNetworks(serverNetworks, serverProtected),
-		FromSources([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}))
+		FromSources([]netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}), BehindGate(netip.MustParseAddr("127.0.0.1")))
 	if e != nil {
 		t.Fatal("files browser fixture refused")
 	}
@@ -303,12 +304,25 @@ func TestBrowserFilesPage(t *testing.T) {
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	server.StartTLS()
 	defer server.Close()
-	config, _ := json.Marshal(struct{ Origin, Address, Code, Password, Control string }{origin, server.Listener.Addr().String(), code, alicePassword, control})
+	gate := ordinaryGate(t, server, false, func(*http.Request) string { return "10.66.0.5" })
+	config, _ := json.Marshal(struct{ Origin, Address, Code, Password, Control string }{origin, gate.Listener.Addr().String(), code, alicePassword, control})
 	command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", "files-browser-test.mjs")) // #nosec G204 -- fixed synthetic browser driver and stdin-only fixture data.
 	command.Stdin = bytes.NewReader(config)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if command.Run() != nil {
 		t.Fatal("files page browser checks failed")
+	}
+	recorded := 0
+	for _, entry := range entries(t, store, activityFilter{}) {
+		if entry.Kind == "signed-in" || entry.Kind == "session-started" {
+			recorded++
+			if entry.Source != "10.66.0.5" {
+				t.Errorf("%s was recorded from %q, not the browser's address", entry.Kind, entry.Source)
+			}
+		}
+	}
+	if recorded < 2 {
+		t.Fatalf("%d sign-ins and sessions in Activity", recorded)
 	}
 	if data, ok := folder.file("/srv/deploy/reports/greeting.txt"); ok || data != nil {
 		t.Fatal("the deleted file is still on the server")

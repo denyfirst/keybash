@@ -72,7 +72,7 @@ limit is there for the work each attempt costs, not against guessing.
   sign-in after 30 days. So does a new person's invite while someone sends
   wrong codes from there. Only telling the people behind the gate apart ends
   that; reading their addresses from a gate the administrator names is a
-  change of its own.
+  change of its own (ADR 0029).
 - Signing out leaves the mark. It holds no name, but on a shared computer it
   shows the next person that someone with a certain account ID signed in here.
 - The session itself is as before: a mark is never read once a person is

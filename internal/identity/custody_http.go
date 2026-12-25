@@ -248,7 +248,7 @@ func (l *Lab) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 503)
 		return
 	}
-	raw, e := l.issueLocked(fields["username"], "")
+	raw, e := l.issueLocked(fields["username"], l.source(r), "")
 	if e != nil {
 		identityError(w, e)
 		return
@@ -801,7 +801,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			refuse(w, 400)
 			return
 		}
-		name := s.username
+		name, source := s.username, s.source
 		codes, e := l.store.regenerateRecovery(s.owner, s.revision, l.noteLocked(s, "recovery-renewed"))
 		if e != nil {
 			l.mu.Unlock()
@@ -809,7 +809,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		l.refreshLocked(name)
-		raw, e := l.issueLocked(name, "")
+		raw, e := l.issueLocked(name, source, "")
 		if e == nil {
 			newID, _ := tokenID(raw)
 			l.sessions[newID].stage = "ready"

@@ -697,7 +697,7 @@ func (s *Store) CreateAccount(name, password string) (string, error) {
 			return e
 		}
 		setup = code
-		if e = s.teamForNewPerson(tx, time.Now(), ""); e != nil {
+		if e = s.teamForNewPerson(tx, time.Now(), "", ""); e != nil {
 			return e
 		}
 		return s.appendActivity(tx, time.Now(), activityEntry{Kind: "console-account-added", Person: made.ID})

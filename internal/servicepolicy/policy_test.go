@@ -148,12 +148,20 @@ func TestServicePlanListenerFollowsTheGatewayRule(t *testing.T) {
 	if files, e = Render(c); e != nil || !strings.Contains(files["keybash-gateway.service"], " --allow-from=192.168.1.0/24,10.8.0.0/16 --server-name=keybash.lan --browser-port=443\n") {
 		t.Fatal("the port people open is missing from the gateway unit")
 	}
+	c.Gate = "10.8.0.1"
+	if files, e = Render(c); e != nil || !strings.Contains(files["keybash-gateway.service"], " --server-name=keybash.lan --browser-port=443 --gate=10.8.0.1\n") {
+		t.Fatal("the gate that says who asks is missing from the gateway unit")
+	}
 	for name, bad := range map[string]func(*Config){
 		"loopback-port":  func(c *Config) { c.Listen, c.AllowFrom, c.ServerName = "127.0.0.1:8443", "", "" },
 		"port-injection": func(c *Config) { c.BrowserPort = "443\nExecStartPre=/bin/sh" },
 		"port-argument":  func(c *Config) { c.BrowserPort = "443 --tls-key=/tmp/k" },
 		"port-specifier": func(c *Config) { c.BrowserPort = "%n" },
 		"port-padded":    func(c *Config) { c.BrowserPort = "0443" },
+		"gate-outside":   func(c *Config) { c.Gate = "10.9.0.1" },
+		"gate-injection": func(c *Config) { c.Gate = "10.8.0.1\nExecStartPre=/bin/sh" },
+		"gate-argument":  func(c *Config) { c.Gate = "10.8.0.1 --tls-key=/tmp/k" },
+		"gate-loopback":  func(c *Config) { c.Listen, c.AllowFrom, c.ServerName, c.BrowserPort = "127.0.0.1:8443", "", "", "" },
 		"empty":          func(c *Config) { c.Listen, c.AllowFrom, c.ServerName = "", "", "" },
 		"all-interfaces": func(c *Config) { c.Listen = "0.0.0.0:8443" },
 		"no-networks":    func(c *Config) { c.AllowFrom, c.ServerName = "", "" },

@@ -844,7 +844,7 @@ release by hand.
   so that nobody can guess passwords. A browser you signed in with in the last
   30 days has its own five, so other people's wrong tries do not make you wait
   there. In a new browser they can, when you share an address with them, as
-  behind a VPN. Try again in a minute. A new password or a new phone makes your
+  behind some VPNs. Try again in a minute. A new password or a new phone makes your
   other browsers new ones too.
 - **Recovery codes:** one-time codes for signing in when your phone is lost.
   Making new ones stops the old ones at once.

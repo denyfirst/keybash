@@ -229,7 +229,8 @@ accepted; other connections are closed before TLS. Details: `LAN-INGRESS.md`.
 
 One source may make at most 30 sign-in attempts a minute and hold 64
 connections at once. Behind a gate or a VPN that gives everyone one address,
-everyone counts as one source (`LAN-INGRESS.md`, "Behind a gate").
+everyone counts as one source, unless the gate says who asks and is named with
+`--gate` (`LAN-INGRESS.md`, "Behind a gate").
 
 Check these tasks and write down the expected and the actual result:
 

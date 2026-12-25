@@ -39,7 +39,7 @@ func capacityOwner(t *testing.T, l *Lab, store *Store, name, record string) (*cu
 		l.mu.Unlock()
 		t.Fatal("capacity account refresh failed")
 	}
-	raw, err := l.issueLocked(name, "")
+	raw, err := l.issueLocked(name, "", "")
 	if err != nil {
 		l.mu.Unlock()
 		t.Fatal("capacity session fixture failed")

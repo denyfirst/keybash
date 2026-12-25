@@ -102,6 +102,10 @@ type Lab struct {
 	store           *Store
 	remote          *remoteConfig
 	sources         []netip.Prefix // nil: loopback clients only
+	// The gate that says who each request is from, and what each of them has
+	// open; see BehindGate. The zero address and nil: none.
+	gate   netip.Addr
+	people *ingress.People
 	// Where web servers may be added; see TargetNetworks. nil: nowhere.
 	networks, protected []netip.Prefix
 	watchEvery          time.Duration // see WatchCertificates; 0: never
@@ -152,6 +156,19 @@ func FromSources(sources []netip.Prefix) Option {
 	}
 }
 
+// BehindGate believes the gate at this address, one of FromSources, about who
+// each of its requests is from (ADR 0029). A request of its that does not say
+// so exactly is refused, and nobody else is ever believed.
+func BehindGate(gate netip.Addr) Option {
+	return func(l *Lab) error {
+		if !gate.IsValid() || gate.Is4In6() || l.gate.IsValid() {
+			return errRefused
+		}
+		l.gate, l.people = gate, ingress.NewPeople()
+		return nil
+	}
+}
+
 // originHost checks an exact https origin and returns the Host a browser
 // sends with it: the host and the port, or the host alone on port 443. A
 // loopback origin is numeric. An exposed one is a numeric global-unicast
@@ -181,7 +198,7 @@ func NewLab(origin string, accounts []Account, options ...Option) (*Lab, error) 
 		}
 	}
 	host, ok := originHost(origin, l.sources != nil)
-	if !ok || len(accounts) == 0 || len(accounts) > 256 {
+	if !ok || l.gate.IsValid() && !ingress.Allowed(l.sources, l.gate) || len(accounts) == 0 || len(accounts) > 256 {
 		return nil, errRefused
 	}
 	l.host = host
@@ -465,13 +482,7 @@ func (l *Lab) loginFrom(ctx context.Context, source, browser, username, password
 		l.refusedLocked(owner, source, step)
 		return "", errRefused
 	}
-	raw, e := l.issueLocked(username, previous)
-	if e == nil {
-		if id, ok := tokenID(raw); ok && l.sessions[id] != nil {
-			l.sessions[id].source = source
-		}
-	}
-	return raw, e
+	return l.issueLocked(username, source, previous)
 }
 
 // noteLocked starts an entry for what s's person did, from where they signed in.
@@ -479,7 +490,10 @@ func (l *Lab) noteLocked(s *session, kind string) activityEntry {
 	return activityEntry{Time: l.now().Unix(), Kind: kind, Actor: s.owner, Source: s.source}
 }
 
-func (l *Lab) issueLocked(username, previous string) (string, error) {
+// issueLocked starts a session for username from source (Lab.source), in place
+// of the browser's previous one. Every entry about what the session does names
+// source.
+func (l *Lab) issueLocked(username, source, previous string) (string, error) {
 	l.sweepLocked()
 	a := l.accounts[username]
 	if a == nil || a.disabled || l.closed {
@@ -514,7 +528,7 @@ func (l *Lab) issueLocked(username, previous string) (string, error) {
 		l.forgetLocked(oldID)
 	}
 	c, cancel := context.WithCancelCause(context.Background())
-	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision}
+	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision, source: source}
 	if l.store != nil {
 		s.stage = "enroll"
 		if a.mfa {

@@ -95,21 +95,25 @@ root_port_refused() {
 }
 # An install behind a gate: people open https://keybash.lan, port 443, and the
 # gate passes them to this host's own address on 8443. curl stands in for the
-# browser and the gate: it sends the Host a browser sends for 443.
+# browser and the gate: it sends the Host a browser sends for 443, and says as
+# the gate that the request is from a device behind it, unless device is empty.
 own_address="$(ip -o -4 route get 192.0.2.1 | sed -n 's/.* src \([0-9.]*\) .*/\1/p')"
 test -n "${own_address}"
 gate="--stage=${stage} --tls-cert=${work}/gate-tls/cert.pem --tls-key=${work}/gate-tls/key.pem --target-networks=10.44.0.0/24 --listen=${own_address}:8443 --allow-from=${own_address}/32 --server-name=keybash.lan"
+device=10.99.0.5
 through_gate() {
-  curl --silent --show-error --cacert "${work}/gate-tls/ca.pem" --connect-to "::${own_address}:8443" -o /dev/null -w '%{http_code}' "$@"
+  curl --silent --show-error --cacert "${work}/gate-tls/ca.pem" --connect-to "::${own_address}:8443" ${device:+-H "X-Forwarded-For: ${device}"} -o /dev/null -w '%{http_code}' "$@"
 }
 gate_serves() {
   test "$(through_gate https://keybash.lan/login)" = 200 && test "$(through_gate https://keybash.lan:8443/login)" = 403 &&
     test "$(through_gate -H 'Host: keybash.lan:443' https://keybash.lan/login)" = 403 &&
-    grep -q -- ' --server-name=keybash.lan --browser-port=443 --target-networks=10.44.0.0/24$' /etc/systemd/system/keybash-gateway.service
+    test "$(device='' through_gate https://keybash.lan/login)" = 403 &&
+    test "$(through_gate -H 'X-Forwarded-For: 10.99.0.6' https://keybash.lan/login)" = 403 &&
+    grep -q -- " --server-name=keybash.lan --browser-port=443 --gate=${own_address} --target-networks=10.44.0.0/24\$" /etc/systemd/system/keybash-gateway.service
 }
 # shellcheck disable=SC2086 # gate holds fixed, space-free lab paths and one address
 gate_install_ok() {
-  sudo -n sh "$1" ${gate} --browser-port=443 >"${work}/install.out" 2>"${work}/install.err" &&
+  sudo -n sh "$1" ${gate} --browser-port=443 --gate="${own_address}" >"${work}/install.out" 2>"${work}/install.err" &&
     grep -q '^Keybash is installed and running at https://keybash.lan$' "${work}/install.out" &&
     grep -q '^Open https://keybash.lan/login and create the first account' "${work}/install.out" && gate_serves
 }
@@ -145,6 +149,10 @@ fi
   refused loopback-browser-port scripts/install.sh ${base} --browser-port=443
   refused padded-browser-port scripts/install.sh ${gate} --browser-port=0443
   refused injected-browser-port scripts/install.sh ${gate} '--browser-port=443 --tls-key=/tmp/x'
+  refused loopback-gate scripts/install.sh ${base} --gate=127.0.0.1
+  refused gate-not-admitted scripts/install.sh ${gate} --gate=192.0.2.7
+  refused gate-network scripts/install.sh ${gate} --gate="${own_address}/32"
+  refused injected-gate scripts/install.sh ${gate} "--gate=${own_address} --tls-key=/tmp/x"
   refused tiny-cpu scripts/install.sh ${base} --cpu-percent=5
   refused word-in-limit scripts/install.sh ${base} '--tasks=512 --output=/etc'
   refused nobody-id scripts/install.sh ${base} --gateway-id=65534
@@ -659,19 +667,24 @@ test "$(through_gate_post https://keybash.lan:443 /api/bootstrap "${first_accoun
 test "$(through_gate_post https://keybash.lan:8443 /api/bootstrap "${first_account}")" = 403
 test "$(through_gate_post https://keybash.lan /api/bootstrap "${first_account}")" = 204
 unset bootstrap first_account
-# The host's own firewall is such a gate too: here port 443 is really open.
+# The host's own firewall is such a gate too: here port 443 is really open. A
+# firewall says nothing about who asks, so curl does, as a named gate would.
 forward="OUTPUT -p tcp -d ${own_address} --dport 443 -j DNAT --to-destination ${own_address}:8443"
 # shellcheck disable=SC2086 # the rule's words
 sudo -n iptables -t nat -A ${forward}
-status="$(curl --silent --show-error --cacert "${work}/gate-tls/ca.pem" --resolve "keybash.lan:443:${own_address}" -o /dev/null -w '%{http_code} %{remote_port}' https://keybash.lan/login)" || true
+status="$(curl --silent --show-error --cacert "${work}/gate-tls/ca.pem" --resolve "keybash.lan:443:${own_address}" -H "X-Forwarded-For: ${device}" -o /dev/null -w '%{http_code} %{remote_port}' https://keybash.lan/login)" || true
 no_forward
 test "${status}" = '200 443' || { echo "https://keybash.lan on port 443 answered ${status}" >&2; exit 1; }
 # Refusing direction: an upgrader that does not know the port must not go on.
 fresh_upgrader
-mutate_upgrader ' | --browser-port=*)' ')'
+mutate_upgrader ' | --browser-port=* | --gate=*)' ' | --gate=*)'
 if upgrade_ok "${work}/upgrader.sh" "${stage_b}" 2>/dev/null; then escaped_upgrade forget-browser-port; fi
+# Nor one that does not know the gate.
+fresh_upgrader
+mutate_upgrader ' | --gate=*)' ')'
+if upgrade_ok "${work}/upgrader.sh" "${stage_b}" 2>/dev/null; then escaped_upgrade forget-gate; fi
 upgrade_ok scripts/upgrade.sh "${stage_b}"
-gate_serves || { echo 'an upgrade lost the port people open' >&2; exit 1; }
+gate_serves || { echo 'an upgrade lost the port people open, or the gate' >&2; exit 1; }
 test "$(through_gate_post https://keybash.lan /api/session "${sign_in}")" = 204
 reset_host
 echo 'Behind a gate, an install answers at https://keybash.lan alone, and an upgrade keeps it'
@@ -704,6 +717,11 @@ reset_host
 fresh_mutant
 mutate 'set -- "$@" --browser-port="${opened}"' 'true'
 if gate_install_ok "${work}/mutant.sh"; then escaped drop-browser-port; fi
+reset_host
+# So must the gate that says who asks.
+fresh_mutant
+mutate 'set -- "$@" --gate="${gate}"' 'true'
+if gate_install_ok "${work}/mutant.sh"; then escaped drop-gate; fi
 reset_host
 if test -z "${runtime}"; then
   fresh_mutant

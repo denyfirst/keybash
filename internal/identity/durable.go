@@ -110,13 +110,12 @@ func (l *Lab) finishFactorLocked(id [32]byte, code string) (string, error) {
 	}
 	name, passwordProof, source := s.username, s.created, s.source
 	l.forgetLocked(id)
-	raw, e := l.issueLocked(name, "")
+	raw, e := l.issueLocked(name, source, "")
 	if e != nil {
 		return "", e
 	}
 	newID, _ := tokenID(raw)
 	l.sessions[newID].stage = "ready"
-	l.sessions[newID].source = source
 	// Sign-in just proved both factors: it counts as fresh proof until the
 	// password check (the challenge session's creation) is freshProof old.
 	l.sessions[newID].reauthUntil = passwordProof.Add(freshProof)
@@ -148,14 +147,13 @@ func (l *Lab) confirmEnrollmentLocked(id [32]byte, code string) (string, recover
 	}
 	source := s.source
 	l.refreshLocked(name) // revokes all old generations, including setup cookies
-	raw, e := l.issueLocked(name, "")
+	raw, e := l.issueLocked(name, source, "")
 	if e != nil {
 		return "", nil, e
 	}
 	newID, _ := tokenID(raw)
 	l.sessions[newID].stage = "ready"
 	l.sessions[newID].reauthUntil = proofUntil
-	l.sessions[newID].source = source
 	return raw, codes, nil
 }
 

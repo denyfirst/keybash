@@ -164,7 +164,7 @@ func TestOwnedRemoteLeaseOwnershipReplayExpiryAndRevocation(t *testing.T) {
 	id, _ := tokenID(c.cookie.Value)
 	// A second browser belonging to the SAME account cannot redeem this lease.
 	l.mu.Lock()
-	otherRaw, e := l.issueLocked("alice", "")
+	otherRaw, e := l.issueLocked("alice", "", "")
 	if e != nil {
 		l.mu.Unlock()
 		t.Fatal("fixture rotation failed")
@@ -236,6 +236,21 @@ func TestOwnedRemoteExpiryLimitsAndDelete(t *testing.T) {
 // proved, is on its one account, "deploy" with a password.
 func terminalFixture(t *testing.T, origin string, worker SSHWorker) (*Lab, *custodyClient, string) {
 	t.Helper()
+	l, codes, account := signedOutTerminal(t, origin, worker, "Synthetic remote password")
+	c := &custodyClient{t: t, l: l}
+	c.login()
+	c.session("challenge")
+	c.expect("POST", "/api/mfa/verify", inputJSON(map[string]string{"code": codes[0]}), 204)
+	c.session("ready")
+	c.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": codes[1]}), 204)
+	return l, c, account
+}
+
+// signedOutTerminal is terminalFixture before alice signs in, with her recovery
+// codes and the account she may open a terminal on: with this password, or with
+// a key made here for "".
+func signedOutTerminal(t *testing.T, origin string, worker SSHWorker, password string, options ...Option) (*Lab, recoveryCodes, string) {
+	t.Helper()
 	store, _, _ := bootstrapped(t)
 	_, _, codes := enrollFixture(t, store, "alice", time.Now())
 	_, hostKey, _ := ed25519.GenerateKey(rand.Reader)
@@ -250,19 +265,12 @@ func terminalFixture(t *testing.T, origin string, worker SSHWorker) (*Lab, *cust
 		t.Fatal(e)
 	}
 	target := RemoteTarget{strings.Repeat("c", 32), "Synthetic SSH", "ssh", named, hostSigner.PublicKey().Marshal()}
-	l, e := NewRemoteLab(origin, store, []RemoteTarget{target}, worker, nil)
+	l, e := NewRemoteLab(origin, store, []RemoteTarget{target}, worker, nil, options...)
 	if e != nil {
 		t.Fatal("remote constructor refused")
 	}
 	t.Cleanup(func() { _ = l.Close() })
-	account := accountFixture(t, l, target.ID, "deploy", "Synthetic remote password", mustLookup(t, store, "alice").ID)
-	c := &custodyClient{t: t, l: l}
-	c.login()
-	c.session("challenge")
-	c.expect("POST", "/api/mfa/verify", inputJSON(map[string]string{"code": codes[0]}), 204)
-	c.session("ready")
-	c.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": codes[1]}), 204)
-	return l, c, account
+	return l, codes, accountFixture(t, l, target.ID, "deploy", password, mustLookup(t, store, "alice").ID)
 }
 
 func TestOwnedRemoteSocketEchoLogoutAndLateSetup(t *testing.T) {

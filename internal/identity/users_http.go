@@ -259,7 +259,7 @@ func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 503)
 		return
 	}
-	raw, e := l.issueLocked(fields["username"], requestToken(r))
+	raw, e := l.issueLocked(fields["username"], source, requestToken(r))
 	if e != nil {
 		identityError(w, e)
 		return
@@ -315,7 +315,7 @@ func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 503)
 		return
 	}
-	raw, e := l.issueLocked(fields["username"], requestToken(r))
+	raw, e := l.issueLocked(fields["username"], source, requestToken(r))
 	if e != nil {
 		identityError(w, e)
 		return

@@ -175,6 +175,9 @@ func TestOperatorLinuxBackupKeyRecoveryAndRestore(t *testing.T) {
 	if _, e := call("init", "", at(dirs["data4"], filepath.Join(dirs["keys3"], "port.key"), "--browser-port", "443")...); e == nil {
 		t.Fatal("init accepted a browser port")
 	}
+	if _, e := call("init", "", at(dirs["data4"], filepath.Join(dirs["keys3"], "gate.key"), "--gate", "10.8.0.1")...); e == nil {
+		t.Fatal("init accepted a gate")
+	}
 	code, e := call("init", "", at(dirs["data"], key)...)
 	if e != nil {
 		t.Fatal("valid private Linux init refused")

@@ -29,7 +29,8 @@ The appearance follows the existing Denyfirst dark palette and restrained red.
   this is not a claim of NIST compliance or adequate password entropy by length.
 - Actual peer loopback, exact Host, HTTPS/TLS >=1.3, no query/escaped paths,
   fixed local assets and a closed route set precede sensitive handling.
-  Forwarded headers cannot authorize another peer or origin.
+  Forwarded headers cannot authorize another peer or origin; only a gate the
+  operator named is believed about whose request it brings (`LAN-INGRESS.md`).
 - Mutation endpoints require the exact Origin and a custom request header;
   logout/password change additionally require a per-session CSRF proof derived
   with standard HMAC-SHA256 from a random instance key and the session digest.
