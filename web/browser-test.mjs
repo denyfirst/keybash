@@ -45,6 +45,15 @@ async function command(text) {
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.insertText(text); await page.keyboard.press('Enter');
 }
+// Bash asks for bracketed paste at its prompt and takes that back while a
+// command runs, so a paste that counts on it waits for the prompt: the last
+// words on the screen, or its only ones.
+async function prompted(only = false) {
+  await page.waitForFunction(only => {
+    const text = document.querySelector('.xterm-rows').innerText.trim();
+    return only ? text === 'keybash-lab>' : text.endsWith('keybash-lab>');
+  }, only, { timeout: 10000 });
+}
 async function selectAndCopy(text) {
   const box=await page.locator('.xterm-rows > div').filter({hasText:text}).first().boundingBox();
   assert(box);
@@ -159,21 +168,22 @@ try {
     await page.waitForTimeout(100);
     assert(!(await page.locator('.xterm-rows').innerText()).includes('KB_PASTE'));
     await page.locator('.xterm-helper-textarea').focus(); await page.keyboard.press('Enter');
-    await visible('KB_PASTE');
+    await visible('KB_PASTE'); await prompted();
     await paste("printf 'KB_%s\\n' 'MULTILINE'\nprintf 'KB_%s\\n' 'END'");
     await page.getByRole('button', { name: 'Send to terminal' }).click();
     // Bash bracketed paste does not execute until explicit Enter.
     assert(!(await page.locator('.xterm-rows').innerText()).includes('KB_MULTILINE'));
     await page.locator('.xterm-helper-textarea').focus(); await page.keyboard.press('Enter');
-    await visible('KB_MULTILINE'); await visible('KB_END');
+    await visible('KB_MULTILINE'); await visible('KB_END'); await prompted();
     // Nearly 32 KiB reaches Bash whole: each of its 800 lines runs.
     await paste(many);
     await page.getByRole('button', { name: 'Send to terminal' }).click();
     await page.locator('.xterm-helper-textarea').focus(); await page.keyboard.press('Enter');
     await page.locator('.xterm-rows').filter({ hasText: 'KB_LINES_800' }).waitFor({ timeout: 30000 });
     // Bash asked for bracketed paste, so one byte under 32 KiB of text, with
-    // the marks, is over: it is refused whole and nothing is sent.
-    await command('clear');
+    // the marks, is over: it is refused whole and nothing is sent. The sleep
+    // makes a paste that does not wait for the prompt fail every time.
+    await command('sleep 0.5; clear'); await prompted(true);
     await page.evaluate(() => { document.getElementById('notice').textContent = ''; });
     await paste('KB_OVER' + 'a'.repeat(32757 - 7));
     await page.locator('#notice').filter({ hasText: '32 KiB' }).waitFor();
