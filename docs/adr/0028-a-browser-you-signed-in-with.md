@@ -1,7 +1,7 @@
 # 0028 — A browser you signed in with counts on its own
 
 Date: 2026-12-24. Status: accepted and built. It answers the second point of
-the lab try behind Borte, the maintainer's VPN gate, of the same day. The
+the lab try behind a VPN gate, of the same day. The
 maintainer asked for the safest choice in each case (7 December).
 
 ## Context

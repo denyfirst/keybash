@@ -43,11 +43,9 @@ secrets.yml
 *.db
 *.backup
 
-# Editors and local agent state
+# Editors
 .vscode/
 .idea/
-.claude/settings.local.json
-.claude/settings.json
 *.swp
 *.swo
 *~
