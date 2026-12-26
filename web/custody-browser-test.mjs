@@ -284,6 +284,13 @@ try {
   assert.equal(await clockSays(), '', 'agreeing clocks were blamed');
   await skew(-250); await page.locator('#factor-code').fill(otp(Math.floor(seconds / 30) + 7)); await page.locator('#notice').filter({ hasText: '4 minutes behind' }).waitFor(); await settled();
   assert.match(await page.locator('#notice').textContent(), /^Not accepted, or your session ended\. Check the code, and sign in again if needed\. The Keybash server’s clock/); assert.equal(await clockSays(), '4 minutes behind'); await skew(null);
+  // The fifth wrong code in a row makes the next one wait, though it is right,
+  // and the page says how long and what to do (ADR 0033). The recovery code
+  // after it waits for nothing.
+  for (let wrong = 3; wrong <= 5; wrong++) { await page.locator('#factor-code').fill(otp(Math.floor(seconds / 30) + 7)); await page.locator('#notice').filter({ hasText: 'Not accepted' }).waitFor(); await settled(); }
+  await page.locator('#factor-code').fill(otp()); await page.locator('#notice').filter({ hasText: 'Too many wrong codes' }).waitFor(); await settled();
+  assert.match(await page.locator('#notice').textContent(), /so the next one waits 1 minute\. A recovery code works now\. If the wrong codes were not yours, someone knows your password/);
+  assert(await page.locator('#notice').evaluate(el => el.scrollWidth <= el.clientWidth), 'the wait is cut off');
   // A recovery code pasted into the boxes turns them into one plain field, and
   // waits for Continue.
   await page.locator('#factor-code').fill(codes[0]); assert.equal(await page.locator('#challenge').getAttribute('data-code'), 'recovery', 'a recovery code stayed in the boxes');
@@ -330,6 +337,7 @@ try {
   assert.equal(await page.locator('h1').textContent(), 'Activity'); assert.deepEqual(await page.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page)), ['activity', 'account']);
   await page.locator('.activity-entry').first().waitFor(); assert(await page.locator('#activity-broken').isHidden(), 'the record says it broke');
   assert.match((await page.locator('.activity-sentence').allTextContents()).join('\n'), /invited invitee/, 'the auditor could not read who was invited');
+  assert.match((await page.locator('.activity-sentence').allTextContents()).join('\n'), /Five wrong authenticator codes or more in a row for alice \(once\): the next one has to wait, and someone may know the password/, 'Activity does not say somebody may know a password');
   assert.equal((await page.request.get(config.Origin + '/api/access', { headers: await withKey(page) })).status(), 403, 'an auditor reached servers');
   assert.equal((await page.request.get(config.Origin + '/api/users', { headers: await withKey(page) })).status(), 403, 'an auditor listed accounts');
   // A reset of an active account: its dialog says to sign in as usual, and the

@@ -74,42 +74,45 @@ rejection is case-folded/trimmed; hashing preserves exact input bytes. This
 offline list is not a complete breach corpus or a NIST compliance claim.
 
 Password authentication issues only a five-minute `enroll` or `challenge`
-session. No credential operation is allowed until MFA succeeds and rotates
-the cookie. TOTP is RFC 6238 over an in-tree RFC 4226 HOTP (standard library
-only), with a random 160-bit seed, SHA1,
-six digits, 30 seconds, +/- one time step. The greatest consumed counter and
-five factor attempts per account/minute (including failures) commit durably.
-Ten random 128-bit recovery codes are shown once and only their owner-bound
+session. No credential operation is allowed until MFA succeeds and rotates the
+cookie. TOTP is RFC 6238 over an in-tree RFC 4226 HOTP (standard library only),
+with a random 160-bit seed, SHA1, six digits, 30 seconds, +/- one time step.
+The greatest consumed counter commits durably, and so does the count of wrong
+codes at sign-in (ADR 0033): from the fifth in a row each next code waits twice
+as long, from a minute to a day, unread until then; a day without a wrong code
+takes one off. A known browser (ADR 0028) has a count of its own, a right
+recovery code never waits, and a new password begins the counts again. Ten
+random 128-bit recovery codes are shown once and only their owner-bound
 HMAC-SHA256 digests under the separate derived recovery key persist. Each is
-atomically removed when used. These random tokens are not user-chosen passwords;
-login passwords always use Argon2id. The per-purpose, per-account attempt
-budgets and KDF two-slot cap remain process-local; a restart
-resets those limits but never the durable factor replay/budget state.
+atomically removed when used. These random tokens are not user-chosen
+passwords; login passwords always use Argon2id. The per-purpose, per-account
+attempt budgets and KDF two-slot cap remain process-local; a restart resets
+those limits but never the durable factor replay state or the count of wrong
+codes.
 
 Ready sessions expire after 15 idle minutes/eight absolute hours; status reads
 and page loads do not extend idle, and a page says itself that the person
-opened it (ADR 0032). Sessions/CSRF material are memory-only and die on restart.
-Live operations recheck durable account identity/revision, and a one-second
-sweep cancels changed cached generations. Password/factor/recovery changes
-revoke previous sessions. Expired, canceled, corrupted or stale work cannot
-grant fresh authority. Revealing or deleting a record or a connection,
+opened it (ADR 0032). Sessions/CSRF material are memory-only and die on
+restart. Live operations recheck durable account identity/revision, and a
+one-second sweep cancels changed cached generations. Password/factor/recovery
+changes revoke previous sessions. Expired, canceled, corrupted or stale work
+cannot grant fresh authority. Revealing or deleting a record or a connection,
 password replacement, factor replacement and recovery regeneration need a
 factor proved within ten minutes (`freshProof`). Completing sign-in counts
 until its password check is ten minutes old. After that the server answers
 `428`, and the page asks for the authenticator code, or an unused recovery
 code, in a dialog and resends the action. The step-up takes the code alone
-(`POST /api/reauth {"code"}`): the session proved the password at sign-in,
-and what a stolen or unattended session lacks is the phone. Wrong codes spend
-the durable factor budget and the per-account step-up limit, and five in a
-row end that session (`stepUpFailures`), so a stolen session gets five
-guesses rather than one every few seconds for eight hours. A previously used
-TOTP must wait for the next code. Under a name, a passkey (ADR 0022) does the
-same: `POST /api/reauth/passkey/options` gives the session a challenge for
-five minutes, and `POST /api/reauth/passkey` takes the signature, with the
-same limit and the same five refusals. A passkey sign-in counts as fresh
-proof from that moment. Adding a record, creating a connection,
-trusting a catalog identity and opening an approved connection need only a
-ready MFA session.
+(`POST /api/reauth {"code"}`): the session proved the password at sign-in, and
+what a stolen or unattended session lacks is the phone. Five wrong codes in a
+row end that session (`stepUpFailures`), so a stolen session gets five guesses
+rather than one every few seconds for eight hours; they count nowhere else, so
+nobody's sign-in waits for them. A previously used TOTP must wait for the next
+code. Under a name, a passkey (ADR 0022) does the same: `POST
+/api/reauth/passkey/options` gives the session a challenge for five minutes,
+and `POST /api/reauth/passkey` takes the signature, with the same limit and the
+same five refusals. A passkey sign-in counts as fresh proof from that moment.
+Adding a record, creating a connection, trusting a catalog identity and opening
+an approved connection need only a ready MFA session.
 
 Factor replacement retains the old seed until the new seed/code is confirmed.
 Abandoning replacement leaves the old factor working. If the ten-minute proof
@@ -122,10 +125,10 @@ A password alone cannot enroll a first factor either. `account-add`, and any
 `account-recover` that leaves the account without a factor, print one random
 256-bit setup code. Only its SHA-256 digest and a 72-hour expiry are kept,
 inside the encrypted account record. The enrollment seed is shown only after
-that account's own unexpired code is proved; wrong codes spend the per-account
-MFA attempt budget, enrollment spends the code, and the next recovery replaces
-it. The bootstrap account needs none: its bootstrap code already proved the
-operator. Hand the code to the person separately from the password.
+that account's own unexpired code is proved; wrong codes keep nobody waiting,
+enrollment spends the code, and the next recovery replaces it. The bootstrap
+account needs none: its bootstrap code already proved the operator. Hand the
+code to the person separately from the password.
 
 ## Roles and invites
 
@@ -170,14 +173,15 @@ secret, and counts against a per-administrator budget:
       `/api/password-reset`. All of it is checked in one transaction, which
       sets the password, spends the code and the factor, ends every session
       and signs that browser in.
-      - A wrong name or code is refused before the factor is looked at, so it
-        never spends the holder's factor budget.
+      - A wrong name or code is refused before the factor is looked at. Five
+        wrong factors beside the right code end that code, and count nowhere
+        else (ADR 0033).
       - The administrator, who holds the code but not the phone, cannot
         become the account.
       - Only an enrolled account that is neither invited nor blocked gets a
         code. The code expires after 72 hours, and a new one replaces it.
-      - Attempts count per name and per source, each after an Argon2id
-        derivation.
+      - Attempts with a wrong code count per name and per source, each after an
+        Argon2id derivation. The right one waits for nobody's.
     - **Both: start over** (`/api/users/{id}/restart`) deletes the account's
       keys, passwords and connections and makes it an invite with a new code,
       in one transaction, so the administrator who receives the code never

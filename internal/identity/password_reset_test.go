@@ -54,17 +54,16 @@ func TestPasswordResetNeedsTheCodeAndTheHoldersFactor(t *testing.T) {
 		c.expect("POST", "/api/password-reset", inputJSON(map[string]string{"username": name, "code": code, "factor": factor, "password": password}), status)
 		return c
 	}
-	spent := func() int { return mustLookup(t, f.store, "carol").FactorCount }
-	before := spent()
+	spent := func() int { return mustLookup(t, f.store, "carol").PasswordResetWrong }
 	reset("carol", strings.Repeat("A", 43), otpCode(t, seed, f.now.Unix()/30), nextPassword, 401)
 	reset("nobody", code, otpCode(t, seed, f.now.Unix()/30), nextPassword, 401)
-	if spent() != before {
-		t.Fatal("a wrong name or code spent the holder's factor budget")
+	if spent() != 0 {
+		t.Fatal("a wrong name or code counted as a wrong factor")
 	}
 	// The administrator holds the code, not the phone.
 	reset("carol", code, "not-a-factor", nextPassword, 401)
-	if spent() != before+1 {
-		t.Fatal("a wrong factor after the right code did not spend the budget")
+	if a := mustLookup(t, f.store, "carol"); a.PasswordResetWrong != 1 || a.wrongCodes != (wrongCodes{}) || a.Browsers != nil {
+		t.Fatal("a wrong factor did not count against the reset code, and there alone")
 	}
 	reset("carol", code, otpCode(t, seed, f.now.Unix()/30), "short", 400)
 	extra := &custodyClient{t: t, l: f.l}
@@ -92,16 +91,58 @@ func TestPasswordResetNeedsTheCodeAndTheHoldersFactor(t *testing.T) {
 	if len(mustLookup(t, f.store, "carol").Recovery) != len(codes)-3 {
 		t.Fatal("the recovery code was not spent")
 	}
+	// Five wrong codes a minute per name, then none; the right one waits for
+	// nobody's (ADR 0033).
+	f.advance(time.Minute)
+	for _, name := range []string{"ghost", "carol"} {
+		for range resetAttempts {
+			reset(name, strings.Repeat("A", 43), "123456", nextPassword, 401)
+		}
+		reset(name, strings.Repeat("A", 43), "123456", nextPassword, 429)
+	}
+	code = resetCode(t, f.alice.expect("POST", path, "{}", 200))
+	reset("ghost", code, codes[3], nextPassword, 429)
+	reset("carol", code, codes[3], nextPassword, 204)
 	// An expired code opens nothing.
 	f.advance(time.Minute)
 	code = resetCode(t, f.alice.expect("POST", path, "{}", 200))
 	f.advance(enrollmentLife)
 	reset("carol", code, otpCode(t, seed, f.now.Unix()/30), nextPassword, 401)
-	// Five attempts a minute per name, then none.
-	for range resetAttempts {
-		reset("ghost", strings.Repeat("A", 43), "123456", nextPassword, 401)
+}
+
+// Whoever has a reset code and not the phone gets five guesses with it, and
+// then the code opens nothing, whatever comes beside it. Nobody's sign-in
+// waits for them, and a new code begins again.
+func TestAResetCodeEndsAfterFiveWrongFactors(t *testing.T) {
+	f := adminFixture(t)
+	if _, e := f.store.CreateAccount("carol", bobPassword); e != nil {
+		t.Fatal("fixture account failed")
 	}
-	reset("ghost", strings.Repeat("A", 43), "123456", nextPassword, 429)
+	carol, _, codes := enrollFixture(t, f.store, "carol", f.now)
+	path := "/api/users/" + carol.ID + "/password"
+	reset := func(code, factor string, status int) {
+		t.Helper()
+		(&custodyClient{t: t, l: f.l}).expect("POST", "/api/password-reset", inputJSON(map[string]string{"username": "carol", "code": code, "factor": factor, "password": nextPassword}), status)
+	}
+	code := resetCode(t, f.alice.expect("POST", path, "{}", 200))
+	for range resetCodeTries {
+		reset(code, "not-a-factor", 401)
+	}
+	if a := mustLookup(t, f.store, "carol"); a.PasswordReset != nil || a.PasswordResetEnd != 0 || a.PasswordResetWrong != 0 || a.wrongCodes != (wrongCodes{}) {
+		t.Fatal("a reset code outlived five wrong factors, or they count at sign-in")
+	}
+	reset(code, codes[0], 401)
+	if a := mustLookup(t, f.store, "carol"); a.password() != carol.password() || len(a.Recovery) != len(codes) {
+		t.Fatal("a spent reset code changed the password or took a recovery code")
+	}
+	code = resetCode(t, f.alice.expect("POST", path, "{}", 200))
+	for range resetCodeTries - 1 {
+		reset(code, "not-a-factor", 401)
+	}
+	// A new code forgets what was wrong beside the one before.
+	code = resetCode(t, f.alice.expect("POST", path, "{}", 200))
+	reset(code, "not-a-factor", 401)
+	reset(code, codes[0], 204)
 }
 
 // Only an administrator issues a reset code, freshly confirmed, for someone
@@ -181,6 +222,13 @@ func TestAccountRecordsRefuseMalformedPasswordResets(t *testing.T) {
 		func(a *durableAccount) { a.PasswordReset = make([]byte, 32) },
 		func(a *durableAccount) { a.PasswordResetEnd = 1 },
 		func(a *durableAccount) { a.PasswordReset, a.PasswordResetEnd = make([]byte, 32), -1 },
+		func(a *durableAccount) { a.PasswordResetWrong = 1 },
+		func(a *durableAccount) {
+			a.PasswordReset, a.PasswordResetEnd, a.PasswordResetWrong = make([]byte, 32), 1, -1
+		},
+		func(a *durableAccount) {
+			a.PasswordReset, a.PasswordResetEnd, a.PasswordResetWrong = make([]byte, 32), 1, resetCodeTries
+		},
 		func(a *durableAccount) {
 			a.PasswordReset, a.PasswordResetEnd, a.Invited, a.Enrollment, a.EnrollmentEnd = make([]byte, 32), 1, true, make([]byte, 32), 1
 		},

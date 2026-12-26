@@ -5,12 +5,14 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/denyfirst/keybash/internal/ingress"
@@ -138,6 +140,17 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func refuse(w http.ResponseWriter, status int) { http.Error(w, "request refused", status) }
 func identityError(w http.ResponseWriter, err error) {
+	var held waitError
+	if errors.As(err, &held) {
+		// To the next whole second: a page that waits this long finds it over.
+		w.Header().Set("Retry-After", strconv.FormatInt(int64((held.left+time.Second-1)/time.Second), 10))
+		refuse(w, http.StatusTooManyRequests)
+		return
+	}
+	if err == errPlaces {
+		refuse(w, http.StatusConflict)
+		return
+	}
 	if err == errLimited {
 		w.Header().Set("Retry-After", "60")
 		refuse(w, http.StatusTooManyRequests)

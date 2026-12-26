@@ -474,14 +474,14 @@ func TestFirstEnrollmentNeedsOperatorSetupCode(t *testing.T) {
 	if plain, _ := json.Marshal(a); strings.Contains(string(plain), "Enrollment") {
 		t.Fatal("an enrolled account still serializes setup-code fields")
 	}
-	// The budget is per account, and wrong codes spend it.
+	// Wrong codes, however many, never keep the right one waiting (ADR 0033).
 	carol := custodyClient{t: t, l: l}
 	carol.expect("POST", "/api/session", inputJSON(map[string]string{"username": "carol", "password": bobPassword}), 204)
 	carol.session("enroll")
-	for range factorAttempts {
+	for range 40 {
 		carol.expect("POST", "/api/mfa/enrollment", inputJSON(map[string]string{"setup": bobSetup}), 403)
 	}
-	carol.expect("POST", "/api/mfa/enrollment", inputJSON(map[string]string{"setup": carolSetup}), 429)
+	carol.expect("POST", "/api/mfa/enrollment", inputJSON(map[string]string{"setup": carolSetup}), 200)
 	// An unclaimed code expires.
 	advance(l, &now, enrollmentLife)
 	carol.expect("POST", "/api/session", inputJSON(map[string]string{"username": "carol", "password": bobPassword}), 204)

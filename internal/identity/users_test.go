@@ -246,14 +246,14 @@ func TestInviteLetsItsHolderChooseThePasswordOnce(t *testing.T) {
 	if summarize(mustLookup(t, f.store, "erin"), f.now.Add(enrollmentLife)).State != "expired" {
 		t.Fatal("an expired invite is not listed as expired")
 	}
-	// Five tries per name a minute, then a wait, even with the right code.
+	// Five wrong codes per name a minute, then a wait; the right one waits for
+	// nobody's (ADR 0033), and only for its own person.
 	f2 := adminFixture(t)
 	_, code = invite(t, f2.alice, "frank", "user", 200)
 	for range inviteAttempts {
 		(&custodyClient{t: t, l: f2.l}).expect("POST", "/api/invite", inputJSON(map[string]string{"username": "frank", "code": strings.Repeat("B", 43), "password": bobPassword}), 401)
 	}
-	(&custodyClient{t: t, l: f2.l}).expect("POST", "/api/invite", inputJSON(map[string]string{"username": "frank", "code": code, "password": bobPassword}), 429)
-	f2.advance(time.Minute)
+	(&custodyClient{t: t, l: f2.l}).expect("POST", "/api/invite", inputJSON(map[string]string{"username": "frank", "code": strings.Repeat("B", 43), "password": bobPassword}), 429)
 	(&custodyClient{t: t, l: f2.l}).expect("POST", "/api/invite", inputJSON(map[string]string{"username": "frank", "code": code, "password": bobPassword}), 204)
 }
 
@@ -530,13 +530,27 @@ func TestAnAccountRecordNobodyCouldReadIsNotWritten(t *testing.T) {
 		return raw
 	}
 	for name, bad := range map[string]func(*durableAccount){
-		"an unknown role":         func(a *durableAccount) { a.Role = "root" },
-		"an invite with no code":  func(a *durableAccount) { a.Invited = true },
-		"eleven recovery codes":   func(a *durableAccount) { a.Recovery = make([][32]byte, 11) },
-		"a name nobody may type":  func(a *durableAccount) { a.Username = "a b" },
-		"a reset code cut short":  func(a *durableAccount) { a.PasswordReset, a.PasswordResetEnd = []byte("short"), 1 },
-		"an ID that is not one":   func(a *durableAccount) { a.ID = "x" },
-		"too many failed factors": func(a *durableAccount) { a.FactorCount = 6 },
+		"an unknown role":        func(a *durableAccount) { a.Role = "root" },
+		"an invite with no code": func(a *durableAccount) { a.Invited = true },
+		"eleven recovery codes":  func(a *durableAccount) { a.Recovery = make([][32]byte, 11) },
+		"a name nobody may type": func(a *durableAccount) { a.Username = "a b" },
+		"a reset code cut short": func(a *durableAccount) { a.PasswordReset, a.PasswordResetEnd = []byte("short"), 1 },
+		"an ID that is not one":  func(a *durableAccount) { a.ID = "x" },
+		"too many wrong codes":   func(a *durableAccount) { a.Count = mostWrong + 1 },
+		"fewer than none":        func(a *durableAccount) { a.Count = -1 },
+		"a time before 1970":     func(a *durableAccount) { a.Last = -1 },
+		"a count of no browser": func(a *durableAccount) {
+			a.Browsers = []browserCodes{{Browser: "browser:x", wrongCodes: wrongCodes{1, 1}}}
+		},
+		"an empty count": func(a *durableAccount) { a.Browsers = []browserCodes{{Browser: testBrowser(1)}} },
+		"one browser twice": func(a *durableAccount) {
+			a.Browsers = []browserCodes{{testBrowser(1), wrongCodes{1, 1}}, {testBrowser(1), wrongCodes{2, 1}}}
+		},
+		"nine browsers": func(a *durableAccount) {
+			for i := range maxCodeBrowsers + 1 {
+				a.Browsers = append(a.Browsers, browserCodes{testBrowser(i), wrongCodes{1, 1}})
+			}
+		},
 	} {
 		before := stored()
 		changed := a

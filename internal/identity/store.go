@@ -89,8 +89,10 @@ type durableAccount struct {
 	Seed         string
 	LastCounter  int64
 	Recovery     [][32]byte
-	FactorWindow int64
-	FactorCount  int
+	// Wrong codes at sign-in (ADR 0033): from every browser this person is not
+	// known in, and from each one they are, while it has any.
+	wrongCodes
+	Browsers []browserCodes `json:",omitempty"`
 	// Digest and expiry of the one-time setup code an operator hands over
 	// with a new or factor-reset account; absent once MFA is enrolled. Omitted
 	// when empty so records without a pending code keep the earlier schema,
@@ -109,6 +111,8 @@ type durableAccount struct {
 	// factor. Omitted when empty, like Enrollment.
 	PasswordReset    []byte `json:",omitempty"`
 	PasswordResetEnd int64  `json:",omitempty"`
+	// Wrong phone or recovery codes given beside it; see resetCodeTries.
+	PasswordResetWrong int `json:",omitempty"`
 	// Passkeys (ADR 0022): the random handle the person's passkeys carry in
 	// place of an account ID, and the passkeys, public keys only. Omitted
 	// when empty, like Enrollment.
@@ -515,7 +519,7 @@ func (s *Store) readAccount(tx *bolt.Tx, id string) (durableAccount, error) {
 // record is read, and again before one is written, so a change that would
 // leave a record nobody can read is refused instead of saved.
 func validAccount(a durableAccount) bool {
-	if !usernameInput(a.Username) || !a.password().valid() || len(a.Recovery) > 10 || a.LastCounter < -1 || a.FactorCount < 0 || a.FactorCount > 5 {
+	if !usernameInput(a.Username) || !a.password().valid() || len(a.Recovery) > 10 || a.LastCounter < -1 || !validWrongCodes(a.wrongCodes) || !validBrowserCodes(a.Browsers) {
 		return false
 	}
 	if a.Seed != "" && !validSeed(a.Seed) || a.EnrollmentEnd < 0 || len(a.Enrollment) != 0 && len(a.Enrollment) != 32 || (len(a.Enrollment) == 0) != (a.EnrollmentEnd == 0) || a.Seed != "" && len(a.Enrollment) != 0 {
@@ -525,6 +529,9 @@ func validAccount(a durableAccount) bool {
 		return false
 	}
 	if a.PasswordResetEnd < 0 || len(a.PasswordReset) != 0 && len(a.PasswordReset) != 32 || (len(a.PasswordReset) == 0) != (a.PasswordResetEnd == 0) || a.Invited && len(a.PasswordReset) != 0 {
+		return false
+	}
+	if a.PasswordResetWrong < 0 || a.PasswordResetWrong >= resetCodeTries || a.PasswordResetWrong != 0 && len(a.PasswordReset) == 0 {
 		return false
 	}
 	return validPasskeys(a)
@@ -756,8 +763,7 @@ func (s *Store) RecoverAccount(name, password string, lostFactor, admin bool) (s
 		if e != nil || a.Username != name {
 			return errRefused
 		}
-		a.Hash = storedPassword(next)
-		a.PasswordReset, a.PasswordResetEnd = nil, 0
+		a.setPassword(next)
 		a.Revision++
 		a.Invited = false // the operator chose the password
 		if admin {

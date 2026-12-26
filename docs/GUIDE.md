@@ -615,9 +615,10 @@ access waiting, a failed backup. Activity, behind sign-in, holds the details.
 **What is sent,** in three groups, each with its own switch. All three are
 on once a channel is set up:
 - **Security:** the right password of someone who uses Passkeys only was
-  refused; a passkey's counter went back, which suggests a copy; ten refused
-  sign-ins or more in one ten-minute group, for one person or from one
-  address; a session ended because a server showed another identity;
+  refused; five wrong codes or more in a row followed a right password, so
+  someone may know it; a passkey's counter went back, which suggests a copy;
+  ten refused sign-ins or more in one ten-minute group, for one person or from
+  one address; a session ended because a server showed another identity;
   someone became an administrator (invited as one, made one, or added on the
   server's console); an account recovered on the console; a backup restored.
 - **Requests:** a request for access waits for an answer. In Just me nobody
@@ -847,6 +848,15 @@ release by hand.
   there. In a new browser they can, when you share an address with them, as
   behind some VPNs. Try again in a minute. A new password or a new phone makes your
   other browsers new ones too.
+- **When it says "Too many wrong codes":** after the fifth wrong code in a row
+  the next one waits a minute, and each one after that twice as long, up to a
+  day. That stops someone who knows a password from guessing the code. A
+  browser you signed in with in the last 30 days does not wait for anybody
+  else's wrong codes, and a recovery code never waits. If the wrong codes were
+  not yours, someone knows your password: sign in from such a browser or with a
+  recovery code, and change it. If you cannot, an administrator makes you a
+  password code on [People](#people), under **Reset access**. That one works no
+  more after five wrong authentication codes beside it.
 - **When it says "This browser keeps no site data":** Keybash keeps a key of its
   own in your browser beside the cookie, so that another program at the same
   address cannot use your sign-in. Allow cookies and site data for Keybash's

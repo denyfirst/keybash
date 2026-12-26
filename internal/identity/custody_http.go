@@ -220,15 +220,17 @@ func (l *Lab) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer clear(fields)
 	l.mu.Lock()
-	allowed := !l.closed && l.attemptLocked("bootstrap:", setupAttempts)
-	now := l.now()
+	closed, now := l.closed, l.now()
 	l.mu.Unlock()
-	if !allowed {
-		identityError(w, errLimited)
+	// The code has 256 random bits and is read before anything is derived, so a
+	// wrong one is neither a guess nor work, and is counted nowhere: nobody's
+	// wrong codes keep the right one waiting (ADR 0033).
+	if closed || !l.store.bootstrapValid(fields["code"], now) {
+		refuse(w, 401)
 		return
 	}
-	if !l.store.bootstrapValid(fields["code"], now) || !l.slot(r.Context()) {
-		refuse(w, 401)
+	if !l.slot(r.Context()) {
+		identityError(w, errLimited)
 		return
 	}
 	defer func() { <-l.derive }()
@@ -249,14 +251,12 @@ func (l *Lab) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, _ := requestPageKey(r)
-	raw, e := l.issueLocked(fields["username"], l.source(r), page, "")
+	// The bootstrap code already proved operator authority for this account.
+	raw, e := l.issueLocked(newSession{username: fields["username"], source: l.source(r), page: page, setupProved: true})
 	if e != nil {
 		identityError(w, e)
 		return
 	}
-	// The bootstrap code already proved operator authority for this account.
-	id, _ := tokenID(raw)
-	l.sessions[id].setupProved = true
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
 	w.WriteHeader(204)
 }
@@ -493,11 +493,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if needSetup {
-			if !l.attemptLocked("mfa:"+s.username, factorAttempts) {
-				l.mu.Unlock()
-				identityError(w, errLimited)
-				return
-			}
+			// 256 random bits: a wrong one is no guess, and is counted nowhere.
 			valid := l.store.enrollmentValid(s.owner, fields["setup"], l.now())
 			clear(fields)
 			if !valid {
@@ -539,7 +535,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		raw, codes, e := l.confirmEnrollmentLocked(id, fields["code"])
 		clear(fields)
 		if e == nil {
-			http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
+			http.SetCookie(w, l.sessionCookieLocked(raw))
 			l.rememberBrowserLocked(w, s.owner, s.page)
 		}
 		l.mu.Unlock()
@@ -824,25 +820,20 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			refuse(w, 400)
 			return
 		}
-		name, source := s.username, s.source
 		codes, e := l.store.regenerateRecovery(s.owner, s.revision, l.noteLocked(s, "recovery-renewed"))
 		if e != nil {
 			l.mu.Unlock()
 			refuse(w, 503)
 			return
 		}
-		l.refreshLocked(name)
-		raw, e := l.issueLocked(name, source, s.page, "")
-		if e == nil {
-			newID, _ := tokenID(raw)
-			l.sessions[newID].stage = "ready"
-		}
-		l.mu.Unlock()
+		raw, e := l.renewLocked(s, time.Time{}) // the next change asks for a code again
 		if e != nil {
+			l.mu.Unlock()
 			identityError(w, e)
 			return
 		}
-		http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
+		http.SetCookie(w, l.sessionCookieLocked(raw))
+		l.mu.Unlock()
 		jsonReply(w, struct {
 			Codes recoveryCodes `json:"codes"`
 		}{codes})

@@ -63,7 +63,9 @@ beside the eight of its address. The 256 in all stay.
 
 **Codes count apart from sign-ins.** Invites and resets have 30 attempts a
 minute for each address of their own. The codes have 256 random bits, so this
-limit is there for the work each attempt costs, not against guessing.
+limit is there for the work each attempt costs, not against guessing. Since ADR
+0033 only wrong ones count, and the wrong phone codes of a sign-in count for a
+known browser apart too.
 
 ## Consequences
 
@@ -72,8 +74,7 @@ limit is there for the work each attempt costs, not against guessing.
   name from many addresses, and on a gateway only this computer reaches.
 - **A browser nobody signed in with yet still waits** while someone floods the
   shared address: a new laptop, a private window, cleared cookies, or the first
-  sign-in after 30 days. So does a new person's invite while someone sends
-  wrong codes from there. Only telling the people behind the gate apart ends
+  sign-in after 30 days. Only telling the people behind the gate apart ends
   that; reading their addresses from a gate the administrator names is a
   change of its own (ADR 0029).
 - Signing out leaves the mark. It holds no name, but on a shared computer it

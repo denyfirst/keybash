@@ -285,16 +285,12 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 401)
 		return
 	}
-	raw, e := l.issueLocked(name, source, page, requestToken(r))
+	// The passkey proved the person and their device just now.
+	raw, e := l.issueLocked(newSession{username: name, source: source, page: page, previous: requestToken(r), complete: true, fresh: now.Add(freshProof)})
 	if e != nil {
 		identityError(w, e)
 		return
 	}
-	newID, _ := tokenID(raw)
-	signedIn := l.sessions[newID]
-	signedIn.stage = "ready"
-	// The passkey proved the person and their device just now.
-	signedIn.reauthUntil = now.Add(freshProof)
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
 	l.rememberBrowserLocked(w, owner.ID, page)
 	w.WriteHeader(204)
@@ -472,24 +468,17 @@ func (l *Lab) removePasskeyLocked(w http.ResponseWriter, r *http.Request, s *ses
 	l.reissueLocked(w, s, s.reauthUntil)
 }
 
-// reissueLocked issues s's person a new session in place of s, after a change
-// to their factors ended every session of theirs: from s's address, with a
-// fresh proof until until. Returns with l.mu released.
-func (l *Lab) reissueLocked(w http.ResponseWriter, s *session, until time.Time) {
-	name, source := s.username, s.source
-	l.refreshLocked(name)
-	raw, e := l.issueLocked(name, source, s.page, "")
-	if e == nil {
-		newID, _ := tokenID(raw)
-		again := l.sessions[newID]
-		again.stage, again.reauthUntil = "ready", until
-	}
-	l.mu.Unlock()
+// reissueLocked answers a change to s's person's factors with the session that
+// goes on in place of s (renewLocked). Returns with l.mu released.
+func (l *Lab) reissueLocked(w http.ResponseWriter, s *session, fresh time.Time) {
+	raw, e := l.renewLocked(s, fresh)
 	if e != nil {
+		l.mu.Unlock()
 		identityError(w, e)
 		return
 	}
-	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
+	http.SetCookie(w, l.sessionCookieLocked(raw))
+	l.mu.Unlock()
 	w.WriteHeader(204)
 }
 

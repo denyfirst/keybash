@@ -16,6 +16,14 @@ export function clockGap(date, now) {
 // Only a six-digit code follows the time; a recovery code does not.
 export const sixDigits = code => typeof code === 'string' && /^\d{6}$/.test(code);
 
+// waitWords says how long a next try waits, from a Retry-After in seconds. It
+// rounds up, so a person who waits as long as it says finds the wait over; no
+// number is a minute, the shortest wait there is.
+export function waitWords(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 60) return '1 minute';
+  return seconds <= 90 * 60 ? `${Math.ceil(seconds / 60)} minutes` : `${Math.ceil(seconds / 3600)} hours`;
+}
+
 // clockWords says a gap of 30 seconds or more; anything less, or no number,
 // says nothing.
 export function clockWords(gap) {

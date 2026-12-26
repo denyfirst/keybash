@@ -239,10 +239,10 @@ func TestASignInNeedsAPageKey(t *testing.T) {
 	f.client("192.168.1.7:5000").signIn()
 	f.l.mu.Lock()
 	defer f.l.mu.Unlock()
-	if _, e := f.l.issueLocked("alice", "", testPage, ""); e != nil {
+	if _, e := f.l.issueLocked(newSession{username: "alice", page: testPage}); e != nil {
 		t.Fatal("no session started with a page key")
 	}
-	if _, e := f.l.issueLocked("alice", "", pageKey{}, ""); e == nil {
+	if _, e := f.l.issueLocked(newSession{username: "alice"}); e == nil {
 		t.Fatal("a session started with no page key")
 	}
 }

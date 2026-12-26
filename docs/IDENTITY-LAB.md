@@ -45,29 +45,34 @@ The appearance follows the existing Denyfirst dark palette and restrained red.
   duplicate/case-alias fields, no null/coercion/trailing value, <=1024 bytes per
   decoded field and valid UTF-8/scalar escapes. Unpaired surrogates are refused
   before Go's JSON decoder can silently repair them.
-- At most two concurrent KDF operations, with no waiting request queue. A
-  login takes a KDF slot before its attempt is recorded, then a fixed one-minute
+- At most two concurrent KDF operations, with no waiting request queue. A login
+  takes a KDF slot before its attempt is recorded, then a fixed one-minute
   window permits five checks per supplied name; known and unknown names use the
   same policy and KDF cost. There is no window shared across names or purposes:
-  MFA, reauthentication, password change, import, trust and connection opens
-  each have their own per-account window, so failed logins cannot lock other
-  accounts or a signed-in owner out. At most 8192 counters exist; a full table
-  refuses new names rather than evicting another account's counter, and expired
-  windows are reclaimed every second. Success does not reset budgets. On a
-  loopback lab, repeated failures against one name deny that name for a minute. An exposed
-  gateway (`LAN-INGRESS.md`) also allows 30 sign-ins per source per minute,
-  five per name from one source, and 30 per name across sources.
+  reauthentication, password change, import, trust and connection opens each
+  have their own per-account window, so failed logins cannot lock other
+  accounts or a signed-in owner out. The codes of a sign-in have a durable
+  count instead (ADR 0033, `CUSTODY-LAB.md`). At most 8192 counters exist; a
+  full table refuses new names rather than evicting another account's counter,
+  and expired windows are reclaimed every second. Success does not reset
+  budgets. On a loopback lab, repeated failures against one name deny that name
+  for a minute. An exposed gateway (`LAN-INGRESS.md`) also allows 30 sign-ins
+  per source per minute, five per name from one source, and 30 per name across
+  sources.
 - Fresh 256-bit opaque session tokens; only SHA-256 token digests are stored.
   `__Host-` Secure/HttpOnly/SameSite=Strict cookie, Path=/, no Domain. Duplicate,
   malformed, forged and revoked cookies cannot select a session. Successful
   sign-in rotates the current browser session, which its cookie and page key
   together name; no client-selected session ID.
 - At most eight sessions per account and 128 overall; capacity exhaustion
-  refuses instead of evicting another browser. Idle expiry is 15 minutes and
-  absolute expiry eight hours. The page renews idle activity when the person
-  opens it, with both secrets (`POST /api/session/use`); loading a page alone
-  and account status/output polling do not. A one-second background sweep
-  cancels expired contexts even without another HTTP request.
+  refuses instead of evicting another browser. A sign-in that still owes its
+  code takes none of these places; past eight of one account, the oldest gives
+  way (ADR 0033). Idle expiry is 15 minutes and absolute expiry eight hours,
+  which no change to the account's factors begins again. The page renews idle
+  activity when the person opens it, with both secrets (`POST
+  /api/session/use`); loading a page alone and account status/output polling do
+  not. A one-second background sweep cancels expired contexts even without
+  another HTTP request.
 - Logout cancels only its own session. A password change checks the current
   password and session CSRF, replaces the account hash and cancels all sessions
   of that account, preserving other accounts. Account revision and live-session

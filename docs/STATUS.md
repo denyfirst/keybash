@@ -50,6 +50,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - Limits on sign-in attempts for each address, name and browser. A browser
   someone signed in with in the last 30 days counts on its own (ADR 0028), so
   others behind the same VPN or gate cannot keep them out of it.
+- Wrong authentication codes wait longer each time, up to a day (ADR 0033), and
+  alert administrators from the fifth in a row. Whoever has a password and not
+  the phone gets about one guess a day, and cannot keep the person out of a
+  browser they use or stop a recovery code.
 - Roles: user, approver, administrator and auditor. Administrators invite
   people with a one-time code from the People page, and change roles, block,
   reset access and delete accounts there. Every change ends that person's
