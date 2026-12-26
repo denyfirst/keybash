@@ -6,6 +6,8 @@
 // (/api/access); nothing else is asked or sent. The gateway ends the session
 // at its moment whatever a page shows.
 
+import { pageKey } from './page-key.mjs';
+
 // The list is read again this often, as Your servers does.
 export const readEvery = 30000;
 // Amber within the hour, a word at ten minutes and in the last minute.
@@ -109,7 +111,7 @@ export function changeWords(before, after, now, said) {
 
 // The list, read whole within its limit, and the gateway's time it came with.
 async function readAccess() {
-  const response = await fetch('/api/access', { headers: { 'X-Keybash-Request': '1' }, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) });
+  const response = await fetch('/api/access', { headers: { 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey() }, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (!response.ok || response.headers.get('Content-Type') !== 'application/json; charset=utf-8') throw new Error('refused');
   const reader = response.body.getReader(), parts = [];
   let length = 0;

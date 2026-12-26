@@ -53,6 +53,7 @@ func request(l *Lab, method, path, body, raw string) *http.Request {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", l.origin)
 	r.Header.Set("X-Keybash-Request", "1")
+	showPageKey(r, "")
 	if raw != "" {
 		r.AddCookie(sessionCookie(raw, 1))
 		id, _ := tokenID(raw)
@@ -458,7 +459,7 @@ func TestIdentityActivityRenewalAndOwnerSessionQuota(t *testing.T) {
 	l.mu.Lock()
 	now = now.Add(idleLife - time.Second)
 	l.mu.Unlock()
-	if respond(l, request(l, "GET", "/", "", a)).Code != 200 {
+	if respond(l, request(l, "GET", "/", "", a)).Code != 200 || respond(l, request(l, "POST", "/api/session/use", "", a)).Code != 204 {
 		t.Fatal("active account page refused")
 	}
 	l.mu.Lock()

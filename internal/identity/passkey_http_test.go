@@ -59,10 +59,16 @@ type passkeyClient struct {
 	said    []string // the X-Forwarded-For headers it comes with
 	cookies map[string]*http.Cookie
 	csrf    string
+	page    string // its page key, another for every browser
 }
 
 func (f *passkeyLab) client(from string) *passkeyClient {
-	return &passkeyClient{f: f, from: from, cookies: map[string]*http.Cookie{}}
+	f.t.Helper()
+	page, e := token()
+	if e != nil {
+		f.t.Fatal("no page key")
+	}
+	return &passkeyClient{f: f, from: from, cookies: map[string]*http.Cookie{}, page: page}
 }
 
 func (c *passkeyClient) call(method, path, body string) *httptest.ResponseRecorder {
@@ -74,6 +80,7 @@ func (c *passkeyClient) call(method, path, body string) *httptest.ResponseRecord
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Keybash-Request", "1")
 	r.Header.Set("X-Keybash-CSRF", c.csrf)
+	showPageKey(r, c.page)
 	for _, said := range c.said {
 		r.Header.Add("X-Forwarded-For", said)
 	}
@@ -306,7 +313,7 @@ func TestAPasskeyIsAddedAndSignsIn(t *testing.T) {
 		t.Fatal("the passkey sign-in did not replace the session")
 	}
 	stale := f.client("192.168.1.9:5000")
-	stale.cookies[cookieName] = old
+	stale.cookies[cookieName], stale.page = old, e.page
 	stale.expect("GET", "/api/session", "", 401)
 }
 

@@ -23,6 +23,10 @@ import (
 // of the store's own, so nothing is kept about it here. It also holds a
 // keyed digest of the password and the phone it was made under: a new
 // password or a new phone makes every earlier mark an unknown browser's.
+//
+// The mark is a cookie, which other programs on the same host receive too
+// (ADR 0032), so its signature also covers the browser's page key: the mark
+// without that key is an unknown browser's.
 const browserCookie = "__Host-keybash-browser"
 const browserLife = 30 * 24 * time.Hour
 
@@ -55,12 +59,13 @@ func (s *Store) factorMark(owner []byte, a durableAccount) []byte {
 	return s.browserMAC("factors", owner, a.Hash.Salt[:], a.Hash.Sum[:], []byte(a.Seed))
 }
 
-// newBrowserMark makes the mark of a browser that just signed account id in.
-func (s *Store) newBrowserMark(id string, now time.Time) (string, error) {
+// newBrowserMark makes the mark of a browser, with this page key, that just
+// signed account id in.
+func (s *Store) newBrowserMark(id string, page pageKey, now time.Time) (string, error) {
 	mark := make([]byte, 0, markSize)
 	e := s.view(func(tx *bolt.Tx) error {
 		a, e := s.readAccount(tx, id)
-		if e != nil || a.Disabled || a.Invited || a.Seed == "" {
+		if e != nil || a.Disabled || a.Invited || a.Seed == "" || page == (pageKey{}) {
 			return errRefused
 		}
 		owner, e := hex.DecodeString(a.ID)
@@ -75,7 +80,7 @@ func (s *Store) newBrowserMark(id string, now time.Time) (string, error) {
 		mark = binary.BigEndian.AppendUint64(mark, uint64(now.Add(browserLife).Unix())) // #nosec G115 -- a time after 1970; read back only within browserLife of now.
 		mark = append(mark, number[:]...)
 		mark = append(mark, s.factorMark(owner, a)...)
-		mark = append(mark, s.browserMAC("mark", mark)...)
+		mark = append(mark, s.browserMAC("mark", mark, page[:])...)
 		return nil
 	})
 	if e != nil {
@@ -87,7 +92,7 @@ func (s *Store) newBrowserMark(id string, now time.Time) (string, error) {
 // knownBrowser reads a mark. The signature is checked before anything is
 // looked up, so a made-up mark costs the same and answers the same whatever
 // it names.
-func (s *Store) knownBrowser(raw string, now time.Time) knownBrowser {
+func (s *Store) knownBrowser(raw string, page pageKey, now time.Time) knownBrowser {
 	if len(raw) != base64.RawURLEncoding.EncodedLen(markSize) {
 		return knownBrowser{}
 	}
@@ -97,7 +102,7 @@ func (s *Store) knownBrowser(raw string, now time.Time) knownBrowser {
 	}
 	var known knownBrowser
 	e = s.view(func(tx *bolt.Tx) error {
-		if !hmac.Equal(mark[markFactors:], s.browserMAC("mark", mark[:markFactors])) {
+		if !hmac.Equal(mark[markFactors:], s.browserMAC("mark", mark[:markFactors], page[:])) {
 			return errRefused
 		}
 		end := binary.BigEndian.Uint64(mark[markOwner:markEnd])
@@ -117,22 +122,23 @@ func (s *Store) knownBrowser(raw string, now time.Time) knownBrowser {
 	return known
 }
 
-// knownBrowserLocked reads the mark a request carried, if any.
-func (l *Lab) knownBrowserLocked(raw string) knownBrowser {
+// knownBrowserLocked reads the mark a request carried, if any, with the page
+// key it showed.
+func (l *Lab) knownBrowserLocked(raw string, page pageKey) knownBrowser {
 	if l.store == nil || raw == "" {
 		return knownBrowser{}
 	}
-	return l.store.knownBrowser(raw, l.now())
+	return l.store.knownBrowser(raw, page, l.now())
 }
 
-// rememberBrowserLocked gives the browser a new mark once it signed account id
-// in completely, in place of any it had. A browser that gets none only stays
-// unknown.
-func (l *Lab) rememberBrowserLocked(w http.ResponseWriter, id string) {
+// rememberBrowserLocked gives the browser of a session a new mark once it
+// signed account id in completely, in place of any it had. A browser that gets
+// none only stays unknown.
+func (l *Lab) rememberBrowserLocked(w http.ResponseWriter, id string, page pageKey) {
 	if l.store == nil {
 		return
 	}
-	mark, e := l.store.newBrowserMark(id, l.now())
+	mark, e := l.store.newBrowserMark(id, page, l.now())
 	if e != nil {
 		return
 	}

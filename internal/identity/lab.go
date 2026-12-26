@@ -68,8 +68,9 @@ type session struct {
 	replacing     bool
 	setupProved   bool // bootstrap or operator setup code shown for first enrollment
 	reauthUntil   time.Time
-	stepFailures  int    // wrong step-up codes in this session; see stepUpFailures
-	source        string // where the sign-in came from (Lab.source), for the activity record
+	stepFailures  int     // wrong step-up codes in this session; see stepUpFailures
+	source        string  // where the sign-in came from (Lab.source), for the activity record
+	page          pageKey // the browser page's own key, needed beside the cookie (ADR 0032)
 	// Passkey challenges given to this session (ADR 0022): to add one, and
 	// to confirm a change with one.
 	passkeyAdd, passkeyConfirm passkeyWaiting
@@ -415,13 +416,9 @@ func (l *Lab) nameAllowedLocked(source, name string) bool {
 	return l.attemptLocked("login:"+name+"@"+source, loginAttempts) && l.attemptLocked("login:"+name, loginNameAttempts)
 }
 
-func (l *Lab) login(ctx context.Context, username, password, previous string) (string, error) {
-	return l.loginFrom(ctx, "", "", username, password, previous)
-}
-
 // loginFrom checks a password that came from an address (source) and a
-// browser (its browserCookie, if any).
-func (l *Lab) loginFrom(ctx context.Context, source, browser, username, password, previous string) (string, error) {
+// browser: its page key, and its browserCookie, if any.
+func (l *Lab) loginFrom(ctx context.Context, source string, page pageKey, browser, username, password, previous string) (string, error) {
 	// Take a derive slot before recording the attempt: refused-for-capacity
 	// requests then create no per-name state, so attacker-chosen names can
 	// only be added at Argon2id speed.
@@ -436,7 +433,7 @@ func (l *Lab) loginFrom(ctx context.Context, source, browser, username, password
 	// 0028). Any other counts against its address first, so a refused address
 	// creates no per-name counter, and then against the name.
 	allowed := !l.closed
-	if own := l.knownBrowserLocked(browser); allowed && own.key != "" && own.name == username {
+	if own := l.knownBrowserLocked(browser, page); allowed && own.key != "" && own.name == username {
 		allowed = l.attemptLocked(own.key, loginAttempts)
 	} else if allowed {
 		allowed = l.addressAllowedLocked(source) && l.nameAllowedLocked(source, username)
@@ -453,8 +450,7 @@ func (l *Lab) loginFrom(ctx context.Context, source, browser, username, password
 	if a != nil {
 		hash, revision = a.password, a.revision
 	}
-	oldID, oldValid := tokenID(previous)
-	oldSession := l.sessions[oldID]
+	oldID, oldSession := l.previousLocked(previous, page)
 	l.mu.Unlock()
 	valid := hash.verify(password)
 	l.mu.Lock()
@@ -465,7 +461,7 @@ func (l *Lab) loginFrom(ctx context.Context, source, browser, username, password
 	// The browser's earlier session ended while the password was checked: by
 	// signing out or a change to its account, which this sign-in must not
 	// outrun, or by its own time limits, which are no reason to refuse.
-	overtaken := oldValid && oldSession != nil && l.sessions[oldID] != oldSession && l.ranOut(oldSession, l.now()) == nil
+	overtaken := oldSession != nil && l.sessions[oldID] != oldSession && l.ranOut(oldSession, l.now()) == nil
 	if !valid || a == nil || a.disabled || a.invited || a.passkeysOnly || a.revision != revision || l.closed || ctx.Err() != nil || overtaken {
 		// A refusal for an account is counted for the activity record; a name
 		// that is no account is counted without it, since it may be a password.
@@ -482,7 +478,7 @@ func (l *Lab) loginFrom(ctx context.Context, source, browser, username, password
 		l.refusedLocked(owner, source, step)
 		return "", errRefused
 	}
-	return l.issueLocked(username, source, previous)
+	return l.issueLocked(username, source, page, previous)
 }
 
 // noteLocked starts an entry for what s's person did, from where they signed in.
@@ -492,14 +488,14 @@ func (l *Lab) noteLocked(s *session, kind string) activityEntry {
 
 // issueLocked starts a session for username from source (Lab.source), in place
 // of the browser's previous one. Every entry about what the session does names
-// source.
-func (l *Lab) issueLocked(username, source, previous string) (string, error) {
+// source, and only the page key it starts with ever uses it.
+func (l *Lab) issueLocked(username, source string, page pageKey, previous string) (string, error) {
 	l.sweepLocked()
 	a := l.accounts[username]
-	if a == nil || a.disabled || l.closed {
+	if a == nil || a.disabled || l.closed || page == (pageKey{}) {
 		return "", errRefused
 	}
-	oldID, oldValid := tokenID(previous)
+	oldID, old := l.previousLocked(previous, page)
 	count := 0
 	for _, s := range l.sessions {
 		if s.username == username {
@@ -507,9 +503,9 @@ func (l *Lab) issueLocked(username, source, previous string) (string, error) {
 		}
 	}
 	total := len(l.sessions)
-	if oldValid && l.sessions[oldID] != nil {
+	if old != nil {
 		total--
-		if l.sessions[oldID].username == username {
+		if old.username == username {
 			count--
 		}
 	}
@@ -524,11 +520,11 @@ func (l *Lab) issueLocked(username, source, previous string) (string, error) {
 	if l.sessions[id] != nil {
 		return "", errRefused
 	}
-	if oldValid {
+	if old != nil {
 		l.forgetLocked(oldID)
 	}
 	c, cancel := context.WithCancelCause(context.Background())
-	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision, source: source}
+	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision, source: source, page: page}
 	if l.store != nil {
 		s.stage = "enroll"
 		if a.mfa {
@@ -545,7 +541,7 @@ func (l *Lab) change(ctx context.Context, id [32]byte, current, replacement stri
 		return errRefused
 	}
 	l.mu.Lock()
-	s := l.liveLocked(id, false)
+	s := l.liveLocked(id)
 	if s == nil || l.store != nil && l.readyLocked(id, true) != s {
 		l.mu.Unlock()
 		return errRefused
@@ -570,7 +566,7 @@ func (l *Lab) change(ctx context.Context, id [32]byte, current, replacement stri
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.liveLocked(id, false) != s || a.revision != revision || ctx.Err() != nil || l.store != nil && l.readyLocked(id, true) != s {
+	if l.liveLocked(id) != s || a.revision != revision || ctx.Err() != nil || l.store != nil && l.readyLocked(id, true) != s {
 		return errRefused
 	}
 	if l.store != nil {
@@ -589,7 +585,7 @@ func (l *Lab) change(ctx context.Context, id [32]byte, current, replacement stri
 	return nil
 }
 
-func (l *Lab) liveLocked(id [32]byte, touch bool) *session {
+func (l *Lab) liveLocked(id [32]byte) *session {
 	l.sweepLocked()
 	s := l.sessions[id]
 	if l.store != nil && s != nil {
@@ -598,9 +594,6 @@ func (l *Lab) liveLocked(id [32]byte, touch bool) *session {
 	}
 	if l.closed || s == nil || l.accounts[s.username].disabled {
 		return nil
-	}
-	if touch {
-		s.last = l.now()
 	}
 	return s
 }

@@ -47,6 +47,9 @@ make every earlier mark an unknown browser's, and so do a block and a deleted
 account. The browser that just set a new password gets a new mark, since it
 showed the old one and a factor.
 
+Since ADR 0032 the HMAC also covers the browser's page key, which other programs
+on the same host never see: the cookie alone is an unknown browser's.
+
 **It tells nobody whether a name exists.** The signature is checked before
 anything is looked up, so a made-up mark takes the same work whatever it names.
 A real one tells its own person's browser only what it knows.

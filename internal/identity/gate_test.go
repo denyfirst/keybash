@@ -307,6 +307,7 @@ func (d *device) call(method, path, body string) (int, []byte) {
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Keybash-Request", "1")
 	r.Header.Set("X-Keybash-CSRF", d.csrf)
+	showPageKey(r, "")
 	answer, e := d.client.Do(r)
 	if e != nil {
 		d.t.Fatalf("%s %s did not answer: %v", method, path, e)

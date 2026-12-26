@@ -140,7 +140,7 @@ func TestEveryCompleteSignInMakesAKnownBrowser(t *testing.T) {
 		t.Helper()
 		got := ""
 		if mark := c.cookies[browserCookie]; mark != nil {
-			got = f.s.knownBrowser(mark.Value, *f.now).name
+			got = f.s.knownBrowser(mark.Value, pageOf(c.page), *f.now).name
 		}
 		if got != name {
 			t.Fatalf("%s: the browser is known for %q, want %q", what, got, name)
@@ -249,7 +249,7 @@ func TestAKnownBrowserCountsOnItsOwn(t *testing.T) {
 	}
 	bob := mustLookup(t, f.s, "bob")
 	enrollFixture(t, f.s, "bob", *f.now)
-	mark, e := f.s.newBrowserMark(bob.ID, *f.now)
+	mark, e := f.s.newBrowserMark(bob.ID, pageOf(bobs.page), *f.now)
 	if e != nil {
 		t.Fatal("no mark for bob's browser")
 	}
@@ -268,7 +268,7 @@ func TestAKnownBrowserCountsOnItsOwn(t *testing.T) {
 // by name alone: there too, a known browser is not locked out.
 func TestAKnownBrowserOnALoopbackGateway(t *testing.T) {
 	f := newPasskeyLab(t, passkeyOrigin)
-	mark, e := f.s.newBrowserMark(mustLookup(t, f.s, "alice").ID, *f.now)
+	mark, e := f.s.newBrowserMark(mustLookup(t, f.s, "alice").ID, testPage, *f.now)
 	if e != nil {
 		t.Fatal("no mark for a signed-in browser")
 	}
@@ -277,10 +277,10 @@ func TestAKnownBrowserOnALoopbackGateway(t *testing.T) {
 		_ = f.l.nameAllowedLocked("", "alice")
 	}
 	f.l.mu.Unlock()
-	if _, e := f.l.loginFrom(context.Background(), "", "", "alice", alicePassword, ""); e != errLimited {
+	if _, e := f.l.loginFrom(context.Background(), "", testPage, "", "alice", alicePassword, ""); e != errLimited {
 		t.Fatalf("the name's limit did not hold: %v", e)
 	}
-	if _, e := f.l.loginFrom(context.Background(), "", mark, "alice", alicePassword, ""); e != nil {
+	if _, e := f.l.loginFrom(context.Background(), "", testPage, mark, "alice", alicePassword, ""); e != nil {
 		t.Fatalf("a known browser was locked out: %v", e)
 	}
 }
@@ -292,20 +292,20 @@ func TestABrowserMarkIsExact(t *testing.T) {
 	other := newPasskeyLab(t, passkeyOrigin)
 	now := *f.now
 	alice := mustLookup(t, f.s, "alice")
-	mark, e := f.s.newBrowserMark(alice.ID, now)
+	mark, e := f.s.newBrowserMark(alice.ID, testPage, now)
 	if e != nil {
 		t.Fatal("no mark for a signed-in browser")
 	}
-	known := f.s.knownBrowser(mark, now)
+	known := f.s.knownBrowser(mark, testPage, now)
 	if known.owner != alice.ID || known.name != "alice" || !strings.HasPrefix(known.key, "browser:") {
 		t.Fatalf("the mark is known as %+v", known)
 	}
-	if again, e := f.s.newBrowserMark(alice.ID, now); e != nil || again == mark || f.s.knownBrowser(again, now).key == known.key {
+	if again, e := f.s.newBrowserMark(alice.ID, testPage, now); e != nil || again == mark || f.s.knownBrowser(again, testPage, now).key == known.key {
 		t.Fatal("two browsers share one count")
 	}
 	unknown := func(what, raw string, at time.Time) {
 		t.Helper()
-		if got := f.s.knownBrowser(raw, at); got != (knownBrowser{}) {
+		if got := f.s.knownBrowser(raw, testPage, at); got != (knownBrowser{}) {
 			t.Fatalf("%s is a known browser: %+v", what, got)
 		}
 	}
@@ -328,12 +328,12 @@ func TestABrowserMarkIsExact(t *testing.T) {
 	unknown("a mark written another way", mark[:len(mark)-1]+string(alphabet[last^1]), now)
 
 	unknown("a mark past its 30 days", mark, now.Add(browserLife))
-	if f.s.knownBrowser(mark, now.Add(browserLife-time.Second)).key != known.key {
+	if f.s.knownBrowser(mark, testPage, now.Add(browserLife-time.Second)).key != known.key {
 		t.Fatal("a mark ended before its 30 days")
 	}
 	unknown("a mark from after now", mark, now.Add(-time.Minute))
 	// Another Keybash signs with another key, whatever account it names.
-	theirs, e := other.s.newBrowserMark(mustLookup(t, other.s, "alice").ID, now)
+	theirs, e := other.s.newBrowserMark(mustLookup(t, other.s, "alice").ID, testPage, now)
 	if e != nil {
 		t.Fatal("no mark from the other store")
 	}
@@ -351,7 +351,7 @@ func TestABrowserMarkIsExact(t *testing.T) {
 		setAccount(t, f.s, "alice", func(a *durableAccount) { set(a); a.Revision++ })
 		unknown("a mark from before "+what, mark, now)
 		if what == "a block" || what == "a lost phone" {
-			if _, e := f.s.newBrowserMark(alice.ID, now); e == nil {
+			if _, e := f.s.newBrowserMark(alice.ID, testPage, now); e == nil {
 				t.Fatalf("a mark was made after %s", what)
 			}
 		}
@@ -359,19 +359,19 @@ func TestABrowserMarkIsExact(t *testing.T) {
 	}
 	// Other changes keep it: a new role, or new recovery codes.
 	setAccount(t, f.s, "alice", func(a *durableAccount) { a.Recovery = a.Recovery[1:]; a.Revision++ })
-	if f.s.knownBrowser(mark, now).key != known.key {
+	if f.s.knownBrowser(mark, testPage, now).key != known.key {
 		t.Fatal("a change that is no new password or phone made the browser unknown")
 	}
 	// An account that is gone, though its name is taken again.
-	if _, e := f.s.newBrowserMark(strings.Repeat("0", 32), now); e == nil {
+	if _, e := f.s.newBrowserMark(strings.Repeat("0", 32), testPage, now); e == nil {
 		t.Fatal("a mark was made for no account")
 	}
 	if _, e := f.s.CreateAccount("bob", bobPassword); e != nil {
 		t.Fatal("fixture account failed")
 	}
 	bob, _, _ := enrollFixture(t, f.s, "bob", now)
-	bobs, e := f.s.newBrowserMark(bob.ID, now)
-	if e != nil || f.s.knownBrowser(bobs, now).name != "bob" || f.s.deleteAccount(alice.ID, bob.ID) != nil {
+	bobs, e := f.s.newBrowserMark(bob.ID, testPage, now)
+	if e != nil || f.s.knownBrowser(bobs, testPage, now).name != "bob" || f.s.deleteAccount(alice.ID, bob.ID) != nil {
 		t.Fatal("fixture deletion failed")
 	}
 	if _, e := f.s.CreateAccount("bob", bobPassword); e != nil {
@@ -405,10 +405,10 @@ func TestAMadeUpMarkLooksNothingUp(t *testing.T) {
 		return base64.RawURLEncoding.EncodeToString(append(owner, make([]byte, markSize-markOwner)...))
 	}
 	cost := func(raw string) float64 {
-		return testing.AllocsPerRun(50, func() { _ = f.s.knownBrowser(raw, now) })
+		return testing.AllocsPerRun(50, func() { _ = f.s.knownBrowser(raw, testPage, now) })
 	}
 	hers, nobodys := cost(made(alice)), cost(made(strings.Repeat("0", 32)))
-	real, e := f.s.newBrowserMark(alice, now)
+	real, e := f.s.newBrowserMark(alice, testPage, now)
 	if e != nil {
 		t.Fatal("no mark for a signed-in browser")
 	}
@@ -426,7 +426,7 @@ func TestANewPasswordForgetsOtherBrowsers(t *testing.T) {
 	two.signIn()
 	one.signIn()
 	known := func(c *passkeyClient) bool {
-		return c.cookies[browserCookie] != nil && f.s.knownBrowser(c.cookies[browserCookie].Value, *f.now).name == "alice"
+		return c.cookies[browserCookie] != nil && f.s.knownBrowser(c.cookies[browserCookie].Value, pageOf(c.page), *f.now).name == "alice"
 	}
 	if !known(one) || !known(two) {
 		t.Fatal("a complete sign-in made no known browser")
@@ -515,7 +515,7 @@ func TestASignInOutlivesTheSessionItReplaces(t *testing.T) {
 				l.mu.Lock()
 				clear(l.attempts)
 				l.refreshLocked("alice")
-				previous, e := l.issueLocked("alice", "", "")
+				previous, e := l.issueLocked("alice", "", testPage, "")
 				if e != nil {
 					l.mu.Unlock()
 					t.Fatal("fixture session refused")

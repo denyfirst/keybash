@@ -248,7 +248,8 @@ func (l *Lab) bootstrapHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 503)
 		return
 	}
-	raw, e := l.issueLocked(fields["username"], l.source(r), "")
+	page, _ := requestPageKey(r)
+	raw, e := l.issueLocked(fields["username"], l.source(r), page, "")
 	if e != nil {
 		identityError(w, e)
 		return
@@ -307,6 +308,9 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			// How a date is written, for these pages too.
 			serveAsset(w, "session-ends.mjs")
 			return
+		case "/page-key.mjs":
+			serveAsset(w, "page-key.mjs")
+			return
 		case "/auth.css":
 			serveAsset(w, "auth.css")
 			return
@@ -334,6 +338,13 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A sign-in without a page key would start a session nobody could use. It
+	// is refused before any attempt is counted or a password checked.
+	key, keyed := requestPageKey(r)
+	if signInPath(r) && !keyed {
+		refuse(w, 400)
+		return
+	}
 	if r.URL.Path == "/api/bootstrap" && r.Method == "POST" {
 		l.bootstrapHTTP(w, r)
 		return
@@ -360,7 +371,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			refuse(w, 400)
 			return
 		}
-		raw, e := l.loginFrom(r.Context(), l.source(r), cookieValue(r, browserCookie), fields["username"], fields["password"], requestToken(r))
+		raw, e := l.loginFrom(r.Context(), l.source(r), key, cookieValue(r, browserCookie), fields["username"], fields["password"], requestToken(r))
 		clear(fields)
 		if e != nil {
 			identityError(w, e)
@@ -371,12 +382,13 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The workspace is one document with a page per path; the script shows
-	// the part the path names. Loading a page counts as activity.
+	// the part the path names. Loading a page is no activity, since the cookie
+	// alone does it: the page says so itself (/api/session/use).
 	page := r.Method == "GET" && workspacePage(r.URL.Path)
 	id, valid := tokenID(requestToken(r))
 	l.mu.Lock()
-	s := l.liveLocked(id, page)
-	if !valid || s == nil {
+	s := l.liveLocked(id)
+	if !valid || s == nil || needsPageKey(r) && !s.page.is(key) {
 		l.mu.Unlock()
 		// A session page opened signed out, as from a bookmark, signs in first
 		// like any page; nothing about the account is looked at.
@@ -396,6 +408,13 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		l.forgetLocked(id)
 		l.mu.Unlock()
 		http.SetCookie(w, sessionCookie("", -1))
+		w.WriteHeader(204)
+		return
+	}
+	if r.URL.Path == "/api/session/use" && r.Method == "POST" {
+		// The person opened a page: the fifteen minutes start again.
+		s.last = l.now()
+		l.mu.Unlock()
 		w.WriteHeader(204)
 		return
 	}
@@ -521,7 +540,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		clear(fields)
 		if e == nil {
 			http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
-			l.rememberBrowserLocked(w, s.owner)
+			l.rememberBrowserLocked(w, s.owner, s.page)
 		}
 		l.mu.Unlock()
 		if e != nil {
@@ -544,7 +563,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		clear(fields)
 		if e == nil {
 			http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
-			l.rememberBrowserLocked(w, s.owner)
+			l.rememberBrowserLocked(w, s.owner, s.page)
 		}
 		l.mu.Unlock()
 		if e != nil {
@@ -783,7 +802,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		// Every browser this person used is unknown now, but for the one that
 		// just showed the old password and, within ten minutes, a factor.
 		l.mu.Lock()
-		l.rememberBrowserLocked(w, s.owner)
+		l.rememberBrowserLocked(w, s.owner, s.page)
 		l.mu.Unlock()
 		w.WriteHeader(204)
 	case r.URL.Path == "/api/mfa/reset" && r.Method == "POST":
@@ -813,7 +832,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		l.refreshLocked(name)
-		raw, e := l.issueLocked(name, source, "")
+		raw, e := l.issueLocked(name, source, s.page, "")
 		if e == nil {
 			newID, _ := tokenID(raw)
 			l.sessions[newID].stage = "ready"

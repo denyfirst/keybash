@@ -1,3 +1,4 @@
+import { pageKey, pageKeyMissing } from '/page-key.mjs';
 const $ = id => document.getElementById(id);
 const form = document.querySelector('form');
 const fields = [...document.querySelectorAll('input')];
@@ -16,7 +17,7 @@ async function request(path, method, body) {
   let reader;
   try {
     const response = await fetch(path, {method, credentials:'same-origin', cache:'no-store', signal:controller.signal,
-      headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-CSRF':csrf},
+      headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-Page-Key':pageKey(),'X-Keybash-CSRF':csrf},
       body:body === undefined ? undefined : JSON.stringify(body)});
     if (method !== 'GET' || response.status !== 200) {
       if (response.body) void response.body.cancel().catch(()=>{});
@@ -51,6 +52,8 @@ async function account() {
     if (response.status !== 200 || document.hidden) throw new Error('unavailable');
     const data=response.data;
     csrf = data.csrf; $('account').textContent = data.username;
+    // A page load is no use of the session by itself (ADR 0032).
+    if ((await request('/api/session/use','POST')).status !== 204) throw new Error('unavailable');
     if (!document.hidden) lock(false);
   } catch { $('notice').textContent = 'The session could not be checked. Reload the page.'; }
 }

@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { keepsOnlyItsKey, withKey } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 
 const config=JSON.parse(readFileSync(0,'utf8'));
@@ -34,7 +35,7 @@ try {
   const cookie=(await context.cookies()).find(c=>c.name==='__Host-keybash-session');
   assert(cookie?.secure&&cookie.httpOnly&&cookie.sameSite==='Strict');
   assert(!await page.evaluate(()=>document.cookie.includes('__Host-keybash-session')));
-  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+  await keepsOnlyItsKey(page);
   // An uncertain sign-out must leave a retry action and must not claim success.
   await page.route(config.Origin+'/api/session',route=>route.request().method()==='DELETE'?route.fulfill({status:503,body:'synthetic refusal'}):route.continue());
   await page.getByRole('button',{name:'Sign out',exact:true}).click();
@@ -66,7 +67,7 @@ try {
   await page.waitForFunction(()=>!document.getElementById('logout').disabled);
   await page.getByRole('button',{name:'Sign out',exact:true}).click();
   await page.waitForURL(config.Origin+'/login');
-  assert.equal((await page.request.get(config.Origin+'/api/session')).status(),401);
+  assert.equal((await page.request.get(config.Origin+'/api/session', { headers: await withKey(page) })).status(),401);
   await page.goto(config.Origin+'/');
   await page.waitForURL(config.Origin+'/login');
   assert.equal(await page.locator('#password').inputValue(),'');

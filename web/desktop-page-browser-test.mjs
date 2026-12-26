@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { keepsOnlyItsKey, signedIn } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 import { checkBarFits } from './bar-fit-check.mjs';
 
@@ -10,7 +11,7 @@ assert.equal(origin.protocol, 'https:'); assert.equal(origin.hostname, '127.0.0.
 assert.match(config.Record, /^[a-f0-9]{32}$/);
 const browser = await chromium.launch({ headless: true, ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
 const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } });
-await context.addCookies([{ name: config.Cookie, value: config.Value, url: config.Origin }]);
+await signedIn(context, config);
 await context.addInitScript(() => {
   globalThis.clipboardCalls = 0;
   Object.defineProperty(navigator, 'clipboard', { value: { readText() { clipboardCalls++; throw new Error('disabled'); }, writeText() { clipboardCalls++; throw new Error('disabled'); } } });
@@ -42,7 +43,7 @@ try {
   //    never comes says so. No session was asked for, so none was used up.
   stage = 'a slow network';
   //    It has a context of its own, as a test's clock is the whole context's.
-  const apart = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } }); await apart.addCookies([{ name: config.Cookie, value: config.Value, url: config.Origin }]);
+  const apart = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } }); await signedIn(apart, config);
   const slow = await apart.newPage(); const asked = [], opened0 = []; slow.on('pageerror', error => errors.push(error.name + ': ' + error.message));
   slow.on('request', r => { if (r.url().endsWith('/api/remote/open')) asked.push(r.url()); }); slow.on('websocket', socket => opened0.push(socket.url()));
   let drop; const dropped = new Promise(resolve => { drop = resolve; });
@@ -142,7 +143,7 @@ try {
   assert.ok(sockets.every(url => url === config.Origin.replace('https:', 'wss:') + '/api/remote/desktop'), 'a socket went elsewhere');
   assert.equal(await page.evaluate(() => clipboardCalls), 0, 'the clipboard was touched unasked');
   assert.deepEqual(await page.evaluate(() => policyViolations), []);
-  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  await keepsOnlyItsKey(page);
   assert.deepEqual(errors, []); assert.deepEqual(outbound, []); assert.deepEqual(addresses, []);
   console.log('Desktop page browser: module, proof, endings, start limit and changed server passed');
 } catch (error) {

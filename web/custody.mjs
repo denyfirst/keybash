@@ -1,6 +1,7 @@
 import { systems } from '/systems.mjs';
 import { clockGap, clockWords, sixDigits } from '/clock.mjs';
 import { dateText, momentText, utcDateText } from '/session-ends.mjs';
+import { pageKey, pageKeyMissing } from '/page-key.mjs';
 const $ = id => document.getElementById(id);
 let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '', myName = '';
 // Who this Keybash is for (ADR 0021), told to administrators only: 'ask'
@@ -87,7 +88,7 @@ async function request(path, method = 'GET', value, retried = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const headers = { 'X-Keybash-Request': '1' };
+    const headers = { 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey() };
     if (method !== 'GET') { headers['Content-Type'] = 'application/json'; headers['X-Keybash-CSRF'] = csrf; }
     const response = await fetch(path, { method, headers, body: value === undefined ? undefined : JSON.stringify(value), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
     serverGap = clockGap(response.headers.get('Date'), Date.now());
@@ -115,7 +116,7 @@ async function requestFile(path, limit, retried = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120000);
   try {
-    const headers = { 'X-Keybash-Request': '1', 'Content-Type': 'application/json', 'X-Keybash-CSRF': csrf };
+    const headers = { 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey(), 'Content-Type': 'application/json', 'X-Keybash-CSRF': csrf };
     const response = await fetch(path, { method: 'POST', headers, body: '{}', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
     if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(); return requestFile(path, limit, true); }
     if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status });
@@ -240,6 +241,7 @@ function stepUp() {
 }
 function errorMessage(error) {
   if (error.status === 'cancelled') return 'Confirmation cancelled. Nothing changed.';
+  if (error.status === 'no-storage') return pageKeyMissing;
   if (error.status === 'ended') return 'Too many wrong codes: this session was closed. Sign in again.';
   if (error.status === 'passkey-unused') return 'No passkey was used, so nothing changed.';
   if (error.status === 'passkey-name') return 'This browser does not allow passkeys for this name. Use your password and authentication code.';
@@ -4036,7 +4038,7 @@ async function loadPage() {
 async function go(path) {
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   if (location.pathname !== path) history.pushState(null, '', path);
-  showPage(true); window.scrollTo(0, 0);
+  showPage(true); window.scrollTo(0, 0); inUse();
   await loadPage();
 }
 document.addEventListener('click', event => {
@@ -4047,7 +4049,12 @@ document.addEventListener('click', event => {
   event.preventDefault(); setMenu(false);
   void run(() => go(url.pathname));
 });
-window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { showPage(true); void run(loadPage); } });
+window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { showPage(true); inUse(); void run(loadPage); } });
+// The person opened a page, which starts the fifteen minutes again. Pages say
+// so themselves: a page load needs the cookie alone, so it counts for nothing
+// (ADR 0032), and neither do the questions pages ask on their own. A session
+// that ended is told by what the page asks next.
+function inUse() { void request('/api/session/use', 'POST').catch(() => {}); }
 async function loadAccount() {
   const data = await request('/api/session');
   if (typeof data?.username !== 'string' || !/^[a-z0-9._-]{1,64}$/.test(data.username) || typeof data.csrf !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(data.csrf) || !['enroll', 'challenge', 'ready'].includes(data.stage) || !Object.hasOwn(access, data.role)) throw new Error('invalid session');
@@ -4056,7 +4063,7 @@ async function loadAccount() {
   if (typeof data.passkeys !== 'boolean' || typeof data.passkeysOnly !== 'boolean' || data.passkeysOnly && !data.passkeys) throw new Error('invalid session');
   passkeysOffered = data.passkeys; if (passkeysOffered) document.body.dataset.passkeys = ''; else delete document.body.dataset.passkeys;
   passkeysOnlyMine = data.passkeysOnly;
-  csrf = data.csrf; role = data.role; myName = data.username; useMode = data.mode ?? ''; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username;
+  csrf = data.csrf; inUse(); role = data.role; myName = data.username; useMode = data.mode ?? ''; for (const id of ['account', 'account-name', 'focus-account']) $(id).textContent = data.username;
   // A new copy's administrator answers one question before anything else:
   // the page shows it alone, like the phone's setup, and cannot be skipped.
   const asking = data.stage === 'ready' && useMode === 'ask', ready = data.stage === 'ready' && !asking;
@@ -4469,12 +4476,14 @@ void run(async () => {
       try { fieldWaits = await PublicKeyCredential.isConditionalMediationAvailable?.() === true; } catch { fieldWaits = false; }
       waitInField();
     }
-  } else await loadAccount();
+  } else { try { await loadAccount(); } catch (error) { signedOut(error); } }
 });
+// The server knows no session for this page: it signs in again.
+function signedOut(error) { if (error.status !== 401) throw error; clearAll(); location.replace('/login'); }
 setInterval(() => {
   if (busy || !csrf || document.visibilityState !== 'visible' || !$('recovery')?.hidden) return;
   void run(async () => {
     try { const data = await request('/api/session'); if (data.csrf !== csrf) throw new Error('session changed'); }
-    catch (error) { if (error.status === 401) { clearAll(); location.replace('/login'); } else throw error; }
+    catch (error) { signedOut(error); }
   });
 }, 30000);

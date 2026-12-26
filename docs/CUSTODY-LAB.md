@@ -87,7 +87,8 @@ budgets and KDF two-slot cap remain process-local; a restart
 resets those limits but never the durable factor replay/budget state.
 
 Ready sessions expire after 15 idle minutes/eight absolute hours; status reads
-do not extend idle. Sessions/CSRF material are memory-only and die on restart.
+and page loads do not extend idle, and a page says itself that the person
+opened it (ADR 0032). Sessions/CSRF material are memory-only and die on restart.
 Live operations recheck durable account identity/revision, and a one-second
 sweep cancels changed cached generations. Password/factor/recovery changes
 revoke previous sessions. Expired, canceled, corrupted or stale work cannot
@@ -244,8 +245,8 @@ null, malformed Unicode and trailing values. Bodies are bounded/read-deadlined
 before the session mutex; key parsing/KDF use bounded slots outside it. Secret
 responses stop on observed session cancellation, but bytes already delivered
 cannot be retracted. The loopback/numeric exact Host, TLS 1.3, exact Origin,
-custom request header, CSRF, secure HttpOnly SameSite Strict host cookie,
-no-store, self-only CSP and fixed public errors remain enforced.
+custom request header, page key, CSRF, secure HttpOnly SameSite Strict host
+cookie, no-store, self-only CSP and fixed public errors remain enforced.
 
 A person without an SSH key can have one made here
 (`POST /api/credentials/generate {"name","username"}`, a ready session like any
@@ -348,7 +349,10 @@ runs `TestCustodyLinuxPrivateProvisioning` and
 `TestOperatorLinuxInitBootstrapAndOfflineRecovery`; portable tests do not prove
 Linux permission behavior. `TestBrowserDurableCustody` uses Edge locally and
 Chromium in required CI, including restart/replay, DOM labels, fresh proof,
-failure handling, cookies, and absence of external/secret URL requests/storage.
+failure handling, cookies, and absence of external/secret URL requests or of
+anything in storage but the page key. `TestBrowserPageKey` shows in a real
+browser that a program on another port of the same address receives the session
+cookie and opens nothing with it.
 `FuzzCustodyFields` gets two million executions with a hard timeout in CI.
 See `VERIFICATION.md` for deliberate sabotage and adversarial self-review.
 

@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { keepsOnlyItsKey, withKey } from './page-key-check.mjs';
 import { createHmac } from 'node:crypto';
 import { createInterface } from 'node:readline';
 
@@ -55,9 +56,9 @@ try {
 
   stage = 'the server\'s account';
   // An account on the desktop with its password, with alice on it (ADR 0010).
-  const state = await (await account.request.get(config.Origin + '/api/session')).json();
-  const headers = { Origin: config.Origin, 'X-Keybash-Request': '1', 'X-Keybash-CSRF': state.csrf };
-  const users = await (await account.request.get(config.Origin + '/api/users')).json();
+  const state = await (await account.request.get(config.Origin + '/api/session', { headers: await withKey(account) })).json();
+  const headers = await withKey(account, { Origin: config.Origin, 'X-Keybash-CSRF': state.csrf });
+  const users = await (await account.request.get(config.Origin + '/api/users', { headers: await withKey(account) })).json();
   const made = await account.request.post(config.Origin + '/api/servers/' + config.Target + '/accounts', { headers, data: { kind: 'password', username: 'synthetic-user', secret: config.Secret, people: users.self } });
   assert.equal(made.status(), 200); const connection = await made.json();
 
@@ -108,7 +109,7 @@ try {
   await page.locator('#notice').filter({ hasText: /^You were signed out of Keybash, so this session ended\.$/ }).waitFor({ timeout: 15000 });
   assert.equal(await page.locator('#status').textContent(), 'Session ended');
   assert.deepEqual(await page.evaluate(() => { const c = document.getElementById('screen-canvas'); return [c.width, c.height]; }), [0, 0], 'the desktop\'s picture stayed');
-  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  await keepsOnlyItsKey(page);
   assert.deepEqual(errors, []); assert.deepEqual(outbound, []); assert.deepEqual(urls, []);
   console.log('Native desktop: sign-up, second factor, saved password, the peer\'s desktop, input at the peer and sign-out passed');
 } catch (error) {
