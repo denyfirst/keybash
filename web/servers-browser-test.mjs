@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { withKey } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { checkBackdrop, checkWayMoves } from './backdrop-check.mjs';
@@ -94,7 +95,7 @@ try {
   assert.match(await page.locator('#account-user-hint').textContent(), /^The name you type to sign in on Build box, for example root or deploy\. It must already exist there\.$/);
   // alice is the only person who may be put on it, so she is ticked already.
   assert.deepEqual(await page.locator('#account-people .role-option strong').allTextContents(), ['alice (you)']); assert(await page.locator('#account-people input').isChecked());
-  assert.deepEqual(await (await page.request.get(config.Origin + '/api/access')).json(), [], 'the administrator reaches a server before an account lists her');
+  assert.deepEqual(await (await page.request.get(config.Origin + '/api/access', { headers: await withKey(page) })).json(), [], 'the administrator reaches a server before an account lists her');
   // Each kind says what it is, the chosen one looks chosen, and the button says what it does.
   const look = kind => page.locator(`#account-kind [data-kind=${kind}]`).evaluate(element => getComputedStyle(element).backgroundColor);
   assert.equal(await page.locator('#account-submit').textContent(), 'Make the key'); assert(await page.locator('#account-secret-field').isHidden(), 'a key made here asked for a password');
@@ -379,7 +380,7 @@ try {
   await page.unroute(config.Origin + '/api/access');
   // The server list's terms are checked whole as well: one for someone not on
   // the account, or one with nothing set, is refused, and no account shows.
-  const list = await (await page.request.get(config.Origin + '/api/servers', { headers: { 'X-Keybash-Request': '1' } })).json();
+  const list = await (await page.request.get(config.Origin + '/api/servers', { headers: await withKey(page) })).json();
   // Each account comes once, with the IDs of those on a server in its row.
   const firstOn = view => view.accounts.find(a => a.id === view.servers.find(s => s.id === buildID).accounts[0]);
   for (const bad of [{ person: 'f'.repeat(32), blocked: true }, { person: firstOn(list).people[0] }]) {
@@ -1253,7 +1254,7 @@ try {
   // The list is checked whole: each account named by exactly the servers it
   // is on, and a key, or one waiting, on terminals alone. A list that does not fit is
   // refused, and no account shows.
-  const shape = await (await page.request.get(config.Origin + '/api/servers', { headers: { 'X-Keybash-Request': '1' } })).json();
+  const shape = await (await page.request.get(config.Origin + '/api/servers', { headers: await withKey(page) })).json();
   const kb = shape.accounts.find(a => a.username === 'kbtest'), side = shape.servers.find(s => s.name === 'Side');
   assert.deepEqual(kb.servers.map(p => p.server).sort(), shape.servers.filter(s => s.accounts.includes(kb.id)).map(s => s.id).sort());
   const unnamed = structuredClone(shape); unnamed.servers.find(s => s.id === side.id).accounts = [];
@@ -1588,7 +1589,7 @@ try {
   // A request is checked whole: only waiting and running ones come, running
   // only once approved, and End only while running. One the page shows
   // first, so the refusals below are not of a shape it never draws.
-  const shown = await page.evaluate(async () => (await fetch('/api/requests')).json());
+  const shown = await page.evaluate(async headers => (await fetch('/api/requests', { headers })).json(), await withKey(page));
   assert.deepEqual(shown.requests, [], 'settled requests are still sent to the page');
   const nowSec = Math.floor(Date.now() / 1000);
   const good = { id: 'c'.repeat(32), account: kbAccount, username: 'kbtest', servers: [{ name: 'Desk', protocol: 'rdp' }], reaches: 2, person: 'd'.repeat(32), person_name: 'carol',

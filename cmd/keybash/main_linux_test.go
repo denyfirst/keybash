@@ -16,6 +16,9 @@ import (
 	"github.com/denyfirst/keybash/internal/identity"
 )
 
+// pageKey is the browser page's own key in these tests (X-Keybash-Page-Key).
+const pageKey = "Synthetic-page-key-of-one-browser-000000000"
+
 func TestOperatorLinuxInitBootstrapAndOfflineRecovery(t *testing.T) {
 	base := t.TempDir()
 	data, keys := filepath.Join(base, "data"), filepath.Join(base, "keys")
@@ -59,6 +62,7 @@ func TestOperatorLinuxInitBootstrapAndOfflineRecovery(t *testing.T) {
 	r.Header.Set("Origin", "https://127.0.0.1:8443")
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Keybash-Request", "1")
+	r.Header.Set("X-Keybash-Page-Key", pageKey)
 	w := httptest.NewRecorder()
 	lab.ServeHTTP(w, r)
 	if w.Code != 204 {
@@ -124,6 +128,7 @@ func TestOperatorLinuxInitBootstrapAndOfflineRecovery(t *testing.T) {
 		r.Header.Set("Origin", "https://127.0.0.1:8443")
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Keybash-Request", "1")
+		r.Header.Set("X-Keybash-Page-Key", pageKey)
 		if cookie != nil {
 			r.AddCookie(cookie)
 		}
@@ -198,6 +203,7 @@ func TestOperatorLinuxBackupKeyRecoveryAndRestore(t *testing.T) {
 	r.Header.Set("Origin", "https://127.0.0.1:8443")
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Keybash-Request", "1")
+	r.Header.Set("X-Keybash-Page-Key", pageKey)
 	w := httptest.NewRecorder()
 	lab.ServeHTTP(w, r)
 	_ = lab.Close()

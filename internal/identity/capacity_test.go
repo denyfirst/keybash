@@ -39,7 +39,7 @@ func capacityOwner(t *testing.T, l *Lab, store *Store, name, record string) (*cu
 		l.mu.Unlock()
 		t.Fatal("capacity account refresh failed")
 	}
-	raw, err := l.issueLocked(name, "", "")
+	raw, err := l.issueLocked(name, "", testPage, "")
 	if err != nil {
 		l.mu.Unlock()
 		t.Fatal("capacity session fixture failed")
@@ -123,9 +123,9 @@ func TestRemoteCapacityConcurrentAdmissionAndExpiry(t *testing.T) {
 func TestRemoteCapacityPreProofSocketsAndLiveLease(t *testing.T) {
 	server := httptest.NewUnstartedServer(nil)
 	origin := "https://" + server.Listener.Addr().String()
-	l, store, alice, record, _ := remoteFixtureWithLimits(t, origin, sessionlimits.Limits{Total: 2, PerOwner: 1})
-	bob, _ := capacityOwner(t, l, store, "bob", record)
-	carol, _ := capacityOwner(t, l, store, "carol", record)
+	l, store, alice, record, _ := remoteFixtureWithLimits(t, origin, sessionlimits.Limits{Total: 4, PerOwner: 2})
+	bob, bobs := capacityOwner(t, l, store, "bob", record)
+	carol, carols := capacityOwner(t, l, store, "carol", record)
 	server.Config.Handler = l
 	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	server.StartTLS()
@@ -141,13 +141,14 @@ func TestRemoteCapacityPreProofSocketsAndLiveLease(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	dial := func(c *custodyClient, allow bool) *websocket.Conn {
+	const open, full, refused = 101, 503, 403
+	dial := func(c *custodyClient, want int) *websocket.Conn {
 		t.Helper()
 		socket, response, err := websocket.Dial(ctx, strings.Replace(origin, "https:", "wss:", 1)+"/api/remote/socket", &websocket.DialOptions{HTTPClient: server.Client(), HTTPHeader: http.Header{"Origin": []string{origin}, "Cookie": []string{c.cookie.String()}}})
 		if response != nil && response.Body != nil {
 			defer response.Body.Close()
 		}
-		if allow {
+		if want == open {
 			if err != nil {
 				t.Fatal("valid configured pre-proof socket refused")
 			}
@@ -156,17 +157,25 @@ func TestRemoteCapacityPreProofSocketsAndLiveLease(t *testing.T) {
 		if socket != nil {
 			socket.CloseNow()
 		}
-		if err == nil || response == nil || response.StatusCode != 503 || response.Header.Get("X-Keybash-Capacity") != "full" {
+		if err == nil || response == nil || response.StatusCode != want || (response.Header.Get("X-Keybash-Capacity") == "full") != (want == full) {
 			t.Fatal("excess pre-proof socket accepted or busy state lost")
 		}
 		return nil
 	}
-	first := dial(alice, true)
+	// Her one lease is in use, so nothing of hers waits for a socket: the
+	// cookie alone takes no place.
+	dial(alice, refused)
+	grantFixture(t, alice, record)
+	first := dial(alice, open)
 	defer first.CloseNow()
-	dial(alice, false)
-	second := dial(bob, true)
-	defer second.CloseNow()
-	dial(carol, false)
+	defer dial(alice, open).CloseNow()
+	dial(alice, full)
+	dial(bob, refused)
+	grantFixture(t, bob, bobs)
+	grantFixture(t, carol, carols)
+	defer dial(bob, open).CloseNow()
+	defer dial(bob, open).CloseNow()
+	dial(carol, full)
 	select {
 	case <-active.Done():
 		t.Fatal("capacity refusal canceled a live lease")
@@ -175,7 +184,7 @@ func TestRemoteCapacityPreProofSocketsAndLiveLease(t *testing.T) {
 	first.CloseNow()
 	for deadline := time.Now().Add(time.Second); ; {
 		l.mu.Lock()
-		released := l.remote.sockets[owner] == 0
+		released := l.remote.sockets[owner] == 1
 		l.mu.Unlock()
 		if released {
 			break
@@ -185,8 +194,7 @@ func TestRemoteCapacityPreProofSocketsAndLiveLease(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	third := dial(carol, true)
-	defer third.CloseNow()
+	defer dial(carol, open).CloseNow()
 }
 
 func TestRemoteCapacityRejectsInvalidConstructorAndBrowserOverrides(t *testing.T) {
@@ -205,4 +213,35 @@ func TestRemoteCapacityRejectsInvalidConstructorAndBrowserOverrides(t *testing.T
 	if json.Unmarshal(c.expect("GET", "/api/remote/capacity", "", 200).Body.Bytes(), &result) != nil || result.Total != 1 || l.remote.limits.PerOwner != 1 {
 		t.Fatal("browser changed operator capacity")
 	}
+}
+
+// A socket opens only for a lease the session itself was given, has not used
+// and still has time for (ADR 0032).
+func TestOnlyAWaitingLeaseOpensASocket(t *testing.T) {
+	l := fixture(t)
+	now := time.Now()
+	own, other := [32]byte{1}, [32]byte{2}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.now = func() time.Time { return now }
+	for what, one := range map[string]struct {
+		lease *remoteLease
+		opens bool
+	}{
+		"a waiting lease": {&remoteLease{session: own, expires: now.Add(time.Second)}, true},
+		"no lease":        {nil, false},
+		"another's lease": {&remoteLease{session: other, expires: now.Add(time.Second)}, false},
+		"a used lease":    {&remoteLease{session: own, expires: now.Add(time.Second), active: true}, false},
+		"a lease run out": {&remoteLease{session: own, expires: now}, false},
+	} {
+		leases := map[[32]byte]*remoteLease{}
+		if one.lease != nil {
+			leases[[32]byte{3}] = one.lease
+		}
+		l.remote = &remoteConfig{leases: leases}
+		if l.leaseWaitingLocked(own) != one.opens {
+			t.Errorf("%s: a socket opens is not %v", what, one.opens)
+		}
+	}
+	l.remote = nil
 }

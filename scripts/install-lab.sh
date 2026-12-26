@@ -207,11 +207,13 @@ for unit in ${enabled}; do
   systemctl is-active --quiet "${unit}"
   test "$(systemctl is-enabled "${unit}")" = enabled
 done
+# Every request but a page's carries the browser's own page key (ADR 0032).
+page_key='Synthetic-page-key-of-one-browser-000000000'
 # Verified HTTPS through the test authority, then the printed bootstrap code.
 status="$(curl --silent --show-error --cacert "${work}/tls/ca.pem" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)"
 test "${status}" = 200
 status="$(curl --silent --show-error --cacert "${work}/tls/ca.pem" -o /dev/null -w '%{http_code}' \
-  -H 'Origin: https://127.0.0.1:8443' -H 'X-Keybash-Request: 1' -H 'Content-Type: application/json' \
+  -H 'Origin: https://127.0.0.1:8443' -H 'X-Keybash-Request: 1' -H "X-Keybash-Page-Key: ${page_key}" -H 'Content-Type: application/json' \
   --data "{\"code\":\"${bootstrap}\",\"username\":\"installlab\",\"password\":\"Install lab synthetic passphrase 42!\"}" \
   https://127.0.0.1:8443/api/bootstrap)"
 test "${status}" = 204
@@ -358,7 +360,7 @@ snapshot() {
 serves() { test "$(curl --silent --show-error --cacert "${work}/tls/ca.pem" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/login)" = 200; }
 signs_in() {
   status="$(curl --silent --show-error --cacert "${work}/tls/ca.pem" -o /dev/null -w '%{http_code}' \
-    -H 'Origin: https://127.0.0.1:8443' -H 'X-Keybash-Request: 1' -H 'Content-Type: application/json' \
+    -H 'Origin: https://127.0.0.1:8443' -H 'X-Keybash-Request: 1' -H "X-Keybash-Page-Key: ${page_key}" -H 'Content-Type: application/json' \
     --data '{"username":"installlab","password":"Install lab synthetic passphrase 42!"}' https://127.0.0.1:8443/api/session)"
   test "${status}" = 204
 }
@@ -710,7 +712,7 @@ echo 'A new install with no server file starts inside its named networks, and an
 gate_install_ok scripts/install.sh || gate_failed 'an install behind a gate does not answer at the address people open'
 bootstrap="$(sed -n 's/^Bootstrap code (first account, valid 15 minutes): \([A-Za-z0-9_-]\{43\}\)$/\1/p' "${work}/install.out")"
 through_gate_post() {
-  through_gate -H "Origin: $1" -H 'X-Keybash-Request: 1' -H 'Content-Type: application/json' --data "$3" "https://keybash.lan$2"
+  through_gate -H "Origin: $1" -H 'X-Keybash-Request: 1' -H "X-Keybash-Page-Key: ${page_key}" -H 'Content-Type: application/json' --data "$3" "https://keybash.lan$2"
 }
 first_account="{\"code\":\"${bootstrap}\",\"username\":\"installlab\",\"password\":\"Install lab synthetic passphrase 42!\"}"
 sign_in='{"username":"installlab","password":"Install lab synthetic passphrase 42!"}'

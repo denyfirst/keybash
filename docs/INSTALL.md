@@ -38,9 +38,14 @@ the installer refuses there before it changes anything (ADR 0031).
 
 ## Step by step
 
-For a **fresh** machine with one of these systems, systemd and cgroup v2. The
-installer writes over no file, service or account; it checks everything first
-and stops without touching anything when something is wrong.
+For a **fresh** machine with one of these systems, systemd and cgroup v2. Give
+Keybash a machine of its own: a browser sends a host's cookies to every program
+on it, whatever the port. Keybash's sessions need more than the cookie
+(ADR 0032), but another program there could still sign people out, or show a
+page that looks like Keybash's.
+
+The installer writes over no file, service or account; it checks everything
+first and stops without touching anything when something is wrong.
 
 ### 1. Build the stage, as an ordinary user, not root
 

@@ -73,7 +73,7 @@ func (l *Lab) remoteDesktop(w http.ResponseWriter, r *http.Request) {
 	if l.remote != nil {
 		browser = l.remote.rdp
 	}
-	allowed := ok && s != nil && browser != nil && l.serversLocked(s)
+	allowed := ok && s != nil && browser != nil && l.serversLocked(s) && l.leaseWaitingLocked(id)
 	capacityFull := allowed && !l.reserveRemoteSocketLocked(s.owner)
 	l.mu.Unlock()
 	if capacityFull {

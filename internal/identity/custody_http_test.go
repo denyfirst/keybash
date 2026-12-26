@@ -19,6 +19,7 @@ type custodyClient struct {
 	l      *Lab
 	cookie *http.Cookie
 	csrf   string
+	page   string // its page key; "" is testPageKey
 }
 
 func (c *custodyClient) call(method, path, body string) *httptest.ResponseRecorder {
@@ -30,6 +31,7 @@ func (c *custodyClient) call(method, path, body string) *httptest.ResponseRecord
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Keybash-Request", "1")
 	r.Header.Set("X-Keybash-CSRF", c.csrf)
+	showPageKey(r, c.page)
 	if c.cookie != nil {
 		r.AddCookie(c.cookie)
 	}
@@ -347,6 +349,7 @@ func TestCustodyStrictFieldsAndSlowBodyIsolation(t *testing.T) {
 	r.Header.Set("X-Keybash-Request", "1")
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Keybash-CSRF", c.csrf)
+	showPageKey(r, c.page)
 	r.AddCookie(c.cookie)
 	r.Body = &startedBody{ReadCloser: r.Body, started: started}
 	go func() { defer close(done); l.ServeHTTP(httptest.NewRecorder(), r) }()

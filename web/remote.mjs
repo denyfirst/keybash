@@ -1,8 +1,9 @@
 import { followEnd } from './session-ends.mjs';
 import { opening } from './opening.mjs';
+import { pageKey } from './page-key.mjs';
 export const ownedRemote = Boolean(document.body.dataset.ownedRemote);
 async function json(path, method='GET', body, csrf='') {
-  const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-CSRF':csrf},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+  const response=await fetch(path,{method,headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-Page-Key':pageKey(),'X-Keybash-CSRF':csrf},body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
   if(response.status===503&&response.headers.get('X-Keybash-Capacity')==='full')throw Object.assign(new Error('capacity'),{code:'capacity'});
   if(response.status===429)throw Object.assign(new Error('rate'),{code:'rate'});
   if(!response.ok||response.headers.get('Content-Type')!=='application/json; charset=utf-8')throw new Error('refused');
@@ -113,13 +114,13 @@ export function nameSession(kind){
    if(typeof row?.name!=='string'||!row.name||row.name.length>160||typeof row.username!=='string'||!row.username||row.username.length>128)return;
    base=`${row.name} · ${kind}`;document.getElementById('tab-name').textContent=`${row.username}@${row.name}`;opening.name(row.name,row.username);title();}});
 }
-// A session page's choices are kept with the account on the server; the page
-// stores nothing itself. How its desktops open on a scaled screen ("auto",
+// A session page's choices are kept with the account on the server, never in
+// the browser. How its desktops open on a scaled screen ("auto",
 // "smooth" or "sharp") and how far they zoom, and its terminals' text size,
 // each a percentage of its page's steps.
 async function savePreference(path,body){
  const session=await json('/api/session');if(session.stage!=='ready'||!/^[A-Za-z0-9_-]{43}$/.test(session.csrf??''))throw new Error('session refused');
- const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-CSRF':session.csrf},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
+ const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Keybash-Request':'1','X-Keybash-Page-Key':pageKey(),'X-Keybash-CSRF':session.csrf},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});
  if(response.status!==204)throw new Error('refused');
 }
 export const savePicture=picture=>savePreference('/api/preferences/picture',{picture});

@@ -5,6 +5,7 @@
 
 import { endingMessage, remoteErrorMessage } from './remote.mjs';
 import { opening } from './opening.mjs';
+import { pageKey } from './page-key.mjs';
 import { watchConnection, cutOff, lostMessage } from './connection.mjs';
 
 const CHUNK = 32 * 1024;
@@ -16,7 +17,7 @@ const kinds = new Set(['dir', 'file', 'link', 'other']);
 const reasons = new Set(['exists', 'missing', 'denied', 'not-empty', 'too-large', 'not-allowed', 'failed', 'cancelled']);
 
 async function api(path, method = 'GET', body = undefined, csrf = '') {
-  const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-Keybash-Request': '1', 'X-Keybash-CSRF': csrf }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) });
+  const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey(), 'X-Keybash-CSRF': csrf }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (response.status === 503 && response.headers.get('X-Keybash-Capacity') === 'full') throw Object.assign(new Error('capacity'), { code: 'capacity' });
   if (response.status === 429) throw Object.assign(new Error('rate'), { code: 'rate' });
   if (!response.ok || response.headers.get('Content-Type') !== 'application/json; charset=utf-8') throw new Error('refused');

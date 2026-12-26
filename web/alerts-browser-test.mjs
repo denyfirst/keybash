@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { withKey } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 // The Alerts page (ADR 0024, part 3): Telegram and e-mail set up through
@@ -35,10 +36,10 @@ function otp(counter = Math.floor(seconds / 30), seed) {
 }
 async function fixture(action) { const response = await page.request.post(config.Origin + '/__fixture/' + action, { headers: { 'X-Fixture-Control': config.Control } }); assert.equal(response.status(), 200, action); seconds = (await response.json()).Unix; }
 async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled && !document.body.hasAttribute('data-busy')); }
-async function session() { return (await page.request.get(config.Origin + '/api/session')).json(); }
+async function session() { return (await page.request.get(config.Origin + '/api/session', { headers: await withKey(page) })).json(); }
 async function api(path, data, method = 'POST') {
   const state = await session();
-  return page.request.fetch(config.Origin + path, { method, headers: { Origin: config.Origin, 'X-Keybash-Request': '1', 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }, data: JSON.stringify(data) });
+  return page.request.fetch(config.Origin + path, { method, headers: await withKey(page, { Origin: config.Origin, 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }), data: JSON.stringify(data) });
 }
 const menu = () => page.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page));
 const text = async id => (await page.locator('#' + id).textContent()).trim();

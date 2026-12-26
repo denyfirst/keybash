@@ -259,7 +259,8 @@ func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 503)
 		return
 	}
-	raw, e := l.issueLocked(fields["username"], source, requestToken(r))
+	page, _ := requestPageKey(r)
+	raw, e := l.issueLocked(fields["username"], source, page, requestToken(r))
 	if e != nil {
 		identityError(w, e)
 		return
@@ -315,7 +316,8 @@ func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 503)
 		return
 	}
-	raw, e := l.issueLocked(fields["username"], source, requestToken(r))
+	page, _ := requestPageKey(r)
+	raw, e := l.issueLocked(fields["username"], source, page, requestToken(r))
 	if e != nil {
 		identityError(w, e)
 		return
@@ -324,6 +326,6 @@ func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
 	l.sessions[newID].stage = "ready"
 	l.sessions[newID].reauthUntil = l.now().Add(freshProof)
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
-	l.rememberBrowserLocked(w, l.sessions[newID].owner)
+	l.rememberBrowserLocked(w, l.sessions[newID].owner, page)
 	w.WriteHeader(204)
 }

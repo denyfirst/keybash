@@ -383,6 +383,7 @@ func TestAuditorReachesNoServer(t *testing.T) {
 	}
 	bob, b := f.person("bob", roleUser)
 	record := accountFixture(t, f.l, f.target.ID, "bob", "Synthetic remote password", b.ID)
+	grantFixture(t, bob, record)
 	for _, path := range []string{"/api/remote/socket", "/api/remote/desktop"} {
 		if socket(bob, path) != 101 {
 			t.Fatalf("a user's %s was refused", path)
@@ -390,7 +391,6 @@ func TestAuditorReachesNoServer(t *testing.T) {
 	}
 	bob.expect("GET", "/remote/rdp/"+record, "", 200)
 	bob.expect("GET", "/api/installation", "", 403)
-	grantFixture(t, bob, record)
 	// The same person as an auditor: every server route refuses, even with
 	// their name still on the account (set here behind the store's back).
 	setRole(t, f.store, "bob", roleAuditor)
@@ -406,12 +406,20 @@ func TestAuditorReachesNoServer(t *testing.T) {
 		bob.expect(route[0], route[1], route[2], 403)
 	}
 	bob.expect("GET", "/remote/rdp/"+record, "", 404)
+	// A lease that waits, so the sockets answer for the role and not for it.
+	f.l.mu.Lock()
+	auditor, _ := tokenID(bob.cookie.Value)
+	f.l.remote.leases[[32]byte{1}] = &remoteLease{session: auditor, owner: b.ID, account: record, target: f.target.ID, expires: f.l.now().Add(time.Minute), cancel: func(error) {}}
+	f.l.mu.Unlock()
 	for _, path := range []string{"/api/remote/socket", "/api/remote/desktop"} {
 		if socket(bob, path) != 403 {
 			t.Fatalf("an auditor opened %s", path)
 		}
 	}
 	f.l.mu.Lock()
+	if !f.l.leaseWaitingLocked(auditor) {
+		t.Error("the sockets were refused for want of a lease")
+	}
 	id, _ := tokenID(bob.cookie.Value)
 	_, e := f.l.grantRemoteLocked(id, record)
 	f.l.mu.Unlock()

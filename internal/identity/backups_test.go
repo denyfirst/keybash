@@ -742,6 +742,7 @@ func TestALargeCopyDownloadsWholeOverASlowLink(t *testing.T) {
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Keybash-Request", "1")
 	request.Header.Set("X-Keybash-CSRF", f.alice.csrf)
+	showPageKey(request, f.alice.page)
 	request.AddCookie(f.alice.cookie)
 	response, e := server.Client().Do(request)
 	if e != nil {

@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { signedIn } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 
 // A connection lost without a word, for a terminal, a desktop and Files
@@ -9,7 +10,7 @@ const config = JSON.parse(readFileSync(0, 'utf8'));
 for (const address of [config.Origin, config.Gateway]) assert.equal(new URL(address).hostname, '127.0.0.1');
 const browser = await chromium.launch({ headless: true, args: ['--disable-3d-apis'], ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
 const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
-await context.addCookies([{ name: config.Cookie, value: config.Value, url: config.Origin }]);
+await signedIn(context, config);
 const errors = [];
 context.on('page', page => page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`)));
 

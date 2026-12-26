@@ -267,10 +267,11 @@ copy reached by its address refuses every one of them, and `/api/setup` and
 
 Choices made while building them:
 
-- **The sign-in challenge** lives in a `__Host-` cookie for two minutes. It
-  is used once, and only from the address it was given to. A browser asking
-  again replaces its own. At most eight wait from one address and 256 in
-  all, and past either bound the answer is to wait.
+- **The sign-in challenge** lives in a `__Host-` cookie for two minutes. It is
+  used once, and only from the address it was given to and by the page that
+  asked for it (ADR 0032). A browser asking again replaces its own. At most
+  eight wait from one address and 256 in all, and past either bound the answer
+  is to wait.
 - **Without a challenge in time,** a sign-in is refused before anything is
   counted or looked up.
 - **The limits:** a passkey sign-in counts against its address first, then

@@ -188,7 +188,8 @@ trust boundary.
   edition: it is a Business candidate (ADR 0020; ADR 0025, withdrawn).
 - The first account is created only with a one-time secret given to the local
   administrator. There is no default password and no open registration.
-- Secure, HttpOnly, SameSite cookies, CSRF protection, sign-in rate limits and
+- Secure, HttpOnly, SameSite cookies, a page key beside them (ADR 0032), CSRF
+  protection, sign-in rate limits and
   protection against session fixation.
 - The WebSocket upgrade checks authentication and the exact Origin. A session
   is bound to one user and connection; any ticket is short-lived, single-use

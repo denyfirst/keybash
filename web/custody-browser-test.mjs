@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { keepsOnlyItsKey, withKey } from './page-key-check.mjs';
 import { readFileSync, statSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { checkBackdrop } from './backdrop-check.mjs';
@@ -25,8 +26,8 @@ function otp(counter = Math.floor(seconds / 30), key32 = seed) {
 }
 async function fixture(action) { const response = await page.request.post(config.Origin + '/__fixture/' + action, { headers: { 'X-Fixture-Control': config.Control } }); assert.equal(response.status(), 200); seconds = (await response.json()).Unix; }
 async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled); }
-async function session() { return (await page.request.get(config.Origin + '/api/session')).json(); }
-async function api(path, data, method = 'POST') { const state = await session(); return page.request.fetch(config.Origin + path, { method, headers: { Origin: config.Origin, 'X-Keybash-Request': '1', 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }, data }); }
+async function session() { return (await page.request.get(config.Origin + '/api/session', { headers: await withKey(page) })).json(); }
+async function api(path, data, method = 'POST') { const state = await session(); return page.request.fetch(config.Origin + path, { method, headers: await withKey(page, { Origin: config.Origin, 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }), data }); }
 async function login() { await page.locator('#username').fill(config.Username); await page.locator('#password').fill(config.Password); await page.locator('#signin button[type=submit]').click(); await page.waitForURL(config.Origin + '/'); await settled(); }
 async function lapse() { for (let i = 0; i < 10; i++) await fixture('tick'); } // past the ten-minute fresh window
 // The code goes by itself as its sixth digit arrives; the field takes it with no click first.
@@ -48,7 +49,7 @@ try {
   // Until the second factor is done the page is its card alone: no menu, and Sign out under the card.
   const alone = async () => { assert(!(await page.locator('.rail').isVisible()) && !(await page.locator('.topbar').isVisible()), 'the menu shows before the second factor'); assert(await page.locator('#focus-logout').isVisible(), 'no Sign out under the card'); assert.equal(await page.locator('#focus-account').textContent(), await page.locator('#account').textContent()); };
   await alone(); await checkBackdrop(page, 'print', 'the authenticator setup');
-  assert.equal((await page.request.get(config.Origin + '/api/access')).status(), 403, 'a password-only session listed servers');
+  assert.equal((await page.request.get(config.Origin + '/api/access', { headers: await withKey(page) })).status(), 403, 'a password-only session listed servers');
   await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); seed = await page.locator('#seed').textContent(); assert.match(seed, /^[A-Z2-7]{32}$/); await settled();
   // The QR code is the server's drawing of this seed, module for module, with a
   // four-module quiet margin; a repeated request shows the same seed.
@@ -128,7 +129,7 @@ try {
   assert.deepEqual(await schemes(), ['light', 'light', 'light'], 'the page came back without its scheme chosen');
   assert.equal(await page.locator('#rail-collapse').getAttribute('aria-expanded'), 'false');
   assert(await page.locator('.rail-item[data-page=account]').isVisible(), 'the collapsed menu lost its pages'); assert.equal(await page.locator('.rail-item[data-page=account]').textContent(), 'Your account');
-  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0, 'the look was kept in the browser');
+  await keepsOnlyItsKey(page, 'the look was kept in the browser');
   looked = lookSaved(); await page.locator('#rail-collapse').click(); await looked;
   assert.equal(await page.evaluate(() => document.documentElement.dataset.menu ?? null), null);
   looked = lookSaved(); await scheme('.topbar', 'system').click(); await looked;
@@ -192,7 +193,7 @@ try {
   const downloaded = page.waitForEvent('download');
   await copyRow.getByRole('button', { name: /^Download/ }).click(); await stepUp(otp());
   const file = await downloaded; assert.equal(file.suggestedFilename(), copyName);
-  const savedBytes = readFileSync(await file.path()), listed = (await (await page.request.get(config.Origin + '/api/backups')).json()).copies;
+  const savedBytes = readFileSync(await file.path()), listed = (await (await page.request.get(config.Origin + '/api/backups', { headers: await withKey(page) })).json()).copies;
   assert.equal(statSync(await file.path()).size, listed[0].size, 'the download is not the whole copy'); assert(savedBytes.includes('keybash-custody-backup-v1'), 'the download is not a backup file');
   await page.locator('#notice').filter({ hasText: `Downloaded ${copyName}` }).waitFor(); await settled();
   await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await page.locator('#activity-panel').waitFor({ state: 'visible' }); await settled();
@@ -265,21 +266,21 @@ try {
   // The browser is known for 30 days (ADR 0028), also once signed out.
   const known = async () => (await context.cookies()).find(c => c.name === '__Host-keybash-browser');
   const mark = await known(), days = (mark?.expires - Date.now() / 1000) / 86400; assert(mark?.secure && mark.httpOnly && mark.sameSite === 'Strict' && days > 29 && days < 30.1, 'a signed-in browser is not known for 30 days');
-  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0); assert.equal(await page.evaluate(() => document.cookie), '');
+  await keepsOnlyItsKey(page); assert.equal(await page.evaluate(() => document.cookie), '');
   await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login'); assert.equal((await known())?.value, mark.value, 'signing out forgot the browser'); await login(); await page.locator('#challenge').waitFor({ state: 'visible' }); await settled();
   await alone(); await checkBackdrop(page, 'print', 'the code page'); await page.locator('#focus-logout').click(); await page.waitForURL(config.Origin + '/login'); await login(); await page.locator('#challenge').waitFor({ state: 'visible' });
-  assert.equal((await page.request.get(config.Origin + '/api/access')).status(), 403);
+  assert.equal((await page.request.get(config.Origin + '/api/access', { headers: await withKey(page) })).status(), 403);
   // The code is typed straight into the six boxes, with no click into them, and
   // goes by itself as the sixth digit arrives.
   await fixture('tick'); assert.equal(await page.evaluate(() => document.activeElement.id), 'factor-code', 'the code needs a click first');
   await page.keyboard.type(otp()); await page.locator('#vault').waitFor({ state: 'visible' }); await settled();
-  await fixture('restart'); assert.equal((await page.request.get(config.Origin + '/api/session')).status(), 401, 'restart retained session');
+  await fixture('restart'); assert.equal((await page.request.get(config.Origin + '/api/session', { headers: await withKey(page) })).status(), 401, 'restart retained session');
   await page.goto(config.Origin + '/login'); await login(); await page.locator('#factor-code').fill(otp()); await page.locator('#notice').filter({ hasText: 'Not accepted' }).waitFor(); await settled();
   // The gateway dates every answer, and with clocks that agree a refusal
   // blames no clock. About four minutes behind, as the maintainer's test VM
   // was (269 s) after its host slept, it says so; 250 s keeps clear of the
   // half minute where four minutes round to five.
-  assert.match((await page.request.get(config.Origin + '/api/session')).headers().date ?? '', /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/, 'the gateway sent no Date');
+  assert.match((await page.request.get(config.Origin + '/api/session', { headers: await withKey(page) })).headers().date ?? '', /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/, 'the gateway sent no Date');
   assert.equal(await clockSays(), '', 'agreeing clocks were blamed');
   await skew(-250); await page.locator('#factor-code').fill(otp(Math.floor(seconds / 30) + 7)); await page.locator('#notice').filter({ hasText: '4 minutes behind' }).waitFor(); await settled();
   assert.match(await page.locator('#notice').textContent(), /^Not accepted, or your session ended\. Check the code, and sign in again if needed\. The Keybash server’s clock/); assert.equal(await clockSays(), '4 minutes behind'); await skew(null);
@@ -329,8 +330,8 @@ try {
   assert.equal(await page.locator('h1').textContent(), 'Activity'); assert.deepEqual(await page.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page)), ['activity', 'account']);
   await page.locator('.activity-entry').first().waitFor(); assert(await page.locator('#activity-broken').isHidden(), 'the record says it broke');
   assert.match((await page.locator('.activity-sentence').allTextContents()).join('\n'), /invited invitee/, 'the auditor could not read who was invited');
-  assert.equal((await page.request.get(config.Origin + '/api/access')).status(), 403, 'an auditor reached servers');
-  assert.equal((await page.request.get(config.Origin + '/api/users')).status(), 403, 'an auditor listed accounts');
+  assert.equal((await page.request.get(config.Origin + '/api/access', { headers: await withKey(page) })).status(), 403, 'an auditor reached servers');
+  assert.equal((await page.request.get(config.Origin + '/api/users', { headers: await withKey(page) })).status(), 403, 'an auditor listed accounts');
   // A reset of an active account: its dialog says to sign in as usual, and the
   // person does so with their own password, then sets up a new phone with the
   // code, pasted with spaces around it.
@@ -373,7 +374,7 @@ try {
   await fixture('tick'); await recover(otp(Math.floor(seconds / 30), resetSeed));
   await page.waitForURL(config.Origin + '/'); await page.locator('#vault').waitFor({ state: 'visible' }); await settled(); assert.equal(await page.locator('h1').textContent(), 'Activity');
   await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login');
-  assert.equal((await page.request.post(config.Origin + '/api/session', { headers: { Origin: config.Origin, 'X-Keybash-Request': '1', 'Content-Type': 'application/json' }, data: { username: 'invitee', password: inviteePassword } })).status(), 401, 'the forgotten password still signs in');
+  assert.equal((await page.request.post(config.Origin + '/api/session', { headers: await withKey(page, { Origin: config.Origin, 'Content-Type': 'application/json' }), data: { username: 'invitee', password: inviteePassword } })).status(), 401, 'the forgotten password still signs in');
   // The switch under the boxes asks for a recovery code, and back again.
   await login(); const challenge = page.locator('#challenge'); await challenge.locator('.code-switch').click();
   assert.deepEqual(await challenge.evaluate(card => [card.dataset.code, document.activeElement.id, document.getElementById('factor-code').inputMode]), ['recovery', 'factor-code', 'text']);

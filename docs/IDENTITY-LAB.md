@@ -34,7 +34,13 @@ The appearance follows the existing Denyfirst dark palette and restrained red.
 - Mutation endpoints require the exact Origin and a custom request header;
   logout/password change additionally require a per-session CSRF proof derived
   with standard HMAC-SHA256 from a random instance key and the session digest.
-  No CORS allowance, arbitrary redirect, URL token or browser storage.
+  No CORS allowance, arbitrary redirect or URL token. The browser stores one
+  thing, the page key (ADR 0032): 32 random bytes it made itself.
+- Every `/api/` request but a socket's, and every mutation, also carries that
+  page key in `X-Keybash-Page-Key`. A session belongs to the key its sign-in
+  came with, and only its SHA-256 is kept. The cookie with no key, another one,
+  two, or one not in its exact form is answered as signed out, and changes
+  nothing.
 - JSON has a 16 KiB raw ceiling, two exact unique string fields, no unknown or
   duplicate/case-alias fields, no null/coercion/trailing value, <=1024 bytes per
   decoded field and valid UTF-8/scalar escapes. Unpaired surrogates are refused
@@ -54,12 +60,14 @@ The appearance follows the existing Denyfirst dark palette and restrained red.
 - Fresh 256-bit opaque session tokens; only SHA-256 token digests are stored.
   `__Host-` Secure/HttpOnly/SameSite=Strict cookie, Path=/, no Domain. Duplicate,
   malformed, forged and revoked cookies cannot select a session. Successful
-  sign-in rotates the current browser session; no client-selected session ID.
+  sign-in rotates the current browser session, which its cookie and page key
+  together name; no client-selected session ID.
 - At most eight sessions per account and 128 overall; capacity exhaustion
   refuses instead of evicting another browser. Idle expiry is 15 minutes and
-  absolute expiry eight hours. Explicit account-page navigation renews idle
-  activity; account status/output polling does not. A one-second background
-  sweep cancels expired contexts even without another HTTP request.
+  absolute expiry eight hours. The page renews idle activity when the person
+  opens it, with both secrets (`POST /api/session/use`); loading a page alone
+  and account status/output polling do not. A one-second background sweep
+  cancels expired contexts even without another HTTP request.
 - Logout cancels only its own session. A password change checks the current
   password and session CSRF, replaces the account hash and cancels all sessions
   of that account, preserving other accounts. Account revision and live-session
@@ -79,17 +87,19 @@ The appearance follows the existing Denyfirst dark palette and restrained red.
 
 Unit tests measure successful Unicode authentication, independent salts and
 exact password bytes, wrong/unknown/cross-account refusal, owner isolation,
-rotation, cookie/Origin/TLS/CSRF controls, strict/malformed input and quotas,
-positive activity renewal, non-renewing status, idle/absolute/background expiry,
-password change, stale derivation and close. The JSON fuzz target performs no
-KDF; required CI completes two million executions with a hard timeout.
+rotation, cookie/page-key/Origin/TLS/CSRF controls, strict/malformed input and
+quotas, positive activity renewal, non-renewing status,
+idle/absolute/background expiry, password change, stale derivation and close.
+The JSON fuzz target performs no KDF; required CI completes two million
+executions with a hard timeout.
 
 Tagged browser tests use synthetic accounts and an isolated self-signed fixture
 only. Edge locally and Chromium in CI exercise denied login, password clearing,
 cookie policy, protected navigation, password change, old-password refusal,
-logout, malformed account responses, uncertain logout and untouched storage.
-Synthetic values enter the browser harness through stdin, never URL, process
-arguments, environment or diagnostic output. No listener remains after testing.
+logout, malformed account responses, uncertain logout and storage that holds
+the page key alone. Synthetic values enter the browser harness through stdin,
+never URL, process arguments, environment or diagnostic output. No listener
+remains after testing.
 
 ## Next identity gates
 

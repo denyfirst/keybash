@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { withKey } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 // Passkeys on the pages (ADR 0022 part 2), with Chromium's virtual
@@ -67,7 +68,7 @@ const buttonOnly = (page, on) => page.evaluate(on => localStorage.setItem('fixtu
 const shot = async (page, name) => { if (process.env.KEYBASH_PASSKEY_SHOTS) await page.screenshot({ path: `${process.env.KEYBASH_PASSKEY_SHOTS}/${name}.png` }); };
 const said = page => page.locator('#notice').textContent();
 // A request from the page itself: only the browser resolves keybash.test.
-const session = page => page.evaluate(async () => { const r = await fetch('/api/session', { headers: { 'X-Keybash-Request': '1' } }); return r.ok ? r.json() : r.status; });
+const session = async page => page.evaluate(async headers => { const r = await fetch('/api/session', { headers }); return r.ok ? r.json() : r.status; }, await withKey(page));
 async function open(page, name) { await page.locator(`.rail-item[data-page=${name}]`).click(); await page.waitForURL(new RegExp(`/${name}$`)); await settled(page); }
 const rows = page => page.locator('#passkey-list .passkey .record-name').allTextContents();
 async function addPasskey(page, name) {
@@ -205,7 +206,7 @@ try {
   assert.equal(other.url(), config.Origin + '/login');
 
   stage = 'reset access says so';
-  const made = await page.evaluate(async csrf => (await fetch('/api/users', { method: 'POST', headers: { 'X-Keybash-Request': '1', 'X-Keybash-CSRF': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'bob', role: 'user' }) })).status, (await session(page)).csrf);
+  const made = await page.evaluate(async headers => (await fetch('/api/users', { method: 'POST', headers, body: JSON.stringify({ username: 'bob', role: 'user' }) })).status, await withKey(page, { 'X-Keybash-CSRF': (await session(page)).csrf, 'Content-Type': 'application/json' }));
   assert.equal(made, 200);
   await open(page, 'users'); await page.locator('.person', { hasText: 'bob' }).getByRole('link', { name: 'Open' }).click(); await settled(page);
   await page.locator('#person-card').getByRole('button', { name: 'New code', exact: true }).waitFor();

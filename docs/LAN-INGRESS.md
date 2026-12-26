@@ -49,10 +49,11 @@ keybash serve-remote-lab ... \
   each person behind it has at most 64 requests open at once.
 - **Every request.** The lab checks the client address against the same
   networks and the `Host` header against the exact origin, so a different name
-  for the same address (DNS rebinding) is refused. The existing TLS 1.3, Origin,
-  CSRF, `__Host-` cookie and Fetch-metadata checks are unchanged. Every
-  response carries `Strict-Transport-Security: max-age=31536000` (browsers
-  ignore it for an address origin).
+  for the same address (DNS rebinding) is refused. The existing TLS 1.3,
+  Origin, CSRF, `__Host-` cookie, page key (ADR 0032) and Fetch-metadata checks
+  are unchanged. Every response carries
+  `Strict-Transport-Security: max-age=31536000` (browsers ignore it for an
+  address origin).
 - **Password guessing.** Sign-in attempts from one source are limited to 30
   per minute across all the names it tries, and to five per minute for any
   one name. A name is also limited to 30 per minute across all sources. One

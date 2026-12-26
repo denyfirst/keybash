@@ -2,6 +2,7 @@
 // loopback TLS. This file is not included in the embedded runtime asset list.
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import { withKey } from './page-key-check.mjs';
 import {readFileSync} from 'node:fs';
 import {createHmac} from 'node:crypto';
 
@@ -39,7 +40,7 @@ try {
   await account.locator('#setup-password').fill(config.Password);
   await account.locator('#bootstrap button').click();
   await account.waitForURL(config.Origin + '/'); await settle();
-  assert.equal((await account.request.get(config.Origin + '/api/access')).status(), 403);
+  assert.equal((await account.request.get(config.Origin + '/api/access', { headers: await withKey(account) })).status(), 403);
   stage = 'MFA';
   await account.locator('#begin-enroll').click();
   await account.locator('#seed-panel').waitFor({state: 'visible'});
@@ -53,9 +54,9 @@ try {
   // The demo's one server gets an account with the demo person on it, as
   // the Servers page does (ADR 0010); signing in has just proved both factors.
   stage = 'sample account';
-  const state = await (await account.request.get(config.Origin + '/api/session')).json();
-  const headers = {Origin: config.Origin, 'X-Keybash-Request': '1', 'X-Keybash-CSRF': state.csrf};
-  const self = (await (await account.request.get(config.Origin + '/api/users')).json()).self;
+  const state = await (await account.request.get(config.Origin + '/api/session', { headers: await withKey(account) })).json();
+  const headers = await withKey(account, {Origin: config.Origin, 'X-Keybash-CSRF': state.csrf});
+  const self = (await (await account.request.get(config.Origin + '/api/users', { headers: await withKey(account) })).json()).self;
   const made = await account.request.post(config.Origin + '/api/servers/' + config.SSH + '/accounts', {headers, data: {kind: 'password', username: 'synthetic-user', secret: config.SSHSecret, people: self}});
   assert.equal(made.status(), 200);
   const connections = {ssh: (await made.json()).id};

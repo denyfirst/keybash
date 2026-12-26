@@ -280,6 +280,13 @@ func TestTheDesktopRefusesWithoutItsProof(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	good := http.Header{"Origin": []string{origin}, "Cookie": []string{c.cookie.String()}}
+	if socket, err := dialDesktop(ctx, server, origin, good); err == nil {
+		_ = socket.CloseNow()
+		t.Error("the socket opened with no lease waiting")
+	}
+	// None of these redeems the lease, so one lease serves them all, and
+	// then opens its one desktop below.
+	raw := grantFixture(t, c, record)
 	for name, header := range map[string]http.Header{
 		"no session":     {"Origin": []string{origin}},
 		"another origin": {"Origin": []string{"https://attacker.invalid"}, "Cookie": []string{c.cookie.String()}},
@@ -293,9 +300,6 @@ func TestTheDesktopRefusesWithoutItsProof(t *testing.T) {
 			t.Errorf("%s: the socket opened", name)
 		}
 	}
-	// None of these redeems the lease, so one lease serves them all, and
-	// then opens its one desktop below.
-	raw := grantFixture(t, c, record)
 	for name, first := range map[string]func(raw string) (websocket.MessageType, []byte){
 		"the guacd proof": func(raw string) (websocket.MessageType, []byte) {
 			return websocket.MessageText, []byte(inputJSON(map[string]string{"csrf": c.csrf, "lease": raw}))
@@ -327,7 +331,8 @@ func TestTheDesktopRefusesWithoutItsProof(t *testing.T) {
 	if worker.calls.Load() != 0 {
 		t.Fatalf("%d proxies started without their proof", worker.calls.Load())
 	}
-	// A lease opens one desktop, once.
+	// A lease opens one desktop, once, though another waits.
+	grantFixture(t, c, record)
 	for i := range 2 {
 		socket, err := dialDesktop(ctx, server, origin, good)
 		if err != nil {

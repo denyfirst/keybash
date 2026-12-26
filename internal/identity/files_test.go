@@ -267,13 +267,22 @@ func TestFilesSocketTakesOnlyAFilesLease(t *testing.T) {
 			t.Fatalf("the socket answered %q", data)
 		}
 	}
+	// With no lease waiting, the cookie alone opens no socket (ADR 0032).
+	conn, response, e := websocket.Dial(ctx, strings.Replace(f.origin, "https:", "wss:", 1)+"/api/remote/files-socket", &websocket.DialOptions{HTTPClient: f.https.Client(), HTTPHeader: http.Header{"Origin": []string{f.origin}, "Cookie": []string{f.bob.cookie.String()}}})
+	if e == nil {
+		conn.CloseNow()
+		t.Fatal("a socket opened with no lease")
+	}
+	if response == nil || response.StatusCode != 403 {
+		t.Fatalf("a socket with no lease answered %v", response)
+	}
 	refused(f.socket(ctx, "/api/remote/files-socket", f.lease("/api/remote/open", 200)))
 	refused(f.socket(ctx, "/api/remote/socket", f.lease("/api/remote/files", 200)))
 	if f.worker.files.Load() != 0 || f.worker.terminals.Load() != 0 {
 		t.Fatal("a lease of the other kind started a worker")
 	}
 
-	conn := f.socket(ctx, "/api/remote/files-socket", f.lease("/api/remote/files", 200))
+	conn = f.socket(ctx, "/api/remote/files-socket", f.lease("/api/remote/files", 200))
 	_, data, e := conn.Read(ctx)
 	var ready struct{ Type, Mode, Server, Account, Host, System string }
 	if e != nil || json.Unmarshal(data, &ready) != nil || ready.Type != "ready" || ready.Mode != "both" || ready.Server != "Build" || ready.Account != "deploy" || ready.System != "" || strings.Contains(string(data), `"system"`) {
@@ -317,6 +326,7 @@ func TestFilesLeaseIsCheckedAgainAtRedeem(t *testing.T) {
 	f.setFiles("off")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	f.lease("/api/remote/open", 200) // a terminal's still waits, so the socket opens
 	conn := f.socket(ctx, "/api/remote/files-socket", lease)
 	if _, data, e := conn.Read(ctx); e == nil {
 		t.Fatalf("a lease from before the switch went off answered %q", data)

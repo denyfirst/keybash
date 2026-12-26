@@ -47,14 +47,19 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.serveDurable(w, r)
 		return
 	}
+	key, keyed := requestPageKey(r)
 	if r.URL.Path == "/api/session" && r.Method == http.MethodPost {
+		if !keyed {
+			refuse(w, http.StatusBadRequest)
+			return
+		}
 		fields, ok := readInput(w, r, "username", "password")
 		if !ok || !usernameInput(fields["username"]) || !passwordInput(fields["password"]) {
 			refuse(w, http.StatusBadRequest)
 			return
 		}
 		previous := requestToken(r)
-		raw, err := l.loginFrom(r.Context(), l.source(r), "", fields["username"], fields["password"], previous)
+		raw, err := l.loginFrom(r.Context(), l.source(r), key, "", fields["username"], fields["password"], previous)
 		clear(fields)
 		if err != nil {
 			identityError(w, err)
@@ -65,7 +70,7 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		assets := map[string]string{"/login": "auth-login.html", "/auth.mjs": "auth.mjs", "/auth.css": "auth.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
+		assets := map[string]string{"/login": "auth-login.html", "/auth.mjs": "auth.mjs", "/page-key.mjs": "page-key.mjs", "/auth.css": "auth.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
 		if name := assets[r.URL.Path]; name != "" {
 			serveAsset(w, name)
 			return
@@ -73,8 +78,8 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	id, valid := tokenID(requestToken(r))
 	l.mu.Lock()
-	s := l.liveLocked(id, r.URL.Path == "/" && r.Method == http.MethodGet)
-	if !valid || s == nil {
+	s := l.liveLocked(id)
+	if !valid || s == nil || needsPageKey(r) && !s.page.is(key) {
 		l.mu.Unlock()
 		if r.URL.Path == "/" && r.Method == http.MethodGet {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -93,6 +98,12 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.forgetLocked(id)
 		l.mu.Unlock()
 		http.SetCookie(w, sessionCookie("", -1))
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.URL.Path == "/api/session/use" && r.Method == http.MethodPost {
+		s.last = l.now()
+		l.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}

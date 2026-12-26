@@ -119,7 +119,7 @@ func TestBrowserDesktopPage(t *testing.T) {
 		}
 		l.ServeHTTP(w, r)
 	}))
-	config, _ := json.Marshal(struct{ Origin, Record, Cookie, Value, Control string }{origin, record, f.alice.cookie.Name, f.alice.cookie.Value, control})
+	config, _ := json.Marshal(struct{ Origin, Record, Cookie, Value, PageKey, Control string }{origin, record, f.alice.cookie.Name, f.alice.cookie.Value, testPageKey, control})
 	command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", "desktop-page-browser-test.mjs")) // #nosec G204 -- fixed synthetic browser driver and stdin-only fixture data.
 	command.Stdin = bytes.NewReader(config)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr

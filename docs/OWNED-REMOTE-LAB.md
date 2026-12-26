@@ -66,8 +66,10 @@ owner and eight overall. Failed/closed setup consumes the capability too.
 
 A terminal's WebSocket upgrade uses the exact fixed `/api/remote/socket` path
 and a desktop's `/api/remote/desktop`, each with the secure HttpOnly cookie and
-exact Origin after the common TLS 1.3, loopback, Host and canonical-URL
-checks. No token is accepted in URLs, query strings, storage or subprotocol
+exact Origin after the common TLS 1.3, loopback, Host and canonical-URL checks.
+A browser cannot send the page key there (ADR 0032), so a socket opens only
+while a capability that session was given waits unused: the cookie alone takes
+no place. No token is accepted in URLs, query strings, storage or subprotocol
 headers. Before ANY worker/parser/dial starts, one bounded first frame must
 supply CSRF plus capability within five seconds: on the terminal socket a text
 frame of exactly those two fields, on the desktop socket IronRDP's RDCleanPath

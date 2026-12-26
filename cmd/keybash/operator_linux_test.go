@@ -186,6 +186,7 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-Keybash-Request", "1")
 		request.Header.Set("X-Keybash-CSRF", csrf)
+		request.Header.Set("X-Keybash-Page-Key", pageKey)
 		response, err := client.Do(request)
 		if err != nil {
 			t.Fatal("configured CLI HTTP failed")

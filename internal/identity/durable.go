@@ -92,14 +92,14 @@ func (l *Lab) roleLocked(s *session) string {
 // serversLocked: an auditor reaches no server and holds no key or password.
 func (l *Lab) serversLocked(s *session) bool { return l.roleLocked(s) != roleAuditor }
 func (l *Lab) readyLocked(id [32]byte, fresh bool) *session {
-	s := l.liveLocked(id, false)
+	s := l.liveLocked(id)
 	if s == nil || l.store == nil || s.stage != "ready" || s.owner != l.accounts[s.username].id || s.revision != l.accounts[s.username].revision || fresh && !l.now().Before(s.reauthUntil) {
 		return nil
 	}
 	return s
 }
 func (l *Lab) finishFactorLocked(id [32]byte, code string) (string, error) {
-	s := l.liveLocked(id, false)
+	s := l.liveLocked(id)
 	if s == nil || s.stage != "challenge" || !l.attemptLocked("mfa:"+s.username, factorAttempts) {
 		return "", errRefused
 	}
@@ -110,7 +110,7 @@ func (l *Lab) finishFactorLocked(id [32]byte, code string) (string, error) {
 	}
 	name, passwordProof, source := s.username, s.created, s.source
 	l.forgetLocked(id)
-	raw, e := l.issueLocked(name, source, "")
+	raw, e := l.issueLocked(name, source, s.page, "")
 	if e != nil {
 		return "", e
 	}
@@ -122,7 +122,7 @@ func (l *Lab) finishFactorLocked(id [32]byte, code string) (string, error) {
 	return raw, nil
 }
 func (l *Lab) confirmEnrollmentLocked(id [32]byte, code string) (string, recoveryCodes, error) {
-	s := l.liveLocked(id, false)
+	s := l.liveLocked(id)
 	if s == nil || s.stage != "enroll" || s.pendingSeed == "" || !s.replacing && !s.setupProved || s.replacing && !l.now().Before(s.reauthUntil) || !l.attemptLocked("mfa:"+s.username, factorAttempts) {
 		return "", nil, errRefused
 	}
@@ -147,7 +147,7 @@ func (l *Lab) confirmEnrollmentLocked(id [32]byte, code string) (string, recover
 	}
 	source := s.source
 	l.refreshLocked(name) // revokes all old generations, including setup cookies
-	raw, e := l.issueLocked(name, source, "")
+	raw, e := l.issueLocked(name, source, s.page, "")
 	if e != nil {
 		return "", nil, e
 	}

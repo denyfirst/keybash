@@ -43,9 +43,10 @@ var passkeyAlgorithms = []int{passkeyEdDSA, passkeyES256, passkeyRS256}
 // passkeyWaiting is a challenge given out and not yet used.
 type passkeyWaiting struct {
 	challenge []byte
-	handle    []byte // adding: the handle the new passkey carries
-	source    string // signing in: the address it was given to
-	browser   string // and the known browser, if it is one (knownBrowser.key)
+	handle    []byte  // adding: the handle the new passkey carries
+	source    string  // signing in: the address it was given to
+	browser   string  // and the known browser, if it is one (knownBrowser.key)
+	page      pageKey // and the page's key: its cookie alone uses nothing up (ADR 0032)
 	end       time.Time
 }
 
@@ -168,15 +169,16 @@ func (l *Lab) passkeySignInOptionsHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key, _ := tokenID(raw)
 	source := l.source(r)
+	page, _ := requestPageKey(r)
 	l.mu.Lock()
 	now := l.now()
 	l.sweepPasskeysLocked(now)
-	if old, valid := tokenID(cookieValue(r, passkeyCookie)); valid {
+	if old, valid := tokenID(cookieValue(r, passkeyCookie)); valid && l.passkeySignIns[old].page.is(page) {
 		delete(l.passkeySignIns, old)
 	}
 	// A known browser (ADR 0028) has one challenge of its own, whoever else at
 	// its address keeps the others waiting.
-	own := l.knownBrowserLocked(cookieValue(r, browserCookie))
+	own := l.knownBrowserLocked(cookieValue(r, browserCookie), page)
 	from := 0
 	for old, waiting := range l.passkeySignIns {
 		switch {
@@ -191,7 +193,7 @@ func (l *Lab) passkeySignInOptionsHTTP(w http.ResponseWriter, r *http.Request) {
 		identityError(w, errLimited)
 		return
 	}
-	l.passkeySignIns[key] = passkeyWaiting{challenge: challenge, source: source, browser: own.key, end: now.Add(passkeySignInLife)}
+	l.passkeySignIns[key] = passkeyWaiting{challenge: challenge, source: source, browser: own.key, page: page, end: now.Add(passkeySignInLife)}
 	l.mu.Unlock()
 	http.SetCookie(w, passkeyCookieOf(raw, int(passkeySignInLife.Seconds())))
 	jsonReply(w, struct {
@@ -219,9 +221,12 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, passkeyCookieOf("", -1)) // used once, whatever follows
 	key, hasKey := tokenID(cookieValue(r, passkeyCookie))
 	source := l.source(r)
+	page, _ := requestPageKey(r)
 	l.mu.Lock()
 	waiting, found := l.passkeySignIns[key]
-	delete(l.passkeySignIns, key)
+	if found = found && waiting.page.is(page); found {
+		delete(l.passkeySignIns, key)
+	}
 	// Without a challenge in time from this address, nothing is counted or
 	// looked up.
 	given := waiting.source
@@ -233,7 +238,7 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The address first, so a refused address makes no count for a person. A
 	// known browser counts on its own instead (ADR 0028).
-	own := l.knownBrowserLocked(cookieValue(r, browserCookie))
+	own := l.knownBrowserLocked(cookieValue(r, browserCookie), page)
 	allowed := own.key != "" && l.attemptLocked(own.key, loginAttempts) || own.key == "" && l.addressAllowedLocked(source)
 	if !allowed {
 		l.mu.Unlock()
@@ -280,7 +285,7 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 401)
 		return
 	}
-	raw, e := l.issueLocked(name, source, requestToken(r))
+	raw, e := l.issueLocked(name, source, page, requestToken(r))
 	if e != nil {
 		identityError(w, e)
 		return
@@ -291,7 +296,7 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	// The passkey proved the person and their device just now.
 	signedIn.reauthUntil = now.Add(freshProof)
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
-	l.rememberBrowserLocked(w, owner.ID)
+	l.rememberBrowserLocked(w, owner.ID, page)
 	w.WriteHeader(204)
 }
 
@@ -473,7 +478,7 @@ func (l *Lab) removePasskeyLocked(w http.ResponseWriter, r *http.Request, s *ses
 func (l *Lab) reissueLocked(w http.ResponseWriter, s *session, until time.Time) {
 	name, source := s.username, s.source
 	l.refreshLocked(name)
-	raw, e := l.issueLocked(name, source, "")
+	raw, e := l.issueLocked(name, source, s.page, "")
 	if e == nil {
 		newID, _ := tokenID(raw)
 		again := l.sessions[newID]

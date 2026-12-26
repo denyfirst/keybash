@@ -1,5 +1,6 @@
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import { keepsOnlyItsKey, withKey } from './page-key-check.mjs';
 import {readFileSync} from 'node:fs';
 import {createHmac} from 'node:crypto';
 import {checkBarFits} from './bar-fit-check.mjs';
@@ -21,12 +22,12 @@ const serverName='Owned remote',username='synthetic-user';
 let stage="bootstrap";
 try{
  await account.goto(config.Origin+'/login');await account.locator('#setup-code').fill(config.Code);await account.locator('#setup-user').fill('alice');await account.locator('#setup-password').fill(config.Password);await account.locator('#bootstrap button').click();await account.waitForURL(config.Origin+'/');await settle();
- assert.equal((await account.request.get(config.Origin+'/api/access')).status(),403);
+ assert.equal((await account.request.get(config.Origin+'/api/access', { headers: await withKey(account) })).status(),403);
  await account.locator('#begin-enroll').click();await account.locator('#seed-panel').waitFor({state:'visible'});const seed=await account.locator('#seed').textContent();await settle();
  const counter=Math.floor(Date.now()/30000);await account.locator('#enrollment-code').fill(otp(seed,counter));await account.locator('#enrollment button').click();await account.locator('#recovery').waitFor({state:'visible'});await settle();const initialProof=(await account.locator('#recovery-codes').inputValue()).split('\n')[0];assert.match(initialProof,/^[A-Za-z0-9_-]{22}$/);await account.locator('#saved-recovery').click();await account.locator('#choose .choose-option', { hasText: 'A team' }).click();await account.locator('#choose-done').click();await account.locator('#vault').waitFor({state: 'visible'});await settle();
  // Nobody may use a server until an administrator puts them on one of its
  // accounts, the administrator included: until then nothing is offered.
- stage="your servers, empty";assert.equal(await account.locator('.rail-item[aria-current=page]').getAttribute('data-page'),'access');assert.deepEqual(await(await account.request.get(config.Origin+'/api/access')).json(),[],'a server was offered before anyone was put on it');
+ stage="your servers, empty";assert.equal(await account.locator('.rail-item[aria-current=page]').getAttribute('data-page'),'access');assert.deepEqual(await(await account.request.get(config.Origin+'/api/access', { headers: await withKey(account) })).json(),[],'a server was offered before anyone was put on it');
  await account.locator('#access .empty-state').waitFor();assert.equal(await account.locator('#access .server-card').count(),0);assert.equal(await account.locator('.rail-item[href="/keys"], #new-connection, #add-record').count(),0,'the personal path is back');
  stage="the server's page";await account.getByRole('link',{name:'Open Servers',exact:true}).click();await account.waitForURL(config.Origin+'/servers');await account.locator('#servers-panel').waitFor({state:'visible'});await settle();
  const row=account.locator('.server-row',{has:account.locator('.record-name',{hasText:new RegExp(`^${serverName}$`)})});await row.locator('.server-accounts').filter({hasText:/^No accounts yet/}).waitFor();
@@ -105,8 +106,8 @@ try{
  await account.locator('#account-change-who').click();await account.locator('#people-dialog').waitFor({state:'visible'});await account.locator('#people-choices input').uncheck();await account.locator('#people-form button[type=submit]').click();
  await account.locator('#notice').filter({hasText:`Saved who signs in as ${username} on ${serverName}.`}).waitFor();await settle();assert.deepEqual(await account.locator('#account-who .chip-name').allTextContents(),[]);
  await page.locator('#notice').filter({hasText:/^This server, its account or your access to it changed, so this session ended\.$/}).waitFor();
- assert.equal((await account.request.post(config.Origin+'/api/remote/open',{headers:{Origin:config.Origin,'X-Keybash-Request':'1','X-Keybash-CSRF':(await(await account.request.get(config.Origin+'/api/session')).json()).csrf},data:{account:href.slice(-32)}})).status(),401,'someone taken off still opened the account');
- assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+ assert.equal((await account.request.post(config.Origin+'/api/remote/open',{headers:await withKey(account,{Origin:config.Origin,'X-Keybash-CSRF':(await(await account.request.get(config.Origin+'/api/session', { headers: await withKey(account) })).json()).csrf}),data:{account:href.slice(-32)}})).status(),401,'someone taken off still opened the account');
+ await keepsOnlyItsKey(page);
  await account.locator('#logout').click();await account.waitForURL(config.Origin+'/login');await page.waitForFunction(()=>document.getElementById('terminal').childElementCount===0);
  for(const answer of await Promise.all(answers))assert(!answer.includes(config.Secret),'an answer carried the account\'s password');
  assert.deepEqual(errors,[]);assert.deepEqual(outbound,[]);assert.deepEqual(urls,[]);console.log('Owned remote browser: bootstrap/MFA/server account/key line/password/your servers/input/taken off/logout passed for '+config.Mode);

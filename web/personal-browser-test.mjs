@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
+import { withKey } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 // Personal mode (ADR 0021): the one question after setup, Just me's short
@@ -21,10 +22,10 @@ function otp(seed, counter) {
   return ((digest.readUInt32BE(digest[19] & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
 async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled); }
-async function session() { return (await page.request.get(config.Origin + '/api/session')).json(); }
+async function session() { return (await page.request.get(config.Origin + '/api/session', { headers: await withKey(page) })).json(); }
 async function api(path, data, method = 'POST') {
   const state = await session();
-  return page.request.fetch(config.Origin + path, { method, headers: { Origin: config.Origin, 'X-Keybash-Request': '1', 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }, data: JSON.stringify(data) });
+  return page.request.fetch(config.Origin + path, { method, headers: await withKey(page, { Origin: config.Origin, 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }), data: JSON.stringify(data) });
 }
 // The menu's pages, as shown.
 const menu = () => page.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page));
@@ -85,7 +86,7 @@ try {
   await page.locator('#account-user').fill('deploy'); await page.locator('#account-submit').click();
   await page.locator('#key-dialog').waitFor({ state: 'visible' }); await settled();
   await page.locator('#key-close').click(); await page.locator('#key-dialog').waitFor({ state: 'hidden' });
-  const reach = await (await page.request.get(config.Origin + '/api/access')).json();
+  const reach = await (await page.request.get(config.Origin + '/api/access', { headers: await withKey(page) })).json();
   assert.equal(reach.length, 1, 'the new account did not put its administrator on it');
   // Its page has no rule to make: nobody else to approve.
   await open('accounts'); await page.locator('#accounts-panel a', { hasText: 'deploy' }).first().click(); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
@@ -112,7 +113,7 @@ try {
   assert.equal(await page.locator('#mode-move').getAttribute('aria-disabled'), 'true', 'the way back was offered while an invite waits');
   assert.equal((await api('/api/mode/change', { mode: 'personal' })).status(), 409, 'the server allowed the way back while an invite waits');
   await page.locator('#mode-others a', { hasText: 'Open People' }).click(); await page.locator('#users-panel').waitFor({ state: 'visible' }); await settled();
-  const invitee = (await (await page.request.get(config.Origin + '/api/users')).json()).accounts.find(person => person.username === 'invitee');
+  const invitee = (await (await page.request.get(config.Origin + '/api/users', { headers: await withKey(page) })).json()).accounts.find(person => person.username === 'invitee');
   assert.equal((await api(`/api/users/${invitee.id}`, {}, 'DELETE')).status(), 204);
 
   stage = 'back to just me';

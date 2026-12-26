@@ -847,6 +847,10 @@ release by hand.
   there. In a new browser they can, when you share an address with them, as
   behind some VPNs. Try again in a minute. A new password or a new phone makes your
   other browsers new ones too.
+- **When it says "This browser keeps no site data":** Keybash keeps a key of its
+  own in your browser beside the cookie, so that another program at the same
+  address cannot use your sign-in. Allow cookies and site data for Keybash's
+  address, then reload the page.
 - **Recovery codes:** one-time codes for signing in when your phone is lost.
   Making new ones stops the old ones at once.
 - **Passkeys:** where browsers reach Keybash by a name, a passkey signs you

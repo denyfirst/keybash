@@ -168,7 +168,7 @@ func TestOwnedRemoteLeaseOwnershipReplayExpiryAndRevocation(t *testing.T) {
 	id, _ := tokenID(c.cookie.Value)
 	// A second browser belonging to the SAME account cannot redeem this lease.
 	l.mu.Lock()
-	otherRaw, e := l.issueLocked("alice", "", "")
+	otherRaw, e := l.issueLocked("alice", "", testPage, "")
 	if e != nil {
 		l.mu.Unlock()
 		t.Fatal("fixture rotation failed")
@@ -914,6 +914,7 @@ func TestTheTerminalSocketOpensTerminalsOnly(t *testing.T) {
 	if left != 0 {
 		t.Fatal("a desktop's lease outlived the terminal socket")
 	}
+	grantFixture(t, c, record) // one that waits, so the socket opens
 	socket, e := dialDesktop(ctx, server, origin, header)
 	if e != nil {
 		t.Fatal("valid socket refused")

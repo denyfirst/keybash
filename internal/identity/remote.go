@@ -345,7 +345,7 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 	id, ok := tokenID(requestToken(r))
 	l.mu.Lock()
 	s := l.readyLocked(id, false)
-	allowed := ok && s != nil && l.remote != nil && l.serversLocked(s)
+	allowed := ok && s != nil && l.remote != nil && l.serversLocked(s) && l.leaseWaitingLocked(id)
 	capacityFull := allowed && !l.reserveRemoteSocketLocked(s.owner)
 	l.mu.Unlock()
 	if capacityFull {
