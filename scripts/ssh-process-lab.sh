@@ -9,6 +9,7 @@ cp internal/sshtransport/terminal.go "${build}/terminal.original"
 cp internal/sshtransport/process_linux_amd64.go "${build}/launcher.original"
 cp internal/sshtransport/manager_linux_amd64.go "${build}/manager.original"
 cp cmd/keybash-ssh-manager/main.go "${build}/manager-cli.original"
+cp internal/workerstart/sandbox_linux.go "${build}/sandbox.original"
 restore_sources() {
   cp "${build}/terminal.original" internal/sshtransport/terminal.go
   cp "${build}/launcher.original" internal/sshtransport/process_linux_amd64.go
@@ -18,6 +19,8 @@ restore_sources() {
   cmp "${build}/manager.original" internal/sshtransport/manager_linux_amd64.go
   cp "${build}/manager-cli.original" cmd/keybash-ssh-manager/main.go
   cmp "${build}/manager-cli.original" cmd/keybash-ssh-manager/main.go
+  cp "${build}/sandbox.original" internal/workerstart/sandbox_linux.go
+  cmp "${build}/sandbox.original" internal/workerstart/sandbox_linux.go
 }
 trap 'restore_sources; sudo -n rm -rf -- "${lab}"; rm -rf -- "${build}"' EXIT
 CGO_ENABLED=0 go build -trimpath -o "${lab}/worker" ./cmd/keybash-ssh-worker
@@ -192,6 +195,29 @@ PY
   fi
   grep -q "${assertion}" "${build}/identity-mutation.log"
   echo "Changed SSH identity ${mutation} mutation failed its intended assertion"
+  restore_sources
+done
+
+# A session ended while it starts leaves nothing only because the manager is
+# handed what Bubblewrap leaves, ends it and takes it off the kernel's list;
+# without any one of the three something must be found.
+for step in handed ended taken; do
+  python3 - "${step}" <<'PY'
+from pathlib import Path
+import sys
+p=Path('internal/workerstart/sandbox_linux.go')
+s=p.read_text()
+old={'handed': ' || unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != nil', 'ended': '\t\tendLeft()\n', 'taken': '\t_ = unix.Waitid(unix.P_PIDFD, handle, nil, unix.WEXITED|unix.WNOHANG, nil)\n'}[sys.argv[1]]
+assert s.count(old)==1
+p.write_text(s.replace(old,''))
+PY
+  go test -c -race -tags=sshprocesslab,browserlab -o "${build}/mutant.test" ./internal/sshtransport
+  sudo -n install -o root -g root -m 555 "${build}/mutant.test" "${lab}/mutant.test"
+  if run_manager mutant.test '^TestSSHProcessEndedWhileStartingLeavesNothing$' > "${build}/left.log" 2>&1; then
+    echo "a sandbox that is not ${step} escaped its intended assertion" >&2; exit 1
+  fi
+  grep -qE 'a sandbox outlived its Bubblewrap|somebody still holds the session' "${build}/left.log"
+  echo "A sandbox left behind and not ${step} failed its intended assertion"
   restore_sources
 done
 

@@ -12,13 +12,10 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/denyfirst/keybash/internal/sandboxfilter"
 	"github.com/denyfirst/keybash/internal/workerstart"
@@ -220,49 +217,7 @@ func startSSHProcess(life context.Context, parentNS string, w ProcessWorker, jou
 	if !valid {
 		return nil, nil, nil, ErrProcess
 	}
-	ctx, cancel := context.WithCancel(life)
-	cmd := exec.CommandContext(ctx, "/usr/bin/bwrap", sandboxSSHArgs(parentNS, uid, gid)...) // #nosec G204 -- fixed root-owned tool, fixed sandbox flags and inherited descriptors; no secret/browser command arguments.
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
-	cmd.ExtraFiles = []*os.File{transport, binary, filter}
-	words := &workerstart.Words{}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = childInput, childOutput, words
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process != nil {
-			// Signal only Go's owned process handle (pidfd on supported Linux).
-			// A raw negative PID could name an unrelated group after reuse.
-			// bwrap's die-with-parent/PID boundary owns the sandbox child.
-			return cmd.Process.Kill()
-		}
-		return nil
-	}
-	cmd.WaitDelay = time.Second
-	done := make(chan struct{})
-	started := make(chan error, 1)
-	go func() {
-		// Linux parent-death signaling follows the creating OS thread. Keep
-		// that thread alive through Wait, even if the Go scheduler retires
-		// other idle threads in this long-running manager.
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		defer close(done)
-		if err := cmd.Start(); err != nil {
-			workerstart.Tell(journal, journalSession, "Bubblewrap could not be run")
-			started <- err
-			return
-		}
-		started <- nil
-		_ = cmd.Wait()
-		words.Tell(journal, journalSession)
-	}()
-	if <-started != nil {
-		cancel()
-		return nil, nil, nil, ErrProcess
-	}
-	// Parent must not keep child pipe endpoints alive after exec.
-	_ = childInput.Close()
-	_ = childOutput.Close()
-	return ctx, cancel, done, nil
+	return workerstart.StartSandbox(life, sandboxSSHArgs(parentNS, uid, gid), childInput, childOutput, []*os.File{transport, binary, filter}, journal, journalSession)
 }
 
 func prepareSSHWorker(parentNS string, uid, gid uint32) error {

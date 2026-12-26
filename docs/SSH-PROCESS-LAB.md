@@ -112,7 +112,8 @@ manager's authenticated Unix control listener is described in `SSH-MANAGER-LAB.m
 Setup is bounded to ten seconds; the child bounds initial startup to five.
 Close/owner cancellation closes private pipes, kills the managed sandbox
 and waits at most two seconds for reaping. bwrap's parent-death/PID boundary
-also owns descendants. Normal worker EOF drains already received output;
+also owns descendants, and what a bwrap ended too early leaves, its starter ends
+(`SSH-MANAGER-LAB.md`). Normal worker EOF drains already received output;
 explicit cancellation refuses even buffered output. Remote background processes
 are not guaranteed killed by closing SSH. Kernel uninterruptible tasks are not
 given an absolute kill-time guarantee.
@@ -130,6 +131,9 @@ test manager in disposable paths, then runs actual sandbox authentication,
 changed-pin-before-auth refusal and its own word (the launcher or the manager
 dropping it, or the launcher naming every failure so, must each fail),
 none-auth refusal, image/digest refusal,
+forty sessions ended at different moments of their start with nothing left of any
+(without being handed what Bubblewrap leaves, ending it or taking it off the
+kernel's list, each must fail),
 revocation and the owned MFA/vault/browser/logout flow. Synthetic loopback dial
 substitution stays in `_test.go`; the runtime adapter has no loopback flag.
 CI must pass this gate as well as all prior native RDP/browser/fuzz gates.

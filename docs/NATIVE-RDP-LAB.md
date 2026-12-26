@@ -103,7 +103,9 @@ manager only that TCP socket (`connectRDPManager`). The worker never chooses
 another host or port, and TLS is preserved end to end. Credentials
 travel once, in the proxy's setup frame on private pipes, never in command
 arguments, URLs or the environment. The manager checks its peer's Unix
-credentials before it starts anything.
+credentials before it starts anything. A desktop ended while its sandbox is
+still being built leaves nothing (`SSH-MANAGER-LAB.md`,
+`TestNativeRDPManagerEndedWhileStartingLeavesNothing`).
 
 `TestNativeRDPSystemdServiceBoundary` installs the real units on the CI runner,
 opens a desktop through the installed manager, checks the worker's identity

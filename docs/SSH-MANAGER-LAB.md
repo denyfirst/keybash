@@ -69,13 +69,19 @@ Setup admission expires after five seconds and gateway setup after ten. Slot
 exhaustion refuses before the gateway target dial. Normal child completion
 allows already received terminal output to drain. Explicit cancellation or
 unexpected manager loss drops queued output, closes the pipes and revokes SSH.
-The manager sends done only after its managed process is reaped; cancellation
+The manager sends done only once nothing of the session's sandbox is there; cancellation
 waits at most two seconds for that acknowledgement. Manager shutdown cancels
 all leases and joins them. A second manager cannot unlink/replace a live socket;
 an unclean restart can leave a stale socket for local administrator inspection.
 Cancellation signals only Go's owned process handle, using pidfd on supported
 Linux, rather than issuing a raw process-group signal against a reusable PID.
-The fixed bwrap parent-death/PID boundary closes the inner worker.
+Bubblewrap ties the sandbox's first process to its own life only once the
+sandbox is built. For a session ended before that, the manager is the one the
+kernel hands that process to (`PR_SET_CHILD_SUBREAPER`): it ends it, and with it
+the whole process namespace, and waits up to a second for it to be gone. It ends
+nothing but a child of its own in a process namespace below its own, so another
+session, whose Bubblewrap lives, is never touched. The RDP manager does the same
+(`internal/workerstart`).
 
 There is no hard aggregate memory guarantee or kernel-uninterruptible-task kill
 guarantee. Configured finite slots bound accepted goroutines/children; the OS's socket

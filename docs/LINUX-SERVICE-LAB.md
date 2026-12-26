@@ -97,7 +97,8 @@ empty network/filesystem/PID namespace and inherited authorized TCP stream.
 This does not turn a compromised root manager into an untrusted principal.
 
 Manager stop/loss stops the bound gateway. Control-group shutdown includes all
-descendants; existing manager parent-death and owned-process cancellation remain.
+descendants; existing manager parent-death and owned-process cancellation remain,
+and each manager ends what an ended Bubblewrap leaves (`SSH-MANAGER-LAB.md`).
 There is no automatic restart loop. Recovery/restart is an explicit operator
 operation. The listener stays trusted TLS 1.3 on **127.0.0.1:8443** with existing
 Host/Origin/MFA/owner/trust checks: reverse-proxy/public-origin support is not

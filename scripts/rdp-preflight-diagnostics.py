@@ -15,15 +15,10 @@ repo = Path.cwd()
 stage = prefix.parent / "preflight-diagnostics"
 stage.mkdir()
 changes = {}
-for name in ("runtime_linux_amd64.go", "worker_linux_amd64.go", "manager_native_linux_test.go"):
+for name in ("worker_linux_amd64.go", "manager_native_linux_test.go"):
     path = repo / "internal/rdplab" / name
     text = path.read_text()
-    if name == "runtime_linux_amd64.go":
-        anchor = "cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, words"
-        if text.count(anchor) != 1:
-            raise SystemExit("diagnostic runtime anchor changed")
-        text = text.replace(anchor, "cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, os.Stderr")
-    elif name == "worker_linux_amd64.go":
+    if name == "worker_linux_amd64.go":
         text = text.replace('"context"', '"context"\n"fmt"', 1)
         anchor = "proxy.Stdin, proxy.Stdout, proxy.Stderr = os.Stdin, os.Stdout, io.Discard"
         if text.count(anchor) != 1:
@@ -43,6 +38,14 @@ for name in ("runtime_linux_amd64.go", "worker_linux_amd64.go", "manager_native_
     output = stage / name
     output.write_text(text)
     changes[str(path)] = str(output)
+# Bubblewrap's words go straight to this run's own.
+starter = repo / "internal/workerstart/sandbox_linux.go"
+text = starter.read_text()
+anchor = "cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, saying"
+if text.count(anchor) != 1:
+    raise SystemExit("diagnostic sandbox anchor changed")
+(stage / "sandbox_linux.go").write_text(text.replace(anchor, "cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, os.Stderr"))
+changes[str(starter)] = str(stage / "sandbox_linux.go")
 # The diagnostic worker keeps its standard error, which every other gives up.
 quiet = stage / "quiet_linux.go"
 quiet.write_text("package workerstart\n\nfunc Quiet() error { return nil }\n")
