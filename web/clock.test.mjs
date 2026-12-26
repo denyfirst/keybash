@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clockGap, clockWords, sixDigits } from './clock.mjs';
+import { clockGap, clockWords, sixDigits, waitWords } from './clock.mjs';
 
 const said = gap => clockWords(gap).match(/^The Keybash server’s clock is (.+?) this device’s\. /)?.[1] ?? '';
 
@@ -15,6 +15,12 @@ test('the gap is the server’s Date minus this device’s time, and nothing wit
 test('only six ASCII digits follow the time', () => {
   for (const code of ['123456', '000000']) assert.equal(sixDigits(code), true, code);
   for (const code of ['12345', '1234567', ' 123456', '123456 ', '12345a', '１２３４５６', '١٢٣٤٥٦', 'abcd-efgh-ijkl-mnop-qr', '', null, undefined, 123456]) assert.equal(sixDigits(code), false, String(code));
+});
+
+test('a wait is never said shorter than it is', () => {
+  const cases = [[1, '1 minute'], [60, '1 minute'], [61, '2 minutes'], [120, '2 minutes'], [121, '3 minutes'], [5400, '90 minutes'], [5401, '2 hours'], [7201, '3 hours'], [86400, '24 hours']];
+  for (const [seconds, words] of cases) assert.equal(waitWords(seconds), words, String(seconds));
+  for (const none of [NaN, undefined, 0, -5, Infinity]) assert.equal(waitWords(none), '1 minute', String(none));
 });
 
 test('clocks under 30 seconds apart, or no number, say nothing', () => {

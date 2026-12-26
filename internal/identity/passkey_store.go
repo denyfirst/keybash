@@ -164,7 +164,7 @@ func (s *Store) setPasskeysOnly(id string, revision uint64, on bool, notes ...ac
 		}
 		a.PasskeysOnly = on
 		if on {
-			a.PasswordReset, a.PasswordResetEnd = nil, 0
+			a.clearReset()
 			a.Revision++
 		}
 		return s.saveAccount(tx, a)

@@ -71,6 +71,8 @@ type session struct {
 	stepFailures  int     // wrong step-up codes in this session; see stepUpFailures
 	source        string  // where the sign-in came from (Lab.source), for the activity record
 	page          pageKey // the browser page's own key, needed beside the cookie (ADR 0032)
+	browser       string  // the known browser it began in (knownBrowser.key), while a code is owed
+	wrongCodes    int     // wrong codes given in this sign-in, while one is owed (ADR 0033)
 	// Passkey challenges given to this session (ADR 0022): to add one, and
 	// to confirm a change with one.
 	passkeyAdd, passkeyConfirm passkeyWaiting
@@ -336,15 +338,14 @@ func (l *Lab) csrf(id [32]byte) string {
 
 // Per-minute attempt budgets. Each key is one purpose for one account; there
 // is deliberately no window shared across accounts or purposes, so one caller
-// exhausting a key cannot lock every user out of login, MFA or their own open
-// sessions. Argon2id CPU stays bounded separately by the two derive slots.
+// exhausting a key cannot lock every user out of login or their own open
+// sessions. Argon2id CPU stays bounded separately by the two derive slots. The
+// codes of a sign-in have a count of their own, in the store (wrongCodes).
 const (
 	loginAttempts    = 5  // per submitted username, registered or not (on an exposed lab, per source), or per known browser
-	factorAttempts   = 5  // per account; the store keeps its own durable budget
 	reauthAttempts   = 5  // per account, separate from unauthenticated login
 	passwordAttempts = 5  // per account
 	remoteAttempts   = 20 // connection opens per account
-	setupAttempts    = 5  // the single pre-initialization bootstrap
 	// Per submitted username on an exposed lab, across all sources. The name
 	// is otherwise counted per source, so one source cannot keep its holder
 	// from signing in elsewhere; this ceiling keeps many sources slow too.
@@ -432,9 +433,10 @@ func (l *Lab) loginFrom(ctx context.Context, source string, page pageKey, browse
 	// A browser this person signed in with before counts on its own (ADR
 	// 0028). Any other counts against its address first, so a refused address
 	// creates no per-name counter, and then against the name.
-	allowed := !l.closed
+	allowed, known := !l.closed, ""
 	if own := l.knownBrowserLocked(browser, page); allowed && own.key != "" && own.name == username {
-		allowed = l.attemptLocked(own.key, loginAttempts)
+		known = own.key
+		allowed = l.attemptLocked(known, loginAttempts)
 	} else if allowed {
 		allowed = l.addressAllowedLocked(source) && l.nameAllowedLocked(source, username)
 	}
@@ -478,7 +480,7 @@ func (l *Lab) loginFrom(ctx context.Context, source string, page pageKey, browse
 		l.refusedLocked(owner, source, step)
 		return "", errRefused
 	}
-	return l.issueLocked(username, source, page, previous)
+	return l.issueLocked(newSession{username: username, source: source, page: page, previous: previous, browser: known})
 }
 
 // noteLocked starts an entry for what s's person did, from where they signed in.
@@ -486,30 +488,88 @@ func (l *Lab) noteLocked(s *session, kind string) activityEntry {
 	return activityEntry{Time: l.now().Unix(), Kind: kind, Actor: s.owner, Source: s.source}
 }
 
-// issueLocked starts a session for username from source (Lab.source), in place
-// of the browser's previous one. Every entry about what the session does names
-// source, and only the page key it starts with ever uses it.
-func (l *Lab) issueLocked(username, source string, page pageKey, previous string) (string, error) {
+// newSession is what a session starts with.
+type newSession struct {
+	username string
+	source   string  // where they sign in from (Lab.source); every entry about what the session does names it
+	page     pageKey // the only page key that ever uses it
+	previous string  // the browser's earlier cookie: its session ends
+	// complete: every factor was proved. Otherwise it is a sign-in that still
+	// owes a code, or a first phone, for five minutes at most.
+	complete bool
+	fresh    time.Time // until when that proof is fresh
+	began    time.Time // when the sign-in it goes on with began; zero: now
+	// Of a sign-in that owes a code: the known browser it is in
+	// (knownBrowser.key), or whether the setup code was proved.
+	browser     string
+	setupProved bool
+}
+
+const (
+	maxSessions    = 128 // complete ones, of everybody
+	maxOwnSessions = 8   // complete ones of one person
+	maxOwing       = 8   // of one person, that still owe a code; see makeRoomLocked
+)
+
+// owes reports whether s only proved a password, an invite or the bootstrap
+// code so far. Replacing a phone happens inside a complete sign-in.
+func (l *Lab) owes(s *session) bool { return l.store != nil && s.stage != "ready" && !s.replacing }
+
+// vouched: more than the password speaks for it, a known browser's mark or the
+// administrator's setup code.
+func (s *session) vouched() bool { return s.browser != "" || s.setupProved }
+
+// roomLocked reports whether username may have one more complete session, with
+// old, if any, gone. No other browser's session ends to make room for it.
+func (l *Lab) roomLocked(username string, old *session) bool {
+	own, all := 0, 0
+	for _, s := range l.sessions {
+		if s == old || l.owes(s) {
+			continue
+		}
+		all++
+		if s.username == username {
+			own++
+		}
+	}
+	return all < maxSessions && own < maxOwnSessions
+}
+
+// makeRoomLocked ends the oldest of username's sign-ins that owe a code when
+// there are maxOwing already. They take no complete session's place, and one
+// more is never refused, or eight of them would keep the person out for as long
+// as somebody who knows the password begins new ones (ADR 0033). The vouched
+// ones give way only to one another, never to someone who has the password
+// alone.
+func (l *Lab) makeRoomLocked(username string, vouched bool) {
+	for {
+		var first *session
+		var oldest [32]byte
+		waiting := 0
+		for id, s := range l.sessions {
+			if s.username != username || !l.owes(s) || s.vouched() != vouched {
+				continue
+			}
+			if waiting++; first == nil || s.created.Before(first.created) {
+				first, oldest = s, id
+			}
+		}
+		if waiting < maxOwing {
+			return
+		}
+		l.forgetLocked(oldest)
+	}
+}
+
+// issueLocked starts the session n in place of the browser's previous one.
+func (l *Lab) issueLocked(n newSession) (string, error) {
 	l.sweepLocked()
-	a := l.accounts[username]
-	if a == nil || a.disabled || l.closed || page == (pageKey{}) {
+	a := l.accounts[n.username]
+	if a == nil || a.disabled || l.closed || n.page == (pageKey{}) {
 		return "", errRefused
 	}
-	oldID, old := l.previousLocked(previous, page)
-	count := 0
-	for _, s := range l.sessions {
-		if s.username == username {
-			count++
-		}
-	}
-	total := len(l.sessions)
-	if old != nil {
-		total--
-		if old.username == username {
-			count--
-		}
-	}
-	if total >= 128 || count >= 8 {
+	oldID, old := l.previousLocked(n.previous, n.page)
+	if !l.roomLocked(n.username, old) {
 		return "", errLimited // no silent eviction of another browser's session
 	}
 	raw, err := token()
@@ -523,14 +583,24 @@ func (l *Lab) issueLocked(username, source string, page pageKey, previous string
 	if old != nil {
 		l.forgetLocked(oldID)
 	}
+	now := l.now()
 	c, cancel := context.WithCancelCause(context.Background())
-	s := &session{username: username, created: l.now(), last: l.now(), ctx: c, cancel: cancel, owner: a.id, revision: a.revision, source: source, page: page}
-	if l.store != nil {
+	s := &session{username: n.username, created: now, last: now, ctx: c, cancel: cancel, owner: a.id, revision: a.revision, source: n.source, page: n.page}
+	switch {
+	case l.store == nil:
+	case n.complete:
+		s.stage, s.reauthUntil = "ready", n.fresh
+		if !n.began.IsZero() {
+			s.created = n.began
+		}
+	default:
 		s.stage = "enroll"
 		if a.mfa {
 			s.stage = "challenge"
 		}
-		s.challengeEnd = l.now().Add(5 * time.Minute)
+		s.browser, s.setupProved = n.browser, n.setupProved
+		s.challengeEnd = now.Add(5 * time.Minute)
+		l.makeRoomLocked(n.username, s.vouched())
 	}
 	l.sessions[id] = s
 	return raw, nil

@@ -515,13 +515,16 @@ func TestASignInOutlivesTheSessionItReplaces(t *testing.T) {
 				l.mu.Lock()
 				clear(l.attempts)
 				l.refreshLocked("alice")
-				previous, e := l.issueLocked("alice", "", testPage, "")
+				previous, e := l.issueLocked(newSession{username: "alice", page: testPage, complete: c.stage == "ready"})
 				if e != nil {
 					l.mu.Unlock()
 					t.Fatal("fixture session refused")
 				}
 				id, _ := tokenID(previous)
-				l.sessions[id].stage = c.stage
+				if l.sessions[id].stage != c.stage {
+					l.mu.Unlock()
+					t.Fatal("the fixture session is another kind")
+				}
 				l.mu.Unlock()
 				done := make(chan error, 1)
 				go func() {

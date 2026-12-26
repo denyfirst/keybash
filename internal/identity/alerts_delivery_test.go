@@ -109,6 +109,9 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 	}{
 		{"sign-in-refused", map[string]string{"count": "1", "step": "passkeys-only"}, "passkeys-only", 1},
 		{"sign-in-refused", map[string]string{"count": "4", "step": "passkeys-only"}, "passkeys-only", 4},
+		{"sign-in-refused", map[string]string{"count": "1", "step": "code-wait"}, "codes", 1},
+		{"sign-in-refused", map[string]string{"count": "0", "step": "code-wait"}, "", 0},
+		{"sign-in-refused", map[string]string{"count": "1", "step": "code"}, "", 0},
 		{"sign-in-refused", map[string]string{"count": "9", "step": "password"}, "refusals", 1},
 		{"sign-in-refused", map[string]string{"count": "40", "step": "code"}, "refusals", 1},
 		{"sign-in-refused", map[string]string{"count": "8", "step": "password"}, "", 0},
@@ -165,7 +168,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		}
 		words[kind.word] = true
 	}
-	if len(words) != 12 {
+	if len(words) != 13 {
 		t.Fatalf("%d kinds", len(words))
 	}
 }
@@ -504,7 +507,7 @@ func TestTheLongestMessageFits(t *testing.T) {
 	}
 	telegram := alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Text: text}
 	mail := alerts.Request{Channel: alerts.Mail, Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", From: "a@example.com", To: []string{"b@example.com"}, Subject: subject, Text: text}
-	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 12 kinds of alert" {
+	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 13 kinds of alert" {
 		t.Fatalf("the longest message (%d bytes, subject %q) is refused", len(text), subject)
 	}
 	subject, text = l.alertMore()

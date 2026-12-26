@@ -1,5 +1,5 @@
 import { systems } from '/systems.mjs';
-import { clockGap, clockWords, sixDigits } from '/clock.mjs';
+import { clockGap, clockWords, sixDigits, waitWords } from '/clock.mjs';
 import { dateText, momentText, utcDateText } from '/session-ends.mjs';
 import { pageKey, pageKeyMissing } from '/page-key.mjs';
 const $ = id => document.getElementById(id);
@@ -95,7 +95,7 @@ async function request(path, method = 'GET', value, retried = false) {
     // 428: this action needs a factor proved in the last ten minutes. Ask for
     // the code once, then send the same request again.
     if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(); return request(path, method, value, true); }
-    if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status, wait: Number(response.headers.get('Retry-After')) });
     if (response.status === 204) return null;
     if (response.headers.get('Content-Type') !== 'application/json; charset=utf-8') throw new Error('invalid response');
     const reader = response.body.getReader(); const chunks = []; let size = 0;
@@ -243,6 +243,9 @@ function errorMessage(error) {
   if (error.status === 'cancelled') return 'Confirmation cancelled. Nothing changed.';
   if (error.status === 'no-storage') return pageKeyMissing;
   if (error.status === 'ended') return 'Too many wrong codes: this session was closed. Sign in again.';
+  // Someone who has the password, and not the phone, makes the codes wait (ADR 0033).
+  if (error.status === 'code-wait') return `Too many wrong codes were entered for your account, so the next one waits ${waitWords(error.wait)}. A recovery code works now. If the wrong codes were not yours, someone knows your password: change it once you are in, or ask an administrator to reset it.`;
+  if (error.status === 'places') return 'You are signed in in eight browsers already, the most Keybash keeps for one person. Sign out in one of them, then enter a new code.';
   if (error.status === 'passkey-unused') return 'No passkey was used, so nothing changed.';
   if (error.status === 'passkey-name') return 'This browser does not allow passkeys for this name. Use your password and authentication code.';
   if (error.status === 'passkey-here') return 'This device already has a passkey for your account. Use it, or remove it on the device first.';
@@ -261,7 +264,7 @@ function errorMessage(error) {
   if (error.status === 'passkey-none') return 'No passkey was used. Try again, or sign in with your password.';
   if (error.status === 'code-shape') return 'That code is incomplete: it has 43 letters, digits, - and _. Paste the whole code again.';
   if (error.status === 'setup') return 'The setup code was not accepted. Use the newest one-time code from your administrator: a new code replaces the old one, and a code expires after 72 hours.';
-  if (error.status === 'reset') return withClock('That did not match. Check your username, the newest code from your administrator and your current authentication code (or a recovery code). A code works once and expires after 72 hours.', error);
+  if (error.status === 'reset') return withClock('That did not match. Check your username, the newest code from your administrator and your current authentication code (or a recovery code). A code from your administrator works once, for 72 hours, and no more after five wrong authentication codes.', error);
   if (error.status === 'no-phone') return 'They have no authenticator to confirm a new password with, or they are blocked. Choose “Their authenticator” or “Both: start over”, or unblock them first.';
   if (error.status === 'invite') return 'The username or code was not accepted. Check both, and use the newest code: a new code replaces the old one, a code works once and expires after 72 hours. If you already chose your password with it, sign in instead.';
   if (error.status === 'taken') return 'That username is already taken. Choose another.';
@@ -2867,6 +2870,9 @@ function sentence(e, oneServer = false) {
     case 'sign-in-refused': {
       const n = Number(d.count) || 1, times = n === 1 ? 'once' : `${n} times`;
       if (d.step === 'code') return ['A wrong authenticator code for ', who, ` (${times})`];
+      // The right password, and five wrong codes in a row or more: someone may
+      // know it (ADR 0033).
+      if (d.step === 'code-wait') return ['Five wrong authenticator codes or more in a row for ', who, ` (${times}): the next one has to wait, and someone may know the password`];
       if (d.step === 'reset') return ['A password reset for ', who, ` was refused (${times})`];
       // The right password, refused: someone knows it.
       if (d.step === 'passkeys-only') return ['The right password for ', who, ` was refused, since they use Passkeys only (${times}): someone knows it`];
@@ -4290,7 +4296,8 @@ bind('enrollment', async () => {
 });
 bind('factor', async () => {
   const code = $('factor-code').value.trim(); clearInputs();
-  try { await request('/api/mfa/verify', 'POST', { code }); } catch (error) { throw codeRefused(error, code); }
+  try { await request('/api/mfa/verify', 'POST', { code }); }
+  catch (error) { throw error.status === 429 ? Object.assign(error, { status: 'code-wait' }) : error.status === 409 ? Object.assign(error, { status: 'places' }) : codeRefused(error, code); }
   await loadAccount();
 });
 $('change-password')?.addEventListener('click', () => { if (busy) return; clearInputs(); dialogNotice(''); $('password-dialog').showModal(); $('current-password').focus(); });

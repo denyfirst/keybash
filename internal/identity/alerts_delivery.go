@@ -48,6 +48,7 @@ type alertKind struct{ word, group, sentence, page string }
 // share a page come together, so a message carries each link once.
 var alertKinds = []alertKind{
 	{"passkeys-only", "security", "the right password of someone who uses passkeys only was refused", "/activity"},
+	{"codes", "security", "five wrong codes or more followed a right password, so someone may know it", "/activity"},
 	{"passkey-copy", "security", "a passkey's counter went back, which suggests a copy", "/activity"},
 	{"refusals", "security", "ten sign-ins or more were refused within ten minutes", "/activity"},
 	{"identity-changed", "security", "a session ended because a server showed another identity", "/activity"},
@@ -82,6 +83,10 @@ func alertOf(e activityEntry) (string, int) {
 		case e.Detail["step"] == "passkeys-only":
 			// Each was the right password: someone knows it.
 			return "passkeys-only", n
+		case e.Detail["step"] == "code-wait":
+			// The right password again, and the fifth wrong code or a later one
+			// (ADR 0033).
+			return "codes", n
 		case n >= refusalsAlert-1:
 			// A group's first refusal is written alone, with count 1; the
 			// rest of its ten minutes come at their end with their count.
@@ -306,8 +311,8 @@ func alertTime(at, now time.Time) string {
 
 // alertMessage is the subject and text of a message for what was gathered:
 // for each kind, its sentence, how many and since when; for each page, one
-// link. It is never longer than the sender takes: eleven sentences and four
-// links fit whatever this copy's name.
+// link. It is never longer than the sender takes: every sentence once and
+// four links fit whatever this copy's name.
 func (l *Lab) alertMessage(pending map[string]alertCount, now time.Time) (string, string) {
 	head := l.alertHead()
 	var gathered []alertKind

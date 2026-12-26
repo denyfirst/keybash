@@ -506,6 +506,7 @@ on every channel set up.
   | Alert | Group | Entry | Page |
   | --- | --- | --- | --- |
   | the right password of someone who uses passkeys only was refused | Security | `sign-in-refused` at step `passkeys-only`, each refusal counted | Activity |
+  | five wrong codes or more in a row followed a right password (since ADR 0033) | Security | `sign-in-refused` at step `code-wait`, each counted | Activity |
   | a passkey's counter went back | Security | `passkey-counter` | Activity |
   | ten sign-ins or more were refused within ten minutes | Security | `sign-in-refused` with a count of 9 or more | Activity |
   | a session ended because a server showed another identity | Security | `session-ended` with why `identity-changed` | Activity |

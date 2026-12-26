@@ -328,7 +328,7 @@ func TestIdentityAttemptBucketsAreUniformAndBounded(t *testing.T) {
 			t.Fatal("one name's attempts spent another name's budget")
 		}
 	}
-	if !l.attemptLocked("login:bob", loginAttempts) || !l.attemptLocked("mfa:alice", factorAttempts) || !l.attemptLocked("reauth:alice", reauthAttempts) {
+	if !l.attemptLocked("login:bob", loginAttempts) || !l.attemptLocked("password:alice", passwordAttempts) || !l.attemptLocked("reauth:alice", reauthAttempts) {
 		t.Fatal("a shared window let one caller lock out other accounts or purposes")
 	}
 	// State stays bounded: a full table refuses new keys instead of evicting

@@ -168,14 +168,12 @@ func TestOwnedRemoteLeaseOwnershipReplayExpiryAndRevocation(t *testing.T) {
 	id, _ := tokenID(c.cookie.Value)
 	// A second browser belonging to the SAME account cannot redeem this lease.
 	l.mu.Lock()
-	otherRaw, e := l.issueLocked("alice", "", testPage, "")
+	otherRaw, e := l.issueLocked(newSession{username: "alice", page: testPage, complete: true, fresh: l.now().Add(time.Minute)})
 	if e != nil {
 		l.mu.Unlock()
 		t.Fatal("fixture rotation failed")
 	}
 	otherID, _ := tokenID(otherRaw)
-	l.sessions[otherID].stage = "ready"
-	l.sessions[otherID].reauthUntil = l.now().Add(time.Minute)
 	if _, _, _, _, e = l.redeemRemoteLocked(otherID, raw); e == nil {
 		l.mu.Unlock()
 		t.Fatal("other browser consumed lease")

@@ -12,6 +12,7 @@ import (
 	"encoding/base32"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -164,9 +165,8 @@ func TestCustodyMFAReplayRecoveryAndRestart(t *testing.T) {
 	if accepted.Load() != 1 {
 		t.Fatal("concurrent TOTP was not single-use")
 	}
-	// Reset the attempt window, then consume a fresh code before reopening.
-	// Replaying that SAME still-timely code after restart isolates persistence
-	// from both clock-skew refusal and exhausted attempt-budget refusal.
+	// Consume a fresh code before reopening. Replaying that SAME still-timely
+	// code after restart isolates persistence from clock-skew refusal.
 	code = otpCode(t, seed, now.Add(time.Minute).Unix()/30)
 	if s.consumeFactor(a.ID, a.Revision, code, now.Add(time.Minute)) != nil {
 		t.Fatal("fresh pre-restart OTP refused")
@@ -194,8 +194,8 @@ func TestCustodyFactorFailuresPersistAndReplacementKeepsOldMFA(t *testing.T) {
 	s, key, dir := bootstrapped(t)
 	now := time.Now()
 	a, seed, _ := enrollFixture(t, s, "alice", now)
-	for range 4 {
-		if s.consumeFactor(a.ID, a.Revision, "invalid", now) == nil {
+	for range freeCodes + 1 {
+		if s.signInCode(a.ID, a.Revision, "invalid", codeTry{}, now) != errRefused {
 			t.Fatal("invalid MFA accepted")
 		}
 	}
@@ -205,8 +205,9 @@ func TestCustodyFactorFailuresPersistAndReplacementKeepsOldMFA(t *testing.T) {
 		t.Fatal("factor budget restart failed")
 	}
 	defer s.Close()
-	if s.consumeFactor(a.ID, a.Revision, otpCode(t, seed, now.Unix()/30), now) == nil {
-		t.Fatal("factor budget reset on process restart")
+	var held waitError
+	if !errors.As(s.signInCode(a.ID, a.Revision, otpCode(t, seed, now.Add(30*time.Second).Unix()/30), codeTry{}, now.Add(30*time.Second)), &held) {
+		t.Fatal("the count of wrong codes began again on process restart")
 	}
 	newSeed, e := newSeed()
 	if e != nil {

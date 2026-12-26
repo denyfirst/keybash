@@ -167,6 +167,61 @@ func (s *Store) inviteAccount(actor, name, role string, hash PasswordHash, now t
 	return id, code, nil
 }
 
+func (s *Store) accountNamed(tx *bolt.Tx, name string) (durableAccount, error) {
+	id := tx.Bucket(nameBucket).Get(s.nameIndex(name))
+	if id == nil {
+		return durableAccount{}, errRefused
+	}
+	a, e := s.readAccount(tx, string(id))
+	if e != nil || a.Username != name {
+		return durableAccount{}, errRefused
+	}
+	return a, nil
+}
+
+// invitedBy reports whether digest is of the code this account's invite waits
+// for.
+func (a durableAccount) invitedBy(digest [32]byte, now time.Time) bool {
+	return a.Invited && !a.Disabled && len(a.Enrollment) == 32 && now.Unix() < a.EnrollmentEnd && subtle.ConstantTimeCompare(digest[:], a.Enrollment) == 1
+}
+
+// resetBy reports whether digest is of the password reset code this account
+// waits for.
+func (a durableAccount) resetBy(digest [32]byte, now time.Time) bool {
+	return !a.Invited && !a.Disabled && a.Seed != "" && len(a.PasswordReset) == 32 && now.Unix() < a.PasswordResetEnd && subtle.ConstantTimeCompare(digest[:], a.PasswordReset) == 1
+}
+
+// inviteValid and resetValid report whether code is the one name's invite, or
+// password reset, waits for now. They spend nothing. A code has 256 random
+// bits, so whoever sends the right one was given it, and waits for nobody
+// else's wrong ones (ADR 0033). This is asked before anything is counted, so a
+// name nobody has costs as much as one somebody has: how soon the refusal
+// comes must not say which names there are.
+func (s *Store) inviteValid(name, code string, now time.Time) bool {
+	return s.codeValid(name, code, func(a durableAccount, digest [32]byte) bool { return a.invitedBy(digest, now) })
+}
+
+func (s *Store) resetValid(name, code string, now time.Time) bool {
+	return s.codeValid(name, code, func(a durableAccount, digest [32]byte) bool { return a.resetBy(digest, now) })
+}
+
+func (s *Store) codeValid(name, code string, by func(durableAccount, [32]byte) bool) bool {
+	digest, ok := tokenID(code)
+	return ok && s.view(func(tx *bolt.Tx) error {
+		a, e := s.accountNamed(tx, name)
+		if e != nil {
+			if _, id := tx.Bucket(nameBucket).Cursor().First(); id != nil {
+				_, _ = s.readAccount(tx, string(id)) // somebody else's, for the time it takes
+			}
+			return errRefused
+		}
+		if !by(a, digest) {
+			return errRefused
+		}
+		return nil
+	}) == nil
+}
+
 // claimInvite sets the password an invited holder chose, once, with the
 // invite code. The code stays the account's setup code until the phone is
 // enrolled, so a holder who stops before that can sign in and finish later.
@@ -179,15 +234,12 @@ func (s *Store) claimInvite(name, code string, hash PasswordHash, now time.Time,
 		if _, e := s.meta(tx); e != nil {
 			return e
 		}
-		id := tx.Bucket(nameBucket).Get(s.nameIndex(name))
-		if id == nil {
+		a, e := s.accountNamed(tx, name)
+		if e != nil || !a.invitedBy(digest, now) {
 			return errRefused
 		}
-		a, e := s.readAccount(tx, string(id))
-		if e != nil || a.Username != name || !a.Invited || a.Disabled || now.Unix() >= a.EnrollmentEnd || subtle.ConstantTimeCompare(digest[:], a.Enrollment) != 1 {
-			return errRefused
-		}
-		a.Hash, a.Invited = storedPassword(hash), false
+		a.setPassword(hash)
+		a.Invited = false
 		a.Revision++
 		for i := range notes {
 			notes[i].Actor = a.ID
@@ -340,7 +392,7 @@ func resetAccess(now time.Time) (func(*durableAccount) error, *string) {
 		// The phone, recovery codes and passkeys; and a password reset code,
 		// which needed the phone just cleared.
 		clearFactors(a)
-		a.PasswordReset, a.PasswordResetEnd = nil, 0
+		a.clearReset()
 		*code, e = issueEnrollment(a, now)
 		return e
 	}, code
@@ -368,6 +420,7 @@ func passwordReset(now time.Time) (func(*durableAccount) error, *string) {
 			return errRefused
 		}
 		digest, _ := tokenID(raw)
+		a.clearReset()
 		a.PasswordReset, a.PasswordResetEnd, *code = digest[:], now.Add(enrollmentLife).Unix(), raw
 		return nil
 	}, code
@@ -375,9 +428,11 @@ func passwordReset(now time.Time) (func(*durableAccount) error, *string) {
 
 // resetPassword sets the password a holder chose with an administrator's
 // reset code and their own factor, once. A wrong name or code is refused
-// before the factor is looked at, so nobody without the code can spend the
-// holder's factor budget; a wrong factor after a right code spends it, as at
-// sign-in. The code is spent, and every session ends, when it succeeds.
+// before the factor is looked at. A wrong factor beside the right code counts
+// against that code alone, and after resetCodeTries of them it opens nothing:
+// whoever has the code and not the phone gets those few guesses, and nobody's
+// sign-in waits for them. The code is spent, and every session ends, when it
+// succeeds.
 func (s *Store) resetPassword(name, code, factor string, hash PasswordHash, now time.Time, notes ...activityEntry) error {
 	digest, ok := tokenID(code)
 	if !ok || !hash.valid() {
@@ -388,18 +443,15 @@ func (s *Store) resetPassword(name, code, factor string, hash PasswordHash, now 
 		if _, e := s.meta(tx); e != nil {
 			return e
 		}
-		id := tx.Bucket(nameBucket).Get(s.nameIndex(name))
-		if id == nil {
-			return errRefused
-		}
-		a, e := s.readAccount(tx, string(id))
-		if e != nil || a.Username != name || a.Invited || a.Disabled || a.Seed == "" || len(a.PasswordReset) != 32 ||
-			now.Unix() >= a.PasswordResetEnd || subtle.ConstantTimeCompare(digest[:], a.PasswordReset) != 1 || !factorBudget(&a, now) {
+		a, e := s.accountNamed(tx, name)
+		if e != nil || !a.resetBy(digest, now) {
 			return errRefused
 		}
 		if accepted = s.spendFactor(&a, factor, now); accepted {
-			a.Hash, a.PasswordReset, a.PasswordResetEnd = storedPassword(hash), nil, 0
+			a.setPassword(hash)
 			a.Revision++
+		} else if a.PasswordResetWrong++; a.PasswordResetWrong >= resetCodeTries {
+			a.clearReset()
 		}
 		if e := s.saveAccount(tx, a); e != nil {
 			return e
@@ -435,9 +487,9 @@ func (s *Store) startOverAccount(actor, target string, hash PasswordHash, now ti
 		if e = s.deleteOwned(tx, p.ID); e != nil {
 			return e
 		}
-		p.Hash, p.Invited = storedPassword(hash), true
+		p.setPassword(hash)
+		p.Invited = true
 		clearFactors(&p) // the phone, recovery codes and passkeys
-		p.PasswordReset, p.PasswordResetEnd = nil, 0
 		if code, e = issueEnrollment(&p, now); e != nil {
 			return errRefused
 		}

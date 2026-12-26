@@ -141,22 +141,12 @@ func factorCounter(seed, code string, now time.Time, last int64) (int64, bool) {
 	}
 	return matched, matched >= 0
 }
-func factorBudget(a *durableAccount, now time.Time) bool {
-	if a.FactorWindow == 0 || now.Unix()-a.FactorWindow >= 60 {
-		a.FactorWindow = now.Unix()
-		a.FactorCount = 0
-	}
-	if a.FactorCount >= 5 {
-		return false
-	}
-	a.FactorCount++
-	return true
-}
 
-// consumeFactor checks a code and spends it. notes, when given, are the
-// entry for a taken code and the entry for a refused one (factorNotes): a
-// refused code commits its budget, so its entry is chosen in the same
-// transaction.
+// consumeFactor checks a code that confirms a change in a complete sign-in, and
+// spends it. It counts nothing: five wrong ones end that sign-in
+// (stepUpFailures), and only one with every factor begins another. The code of
+// a sign-in goes through signInCode. notes, when given, are the entry for a
+// taken code and the entry for a refused one (factorNotes).
 func (s *Store) consumeFactor(id string, revision uint64, code string, now time.Time, notes ...activityEntry) error {
 	accepted := false
 	e := s.update(func(tx *bolt.Tx) error {
@@ -164,14 +154,12 @@ func (s *Store) consumeFactor(id string, revision uint64, code string, now time.
 		if e != nil || a.Revision != revision || a.Seed == "" {
 			return errRefused
 		}
-		if !factorBudget(&a, now) {
-			return errRefused
-		}
-		accepted = s.spendFactor(&a, code, now)
-		// Invalid attempts also commit their durable budget; returning the
-		// refusal from inside this transaction would roll that budget back.
-		if e := s.saveAccount(tx, a); e != nil {
-			return e
+		// A refused code still commits its entry; returning the refusal from
+		// inside this transaction would roll that back.
+		if accepted = s.spendFactor(&a, code, now); accepted {
+			if e := s.saveAccount(tx, a); e != nil {
+				return e
+			}
 		}
 		return s.appendActivity(tx, now, factorNotes(notes, accepted, code, a.ID)...)
 	})
@@ -186,14 +174,20 @@ func (s *Store) consumeFactor(id string, revision uint64, code string, now time.
 // only (ADR 0022) it accepts neither: signing in, confirming a change and a
 // password reset code then all need a passkey.
 func (s *Store) spendFactor(a *durableAccount, code string, now time.Time) bool {
-	if a.PasskeysOnly {
+	return spendPhone(a, code, now) || s.spendRecovery(a, code)
+}
+
+func spendPhone(a *durableAccount, code string, now time.Time) bool {
+	counter, ok := factorCounter(a.Seed, code, now, a.LastCounter)
+	if !ok || a.PasskeysOnly {
 		return false
 	}
-	if counter, ok := factorCounter(a.Seed, code, now, a.LastCounter); ok {
-		a.LastCounter = counter
-		return true
-	}
-	if len(code) != 22 {
+	a.LastCounter = counter
+	return true
+}
+
+func (s *Store) spendRecovery(a *durableAccount, code string) bool {
+	if a.PasskeysOnly || len(code) != 22 {
 		return false
 	}
 	digest := s.recoveryDigest(a.ID, code)
@@ -205,31 +199,31 @@ func (s *Store) spendFactor(a *durableAccount, code string, now time.Time) bool 
 	}
 	return false
 }
+
+// enroll takes a phone after its first code. Whoever sends the code was shown
+// the seed it comes from, so a wrong one is no guess and nothing counts it.
 func (s *Store) enroll(id string, revision uint64, seed, code string, now time.Time, replace bool, notes ...activityEntry) (recoveryCodes, error) {
-	accepted := false
 	var codes recoveryCodes
 	e := s.updateRecorded(notes, func(tx *bolt.Tx) error {
 		a, e := s.readAccount(tx, id)
 		if e != nil || a.Revision != revision || (a.Seed != "") != replace || !validSeed(seed) {
 			return errRefused
 		}
-		if !factorBudget(&a, now) {
+		counter, ok := factorCounter(seed, code, now, -1)
+		if !ok {
 			return errRefused
 		}
-		if counter, ok := factorCounter(seed, code, now, -1); ok {
-			var hashes [][32]byte
-			codes, hashes, e = s.newRecovery(id)
-			if e != nil {
-				return e
-			}
-			a.Seed, a.LastCounter, a.Recovery = seed, counter, hashes
-			a.Enrollment, a.EnrollmentEnd = nil, 0 // the one-time setup code is spent
-			a.Revision++
-			accepted = true
+		var hashes [][32]byte
+		codes, hashes, e = s.newRecovery(id)
+		if e != nil {
+			return e
 		}
+		a.Seed, a.LastCounter, a.Recovery = seed, counter, hashes
+		a.Enrollment, a.EnrollmentEnd = nil, 0 // the one-time setup code is spent
+		a.Revision++
 		return s.saveAccount(tx, a)
 	})
-	if e != nil || !accepted {
+	if e != nil {
 		return nil, errRefused
 	}
 	return codes, nil
@@ -240,8 +234,7 @@ func (s *Store) replacePassword(id string, revision uint64, next PasswordHash, n
 		if e != nil || a.Revision != revision || !next.valid() {
 			return errRefused
 		}
-		a.Hash = storedPassword(next)
-		a.PasswordReset, a.PasswordResetEnd = nil, 0
+		a.setPassword(next)
 		a.Revision++
 		return s.saveAccount(tx, a)
 	})

@@ -15,6 +15,10 @@ import (
 var errRefused = errors.New("identity request refused")
 var errLimited = errors.New("identity request limited")
 
+// errPlaces: the person has maxOwnSessions complete sign-ins, or everybody
+// together maxSessions, and a right code would open one more.
+var errPlaces = errors.New("identity session places taken")
+
 // PasswordHash is an opaque, versioned value; it cannot carry caller-selected
 // allocation/work parameters. The custody schema stores only this fixed version.
 type PasswordHash struct {

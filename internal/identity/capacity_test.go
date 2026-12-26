@@ -39,14 +39,12 @@ func capacityOwner(t *testing.T, l *Lab, store *Store, name, record string) (*cu
 		l.mu.Unlock()
 		t.Fatal("capacity account refresh failed")
 	}
-	raw, err := l.issueLocked(name, "", testPage, "")
+	raw, err := l.issueLocked(newSession{username: name, page: testPage, complete: true, fresh: l.now().Add(2 * time.Minute)})
 	if err != nil {
 		l.mu.Unlock()
 		t.Fatal("capacity session fixture failed")
 	}
 	id, _ := tokenID(raw)
-	l.sessions[id].stage = "ready"
-	l.sessions[id].reauthUntil = l.now().Add(2 * time.Minute)
 	csrf := l.csrf(id)
 	l.mu.Unlock()
 	return &custodyClient{t: t, l: l, cookie: sessionCookie(raw, 3600), csrf: csrf}, record

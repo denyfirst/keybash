@@ -61,8 +61,14 @@ keybash serve-remote-lab ... \
   many sources together still guess slowly; behind the password, every
   session also needs the second factor. The source is checked first, so a
   refused source creates no per-name counter. A loopback lab has one shared
-  source and keeps five attempts per name per minute. Invite and reset codes
-  have a count of their own, 30 a minute from one source.
+  source and keeps five attempts per name per minute. Wrong invite and reset
+  codes have a count of their own, 30 a minute from one source; a right one
+  waits for nobody.
+- **Code guessing** (ADR 0033). Whoever has the password still needs the phone.
+  From the fifth wrong code in a row each next one waits twice as long, up to a
+  day, from whatever address it comes. A browser the person signed in with
+  before does not wait for somebody else's wrong codes, and a recovery code
+  never waits.
 - **A browser you signed in with counts on its own** (ADR 0028). For 30 days
   after a complete sign-in, that browser has its own five attempts a minute for
   that person, and spends neither the source's nor the name's. So nobody at the

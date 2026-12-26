@@ -539,7 +539,7 @@ func (s *Store) resetFactors(tx *bolt.Tx, now time.Time) ([]SetupCode, error) {
 		// The phone, recovery codes and passkeys: no passkey comes back
 		// with an older copy (ADR 0022).
 		clearFactors(&a)
-		a.PasswordReset, a.PasswordResetEnd = nil, 0 // a code from before the backup opens nothing
+		a.clearReset() // a code from before the backup opens nothing
 		code, e := issueEnrollment(&a, now)
 		if e != nil || s.saveAccount(tx, a) != nil {
 			return nil, errRefused

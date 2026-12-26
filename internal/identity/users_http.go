@@ -7,8 +7,8 @@ import (
 
 const (
 	userAttempts   = 20 // administrator changes per administrator and minute
-	inviteAttempts = 5  // invite claims per submitted username and minute
-	resetAttempts  = 5  // password resets per submitted username and minute
+	inviteAttempts = 5  // invite claims with a wrong code per submitted username and minute
+	resetAttempts  = 5  // password resets with a wrong code per submitted username and minute
 )
 
 // randomPassword is the hash of a secret nobody keeps, for an account whose
@@ -212,17 +212,17 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 	}
 }
 
-// codeAllowedLocked counts one attempt to use an invite or reset code against
-// the address it comes from, apart from the sign-ins: someone who only guesses
-// passwords there does not keep a new person from their invite.
+// codeAllowedLocked counts one attempt to use a wrong invite or reset code
+// against the address it comes from, apart from the sign-ins. A right one is
+// counted nowhere, so nobody's wrong ones keep a new person from their invite.
 func (l *Lab) codeAllowedLocked(source string) bool {
 	return source == "" || l.attemptLocked("codes:"+source, sourceAttempts)
 }
 
 // inviteHTTP lets an invited holder choose their password with the invite
 // code, then continues as a first sign-in at phone setup. Every attempt costs
-// one Argon2id derivation before the code is checked, so a wrong name and a
-// wrong code take the same time, and attempts count per source and per name.
+// one Argon2id derivation, whatever is wrong with it, so a wrong name and a
+// wrong code take the same time. Wrong attempts count per source and per name.
 func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 	fields, ok := readFields(w, r, 16*1024, "username", "code", "password")
 	if !ok || !usernameInput(fields["username"]) || !passwordInput(fields["password"]) {
@@ -237,7 +237,8 @@ func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-l.derive }()
 	source := l.source(r)
 	l.mu.Lock()
-	allowed := !l.closed && l.codeAllowedLocked(source) && l.attemptLocked("invite:"+fields["username"], inviteAttempts)
+	allowed := !l.closed && (l.store.inviteValid(fields["username"], fields["code"], l.now()) ||
+		l.codeAllowedLocked(source) && l.attemptLocked("invite:"+fields["username"], inviteAttempts))
 	l.mu.Unlock()
 	if !allowed {
 		identityError(w, errLimited)
@@ -260,14 +261,12 @@ func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, _ := requestPageKey(r)
-	raw, e := l.issueLocked(fields["username"], source, page, requestToken(r))
+	// The invite is the administrator's setup code, just proved.
+	raw, e := l.issueLocked(newSession{username: fields["username"], source: source, page: page, previous: requestToken(r), setupProved: true})
 	if e != nil {
 		identityError(w, e)
 		return
 	}
-	// The invite is the administrator's setup code, just proved.
-	newID, _ := tokenID(raw)
-	l.sessions[newID].setupProved = true
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
 	w.WriteHeader(204)
 }
@@ -275,7 +274,8 @@ func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 // passwordResetHTTP lets a holder who forgot their password choose a new one
 // with their administrator's reset code and their own factor: the current
 // phone code or a recovery code. Like a claim, every attempt costs one
-// Argon2id derivation first and counts per source and per name. Success ends
+// Argon2id derivation, and one with a wrong code counts per source and per
+// name; a wrong factor counts against the right code. Success ends
 // every other session of the account and signs this browser in: the factor
 // was just proved, as at sign-in.
 func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +292,8 @@ func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-l.derive }()
 	source := l.source(r)
 	l.mu.Lock()
-	allowed := !l.closed && l.codeAllowedLocked(source) && l.attemptLocked("reset:"+fields["username"], resetAttempts)
+	allowed := !l.closed && (l.store.resetValid(fields["username"], fields["code"], l.now()) ||
+		l.codeAllowedLocked(source) && l.attemptLocked("reset:"+fields["username"], resetAttempts))
 	l.mu.Unlock()
 	if !allowed {
 		identityError(w, errLimited)
@@ -317,14 +318,12 @@ func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, _ := requestPageKey(r)
-	raw, e := l.issueLocked(fields["username"], source, page, requestToken(r))
+	raw, e := l.issueLocked(newSession{username: fields["username"], source: source, page: page, previous: requestToken(r), complete: true, fresh: l.now().Add(freshProof)})
 	if e != nil {
 		identityError(w, e)
 		return
 	}
 	newID, _ := tokenID(raw)
-	l.sessions[newID].stage = "ready"
-	l.sessions[newID].reauthUntil = l.now().Add(freshProof)
 	http.SetCookie(w, sessionCookie(raw, int(absoluteLife.Seconds())))
 	l.rememberBrowserLocked(w, l.sessions[newID].owner, page)
 	w.WriteHeader(204)
