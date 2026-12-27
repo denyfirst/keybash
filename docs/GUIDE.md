@@ -234,7 +234,7 @@ not on this server yet offers **Put the key on the server** here too.
   changed is in [Activity](#activity).
 - **Remove server:** open sessions to it end at once, and its accounts come off
   it. An account on no other server goes with it: its key is destroyed, or its
-  password forgotten.
+  password forgotten. [Backups](#backups) made before still hold them.
 
 ## Accounts
 
@@ -338,7 +338,9 @@ rule as one sentence.
 
 **Remove account** removes it from every server it is on. Open sessions
 through it end at once, and a key is destroyed: take its line off those
-servers too.
+servers too. The key or password leaves Keybash's database at once, but
+[backups](#backups) made before still hold it. If somebody else may have such
+a copy, take the line off the server, or change the password there.
 
 Each change needs your phone if you have not confirmed with it in the last ten
 minutes, and each one is in [Activity](#activity). A person's page has the
@@ -581,7 +583,8 @@ Copies are made while Keybash runs: nobody is disconnected.
   copy cut short (the server stopped, the power cut) is never listed; the
   next start clears it away.
 - **Kept:** the newest 14, unless you choose 7, 30 or 90. Older ones are
-  removed only after a new one is made, checked and recorded.
+  removed only after a new one is made, checked and recorded. A copy holds what
+  was there when it was made: an account removed since is still in it.
 - **Where:** in `/var/lib/keybash/backups` on the server; the page shows the
   folder. Keybash always leaves 512 MB free on that disk, so it can go on
   recording: it makes no copy that would leave less.

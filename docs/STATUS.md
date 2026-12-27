@@ -82,6 +82,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 - People never hold a server's key or password, so taking them off an account
   is their whole revocation. Their own keys, passwords and connections are
   gone: the first start of this version erases what earlier ones kept.
+- What is removed or replaced (an account's key or password, a person's phone,
+  a token) leaves the database file too, not only the pages; only copies made
+  before still hold it (ADR 0035).
 - An administrator blocks someone on one account, or sets when their access
   to it ends, up to a year ahead (ADR 0016).
   - Either holds at once: their sessions through it end in their own words,
