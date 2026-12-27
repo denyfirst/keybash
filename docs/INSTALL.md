@@ -208,7 +208,9 @@ sudo systemctl start keybash-gateway
    "Checking for a newer release"), the sender only to send an alert (see
    "Sending alerts").
 6. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
-   the instance key's recovery code (`BACKUP-RESTORE.md`).
+   the instance key's recovery code (`BACKUP-RESTORE.md`). Run it on a terminal
+   with nothing after it: when its output goes to a pipe or a file, it refuses
+   before the first change, so neither code stays in a log.
 
 It never replaces a file, unit or account. If a step fails after the first
 change, it stops, says so, and rolls nothing back; `uninstall.sh` removes
@@ -456,6 +458,14 @@ journalctl -u keybash-gateway | grep 'desktop refused'
 For example `desktop refused: side=windows reason="clipboard capabilities"`.
 The words come from a fixed list and never hold anything from the session
 (`BROWSER-RDP-PROXY.md`, "Why a desktop was refused").
+
+### What the web server says of itself
+
+The gateway's journal also holds what its web server says of connections, such
+as `http: TLS handshake error` for a browser that does not know the
+certificate, or for something else that knocked on the port. Of these it writes
+ten a minute, and then how many more there were (ADR 0036). Who signed in, and
+who was refused, is in Activity, not here.
 
 ### Servers from `targets.json`
 

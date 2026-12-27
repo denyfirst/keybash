@@ -200,6 +200,13 @@ entry from their authenticator app and enroll anew.
   0035). When a key or password must be worth nothing at once, take the key's
   line off the server, or change the password there; deleting the older copies
   is not enough if anyone else has one.
+- **Keybash does not notice an old database put back.** Whoever can write
+  `/var/lib/keybash/custody.db`, which takes root on the server or the
+  gateway's own user, can replace it with an older copy without
+  `keybash restore`. People removed since are then back with their old
+  passwords and authenticators, and the Activity record ends where that copy
+  does, with nothing to show it. Keep copies of the database, the ones an
+  upgrade makes too, as carefully as the server itself.
 - Restore replaces an instance, it does not fork one. Running the restored
   instance beside the original with the same key is not supported.
 - `keybash backup` needs a stopped service; the gateway's own copies do not.

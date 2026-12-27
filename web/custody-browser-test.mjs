@@ -39,12 +39,21 @@ async function skew(shift) {
   await page.unroute(config.Origin + '/api/**');
   if (shift !== null) await page.route(config.Origin + '/api/**', async route => { const response = await route.fetch(); await route.fulfill({ response, headers: { ...response.headers(), date: new Date(Date.now() + shift * 1000).toUTCString() } }); });
 }
+// The page out of view for ms milliseconds, by its own clock, and back again.
+const away = ms => page.evaluate(ms => {
+  const real = Date.now, left = real(), show = state => { Object.defineProperty(document, 'visibilityState', { value: state, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); };
+  Date.now = () => left; show('hidden'); Date.now = () => left + ms; show('visible'); Date.now = real; delete document.visibilityState;
+}, ms);
 // What a refusal says of the clocks: '' when nothing.
 const clockSays = async (id = 'notice') => (await page.locator('#' + id).textContent()).match(/The Keybash server’s clock is (.+?) this device’s\. Authentication codes follow the time, so while the clocks are this far apart, right codes can be refused\. If this device’s time is right, an administrator needs to set the Keybash server’s clock\.$/)?.[1] ?? '';
 try {
   await page.goto(config.Origin + '/'); await page.waitForURL(config.Origin + '/login');
   await page.locator('#bootstrap').waitFor({ state: 'visible' }); await checkBackdrop(page, 'print', 'the sign-in page');
-  await page.locator('#setup-code').fill(' ' + config.Code + '  '); await page.locator('#setup-user').fill(config.Username); await page.locator('#setup-password').fill(config.Password); await page.locator('#bootstrap button').click();
+  await page.locator('#setup-code').fill(' ' + config.Code + '  '); await page.locator('#setup-user').fill(config.Username); await page.locator('#setup-password').fill(config.Password);
+  // A look at another tab leaves what is typed; five minutes away empty it.
+  await away(299000); assert.equal(await page.locator('#setup-password').inputValue(), config.Password, 'a look at another tab emptied a password'); assert.notEqual(await page.locator('#setup-code').inputValue(), '', 'a look at another tab emptied a code');
+  await away(300000); assert.equal(await page.locator('#setup-password').inputValue(), '', 'a password stayed on a page left alone'); assert.equal(await page.locator('#setup-code').inputValue(), '', 'a code stayed on a page left alone');
+  await page.locator('#setup-code').fill(' ' + config.Code + '  '); await page.locator('#setup-password').fill(config.Password); await page.locator('#bootstrap button').click();
   await page.waitForURL(config.Origin + '/'); await page.locator('#enroll').waitFor({ state: 'visible' }); await settled();
   // Until the second factor is done the page is its card alone: no menu, and Sign out under the card.
   const alone = async () => { assert(!(await page.locator('.rail').isVisible()) && !(await page.locator('.topbar').isVisible()), 'the menu shows before the second factor'); assert(await page.locator('#focus-logout').isVisible(), 'no Sign out under the card'); assert.equal(await page.locator('#focus-account').textContent(), await page.locator('#account').textContent()); };

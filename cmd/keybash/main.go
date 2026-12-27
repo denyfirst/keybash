@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -28,6 +29,7 @@ import (
 	"github.com/denyfirst/keybash/internal/ingress"
 	"github.com/denyfirst/keybash/internal/operatorconfig"
 	"github.com/denyfirst/keybash/internal/rdplab"
+	"github.com/denyfirst/keybash/internal/serverlog"
 	"github.com/denyfirst/keybash/internal/sessionlimits"
 	"github.com/denyfirst/keybash/internal/sshtransport"
 	"github.com/denyfirst/keybash/internal/updates"
@@ -367,7 +369,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		if e != nil {
 			return refused
 		}
-		server := &http.Server{Handler: lab, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+		server := newServer(lab, pair, os.Stderr, time.Now)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		done := make(chan struct{})
@@ -389,6 +391,20 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		return refused
 	}
 	return refused
+}
+
+// newServer is the gateway's HTTPS server: TLS 1.3, bounded reads, writes and
+// headers, and its own messages bounded on their way to messages, which systemd
+// keeps in the journal (ADR 0036).
+func newServer(handler http.Handler, pair tls.Certificate, messages io.Writer, now func() time.Time) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}},
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second,
+		MaxHeaderBytes: 8192,
+		ErrorLog:       log.New(serverlog.New(messages, now), "", 0),
+	}
 }
 
 // checkSessions starts and ends one worker of each kind a manager is named for,

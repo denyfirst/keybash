@@ -15,6 +15,11 @@ page.on('request',r=>{
   if(!r.url().startsWith(config.Origin+'/')) external.push('external');
   if([config.Password,config.Replacement].some(secret=>r.url().includes(secret)||r.url().includes(encodeURIComponent(secret)))) secretURL.push('secret');
 });
+// The page out of view for ms milliseconds, by its own clock, and back again.
+const away = ms => page.evaluate(ms => {
+  const real = Date.now, left = real(), show = state => { Object.defineProperty(document, 'visibilityState', { value: state, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); };
+  Date.now = () => left; show('hidden'); Date.now = () => left + ms; show('visible'); Date.now = real; delete document.visibilityState;
+}, ms);
 async function login(password) {
   await page.locator('#username').fill(config.Username);
   await page.locator('#password').fill(password);
@@ -44,6 +49,12 @@ try {
   assert.equal(page.url(),config.Origin+'/');
   assert.equal(await page.locator('#logout').isEnabled(),true);
   await page.unroute(config.Origin+'/api/session');
+  await page.locator('#current').fill(config.Password);
+  await page.locator('#replacement').fill(config.Replacement);
+  await page.locator('#confirm').fill(config.Replacement);
+  const typed=()=>page.evaluate(()=>['current','replacement','confirm'].filter(id=>document.getElementById(id).value!=='').length);
+  await away(299000); if(await typed()!==3) throw new Error('a look at another tab emptied a password');
+  await away(300000); if(await typed()!==0) throw new Error('a password stayed on a page left alone');
   await page.locator('#current').fill(config.Password);
   await page.locator('#replacement').fill(config.Replacement);
   await page.locator('#confirm').fill(config.Replacement);

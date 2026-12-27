@@ -26,6 +26,13 @@ var (
 // MaxCertificate bounds a pinned certificate.
 const MaxCertificate = 32 * 1024
 
+// The RSA keys a server may have. A larger one makes every connection slow to
+// check and no safer; Go's own TLS takes none above it either.
+const (
+	minRSABits = 2048
+	maxRSABits = 8192
+)
+
 // Suites are the TLS 1.2 suites a read and the probe accept: ECDHE with an
 // AEAD, as the native worker requires. TLS 1.3's own suites are all AEAD.
 func Suites() []uint16 {
@@ -126,7 +133,7 @@ func CheckServer(cert *x509.Certificate) error {
 			return ErrIdentity
 		}
 	case *rsa.PublicKey:
-		if key == nil || key.N == nil || key.N.BitLen() < 2048 {
+		if key == nil || key.N == nil || key.N.BitLen() < minRSABits || key.N.BitLen() > maxRSABits {
 			return ErrIdentity
 		}
 	case *ecdsa.PublicKey:

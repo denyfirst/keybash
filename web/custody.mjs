@@ -1,5 +1,6 @@
 import { systems } from '/systems.mjs';
 import { clockGap, clockWords, sixDigits, waitWords } from '/clock.mjs';
+import { whenAway } from '/away.mjs';
 import { dateText, momentText, utcDateText } from '/session-ends.mjs';
 import { pageKey, pageKeyMissing } from '/page-key.mjs';
 const $ = id => document.getElementById(id);
@@ -18,8 +19,8 @@ const notice = text => {
 const dialogNotice = text => document.querySelectorAll('.dialog-notice').forEach(el => { el.textContent = text; });
 const sections = ['enroll', 'challenge', 'recovery', 'choose', 'vault'];
 const idOK = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
-// A typed password or code leaves the page as soon as it is sent, and when the
-// page goes out of view.
+// A typed password or code leaves the page as soon as it is sent, and once the
+// page has been out of view for a while (away.mjs).
 function clearInputs() {
   document.querySelectorAll('input[type=password], input[autocomplete=one-time-code]').forEach(el => { el.value = ''; });
   document.querySelectorAll('.code-boxes').forEach(box => { box.dataset.filled = '0'; });
@@ -4481,7 +4482,8 @@ click('saved-recovery', async () => { $('recovery-codes').value = ''; await load
 const signOut = async () => { clearInputs(); await request('/api/session', 'DELETE', {}); clearAll(); location.replace('/login'); };
 click('logout', signOut); click('focus-logout', signOut);
 click('copy-seed', () => copy('seed', $('copy-seed'))); click('copy-recovery', () => copy('recovery-codes', $('copy-recovery')));
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { clearInputs(); hideSeed(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hideSeed(); });
+whenAway(document, clearInputs);
 window.addEventListener('pagehide', clearAll);
 window.addEventListener('pageshow', event => { if (event.persisted) { clearAll(); location.reload(); } });
 void run(async () => {
