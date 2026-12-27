@@ -49,7 +49,12 @@ type storeMeta struct {
 // The 32-byte instance key belongs outside the data directory and DB backups.
 type Store struct {
 	mu                 sync.RWMutex
+	writing            sync.Mutex // one write at a time, from its commit to its erasing
 	db                 *bolt.DB
+	file               storeFile // db's own open file, for eraseFreed
+	reads              openReads
+	unsure             bool // the last commit failed; nothing is erased until one succeeds
+	unsettled          bool // the file may hold what no finished commit wrote; see zeroFreed
 	root               *os.Root
 	instance           string
 	wrap               cipher.AEAD
@@ -336,12 +341,16 @@ func createStore(dir string, key []byte) (*Store, string, error) {
 
 // openStore opens an existing database and erases what earlier versions
 // stored for personal keys, connections, access lists and shared credentials
-// (eraseRetired) before anything else reads it.
+// (eraseRetired) before anything else reads it. It also erases what a program
+// before it removed and left on free pages (ADR 0035).
 func openStore(dir string, key []byte) (*Store, error) {
 	s, e := openDB(dir, key, "")
 	if e != nil {
 		return nil, e
 	}
+	// That program may have been stopped in the middle of a commit.
+	s.unsettled = true
+	s.eraseNow()
 	if s.eraseRetiredOnOpen() != nil {
 		_ = s.Close()
 		return nil, errRefused
@@ -392,6 +401,7 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 				_ = f.Close()
 				return nil, errRefused
 			}
+			s.file = f
 			return f, nil
 		}})
 	if e != nil {
@@ -452,33 +462,67 @@ func instanceSubkey(key []byte, instance, purpose string) ([]byte, error) {
 	return hkdf.Key(sha256.New, key, salt, "keybash/custody/v1/"+purpose, 32)
 }
 func (s *Store) view(fn func(*bolt.Tx) error) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
-		return errRefused
+	last, e := s.read(fn)
+	if last {
+		s.eraseNow()
 	}
-	if s.db.View(fn) != nil {
+	if e != nil {
 		return errRefused
 	}
 	return nil
 }
-func (s *Store) update(fn func(*bolt.Tx) error) error {
+
+// read runs fn in a read transaction, and reports whether erasing waited for
+// its end.
+func (s *Store) read(fn func(*bolt.Tx) error) (last bool, e error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
+		return false, errRefused
+	}
+	state := s.reads.begin()
+	defer func() { last = s.reads.end(state) }()
+	return false, s.db.View(fn)
+}
+
+// update runs fn in a write transaction, and takes what it removed or replaced
+// out of the file before it returns (eraseFreed).
+func (s *Store) update(fn func(*bolt.Tx) error) error {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed || s.commit(fn) != nil {
 		return errRefused
 	}
-	if s.db.Update(fn) != nil {
-		return errRefused
-	}
+	s.eraseFreed()
 	return nil
+}
+func (s *Store) commit(fn func(*bolt.Tx) error) error {
+	agreed := false
+	e := s.db.Update(func(tx *bolt.Tx) error {
+		e := fn(tx)
+		agreed = e == nil
+		return e
+	})
+	if agreed {
+		// When the commit itself failed, nobody knows which state the disk
+		// holds, and it may have written past the last page in use.
+		s.unsure = e != nil
+		s.unsettled = s.unsettled || s.unsure
+		s.reads.committed()
+	}
+	return e
 }
 func (s *Store) Close() error {
+	s.writing.Lock()
+	defer s.writing.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil
 	}
+	s.eraseFreed()
 	s.closed = true
 	e := s.db.Close()
 	_ = s.root.Close()

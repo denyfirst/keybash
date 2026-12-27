@@ -196,6 +196,10 @@ entry from their authenticator app and enroll anew.
   value. Rotate what
   changed for a reason, and use `account-recover` for a user whose password
   changed after the backup.
+- A copy made before a removal still holds what was removed, sealed (ADR
+  0035). When a key or password must be worth nothing at once, take the key's
+  line off the server, or change the password there; deleting the older copies
+  is not enough if anyone else has one.
 - Restore replaces an instance, it does not fork one. Running the restored
   instance beside the original with the same key is not supported.
 - `keybash backup` needs a stopped service; the gateway's own copies do not.

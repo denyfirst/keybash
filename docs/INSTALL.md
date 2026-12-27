@@ -518,7 +518,8 @@ commands too, for a release or for a source checkout.
   them, it says why, puts the copies back and starts the old version.
 - Upgrading closes open sessions. One upgrade runs at a time.
 - The backup holds the sealed database, not the instance key. Remove it once
-  the new version works.
+  the new version works: accounts removed after the upgrade are still in it
+  (ADR 0035).
 - The first start of the version with server accounts (ADR 0010) erases what
   earlier versions kept for people's own keys, passwords and connections, the
   one shared key or password per server, and every server's list of who could

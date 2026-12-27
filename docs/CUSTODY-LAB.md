@@ -41,6 +41,11 @@ encrypted accounts (hash, seed, recovery digests, revision, factor budget)
 and credentials. Bootstrap status/expiry, instance ID, record IDs, counts,
 sizes and access patterns are visible metadata; its state is HMAC protected.
 
+Removed and replaced records do not stay on the file's free pages: every write
+and every open overwrites those with zeros (ADR 0035). Copies made earlier, a
+file system that never writes in place and an SSD's spare blocks are out of
+its reach.
+
 Wrong keys and changed tags/owner bindings fail closed. Whole-file rollback,
 record replay within an old authenticated database snapshot, arbitrary corrupt
 bbolt files and offline deletion are not solved by AEAD. The same holds for
