@@ -21,7 +21,7 @@ import (
 // the server's name. Only then does the username and password go, with
 // PLAIN, and the message after it.
 func (s *sender) mail(ctx context.Context, r Request) Status {
-	raw, err := s.dial(ctx, r.Host, r.Port)
+	raw, err := s.connect(ctx, r.Host, r.Port)
 	if err != nil {
 		return connectStatus(err)
 	}

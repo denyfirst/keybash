@@ -580,7 +580,8 @@ reach the internet, so a separate sender does it, bounded like the checker:
   a user systemd makes for the run, within 64 MiB, 16 tasks and 30 seconds.
   It cannot read Keybash's data, keys, settings or backups, and the kernel
   refuses it the same addresses as the checker. It sends the one message
-  the gateway hands it, answers how that ended, and exits.
+  the gateway hands it, answers how that ended, and exits. It reads at most
+  256 KiB from the mail server or Telegram.
 - Mail goes only to port 465 or 587, over TLS that verifies for the mail
   server's name, from the first byte or after STARTTLS, and the password
   only over that TLS. Telegram messages go only to `api.telegram.org` on

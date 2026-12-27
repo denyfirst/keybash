@@ -37,6 +37,10 @@ var alertChannels = map[string]alerts.Channel{"telegram": alerts.Telegram, "mail
 // errAlertsInvalid refuses settings the sender would not take.
 var errAlertsInvalid = errors.New("alert settings refused")
 
+// errAlertPassword refuses to keep the saved mail password for another server,
+// port or username than it was given for (ADR 0034).
+var errAlertPassword = errors.New("alert password is for another mail server")
+
 type telegramChannel struct {
 	Chat string `json:"chat"`
 }
@@ -51,6 +55,12 @@ type mailChannel struct {
 
 func (m *mailChannel) equal(o *mailChannel) bool {
 	return m != nil && o != nil && m.Server == o.Server && m.Port == o.Port && m.Username == o.Username && m.From == o.From && slices.Equal(m.To, o.To)
+}
+
+// signsInAs reports whether m signs in where and as whom o does: the password
+// saved for o is m's too.
+func (m *mailChannel) signsInAs(o *mailChannel) bool {
+	return m.Server == o.Server && m.Port == o.Port && m.Username == o.Username
 }
 
 // alertSettings is what the page is shown: the channels set up and the groups

@@ -45,7 +45,7 @@ func (s *sender) telegram(ctx context.Context, r Request) Status {
 			if address != telegramHost+":443" {
 				return nil, errNotPublic
 			}
-			return s.dial(ctx, telegramHost, 443)
+			return s.connect(ctx, telegramHost, 443)
 		},
 		Proxy:                  nil,
 		TLSClientConfig:        s.tlsConfig(telegramHost),

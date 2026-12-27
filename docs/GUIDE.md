@@ -661,10 +661,11 @@ name, in the link, and that Keybash runs there. Times are the server's.
 - Each channel's card says where alerts go, and is marked **On**, **Off** or
   **Last send failed**. **Set up** (then **Change**) opens its form. The bot
   token and the mail password are never shown again once saved: an empty
-  field keeps the one saved.
+  field keeps the one saved. The mail password is kept only for its mail server,
+  port and username; with another one of these the form asks for a password.
 - **Send a test** sends a test message on that channel as saved, never what
-  a form holds unsaved. One goes at a time, at most one every ten seconds,
-  and the page says how it went.
+  a form holds unsaved. One goes at a time, at most one every ten seconds and
+  twenty in 24 hours, and the page says how it went.
 - **Turn off** stops that channel and forgets its token or password at once.
 - **Last sends** lists the newest 20, tests included, with what went wrong in
   fixed words. Keybash keeps them in memory: a restart forgets them.

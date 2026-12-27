@@ -28,15 +28,17 @@ func waitDelivery(t *testing.T, l *Lab) {
 	t.Fatal("the pass did not end")
 }
 
-// deliverAfter moves the clock on by d and, when a pass is due, runs one
-// and waits for it. Entries a test records must be written before: the
-// gateway's own timer may start the pass first.
+// deliverAfter moves the clock on by d, does what the gateway does every second
+// and waits for the pass this may start. Whatever time alone records, such as a
+// session that ran out, is so recorded before the pass: left to the gateway's
+// own timer, it could come after it, and the cursor would be one entry behind.
+// Entries a test records must be written before too.
 func deliverAfter(t *testing.T, l *Lab, now *time.Time, d time.Duration) {
 	t.Helper()
 	waitDelivery(t, l)
 	advance(l, now, d)
 	l.mu.Lock()
-	l.alertsDueLocked()
+	l.everySecondLocked()
 	l.mu.Unlock()
 	waitDelivery(t, l)
 }

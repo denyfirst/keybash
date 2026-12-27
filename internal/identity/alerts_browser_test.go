@@ -154,7 +154,7 @@ func TestBrowserAlertsPage(t *testing.T) {
 			}
 		}
 	}
-	if telegram != 2 || mail != 2 {
+	if telegram != 2 || mail != 18 {
 		t.Fatalf("%d Telegram and %d mail tests sent", telegram, mail)
 	}
 	// The store holds what the page left: Telegram off and its token gone,
@@ -168,7 +168,7 @@ func TestBrowserAlertsPage(t *testing.T) {
 	for _, entry := range entries(t, store, activityFilter{Kinds: map[string]bool{"alerts-channel-set": true, "alerts-channel-off": true, "alerts-groups": true, "alerts-test": true}}) {
 		kinds[entry.Kind]++
 	}
-	if kinds["alerts-channel-set"] != 2 || kinds["alerts-channel-off"] != 1 || kinds["alerts-groups"] != 1 || kinds["alerts-test"] != 4 {
+	if kinds["alerts-channel-set"] != 4 || kinds["alerts-channel-off"] != 1 || kinds["alerts-groups"] != 1 || kinds["alerts-test"] != 20 {
 		t.Fatalf("recorded %v", kinds)
 	}
 }
