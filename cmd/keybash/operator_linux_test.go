@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1" // #nosec G505 -- RFC 6238 HMAC-SHA1 test fixture.
@@ -54,7 +56,7 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 			t.Fatal("fixture private path failed")
 		}
 	}
-	pub, private, err := ed25519.GenerateKey(rand.Reader)
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +117,12 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 	code := strings.TrimSpace(string(raw))
 	cert := &x509.Certificate{SerialNumber: big.NewInt(19), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, private)
+	// The gateway starts only with a kind of key browsers take (ADR 0037).
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, private.Public(), private)
 	if err != nil {
 		t.Fatal(err)
 	}
