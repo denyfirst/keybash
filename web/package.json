@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "vendor": "node vendor.mjs",
-    "test": "node --test paste.test.mjs"
+    "test": "node --test \"*.test.mjs\""
   },
   "devDependencies": {
     "@xterm/addon-webgl": "0.19.0",
