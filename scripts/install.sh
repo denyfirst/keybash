@@ -6,7 +6,7 @@
 # the catalog, the TLS pair, the target networks and the service plan, runs
 # before the first change.
 # The bootstrap code and the instance key's recovery code go to this terminal
-# only. See docs/INSTALL.md.
+# only: without one it refuses. See docs/INSTALL.md.
 set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -220,6 +220,10 @@ grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/preview/keybash-updates.service
 # So does the alert sender (ADR 0024), which reaches mail servers and Telegram.
 grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/preview/keybash-alerts.service" &&
   grep -qx 'DynamicUser=yes' "${work}/preview/keybash-alerts.service" || refuse 'the service plan has no boundary for the alert sender'
+
+# At the end it shows two codes, once. In a file or a log they would stay, and
+# the recovery code opens every backup (ADR 0036).
+test -t 1 || refuse 'run it on a terminal, with no pipe or file after it: at the end it shows two codes once, and neither may stay in a file or a log'
 
 # --- Install: the first change -------------------------------------------------
 changed=yes

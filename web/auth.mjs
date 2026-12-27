@@ -1,4 +1,5 @@
 import { pageKey, pageKeyMissing } from '/page-key.mjs';
+import { whenAway } from '/away.mjs';
 const $ = id => document.getElementById(id);
 const form = document.querySelector('form');
 const fields = [...document.querySelectorAll('input')];
@@ -7,7 +8,7 @@ const clear = () => fields.filter(field => field.type === 'password').forEach(fi
 const lock = value => { busy = value; for (const el of document.querySelectorAll('input,button')) el.disabled = value; };
 function leave() { clear(); active?.abort(); }
 window.addEventListener('pagehide', () => { leave(); csrf=''; if ($('account')) $('account').textContent=''; });
-document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); });
+whenAway(document, clear);
 window.addEventListener('pageshow', event => { if (event.persisted) { leave(); location.reload(); } });
 
 async function request(path, method, body) {

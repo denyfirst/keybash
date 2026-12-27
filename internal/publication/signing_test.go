@@ -1,6 +1,8 @@
 package publication
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,6 +113,16 @@ func TestEveryPlaceWritesOutTheSameKey(t *testing.T) {
 	}
 	if !strings.Contains(signer, " ssh-ed25519 "+updates.ReleaseKey+" ") {
 		t.Fatalf("the signer line does not hold the compiled key: %q", signer)
+	}
+	// And the line a pass prints, which a reader compares with their own.
+	key, e := base64.StdEncoding.DecodeString(updates.ReleaseKey)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sum := sha256.Sum256(key)
+	good := "\nGood \"" + updates.Namespace + "\" signature for releases@denyfirst.dev with ED25519 key SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]) + "\n"
+	if page := repositoryFile(t, "docs/VERIFY.md"); strings.Count(page, "SHA256:") != 1 || !strings.Contains(page, good) {
+		t.Errorf("docs/VERIFY.md does not show the line this key gives: %q", good)
 	}
 	for name, want := range map[string]int{"docs/VERIFY.md": 2, "web/custody.mjs": 1} {
 		if got := strings.Count(repositoryFile(t, name), "'"+signer+"'"); got != want {

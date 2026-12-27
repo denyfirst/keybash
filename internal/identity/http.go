@@ -72,7 +72,7 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		assets := map[string]string{"/login": "auth-login.html", "/auth.mjs": "auth.mjs", "/page-key.mjs": "page-key.mjs", "/auth.css": "auth.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
+		assets := map[string]string{"/login": "auth-login.html", "/auth.mjs": "auth.mjs", "/page-key.mjs": "page-key.mjs", "/away.mjs": "away.mjs", "/auth.css": "auth.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
 		if name := assets[r.URL.Path]; name != "" {
 			serveAsset(w, name)
 			return

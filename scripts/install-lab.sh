@@ -61,12 +61,27 @@ catalog="${work}/ssh.json"
 test -z "${runtime}" || catalog="${work}/mixed.json"
 base="--stage=${stage} --catalog=${catalog} --tls-cert=${work}/tls/cert.pem --tls-key=${work}/tls/key.pem"
 
+# on_terminal SHOWN COMPLAINTS COMMAND...: runs the command on a terminal, as a
+# person does, and keeps what the terminal showed; the installer shows its codes
+# nowhere else. What it complains of goes to a file of its own.
+on_terminal() {
+  shown="$1" complaints="$2"
+  shift 2
+  command=''
+  for word in "$@"; do command="${command} '$(printf %s "${word}" | sed "s/'/'\\\\''/g")'"; done
+  ended=0
+  script --echo never -qec "${command} 2>'${complaints}'" /dev/null </dev/null >"${shown}.raw" || ended=$?
+  tr -d '\r' <"${shown}.raw" >"${shown}"
+  rm -f -- "${shown}.raw"
+  return "${ended}"
+}
+
 # refused LABEL INSTALLER ARGS...: refused with the preflight message, and the
 # host is exactly as before.
 refused() {
   label="$1" installer="$2"
   shift 2
-  if sudo -n sh "${installer}" "$@" >"${work}/refused.out" 2>"${work}/refused.err"; then
+  if on_terminal "${work}/refused.out" "${work}/refused.err" sudo -n sh "${installer}" "$@"; then
     echo "install accepted: ${label}" >&2
     return 1
   fi
@@ -84,7 +99,7 @@ refused() {
 }
 # shellcheck disable=SC2086 # base holds fixed, space-free lab paths
 install_ok() {
-  if ! sudo -n sh "$1" ${base} >"${work}/install.out" 2>"${work}/install.err"; then
+  if ! on_terminal "${work}/install.out" "${work}/install.err" sudo -n sh "$1" ${base}; then
     cat "${work}/install.err" >&2
     sudo -n journalctl --no-pager -n 60 -u keybash-gateway.service -u keybash-ssh-manager.service -u keybash-rdp-manager.service >&2 || true
     return 1
@@ -97,9 +112,17 @@ chmod 755 "${work}/bwrap"
 sudo -n chown root:root "${work}/bwrap"
 # shellcheck disable=SC2086 # base holds fixed, space-free lab paths
 no_session_refused() {
-  if sudo -n sh "$1" ${base} >"${work}/install.out" 2>"${work}/install.err"; then return 1; fi
+  if on_terminal "${work}/install.out" "${work}/install.err" sudo -n sh "$1" ${base}; then return 1; fi
   grep -q '^install refused: no session can start on this host (keybash check-sessions)\. .* did not start: its sandbox said "bwrap: lab: no sandbox here"$' "${work}/install.err" &&
     grep -q '^Install stopped after it had changed this host' "${work}/install.err" && sudo -n test ! -e /var/lib/keybash/custody.db && test ! -s "${work}/install.out"
+}
+# With its output in a file or a log, the two codes would stay there: the install
+# says so and changes nothing, though everything else about it is right.
+# shellcheck disable=SC2086 # base holds fixed, space-free lab paths
+no_terminal_refused() {
+  if sudo -n sh "$1" ${base} >"${work}/refused.out" 2>"${work}/refused.err"; then return 1; fi
+  grep -q '^install refused: run it on a terminal, with no pipe or file after it' "${work}/refused.err" && test ! -s "${work}/refused.out" &&
+    ! grep -q 'Install stopped after it had changed' "${work}/refused.err" && test ! -e /etc/keybash && test ! -e /usr/local/libexec/keybash
 }
 # Without a server file the networks must be named, and the refusal says so;
 # refused alone cannot tell this from a refusal for another reason.
@@ -133,7 +156,7 @@ gate_serves() {
 }
 # shellcheck disable=SC2086 # gate holds fixed, space-free lab paths and one address
 gate_install_ok() {
-  sudo -n sh "$1" ${gate} --browser-port=443 --gate="${own_address}" >"${work}/install.out" 2>"${work}/install.err" &&
+  on_terminal "${work}/install.out" "${work}/install.err" sudo -n sh "$1" ${gate} --browser-port=443 --gate="${own_address}" &&
     grep -q '^Keybash is installed and running at https://keybash.lan$' "${work}/install.out" &&
     grep -q '^Open https://keybash.lan/login and create the first account' "${work}/install.out" && gate_serves
 }
@@ -144,7 +167,7 @@ gate_failed() {
   exit 1
 }
 bare_install_ok() {
-  if ! sudo -n sh "$1" --stage="${stage}" --tls-cert="${work}/tls/cert.pem" --tls-key="${work}/tls/key.pem" --target-networks=10.44.0.0/24 >"${work}/install.out" 2>"${work}/install.err"; then
+  if ! on_terminal "${work}/install.out" "${work}/install.err" sudo -n sh "$1" --stage="${stage}" --tls-cert="${work}/tls/cert.pem" --tls-key="${work}/tls/key.pem" --target-networks=10.44.0.0/24; then
     cat "${work}/install.err" >&2
     sudo -n journalctl --no-pager -n 60 -u keybash-gateway.service -u keybash-ssh-manager.service -u keybash-rdp-manager.service >&2 || true
     return 1
@@ -189,6 +212,9 @@ fi
 sudo -n groupadd --system keybash-worker
 refused existing-account scripts/install.sh ${base}
 sudo -n groupdel keybash-worker
+
+no_terminal_refused scripts/install.sh || { echo 'an install whose codes would end up in a file was not refused first' >&2; cat "${work}/refused.err" >&2; exit 1; }
+echo 'An install without a terminal to show its codes on is refused before any change'
 
 break_bubblewrap
 no_session_refused scripts/install.sh || { echo 'a host that starts no session was not refused for that' >&2; cat "${work}/install.err" >&2; exit 1; }
@@ -689,7 +715,7 @@ checker_absent && test ! -e /run/keybash-updates || { echo 'uninstall left the u
 sender_absent && test ! -e /run/keybash-alerts || { echo 'uninstall left the alert sender' >&2; exit 1; }
 sudo -n test -f /var/lib/keybash/custody.db
 sudo -n test -f /etc/keybash/keys/instance.key
-if sudo -n sh scripts/install.sh ${base} >/dev/null 2>&1; then echo 'install reused leftover data' >&2; exit 1; fi
+if on_terminal "${work}/again.out" "${work}/again.err" sudo -n sh scripts/install.sh ${base} || ! grep -q '^install refused: .* already exists' "${work}/again.err"; then echo 'install reused leftover data' >&2; exit 1; fi
 echo 'Uninstall removed programs and units and kept the data'
 reset_host
 
@@ -791,9 +817,14 @@ mutate 'test ! -e "/etc/systemd/system/${unit}" ||' 'true ||'
 mutate 'if printf' 'if false && printf'
 mutate 'if getent passwd "${account}" >/dev/null || getent group "${account}" >/dev/null; then' 'if false; then'
 install_ok scripts/install.sh
-if ! sudo -n sh "${work}/mutant.sh" ${base} >/dev/null 2>"${work}/again.err" && grep -q '^install refused: .* already exists' "${work}/again.err"; then
+if ! on_terminal "${work}/again.out" "${work}/again.err" sudo -n sh "${work}/mutant.sh" ${base} && grep -q '^install refused: .* already exists' "${work}/again.err"; then
   escaped skip-fresh-checks
 fi
+reset_host
+# Refusing direction: the codes must not be written where they stay.
+fresh_mutant
+mutate 'test -t 1 || refuse' 'true || refuse'
+if no_terminal_refused "${work}/mutant.sh"; then escaped skip-terminal-check; fi
 reset_host
 # Refusing direction: a host that starts no session must not be installed on.
 fresh_mutant

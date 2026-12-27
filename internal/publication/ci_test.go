@@ -2,9 +2,11 @@ package publication
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -33,6 +35,7 @@ var (
 	testFunc  = regexp.MustCompile(`(?m)^func (Test\w+)\(`)
 	fuzzFunc  = regexp.MustCompile(`(?m)^func (Fuzz\w+)\(`)
 	runName   = regexp.MustCompile(`'(\^Test[^']*)'`)
+	nodeTests = regexp.MustCompile(`['"]node:test['"]`)
 )
 
 func repositoryFile(t *testing.T, name string) string {
@@ -303,5 +306,51 @@ func TestEveryFuzzTargetRunsInCI(t *testing.T) {
 	slices.Sort(want)
 	if len(want) == 0 || !slices.Equal(got, want) {
 		t.Errorf("scripts/fuzz.sh finds\n%s\nand the packages have\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Every test of the pages' own code is one that CI and the local check run.
+// Node says "passed" for a pattern that finds no file, so what the pattern
+// finds is held here too.
+func TestEveryPageTestRunsInCI(t *testing.T) {
+	const pattern = "web/*.test.mjs"
+	for _, file := range []string{".github/workflows/ci.yml", "scripts/check.ps1"} {
+		var runs []string
+		for _, line := range strings.Split(commands(repositoryFile(t, file)), "\n") {
+			if strings.Contains(line, "node --test") {
+				runs = append(runs, strings.TrimSpace(line))
+			}
+		}
+		if want := []string{"node --test '" + pattern + "'"}; !slices.Equal(runs, want) {
+			t.Errorf("%s runs the page tests by %q, want %q", file, runs, want)
+		}
+	}
+	out, err := exec.Command("git", "-C", filepath.Join("..", ".."), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.mjs", "*.js", "*.cjs").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, name := range strings.Split(strings.TrimRight(string(out), "\x00"), "\x00") {
+		matches, err := path.Match(pattern, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A file deleted and not yet staged is still listed.
+		b, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(name))) // #nosec G304 -- names git lists in this repository.
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tests := nodeTests.Match(b); tests != matches {
+			t.Errorf("%s: uses node:test is %t, and %s finds it is %t", name, tests, pattern, matches)
+		}
+		if matches {
+			found++
+		}
+	}
+	if found < 10 {
+		t.Fatalf("only %d page test files found", found)
 	}
 }

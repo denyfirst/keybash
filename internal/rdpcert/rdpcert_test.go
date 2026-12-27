@@ -274,6 +274,15 @@ func TestCheckTakesWindowsOwnCertificateAndNothingWeaker(t *testing.T) {
 			t.Fatalf("%s passed the exact-pin rules", name)
 		}
 	}
+	// Go makes no key of these sizes for a test in reasonable time; only the
+	// size is looked at here.
+	for bits, want := range map[int]bool{2047: false, 2048: true, 4096: true, 8192: true, 8193: false, 1 << 17: false} {
+		sized := *windows
+		sized.PublicKey = &rsa.PublicKey{N: new(big.Int).SetBit(new(big.Int), bits-1, 1), E: 65537}
+		if got := Check(&sized) == nil; got != want {
+			t.Errorf("an RSA key of %d bits: taken %v, want %v", bits, got, want)
+		}
+	}
 	long := *windows
 	long.Raw = make([]byte, MaxCertificate+1)
 	if Check(&long) == nil || Check(nil) == nil || Check(&x509.Certificate{}) == nil || CheckNamed(nil, "desk.invalid") == nil {

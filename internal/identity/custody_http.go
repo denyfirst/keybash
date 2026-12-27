@@ -304,6 +304,9 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		case "/clock.mjs":
 			serveAsset(w, "clock.mjs")
 			return
+		case "/away.mjs":
+			serveAsset(w, "away.mjs")
+			return
 		case "/session-ends.mjs":
 			// How a date is written, for these pages too.
 			serveAsset(w, "session-ends.mjs")

@@ -10,8 +10,8 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 **Installing and running**
 - A source installer for a fresh Linux x86-64 host with systemd and cgroup v2.
   It checks everything before its first change, never overwrites anything, and
-  prints the bootstrap code and the instance key's recovery code once
-  (`INSTALL.md`).
+  shows the bootstrap code and the instance key's recovery code once, on a
+  terminal and nowhere else (`INSTALL.md`).
 - An upgrader that keeps accounts, settings and data, copies the old version
   first, and puts it back if the new one does not start. There is also an
   uninstaller that keeps the data.
@@ -23,7 +23,8 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   (`LINUX-SERVICE-LAB.md`).
 - HTTPS only. By default it listens on loopback; it can open to named LAN or
   VPN networks only, with per-source limits (`LAN-INGRESS.md`). It needs nothing in
-  front of it; behind a reverse proxy or a gate, the administrator can name that
+  front of it, and whoever reaches the port cannot fill the server's journal
+  (ADR 0036); behind a reverse proxy or a gate, the administrator can name that
   one address, and people there keep their own limits and their own address in
   Activity (ADR 0029). A test certificate authority can sign for exactly one
   name.
@@ -255,8 +256,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   results.
 - **Real Windows acceptance**, and the full browser, keyboard and clipboard
   matrix.
-- **A decision on KB-05:** detecting a database record rolled back by someone
-  who can write the file.
+- **A decision on KB-05:** detecting a database, or one record of it, put back
+  by someone who can write the file. Until then nothing notices it
+  (`BACKUP-RESTORE.md`, "Limits").
 
 ## Before a production release
 
