@@ -296,6 +296,7 @@ function errorMessage(error) {
   if (error.status === 'ask-gone') return 'You no longer need approval for this account, or an approved time runs already. Reload the page.';
   if (error.status === 'answer-stale') return 'This request no longer applies: it was answered, withdrawn or expired, or the person or the account changed. The list shows it as it is now.';
   if (error.status === 'alert-telegram') return 'Telegram would not take that. The chat is its number (a group’s or a channel’s starts with -100) or a public channel’s @name, and the token is the whole line @BotFather gave.';
+  if (error.status === 'alert-password') return 'The saved password is for another mail server, port or username, so it was not sent. Type the password for this one.';
   if (error.status === 'alert-mail') return 'That was not taken. The mail server is a name, not an address, and the port 587 or 465. From and each of one to ten recipients is a bare address, like name@example.com, each once. Every field but a saved password is needed.';
   if (error.status === 403) return 'That is not allowed. Reload the page and try again.';
   if (error.status === 404) return 'That is not here any more. Reload the page.';
@@ -3781,7 +3782,7 @@ const alertOutcomeWords = {
   invalid: () => 'Not sent: the settings were refused before sending',
   'no-name': c => c === 'mail' ? 'Not sent: the mail server’s name was not found' : 'Not sent: api.telegram.org was not found. Check this server’s DNS',
   'not-public': c => c === 'mail' ? 'Not sent: the mail server’s name leads only to private or local addresses, and alerts go to public ones only' : 'Not sent: api.telegram.org led only to private or local addresses',
-  unreachable: c => `Not sent: ${c === 'mail' ? 'the mail server' : 'Telegram'} could not be reached, or did not answer in time`,
+  unreachable: c => `Not sent: ${c === 'mail' ? 'the mail server' : 'Telegram'} could not be reached, or gave no answer Keybash could use in time`,
   untrusted: c => `Not sent: ${c === 'mail' ? 'the mail server’s' : 'Telegram’s'} certificate did not verify for its name`,
   'no-tls': () => 'Not sent: the mail server does not offer STARTTLS. Try port 465',
   'no-password': () => 'Not sent: the mail server does not take a username and password',
@@ -3804,7 +3805,7 @@ function alertsOK(d) {
     (d.mail === null || typeof d.mail === 'object' && alertTextOK(d.mail.server, 253) && [465, 587].includes(d.mail.port) && alertTextOK(d.mail.username, 256) &&
       alertTextOK(d.mail.from, 254) && Array.isArray(d.mail.to) && d.mail.to.length >= 1 && d.mail.to.length <= 10 && d.mail.to.every(to => alertTextOK(to, 254))) &&
     typeof d.groups === 'object' && d.groups !== null && alertGroupWords.every(group => typeof d.groups[group] === 'boolean') &&
-    Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 10 && Array.isArray(d.failing) && d.failing.every(c => Object.hasOwn(alertChannelNames, c)) &&
+    Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 24 * 60 * 60 && Array.isArray(d.failing) && d.failing.every(c => Object.hasOwn(alertChannelNames, c)) &&
     Array.isArray(d.sends) && d.sends.length <= 20 && d.sends.every(s => typeof s === 'object' && s !== null && isoOK(s.time) && Object.hasOwn(alertChannelNames, s.channel) &&
       (s.test === undefined || s.test === true) && Object.hasOwn(alertOutcomeWords, s.outcome));
 }
@@ -3832,10 +3833,10 @@ function showChannel(d, channel) {
   $(`${channel}-set`).textContent = set ? 'Change' : 'Set up';
   $(`${channel}-test`).hidden = $(`${channel}-off`).hidden = !set;
   // aria-disabled, which run() leaves alone: a test waits for the one on
-  // its way and for ten seconds after the last.
+  // its way, for ten seconds after the last, and once twenty went in a day.
   const waiting = d.testing || d.wait > 0;
   $(`${channel}-test`).setAttribute('aria-disabled', String(waiting));
-  $(`${channel}-test-label`).textContent = d.testing && alertTesting?.channel === channel ? 'Sending…' : d.wait > 0 && !d.testing ? `Test again in ${d.wait} s` : 'Send a test';
+  $(`${channel}-test-label`).textContent = d.testing && alertTesting?.channel === channel ? 'Sending…' : d.wait > 0 && !d.testing ? `Test again in ${d.wait > 60 ? waitWords(d.wait) : `${d.wait} s`}` : 'Send a test';
   for (const id of [`${channel}-set`, `${channel}-off`]) $(id).setAttribute('aria-disabled', String(!d.available));
 }
 function showAlerts(d) {
@@ -3867,14 +3868,14 @@ async function loadAlerts() {
   if (route.name !== 'alerts') return;
   alertView = data; showAlerts(data); sayTested(data);
   // While a test is on its way, and while the next must wait, the cards follow.
-  if (data.testing || data.wait > 0) alertTimer = setTimeout(() => { if (route.name === 'alerts') loadAlerts().catch(() => {}); }, data.testing ? 1500 : 1000);
+  if (data.testing || data.wait > 0) alertTimer = setTimeout(() => { if (route.name === 'alerts') loadAlerts().catch(() => {}); }, data.testing ? 1500 : data.wait > 60 ? 60000 : 1000);
 }
 for (const channel of ['telegram', 'mail']) {
   $(`${channel}-test`)?.addEventListener('click', () => $(`${channel}-test`).getAttribute('aria-disabled') !== 'true' && void run(async () => {
     const before = sendKey(alertView?.sends.find(s => s.channel === channel && s.test));
     try { await request('/api/alerts/test', 'POST', { channel }); }
     catch (error) {
-      if (error.status === 429) notice('A test is on its way, or one went less than ten seconds ago. Wait a moment.');
+      if (error.status === 429) notice(error.wait > 10 ? `Twenty test messages went out in the last 24 hours, the most Keybash sends. The next can go in ${waitWords(error.wait)}. Alerts still go out as usual.` : 'A test is on its way, or one went less than ten seconds ago. Wait a moment.');
       else if (error.status === 409) notice(`${alertChannelNames[channel]} is not set up any more. The card shows it as it is now.`);
       else throw error;
       await loadAlerts(); return;
@@ -3912,17 +3913,29 @@ function openMail() {
   if (busy || !alertView?.available) return;
   const set = alertView.mail; dialogNotice('');
   $('mail-server').value = set?.server ?? ''; $('mail-port').value = String(set?.port ?? 587); $('mail-username').value = set?.username ?? '';
-  $('mail-password').value = ''; $('mail-password').required = !set;
-  $('mail-password-hint').textContent = set ? 'A password is saved. Leave this empty to keep it, or type a new one.' : 'Sent only over TLS. Once saved, it is never shown again.';
+  $('mail-password').value = ''; mailPassword();
   $('mail-from').value = set?.from ?? ''; $('mail-to').value = set?.to.join('\n') ?? '';
   $('mail-dialog').showModal(); $('mail-server').focus();
 }
+// The saved password stays with its server, port and username (ADR 0034):
+// another one asks for a password before anything is sent.
+function mailPassword() {
+  const set = alertView?.mail, same = set && $('mail-server').value.trim().toLowerCase() === set.server && $('mail-port').value === String(set.port) && $('mail-username').value.trim() === set.username;
+  $('mail-password').required = !same;
+  $('mail-password-hint').textContent = same ? 'A password is saved. Leave this empty to keep it, or type a new one.' :
+    set ? 'The saved password stays with its server, port and username. Type the password for these.' : 'Sent only over TLS. Once saved, it is never shown again.';
+}
+for (const id of ['mail-server', 'mail-port', 'mail-username']) $(id)?.addEventListener('input', mailPassword);
 bind('mail-form', async () => {
   const value = { server: $('mail-server').value.trim(), port: $('mail-port').value, username: $('mail-username').value.trim(), password: $('mail-password').value,
     from: $('mail-from').value.trim(), to: $('mail-to').value }, from = alertsFrom();
   $('mail-password').value = '';
   try { await request('/api/alerts/mail', 'POST', value); }
-  catch (error) { throw error.status === 400 ? Object.assign(new Error('refused'), { status: 'alert-mail' }) : error; }
+  catch (error) {
+    // Somebody else changed the server meanwhile: the sheet asks for the password.
+    if (error.status === 409) { await loadAlerts().catch(() => {}); mailPassword(); }
+    throw error.status === 400 || error.status === 409 ? Object.assign(new Error('refused'), { status: error.status === 409 ? 'alert-password' : 'alert-mail' }) : error;
+  }
   $('mail-dialog').close(); await loadAlerts();
   notice(`Saved: alerts go by e-mail.${from} Send a test to check it.`);
 });

@@ -25,8 +25,11 @@ import (
 const (
 	// alertSendsKept is how many sends the page lists, tests included.
 	alertSendsKept = 20
-	// alertTestEvery bounds test messages, for everyone together.
+	// alertTestEvery and alertTestsADay bound test messages, for everyone and
+	// both channels together (ADR 0034). A test needs no fresh proof, so
+	// whoever has a session could fill the inbox the alerts go to.
 	alertTestEvery = 10 * time.Second
+	alertTestsADay = 20
 )
 
 // alertState is what the gateway holds of alerts.
@@ -35,7 +38,7 @@ type alertState struct {
 	send     func(context.Context, alerts.Request) (alerts.Status, error)
 	settings alertSettings // as saved; never a secret
 	testing  bool
-	tested   time.Time       // when the last test started
+	tests    []time.Time     // when the last tests started, oldest first, at most alertTestsADay
 	sends    []alertSend     // newest first, at most alertSendsKept
 	failing  map[string]bool // channels, by word, whose last send was not delivered
 	delivery alertDelivery   // see alerts_delivery.go
@@ -130,7 +133,7 @@ type alertsView struct {
 	Groups    map[string]bool  `json:"groups"`
 	Sends     []alertSend      `json:"sends"`
 	Testing   bool             `json:"testing"`
-	Wait      int              `json:"wait"` // seconds until a test may start
+	Wait      int              `json:"wait"` // seconds until a test may start, up to a day
 	Failed    bool             `json:"failed"`
 	// Failing names each channel set up whose last send was not delivered,
 	// Telegram first, so the page marks the one that failed.
@@ -159,12 +162,22 @@ func (l *Lab) alertsViewLocked() alertsView {
 	if v.Sends == nil {
 		v.Sends = []alertSend{}
 	}
-	if !l.alert.tested.IsZero() {
-		if left := alertTestEvery - l.now().Sub(l.alert.tested); left > 0 {
-			v.Wait = int((left + time.Second - 1) / time.Second)
-		}
-	}
+	v.Wait = int((l.alertTestWaitLocked() + time.Second - 1) / time.Second)
 	return v
+}
+
+// alertTestWaitLocked is how long the next test message waits, or 0:
+// alertTestEvery after the last, and a day after the twentieth last.
+func (l *Lab) alertTestWaitLocked() time.Duration {
+	now, n := l.now(), len(l.alert.tests)
+	var wait time.Duration
+	if n > 0 {
+		wait = alertTestEvery - now.Sub(l.alert.tests[n-1])
+	}
+	if n >= alertTestsADay {
+		wait = max(wait, 24*time.Hour-now.Sub(l.alert.tests[n-alertTestsADay]))
+	}
+	return max(0, wait)
 }
 
 // alertName is how a message names this copy: the host of its address, as
@@ -206,8 +219,9 @@ func addressList(typed string) []string {
 
 // saveAlertsLocked runs one change of the setting for the administrator of
 // session s and answers: 204 when saved or already so, 400 when the sender
-// would not take it, 428 without fresh proof, 503 without a sender or when it
-// cannot be saved. It is called with l.mu held and releases it.
+// would not take it, 409 when the saved mail password is not for it, 428
+// without fresh proof, 503 without a sender or when it cannot be saved. It is
+// called with l.mu held and releases it.
 func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, note activityEntry, change func(*alertConfig) error) {
 	if l.readyLocked(id, true) != s {
 		l.mu.Unlock()
@@ -238,6 +252,10 @@ func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, n
 		l.mu.Unlock()
 		refuse(w, 400)
 		return
+	case errors.Is(e, errAlertPassword):
+		l.mu.Unlock()
+		refuse(w, 409)
+		return
 	case errors.Is(e, errNotAdmin):
 		l.mu.Unlock()
 		refuse(w, 403)
@@ -256,12 +274,15 @@ func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, n
 //	GET  /api/alerts           the channels, the groups and the last sends; never a secret
 //	POST /api/alerts/telegram  {"chat", "token"}: an empty token keeps the one saved
 //	POST /api/alerts/mail      {"server", "port", "username", "password", "from", "to"}:
-//	                           an empty password keeps the one saved; "to" is one to
-//	                           ten addresses, separated by commas, spaces or lines
+//	                           an empty password keeps the one saved, for the same
+//	                           server, port and username only (else 409); "to" is one
+//	                           to ten addresses, separated by commas, spaces or lines
 //	POST /api/alerts/off       {"channel": "telegram"|"mail"}: its secret is forgotten
 //	POST /api/alerts/groups    {"security", "requests", "health"}: each "on" or "off"
-//	POST /api/alerts/test      {"channel"}: 202; 429 while a test runs or within ten
-//	                           seconds of the last; 409 when the channel is not set up
+//	POST /api/alerts/test      {"channel"}: 202; 429 while a test runs, within ten
+//	                           seconds of the last or after twenty in a day, with
+//	                           Retry-After when time alone ends it; 409 when the
+//	                           channel is not set up
 //
 // Every change but a test needs a factor proved within freshProof (428 asks
 // the page for a code) and counts against the administrator's limit. Without
@@ -321,7 +342,10 @@ func (l *Lab) alertsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s 
 		password := fields["password"]
 		l.mu.Lock()
 		l.saveAlertsLocked(w, id, s, note, func(c *alertConfig) error {
-			if password == "" {
+			if password == "" && c.settings.Mail != nil {
+				if !next.signsInAs(c.settings.Mail) {
+					return errAlertPassword
+				}
 				password = c.secrets.Password
 			}
 			if next.equal(c.settings.Mail) && password == c.secrets.Password {
@@ -402,10 +426,11 @@ func (l *Lab) alertsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s 
 }
 
 // startAlertTest sends a test message on a channel set up, recorded before
-// it leaves: one test at a time, at most one every alertTestEvery. It is
-// called without l.mu.
+// it leaves: one test at a time, at most one every alertTestEvery and
+// alertTestsADay in any 24 hours. It is called without l.mu.
 func (l *Lab) startAlertTest(w http.ResponseWriter, id [32]byte, s *session, word string, channel alerts.Channel) {
 	l.mu.Lock()
+	wait := l.alertTestWaitLocked()
 	switch {
 	case l.readyLocked(id, false) != s || l.roleLocked(s) != roleAdmin:
 		l.mu.Unlock()
@@ -415,13 +440,19 @@ func (l *Lab) startAlertTest(w http.ResponseWriter, id [32]byte, s *session, wor
 		l.mu.Unlock()
 		refuse(w, 503)
 		return
-	case l.alert.testing || !l.alert.tested.IsZero() && l.now().Sub(l.alert.tested) < alertTestEvery:
+	case l.alert.testing:
 		l.mu.Unlock()
 		refuse(w, 429)
 		return
+	case wait > 0:
+		l.mu.Unlock()
+		identityError(w, waitError{wait})
+		return
 	}
-	previous := l.alert.tested
-	l.alert.testing, l.alert.tested = true, l.now()
+	l.alert.testing, l.alert.tests = true, append(l.alert.tests, l.now())
+	if n := len(l.alert.tests); n > alertTestsADay {
+		l.alert.tests = slices.Clone(l.alert.tests[n-alertTestsADay:])
+	}
 	note := l.noteLocked(s, "alerts-test")
 	note.Detail = map[string]string{"channel": word}
 	send, store := l.alert.send, l.store
@@ -430,7 +461,7 @@ func (l *Lab) startAlertTest(w http.ResponseWriter, id [32]byte, s *session, wor
 	c, e := store.alertTest(channel, note)
 	if e != nil {
 		l.mu.Lock()
-		l.alert.testing, l.alert.tested = false, previous
+		l.alert.testing, l.alert.tests = false, l.alert.tests[:len(l.alert.tests)-1]
 		l.mu.Unlock()
 		l.background.Done()
 		if errors.Is(e, errNotSetUp) {

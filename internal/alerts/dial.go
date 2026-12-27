@@ -40,6 +40,40 @@ func publicOn(port int) func(network, address string, _ syscall.RawConn) error {
 	}
 }
 
+// maxFromServer bounds everything one delivery reads from the service, its TLS
+// handshake included. Telegram and a mail server send a few kilobytes for one
+// message (ADR 0034).
+const maxFromServer = 256 << 10
+
+// errTooMuch ends a delivery whose service never stops sending.
+var errTooMuch = errors.New("alerts: the service sent more than one delivery needs")
+
+// connect dials host:port and bounds what comes back.
+func (s *sender) connect(ctx context.Context, host string, port int) (net.Conn, error) {
+	conn, err := s.dial(ctx, host, port)
+	if err != nil {
+		return nil, err
+	}
+	return &boundedConn{Conn: conn, left: maxFromServer}, nil
+}
+
+// boundedConn reads at most left more bytes. It wraps the connection itself,
+// under TLS, so it holds before TLS, during its handshake and after it. Like
+// the TLS and SMTP clients above it, it is read by one at a time.
+type boundedConn struct {
+	net.Conn
+	left int
+}
+
+func (c *boundedConn) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		return 0, errTooMuch
+	}
+	n, err := c.Conn.Read(p[:min(len(p), c.left)])
+	c.left -= n
+	return n, err
+}
+
 // connectStatus says how a failed connection or TLS handshake ended, in
 // statuses only: the error itself, which may hold an address or, for
 // Telegram, the token, goes nowhere.

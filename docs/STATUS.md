@@ -204,6 +204,9 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   server, address or command; at most one a minute and thirty an hour. A
   separate sender, handed one message and its channel's secret at a time,
   sends it, keeps nothing and may reach only public addresses.
+- The saved mail password is kept only for its own mail server, port and
+  username, at most twenty test messages go in 24 hours, and the sender stops
+  reading from a service that never stops answering (ADR 0034).
 
 **Backup**
 - Offline encrypted backups, the instance key's recovery code, and restore to

@@ -229,29 +229,36 @@ func (l *Lab) expirer() {
 			return
 		case <-ticker.C:
 			l.mu.Lock()
-			if l.store != nil {
-				names := make(map[string]bool)
-				for _, s := range l.sessions {
-					names[s.username] = true
-				}
-				for name := range names {
-					l.refreshLocked(name)
-				}
-			}
-			l.sweepLocked()
-			l.flushRefusalsLocked(false)
-			l.dailyReleaseLocked()
-			// Access that reached its end (ADR 0016): its sessions end now,
-			// and its people are taken off the account.
-			l.accessEndsLocked()
-			// Requests nobody answered in time expire (ADR 0019).
-			l.requestsDueLocked()
-			l.scheduledBackupLocked()
-			// Alerts from what Activity recorded (ADR 0024).
-			l.alertsDueLocked()
+			l.everySecondLocked()
 			l.mu.Unlock()
 		}
 	}
+}
+
+// everySecondLocked does what time alone brings: sessions that ran out, access
+// and requests that reached their end, the daily check, scheduled copies, and
+// then the alerts for what all of it recorded.
+func (l *Lab) everySecondLocked() {
+	if l.store != nil {
+		names := make(map[string]bool)
+		for _, s := range l.sessions {
+			names[s.username] = true
+		}
+		for name := range names {
+			l.refreshLocked(name)
+		}
+	}
+	l.sweepLocked()
+	l.flushRefusalsLocked(false)
+	l.dailyReleaseLocked()
+	// Access that reached its end (ADR 0016): its sessions end now, and its
+	// people are taken off the account.
+	l.accessEndsLocked()
+	// Requests nobody answered in time expire (ADR 0019).
+	l.requestsDueLocked()
+	l.scheduledBackupLocked()
+	// Alerts from what Activity recorded (ADR 0024).
+	l.alertsDueLocked()
 }
 
 func (l *Lab) Close() error {

@@ -150,7 +150,8 @@ Either or both. Each is optional, and each has **Send a test**.
   587 for mail.
 - **One message, then gone:** the gateway hands it one channel's settings,
   that channel's secret and the text, all bounded. It checks them again,
-  sends, answers with one status byte, and exits. It keeps nothing.
+  sends, answers with one status byte, and exits. It keeps nothing. Since ADR
+  0034 it reads at most 256 KiB from the service.
 - **Why a separate process:** the gateway gains no way out. A flaw in mail
   or TLS handling runs in a process that holds one message and one secret,
   and can reach only public addresses.
@@ -164,14 +165,16 @@ Either or both. Each is optional, and each has **Send a test**.
   password and the bot token are another, opened only to send. A backup
   keeps both, sealed, as it keeps server passwords.
 - **Never shown:** the page never gets a secret back. It shows that one is
-  saved, and an empty field keeps it.
+  saved, and an empty field keeps it. Since ADR 0034 the mail password is kept
+  only for the server, port and username it was given for.
 - **Fresh proof:** saving a channel, turning one off, and changing the
   groups all need fresh proof, so a stolen session can neither send alerts
   elsewhere nor silence them. Turning a channel off forgets its secret.
 - **Activity** records each change, with who made it and which channel or
   group, and never a secret, address or recipient.
 - **A test message** needs a signed-in administrator only: one at a time,
-  and at most one every ten seconds.
+  and at most one every ten seconds. Since ADR 0034 also at most twenty in
+  any 24 hours.
 - **A failed send:** a dot on Alerts in the menu until a send succeeds.
 
 ## Order of work
@@ -371,7 +374,7 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
   | --- | --- |
   | `GET /api/alerts` | the channels set up, the groups, the last 20 sends, whether a test runs; never a secret |
   | `POST /api/alerts/telegram` | the chat and the bot token; an empty token keeps the one saved |
-  | `POST /api/alerts/mail` | the server, port, username, password, sender and recipients; an empty password keeps the one saved |
+  | `POST /api/alerts/mail` | the server, port, username, password, sender and recipients; an empty password keeps the one saved, since ADR 0034 only for the same server, port and username (else 409) |
   | `POST /api/alerts/off` | turns a channel off and forgets its secret |
   | `POST /api/alerts/groups` | each group on or off |
   | `POST /api/alerts/test` | a test message on a channel set up: 202, then the page asks again |

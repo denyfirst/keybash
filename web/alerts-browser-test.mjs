@@ -162,7 +162,37 @@ try {
   await page.locator('#mail-set').click(); await page.locator('#mail-dialog').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#mail-port').inputValue(), '465'); assert.equal(await page.locator('#mail-password').inputValue(), '');
   assert.equal(await page.locator('#mail-to').inputValue(), 'ops@example.com\nsecond@example.com');
+  // The saved password is kept for its server, port and username alone:
+  // another asks for one before anything is sent, and typing the same back
+  // keeps it again.
+  const kept = () => page.locator('#mail-password').evaluate(input => !input.required);
+  const keptHint = /^A password is saved\. Leave this empty to keep it/, askedHint = 'The saved password stays with its server, port and username. Type the password for these.';
+  assert(await kept()); assert.match(await text('mail-password-hint'), keptHint);
+  for (const [change, back] of [[() => page.locator('#mail-server').fill('smtp.example.net'), () => page.locator('#mail-server').fill('SMTP.example.com')],
+    [() => page.locator('#mail-port').selectOption('587'), () => page.locator('#mail-port').selectOption('465')],
+    [() => page.locator('#mail-username').fill('other'), () => page.locator('#mail-username').fill('alerts')]]) {
+    await change();
+    assert(!(await kept()), 'another server, port or username keeps the saved password'); assert.equal(await text('mail-password-hint'), askedHint);
+    await page.locator('#mail-submit').click();
+    assert(await page.locator('#mail-dialog').isVisible() && await page.evaluate(() => document.activeElement.id) === 'mail-password', 'the sheet went without the password');
+    await back();
+    assert(await kept(), 'the same server asks for the password again'); assert.match(await text('mail-password-hint'), keptHint);
+  }
+  await page.locator('#mail-from').fill('other@example.com'); await page.locator('#mail-to').fill('third@example.com');
+  assert(await kept(), 'another sender or recipient asks for the password');
   await page.locator('#mail-cancel').click(); await page.locator('#mail-dialog').waitFor({ state: 'hidden' });
+  assert.equal((await (await api('/api/alerts', undefined, 'GET')).json()).mail.server, 'smtp.example.com', 'a sheet without its password was saved');
+  // Changed by somebody else while the sheet is open, the gateway refuses it,
+  // and the sheet says why and asks.
+  const mail = { server: 'smtp.example.com', port: '465', username: 'alerts', password: config.MailPassword, from: 'keybash@example.com', to: 'ops@example.com second@example.com' };
+  await page.locator('#mail-set').click(); await page.locator('#mail-dialog').waitFor({ state: 'visible' });
+  assert.equal((await api('/api/alerts/mail', { ...mail, server: 'smtp.example.org' })).status(), 204);
+  await page.locator('#mail-submit').click();
+  await page.locator('#mail-dialog .dialog-notice').filter({ hasText: 'The saved password is for another mail server, port or username, so it was not sent. Type the password for this one.' }).waitFor(); await settled();
+  assert(!(await kept()), 'the sheet does not ask for the password it was refused for'); assert.equal(await text('mail-password-hint'), askedHint);
+  await page.locator('#mail-password').fill(config.MailPassword); await page.locator('#mail-submit').click();
+  await page.locator('#mail-dialog').waitFor({ state: 'hidden' }); await settled();
+  assert.equal(await text('mail-state'), 'Alerts go to ops@example.com, second@example.com, from keybash@example.com, through smtp.example.com on port 465.');
   // Each channel's words are its own, and each is marked on its own.
   await page.locator('#mail-test').click();
   await noticeIs('The test message was not delivered. The mail server refused the username or password.');
@@ -200,6 +230,22 @@ try {
   await page.locator('#telegram-set').click(); await page.locator('#telegram-dialog').waitFor({ state: 'visible' });
   assert(await page.locator('#telegram-token').evaluate(input => input.required), 'a forgotten token is not asked for');
   await page.locator('#telegram-cancel').click(); await page.locator('#telegram-dialog').waitFor({ state: 'hidden' });
+
+  stage = 'a day of tests';
+  // Twenty in a day, whoever sends them: the page says so and when the next
+  // can go, and the button waits.
+  for (let sent = 4; sent < 20; sent++) {
+    await fixture('tick');
+    assert.equal((await api('/api/alerts/test', { channel: 'mail' })).status(), 202, `test ${sent + 1} was refused`);
+    while ((await (await api('/api/alerts', undefined, 'GET')).json()).testing) await new Promise(done => setTimeout(done, 20));
+  }
+  await fixture('tick');
+  assert.equal(await text('mail-test-label'), 'Send a test');
+  await page.locator('#mail-test').click();
+  await noticeIs('Twenty test messages went out in the last 24 hours, the most Keybash sends. The next can go in 24 hours. Alerts still go out as usual.');
+  await page.locator('#mail-test-label').filter({ hasText: /^Test again in 24 hours$/ }).waitFor(); await settled();
+  assert.equal(await page.locator('#mail-test').getAttribute('aria-disabled'), 'true');
+  await shot('alerts-day');
 
   stage = 'just me';
   // Just me has nobody to ask for access: the Requests group is not shown.
