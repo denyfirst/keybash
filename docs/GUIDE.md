@@ -778,14 +778,39 @@ ends, and the mark on it is today.
 - **Not valid yet:** by the server's clock its first day has not come. Look at
   that clock first (`INSTALL.md`, "The server's clock").
 
-**To replace it,** someone with root on the server puts the new certificate and
-its key in place of the two files the card names. Keybash takes them within
-two minutes; nothing restarts and open sessions stay. When the new files are
-not right, the card says why, and Keybash goes on with the certificate it has.
-`INSTALL.md` has the steps, under "Keybash's own certificate".
+- **Being tried:** an administrator gave a new one less than a minute ago.
 
-Activity records each new certificate, each one that was not taken and each
-warning, under Keybash, Certificate.
+**To replace it,** choose **Replace**. It asks for a fresh code, and there are
+two ways:
+
+- **Ask your authority for one.** Keybash makes the private key, which never
+  leaves the server, and a request. Copy or download the request, send it to
+  your certificate authority, and come back when it answers: the request waits
+  on the card. Then **Put the answer in place**.
+- **A certificate and its private key** made elsewhere. Choose the files or
+  paste them, in any order. Keybash finds which certificate the key belongs
+  to. The key is kept sealed and never shown again.
+
+Give the certificates between yours and your authority too, if it sent any:
+without them many browsers do not know who signed it. A `.pfx` or `.p7b` file
+has to be turned into PEM text first (`INSTALL.md`, "Keybash's own
+certificate").
+
+**Keybash tries it before it keeps it.** For a minute every new connection is
+shown the new certificate, and your browser opens one. If it takes the
+certificate, it stays. If it does not, the one from before is back by itself,
+and nobody is locked out. Open sessions stay either way. Then open Keybash on
+another device too when your own organization signed the certificate: a device
+that does not know that authority would refuse it.
+
+It can also be replaced on the server, by putting new files in place of the
+two there. Keybash takes them within two minutes. The last one put in place,
+here or there, is the one in use. When new files are not right, the card says
+why, and Keybash goes on with the certificate it has.
+
+Activity records who asked for, gave or deleted what, each certificate that
+was taken, was not taken or did not stay, and each warning, under Keybash,
+Certificate.
 
 ### Who uses it
 

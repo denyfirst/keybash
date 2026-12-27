@@ -19,7 +19,8 @@ type custodyClient struct {
 	l      *Lab
 	cookie *http.Cookie
 	csrf   string
-	page   string // its page key; "" is testPageKey
+	page   string          // its page key; "" is testPageKey
+	over   context.Context // its connection, where one matters; nil is none in particular
 }
 
 func (c *custodyClient) call(method, path, body string) *httptest.ResponseRecorder {
@@ -32,6 +33,9 @@ func (c *custodyClient) call(method, path, body string) *httptest.ResponseRecord
 	r.Header.Set("X-Keybash-Request", "1")
 	r.Header.Set("X-Keybash-CSRF", c.csrf)
 	showPageKey(r, c.page)
+	if c.over != nil {
+		r = r.WithContext(c.over)
+	}
 	if c.cookie != nil {
 		r.AddCookie(c.cookie)
 	}

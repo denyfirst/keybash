@@ -13,6 +13,7 @@ import (
 	"crypto/sha1" // #nosec G505 -- RFC 6238 HMAC-SHA1 test fixture.
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/json"
@@ -262,17 +263,120 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 	if detail := list.Servers[0]; detail.ID != server || detail.Hostname != "ssh.invalid" || detail.Port != 22 || len(detail.Addresses) != 1 || detail.Addresses[0] != "10.44.0.8" {
 		t.Fatal("configured CLI network binding changed")
 	}
-	if child.Process.Signal(syscall.SIGTERM) != nil {
-		t.Fatal("fixture shutdown signal failed")
+	// The administrator puts a new certificate in place on the page (ADR 0037):
+	// the key is made here, an authority answers, and it stays once somebody
+	// who takes it came back over a new connection.
+	if diagnostics.Len() != 0 {
+		t.Fatal("configured CLI logged sensitive state")
 	}
-	select {
-	case err := <-wait:
-		if err != nil || diagnostics.Len() != 0 {
-			t.Fatal("configured CLI SIGTERM failed or logged sensitive state")
+	authority := certifyReplacement(t, roots, func(path string, body map[string]string, status int) []byte {
+		return call("POST", "/api/certificate/"+path, body, status)
+	})
+	beside := filepath.Join(data, "certificate.pem")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		if info, err := os.Lstat(beside); err == nil && info.Mode() == 0600 {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("the certificate does not stand beside the database for an upgrade to see")
 		}
-	case <-time.After(8 * time.Second):
-		t.Fatal("configured CLI SIGTERM did not exit")
 	}
+	stop := func(child *exec.Cmd, wait chan error, said string) {
+		t.Helper()
+		if child.Process.Signal(syscall.SIGTERM) != nil {
+			t.Fatal("fixture shutdown signal failed")
+		}
+		select {
+		case err := <-wait:
+			if err != nil {
+				t.Fatal("configured CLI SIGTERM failed")
+			}
+		case <-time.After(8 * time.Second):
+			t.Fatal("configured CLI SIGTERM did not exit")
+		}
+		if got := diagnostics.String(); strings.Count(got, "\n") != strings.Count(said, "\n") || !strings.Contains(got, strings.TrimSuffix(said, "\n")) {
+			t.Fatal("configured CLI logged something else than what became of its certificate")
+		}
+	}
+	stop(child, wait, "took the new certificate an administrator gave on the page\n")
+
+	// Files that are wrong, or gone, stop neither an upgrade nor a start now.
+	if os.WriteFile(certPath, []byte("?"), 0644) != nil || os.Remove(tlsKey) != nil { // #nosec G306 -- public fixture certificate.
+		t.Fatal("fixture TLS files failed")
+	}
+	upgrade := []string{"check-tls", "--also-ended", "--listen", address, "--tls-cert", certPath, "--tls-key", tlsKey}
+	if command(upgrade...).Run() == nil || command(append(upgrade, "--page-certificate", beside)...).Run() != nil {
+		t.Fatal("an upgrade does not go by the certificate from the page")
+	}
+	diagnostics.Reset()
+	again := command(args...)
+	again.Stdout, again.Stderr = &diagnostics, &diagnostics
+	if again.Start() != nil {
+		t.Fatal("fixture CLI start failed")
+	}
+	waitAgain := make(chan error, 1)
+	go func() { waitAgain <- again.Wait() }()
+	defer func() { _ = again.Process.Kill() }()
+	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		dialer := &tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: authority}}
+		connection, err := dialer.DialContext(ctx, "tcp", address)
+		if err == nil {
+			_ = connection.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a restart does not show the certificate from the page")
+		}
+	}
+	stop(again, waitAgain, "")
+}
+
+// certifyReplacement asks for a certificate on the page, answers as an
+// authority would, and comes back over it. It returns that authority alone.
+func certifyReplacement(t *testing.T, known *x509.CertPool, call func(string, map[string]string, int) []byte) *x509.CertPool {
+	t.Helper()
+	var card struct {
+		Page    bool
+		Request *struct{ Text string }
+	}
+	if json.Unmarshal(call("request", map[string]string{"key": "ecdsa"}, 200), &card) != nil || card.Request == nil {
+		t.Fatal("no certificate request")
+	}
+	block, _ := pem.Decode([]byte(card.Request.Text))
+	if block == nil {
+		t.Fatal("the certificate request is not PEM text")
+	}
+	asked, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, until := time.Now().Add(-time.Hour), time.Now().Add(30*24*time.Hour)
+	root := &x509.Certificate{SerialNumber: big.NewInt(20), Subject: pkix.Name{CommonName: "Example Root CA"}, NotBefore: from, NotAfter: until, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(rand.Reader, root, root, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root, err = x509.ParseCertificate(der); err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(21), NotBefore: from, NotAfter: until, IPAddresses: asked.IPAddresses, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	if der, err = x509.CreateCertificate(rand.Reader, leaf, root, asked.PublicKey, key); err != nil {
+		t.Fatal(err)
+	}
+	authority := x509.NewCertPool()
+	authority.AddCert(root)
+	known.AddCert(root)
+	call("replace", map[string]string{"certificate": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), "key": ""}, 200)
+	// The first comes over the connection from before, which closes then.
+	call("keep", map[string]string{}, 409)
+	card.Request = nil
+	if json.Unmarshal(call("keep", map[string]string{}, 200), &card) != nil || !card.Page || card.Request != nil {
+		t.Fatal("the certificate did not stay")
+	}
+	return authority
 }
 
 // currentCode is the six-digit RFC 6238 code an authenticator app shows now

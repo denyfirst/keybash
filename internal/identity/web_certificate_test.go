@@ -77,7 +77,7 @@ func certificateFixture(t *testing.T, life, left time.Duration) *certificateLab 
 	f := &certificateLab{adminLab: adminFixture(t), files: newCertificateFiles(t)}
 	f.clock.Store(f.now.UnixNano())
 	f.files.put("127.0.0.1", f.now.Add(left-life), f.now.Add(left))
-	keeper, problem := webcert.Open(f.files.cert, f.files.key, "127.0.0.1", func() time.Time { return time.Unix(0, f.clock.Load()) }, io.Discard)
+	keeper, problem := webcert.Open(f.files.cert, f.files.key, "127.0.0.1", nil, func() time.Time { return time.Unix(0, f.clock.Load()) }, io.Discard)
 	if problem != webcert.None {
 		t.Fatalf("the fixture's pair was refused: %s", problem)
 	}
@@ -118,14 +118,19 @@ func (f *certificateLab) said() string {
 	}
 	var out []string
 	for _, e := range entries(f.t, f.store, activityFilter{Kinds: kinds}) {
-		if e.Actor != "" || len(e.Detail) != 1 {
-			f.t.Fatalf("an entry of the certificate's: %+v", e)
-		}
-		what := e.Detail["why"]
+		words := []string{strings.TrimPrefix(e.Kind, "web-certificate-")}
 		if until, e := strconv.ParseInt(e.Detail["until"], 10, 64); e == nil {
-			what = strconv.FormatInt(int64(time.Unix(until, 0).Sub(f.now.Truncate(time.Second)).Round(time.Hour)/time.Hour), 10) + "h"
+			words = append(words, strconv.FormatInt(int64(time.Unix(until, 0).Sub(f.now.Truncate(time.Second)).Round(time.Hour)/time.Hour), 10)+"h")
 		}
-		out = append([]string{strings.TrimPrefix(e.Kind, "web-certificate-") + " " + what}, out...)
+		for _, name := range []string{"why", "key", "way"} {
+			if e.Detail[name] != "" {
+				words = append(words, e.Detail[name])
+			}
+		}
+		if e.ActorName != "" {
+			words = append(words, "by "+e.ActorName)
+		}
+		out = append([]string{strings.Join(words, " ")}, out...)
 	}
 	return strings.Join(out, ", ")
 }

@@ -1,6 +1,7 @@
 # 0037 — Keybash's own certificate
 
-Date: 2026-12-27. Status: accepted; part 1 is built, part 2 is not.
+Date: 2026-12-27. Status: accepted and built, in two parts: the files on the
+server, then the page.
 
 ## Context
 
@@ -57,15 +58,68 @@ a certificate: there is nobody yet whom that would keep out.
 certificate it knew before, whatever took its place. Every new connection does
 a whole handshake.
 
-**Part 2, not built:** an administrator replaces the certificate on
-Installation, with a fresh code: by a request whose private key is made on the
-server and never leaves it, or with a pair they have.
+### Part 2: replacing it on the page
+
+An administrator replaces the certificate on Installation, with a fresh code
+(a second factor proved within ten minutes), in one of two ways.
+
+**A request.** Keybash makes the private key and a certificate request for the
+address people open. The administrator sends the request to their authority and
+puts its answer in place on the same card. The key is never shown and never
+leaves the server. This is the way the page recommends. The key is RSA of 3072
+bits unless they choose ECDSA P-256: an authority can set a smallest key size
+in bits, and may then refuse the shorter ECDSA key. One request waits at a
+time, and deleting it deletes its key.
+
+**A certificate and its private key** made elsewhere, as files or pasted, in
+any order. Keybash finds which certificate the key belongs to, puts the ones
+between it and the authority in their order, and leaves out any other. A
+`.pfx` or `.p7b` file is not read: `INSTALL.md` says how to turn it into PEM.
+
+**A new certificate is on trial for one minute.** What the files are refused
+for is refused here at once, in words. But whether a browser trusts the
+authority behind a certificate, only a browser can say, and a mistake there
+would lock everybody out, the administrator too. So Keybash shows the new one
+to every connection that begins from then on, and keeps it only when the
+browser that gave it has come back, in the same sign-in, over a connection
+that began with the new certificate. If none does within a minute, the one
+from before is back by itself. Where the browser takes it, this is over in
+less than a second.
+
+**The last one put there is used,** on the page or in the files. Keybash keeps
+the pair from the page in its database, with a digest of what the files held
+at that moment. Files that hold something else later are newer: they are
+taken, and the pair from the page is forgotten with its key. At a start, one
+that is right goes before one that is not, so files that are wrong or gone do
+not stop a Keybash that has a pair from the page. Nor do they stop its
+upgrade: the certificate, without its key, stands beside the database, where
+`upgrade.sh` sees it.
+
+Activity says who made or deleted a request, who gave a certificate and in
+which way, and that one did not stay.
 
 ## Why this is safe
 
 - Keybash only reads the files. The gateway's unit may write in its data
-  folder alone, so a gateway somebody broke into cannot put another
-  certificate there.
+  folder alone, so a gateway somebody broke into cannot change what root put
+  there, and a newer pair there is always taken.
+- The private key of a pair from the page, or of a request, is in the database
+  under the instance key, like every server's key and password. No answer of
+  the gateway holds it, and once it is deleted or replaced it leaves the file
+  (ADR 0035). Backups hold it as they hold the others.
+- Replacing the certificate gives an administrator nothing to stand between
+  people and Keybash with. Whoever has a certificate for its address that
+  browsers take could do that without giving it to Keybash.
+- An administrator whose own browser knows an authority that other devices do
+  not can still put a certificate in place that those refuse. The page says to
+  look from another device. Root undoes it by copying the right files: they
+  are newer, and are taken within two minutes.
+- Only the sign-in that gave the certificate can keep it, and only over a
+  connection that was shown it. Another administrator's page cannot, nor can a
+  connection from before.
+- The entry in Activity is written before any browser is shown the new
+  certificate. If it cannot be written, nothing changes.
+- A gateway that stops during the minute starts with the one from before.
 - Who can write the files could restart Keybash with them before, and has
   Keybash's private key already. Now the change is in Activity and names no
   person, because a file does not say who wrote it.
@@ -104,6 +158,28 @@ nothing inside a terminal, a desktop or a file transfer changes.
   `TestTheCertificateIsForAdministrators`,
   `TestThePageKnowsEveryReasonACertificateIsRefused`; in a browser,
   `TestBrowserOwnCertificate`.
+- A request and its answer, a pair in any order, a trial kept and undone, and
+  what Keybash starts with beside every state of the files:
+  `TestARequestIsForWhatPeopleOpen`, `TestWhatAPersonGivesBecomesAPair`,
+  `TestATriedPairIsKeptOrUndone`, `TestWhatKeybashStartsWithBesideAKeptPair`,
+  `TestWhichPairAConnectionWasShown`, `FuzzWhatIsGivenIsWholeOrRefused`.
+- Who may, what is refused, what is recorded and when, a restart in the middle
+  of a trial, and newer files:
+  `TestACertificateIsAskedForAndPutInPlace`,
+  `TestACertificateNoBrowserTakesIsUndone`,
+  `TestWhoMayReplaceTheCertificate`, `TestWhyAPairFromThePageIsNotTried`,
+  `TestNewerFilesTakeThePagesPlace`, `TestAnOlderPairsEndTakesNoNewerOne`,
+  `TestARequestIsDeletedWithItsKey`,
+  `TestTheCertificatesRecordIsCheckedLikeEveryRecord`,
+  `TestTheLongestCertificateRecordReadsBack`; over the gateway's own
+  HTTPS server, `TestTheServerKnowsWhichCertificateAConnectionWasShown`.
+- `TestBrowserReplaceCertificate` drives a browser that checks certificates as
+  a person's does. It refuses an answer given without the certificate between
+  it and the authority, and the one from before comes back; it takes the same
+  answer given with it.
+- `TestOperatorCatalogCLIUnprivilegedTLS` does it with the installed program
+  under its own account, then breaks both files: the upgrade's check and the
+  next start go by the certificate from the page.
 - On an installed host, `scripts/install-lab.sh` puts files there that the
   gateway's account may not read, then lets it: the first are refused in
   words, the second are served by the same process.
@@ -118,6 +194,16 @@ nothing inside a terminal, a desktop or a file transfer changes.
   another way to fail that nobody would see.
 - **Taking a certificate that has ended when the one in use has ended too:**
   it would help nobody.
+- **Writing the page's pair into `/etc/keybash/tls`:** the gateway would need
+  to write where root's settings are.
+- **Asking "do you still see this page?" instead of the trial:** the page that
+  is open goes on over its old connection, so the answer would prove nothing.
+- **Letting an administrator keep one their browser refused:** it is how
+  everybody is locked out. Root can still put any fitting pair in the files.
+- **Reading `.pfx` on the page:** its passphrase would be one more secret to
+  send, and the format one more thing to parse beside the instance key.
+- **A second administrator's yes (ADR 0019):** a new certificate gives nobody
+  access, and one that has ended keeps everybody out until it is replaced.
 - **Getting a certificate from a public authority by itself (ACME):** Keybash
   would need a way out to the internet, and the authority a way in, or a hand
   on the organization's DNS. A tool on the server does it already, and Keybash

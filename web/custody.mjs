@@ -1,6 +1,7 @@
 import { systems } from '/systems.mjs';
 import { clockGap, clockWords, sixDigits, waitWords } from '/clock.mjs';
 import { whenAway } from '/away.mjs';
+import { comeBack, sortGiven } from '/certificate.mjs';
 import { dateText, momentText, utcDateText } from '/session-ends.mjs';
 import { pageKey, pageKeyMissing } from '/page-key.mjs';
 const $ = id => document.getElementById(id);
@@ -22,7 +23,7 @@ const idOK = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 // A typed password or code leaves the page as soon as it is sent, and once the
 // page has been out of view for a while (away.mjs).
 function clearInputs() {
-  document.querySelectorAll('input[type=password], input[autocomplete=one-time-code]').forEach(el => { el.value = ''; });
+  document.querySelectorAll('input[type=password], input[autocomplete=one-time-code], #certificate-key').forEach(el => { el.value = ''; });
   document.querySelectorAll('.code-boxes').forEach(box => { box.dataset.filled = '0'; });
 }
 // The six boxes follow the one field: digits only, the next box lit. Where the
@@ -2705,6 +2706,7 @@ const confirmKinds = {
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once, on every server it is on. You can put them on again later.', path: x => `/api/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
   passkey: { title: 'Remove this passkey?', hint: 'It no longer signs you in. Your other sessions end now, as for a lost device; this one stays.', word: 'Remove' },
   telegramoff: { title: 'Turn off Telegram alerts?', hint: 'Nothing more is sent there, and Keybash forgets the bot token at once. To set it up again, paste the token again.', word: 'Turn off' },
+  certificaterequest: { title: 'Delete this request?', hint: 'Its private key goes with it, so a certificate your authority makes from it cannot be used here any more. The certificate in use stays.', word: 'Delete' },
   mailoff: { title: 'Turn off e-mail alerts?', hint: 'Nothing more is sent there, and Keybash forgets the mail password at once. To set it up again, type the password again.', word: 'Turn off' },
 };
 function askConfirm(kind, record) {
@@ -2743,6 +2745,13 @@ click('confirm-delete', async () => {
     await request('/api/alerts/off', 'POST', { channel });
     await loadAlerts();
     notice(channel === 'telegram' ? 'Telegram alerts are off, and the bot token is forgotten.' : 'E-mail alerts are off, and the mail password is forgotten.');
+    return;
+  }
+  if (pending.kind === 'certificaterequest') {
+    // Deleted meanwhile, as by another administrator, is not an error.
+    try { await request('/api/certificate/forget', 'POST', {}); } catch (error) { if (error.status !== 409) throw error; }
+    await loadCertificate();
+    notice('The request and its private key are deleted.');
     return;
   }
   if (!kind || !idOK(pending.id) || ['account', 'takeoff'].includes(pending.kind) && !idOK(pending.server) || pending.kind === 'revoke' && !idOK(pending.person)) return;
@@ -2799,7 +2808,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
-  'updates-daily', 'release-unverified', 'release-newer', 'web-certificate-taken', 'web-certificate-refused', 'web-certificate-ends', 'web-certificate-ended', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
+  'updates-daily', 'release-unverified', 'release-newer', 'web-certificate-taken', 'web-certificate-refused', 'web-certificate-ends', 'web-certificate-ended', 'web-certificate-undone', 'web-certificate-asked', 'web-certificate-dropped', 'web-certificate-replaced', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
   'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off',
@@ -2974,6 +2983,10 @@ function sentence(e, oneServer = false) {
     case 'web-certificate-refused': return [`A new certificate for Keybash itself was not taken: ${certificateWhy[d.why] ?? 'it could not be used'}`];
     case 'web-certificate-ends': return [`Keybash’s own certificate ends on ${dayOf(Number(d.until) || 0)}: replace it before then`];
     case 'web-certificate-ended': return [`Keybash’s own certificate ended on ${dayOf(Number(d.until) || 0)}: browsers do not open Keybash until it is replaced`];
+    case 'web-certificate-asked': return [who, ` made a request for a new certificate for Keybash itself, with ${d.key === 'ecdsa' ? 'an ECDSA' : 'an RSA'} key`];
+    case 'web-certificate-dropped': return [who, ' deleted the request for a new certificate for Keybash itself, with its private key'];
+    case 'web-certificate-replaced': return [who, ` gave Keybash a new certificate of its own, ${d.way === 'request' ? 'the answer to its request' : 'with its private key'}; it ends on ${dayOf(Number(d.until) || 0)}`];
+    case 'web-certificate-undone': return ['The new certificate for Keybash itself did not stay: the browser it was given in did not take it within a minute, and the one from before is back'];
     case 'backup-made': {
       // How many older copies it replaces: they go once it is kept.
       const n = Number(d.replaces) || 0, replaces = n === 0 ? '' : n === 1 ? ', replacing the oldest copy' : `, replacing the ${n} oldest copies`;
@@ -3520,19 +3533,33 @@ async function loadInstallation() {
 
 // ── Keybash's own certificate (ADR 0037) ────────────────────────────────
 // What browsers check before they open Keybash. The server takes a new one
-// from its files while it runs; this card says until when the one in use is
-// valid, and why new files were not taken.
+// from its files while it runs, and from this page; the card says until when
+// the one in use is valid, and why new files were not taken.
 const certificateStates = ['current', 'soon', 'ended', 'not-yet'], certificateNotices = ['soon', 'ended', 'not-yet', 'refused'];
 const certificateWhy = {
   missing: 'a file is missing', closed: 'Keybash’s own account may not read a file', garbled: 'the files do not hold a certificate and a private key as PEM text',
   locked: 'the private key is locked with a passphrase', mismatch: 'the private key belongs to another certificate', key: 'browsers do not take its kind of key',
   purpose: 'it is not a certificate for a website', 'other-name': 'it does not name the address people open Keybash at', 'not-yet': 'it is not valid yet', ended: 'it has ended',
 };
+// The same words for what was given on this page.
+const certificateGiven = { ...certificateWhy, garbled: 'it does not read as a certificate and a private key' };
+const certificateSorted = {
+  large: 'That is more than a certificate and its key. Choose only the files your authority gave you.',
+  kind: 'That is not PEM text: a .pfx, a .p7b, or a key in another form. The steps on the card say how to turn it into PEM.',
+  nothing: 'No certificate was found there. It begins with -----BEGIN CERTIFICATE-----.',
+  keys: 'Two different private keys are there. Give only the one that belongs to the certificate.',
+};
+const certificateKinds = { rsa: 'RSA, 3072 bits', ecdsa: 'ECDSA, P-256' };
+let certificateView = null, certificateTimer = 0;
 const secondsOK = value => Number.isSafeInteger(value) && Math.abs(value) < 1e12;
+const certificateRequestOK = r => r === null || typeof r === 'object' && Object.hasOwn(certificateKinds, r.kind) && secondsOK(r.made) &&
+  typeof r.text === 'string' && r.text.length <= 8192 && /^-----BEGIN CERTIFICATE REQUEST-----\n[A-Za-z0-9+/=\n]+\n-----END CERTIFICATE REQUEST-----\n$/.test(r.text);
 const certificateOK = d => typeof d === 'object' && d !== null && (d.available === false || d.available === true && typeof d.host === 'string' && d.host.length >= 1 && d.host.length <= 253 &&
   typeof d.issuer === 'string' && d.issuer.length <= 260 && typeof d.self === 'boolean' && [d.from, d.until, d.now].every(secondsOK) && d.from < d.until &&
-  /^SHA256:[0-9a-f]{64}$/.test(d.print) && certificateStates.includes(d.state) && (d.refused === '' || Object.hasOwn(certificateWhy, d.refused)) && (d.notice === '' || certificateNotices.includes(d.notice)));
+  /^SHA256:[0-9a-f]{64}$/.test(d.print) && certificateStates.includes(d.state) && (d.refused === '' || Object.hasOwn(certificateWhy, d.refused)) && (d.notice === '' || certificateNotices.includes(d.notice)) &&
+  typeof d.page === 'boolean' && secondsOK(d.trying) && certificateRequestOK(d.request));
 function certificateWords(d) {
+  if (d.trying) return ['checking', 'Being tried', ['A new one, for a minute: it stays once the browser of the administrator who gave it has taken it. If not, the one from before comes back.']];
   const until = dayOf(d.until), days = Math.ceil((d.until - d.now) / 86400), left = days <= 1 ? 'within a day' : `in ${days} days`;
   switch (d.state) {
     case 'soon': return ['warn', days <= 1 ? 'Ends within a day' : `Ends in ${days} days`, [`It ends on ${until}, ${left}. Replace it before then: after that, browsers do not open Keybash.`]];
@@ -3547,7 +3574,9 @@ async function loadCertificate() {
   // The menu's mark goes by what the card says, as soon as it says it.
   showCertificate(data.notice ? { state: data.notice, until: data.until } : undefined);
   $('install-certificate').hidden = !data.available;
+  certificateView = data; clearTimeout(certificateTimer);
   if (!data.available) return;
+  if (data.trying && route.name === 'installation') certificateTimer = setTimeout(() => { if (route.name === 'installation' && !busy) loadCertificate().catch(() => {}); }, 1000 * Math.max(2, Math.min(62, data.trying - data.now + 2)));
   const [state, pill, words] = certificateWords(data);
   $('certificate-pill').dataset.state = state; $('certificate-pill').textContent = pill;
   $('certificate-state').replaceChildren(...words.map(part => typeof part === 'string' ? part : make('strong', '', part.b)));
@@ -3555,10 +3584,120 @@ async function loadCertificate() {
   $('certificate-life').style.setProperty('--life', `${(100 * Math.min(1, Math.max(0, (data.now - data.from) / (data.until - data.from)))).toFixed(1)}%`);
   $('certificate-from').textContent = dayOf(data.from); $('certificate-until').textContent = dayOf(data.until);
   $('certificate-refused').hidden = !data.refused;
-  $('certificate-refused').textContent = data.refused ? `The new files on the server were not taken: ${certificateWhy[data.refused]}. Keybash goes on with the certificate it has until it restarts.` : '';
+  $('certificate-refused').textContent = data.refused ? `The new files on the server were not taken: ${certificateWhy[data.refused]}. Keybash goes on with the certificate it has${data.page ? '' : ' until it restarts'}.` : '';
   $('certificate-issuer').textContent = data.self ? 'Itself: each device has to be told to trust it.' : data.issuer || 'An authority it does not name';
   $('certificate-print').textContent = data.print;
+  $('certificate-source').textContent = data.page ? 'This page: an administrator put it in place.' : 'The files on its server, in /etc/keybash/tls.';
+  const waits = data.request;
+  $('certificate-request').hidden = !waits;
+  $('certificate-request-pem').textContent = waits?.text ?? '';
+  $('certificate-request-text').textContent = waits ? `Made on ${dayOf(waits.made)} for ${data.host}, ${certificateKinds[waits.kind]}. Send it to your certificate authority, then put the certificate it answers with in place here.` : '';
+  $('certificate-replace').textContent = waits ? 'Put the answer in place' : 'Replace';
+  $('certificate-replace').setAttribute('aria-disabled', String(data.trying > 0));
 }
+const certificateWay = () => document.querySelector('input[name=certificate-way]:checked')?.value ?? 'ask';
+function showCertificateWay() {
+  const way = certificateWay();
+  $('certificate-dialog').dataset.way = way;
+  $('certificate-submit').textContent = way === 'ask' ? 'Make the request' : 'Put it in place';
+}
+function clearCertificateForm() { for (const id of ['certificate-text', 'certificate-key', 'certificate-files']) $(id).value = ''; }
+function openCertificate(way) {
+  if (busy || !certificateView?.available || certificateView.trying) return;
+  const waits = certificateView.request !== null, chosen = way ?? (waits ? 'answer' : 'ask');
+  clearCertificateForm(); dialogNotice('');
+  $('certificate-dialog').dataset.step = 'give'; $('certificate-title').textContent = 'Replace the certificate';
+  $('certificate-host').textContent = certificateView.host; $('certificate-kind').value = 'rsa';
+  $('certificate-way-ask').hidden = waits; $('certificate-way-answer').hidden = !waits;
+  document.querySelectorAll('input[name=certificate-way]').forEach(el => { el.checked = el.value === chosen; });
+  showCertificateWay();
+  if (!$('certificate-dialog').open) $('certificate-dialog').showModal();
+  document.querySelector('input[name=certificate-way]:checked').focus();
+}
+$('certificate-replace')?.addEventListener('click', () => { if ($('certificate-replace').getAttribute('aria-disabled') !== 'true') openCertificate(); });
+document.querySelectorAll('input[name=certificate-way]').forEach(el => el.addEventListener('change', () => { dialogNotice(''); showCertificateWay(); }));
+$('certificate-cancel')?.addEventListener('click', () => $('certificate-dialog').close());
+$('certificate-done')?.addEventListener('click', () => $('certificate-dialog').close());
+$('certificate-dialog')?.addEventListener('close', () => { clearCertificateForm(); });
+// While a certificate is tried, the sheet that says how it goes stays.
+$('certificate-dialog')?.addEventListener('cancel', event => { if ($('certificate-dialog').dataset.step === 'try') event.preventDefault(); });
+$('certificate-forget')?.addEventListener('click', () => {
+  if (!busy && certificateView?.request) askConfirm('certificaterequest', { name: `The request of ${dayOf(certificateView.request.made)}` });
+});
+$('certificate-download')?.addEventListener('click', () => {
+  const text = certificateView?.request?.text; if (!text) return;
+  const link = make('a'), url = URL.createObjectURL(new Blob([text], { type: 'application/pkcs10' }));
+  link.href = url; link.download = 'keybash.csr'; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+});
+$('certificate-choose')?.addEventListener('click', () => $('certificate-files').click());
+$('certificate-files')?.addEventListener('change', async () => {
+  const files = [...$('certificate-files').files];
+  if (!files.length) return;
+  let given;
+  try { given = files.some(file => file.size > 60 * 1024) ? { why: 'large' } : sortGiven(await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer())))); }
+  catch { given = { why: 'nothing' }; }
+  $('certificate-files').value = '';
+  if (given.why) { notice(certificateSorted[given.why]); return; }
+  if (given.certificates) $('certificate-text').value = given.certificates;
+  // A request's answer needs no key: one in the same files stays on this device.
+  if (given.key && certificateWay() === 'own') $('certificate-key').value = given.key;
+  notice(`${files.length === 1 ? files[0].name : `${files.length} files`}: ${[given.certificates && 'certificate', given.key && certificateWay() === 'own' && 'private key'].filter(Boolean).join(' and ') || 'no certificate'} read.`);
+});
+bind('certificate-form', async () => {
+  const way = certificateWay();
+  if (way === 'ask') {
+    try { await request('/api/certificate/request', 'POST', { key: $('certificate-kind').value }); }
+    catch (error) { if (error.status !== 409) throw error; } // one waits already: the card shows it
+    $('certificate-dialog').close(); await loadCertificate();
+    $('certificate-request').scrollIntoView({ block: 'nearest' }); $('certificate-download').focus();
+    return;
+  }
+  const given = sortGiven([$('certificate-text').value, way === 'own' ? $('certificate-key').value : '']);
+  if (given.why) { notice(certificateSorted[given.why]); return; }
+  if (!given.certificates) { notice(certificateSorted.nothing); return; }
+  if (way === 'own' && !given.key) { notice('The private key is missing: choose its file, or paste it.'); return; }
+  let answer;
+  try { answer = await request('/api/certificate/replace', 'POST', { certificate: given.certificates, key: way === 'own' ? given.key : '' }); }
+  catch (error) {
+    if (error.status !== 409) throw error;
+    await loadCertificate();
+    notice(certificateView.trying ? 'Another certificate is being tried at this moment. Wait a minute, then try again.' : 'The request was deleted meanwhile. Make a new one.'); return;
+  } finally { given.key = ''; }
+  if (answer?.problem) {
+    if (!Object.hasOwn(certificateGiven, answer.problem)) throw new Error('invalid answer');
+    notice(way === 'answer' && answer.problem === 'mismatch' ? 'Not put in place: it was not made from this request. Ask your authority for the certificate of this one.' : `Not put in place: ${certificateGiven[answer.problem]}.`); return;
+  }
+  if (!Number.isInteger(answer?.seconds) || answer.seconds < 1 || answer.seconds > 600) throw new Error('invalid answer');
+  clearCertificateForm(); await tryCertificate(answer.seconds);
+});
+// The minute in which this browser has to take it. Where it does, that is over
+// before anyone reads it.
+async function tryCertificate(seconds) {
+  const dialog = $('certificate-dialog'), end = performance.now() + seconds * 1000;
+  dialogNotice('');
+  const show = (step, title, text) => { dialog.dataset.step = step; $('certificate-title').textContent = title; $('certificate-try-text').textContent = text; };
+  show('try', 'Trying it in this browser', 'Keybash shows browsers the new certificate now, and this one opens a new connection with it.');
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+    $('certificate-left-bar').max = seconds; $('certificate-left-bar').value = left;
+    $('certificate-left').textContent = left ? `${left} s left, then the one from before is back` : 'The one from before is coming back…';
+  };
+  tick(); const ticking = setInterval(tick, 500);
+  let how;
+  try { how = await comeBack(() => request('/api/certificate/keep', 'POST', {}), seconds, { now: () => performance.now(), wait: ms => new Promise(done => { setTimeout(done, ms); }) }); }
+  catch (error) { dialog.close(); throw error; }
+  finally { clearInterval(ticking); }
+  if (how === 'kept') {
+    await loadCertificate();
+    show('kept', 'The new certificate is in place', `This browser took it, and open sessions go on. It ends on ${dayOf(certificateView.until)}. If your own organization signed it, open Keybash on another device too, to see that it knows the authority.`);
+  } else if (how === 'undone') {
+    await loadCertificate();
+    show('undone', 'This browser did not take it', 'So the certificate from before is back, and nobody was locked out. Most often this device does not know the authority that signed the new one, or a certificate between the two was not given.');
+  } else show('undone', 'Keybash does not answer', 'The certificate from before is back in place by now. Load this page again.');
+  // The sheet was closed all the same: the words go under the page.
+  if (!dialog.open) notice(`${$('certificate-title').textContent}. ${$('certificate-try-text').textContent}`);
+}
+$('certificate-again')?.addEventListener('click', () => openCertificate(certificateView?.request ? 'answer' : 'own'));
 // Told to administrators on Your servers and by a mark on Installation.
 function showCertificate(notice) {
   if (notice !== undefined && (typeof notice !== 'object' || notice === null || !certificateNotices.includes(notice.state) || !secondsOK(notice.until))) throw new Error('invalid session');

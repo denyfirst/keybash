@@ -56,7 +56,7 @@ func TestTheGatewayStartsOnlyWithACertificateForItsAddress(t *testing.T) {
 		"too deep":   {certificate(t, []string{"*.lan"}, nil, now.Add(-time.Hour), now.Add(time.Hour)), "a.keybash.lan", webcert.OtherName},
 	} {
 		cert, key := pemFiles(t, c.pair)
-		if _, problem := webcert.Open(cert, key, c.host, time.Now, io.Discard); problem != c.want {
+		if _, problem := webcert.Open(cert, key, c.host, nil, time.Now, io.Discard); problem != c.want {
 			t.Errorf("%s: %q, want %q", name, problem, c.want)
 		}
 	}
@@ -178,6 +178,27 @@ func TestCheckTLSBeforeInstalling(t *testing.T) {
 	}
 	if ended("--tls-cert", cert, "--tls-key", otherKey) == nil || ended("--tls-cert", cert, "--tls-key", key, "--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "vault.lan") == nil {
 		t.Fatal("an upgrade took a pair the gateway would not start with")
+	}
+	// Files that are wrong or gone do not stop it where the gateway can start
+	// with the certificate an administrator gave on the page (ADR 0037).
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	if ended("--tls-cert", missing, "--tls-key", missing) == nil {
+		t.Fatal("an upgrade took files that are gone")
+	}
+	for name, page := range map[string]string{"right": cert, "ended": expired} {
+		for _, files := range [][2]string{{missing, missing}, {cert, otherKey}} {
+			if ended("--page-certificate", page, "--tls-cert", files[0], "--tls-key", files[1]) != nil {
+				t.Errorf("an upgrade refused a Keybash whose page's certificate is %s", name)
+			}
+		}
+	}
+	if ended("--page-certificate", missing, "--tls-cert", missing, "--tls-key", missing) == nil ||
+		ended("--page-certificate", key, "--tls-cert", missing, "--tls-key", missing) == nil ||
+		ended("--page-certificate", cert, "--tls-cert", missing, "--tls-key", missing, "--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "vault.lan") == nil {
+		t.Fatal("an upgrade took a page's certificate the gateway would not start with")
+	}
+	if ended("--page-certificate", missing, "--tls-cert", cert, "--tls-key", key) != nil {
+		t.Fatal("an upgrade with right files looked for the page's certificate")
 	}
 	// The catalog-only flag belongs to check-targets alone.
 	if run([]string{"check-tls", "--tls-cert", cert, "--tls-key", key, "--ssh-only"}, nil, &bytes.Buffer{}) == nil {

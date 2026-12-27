@@ -117,6 +117,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	cert := flags.String("tls-cert", "", "operator TLS certificate path")
 	tlsKey := flags.String("tls-key", "", "operator TLS private key path")
 	alsoEnded := flags.Bool("also-ended", false, "check-tls: also take a certificate that has ended, as the gateway does when it starts")
+	pageCertificate := flags.String("page-certificate", "", "check-tls: the certificate an administrator gave on the page, which the gateway can start with when the two files are not right")
 	lost := flags.Bool("lost-mfa", false, "offline recovery also clears a lost factor")
 	admin := flags.Bool("admin", false, "account-recover: also make the account an unblocked administrator")
 	catalog := flags.String("config", "", "root-owned operator target catalog")
@@ -169,14 +170,15 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		// gateway loads it and covers the origin browsers will use, now.
 		validFlags := true
 		flags.Visit(func(f *flag.Flag) {
-			validFlags = validFlags && (f.Name == "tls-cert" || f.Name == "tls-key" || f.Name == "listen" || f.Name == "allow-from" || f.Name == "server-name" || f.Name == "browser-port" || f.Name == "gate" || f.Name == "also-ended")
+			validFlags = validFlags && (f.Name == "tls-cert" || f.Name == "tls-key" || f.Name == "listen" || f.Name == "allow-from" || f.Name == "server-name" || f.Name == "browser-port" || f.Name == "gate" || f.Name == "also-ended" || f.Name == "page-certificate")
 		})
 		exposed, e := ingress.Exposure(reached)
 		if !validFlags || e != nil || *cert == "" || *tlsKey == "" {
 			return refused
 		}
 		host, _ := ingress.OriginHost(exposed.Origin)
-		if problem := webcert.Check(*cert, *tlsKey, host, time.Now()); problem != webcert.None && !(*alsoEnded && problem.Serves()) {
+		right := func(problem webcert.Problem) bool { return problem == webcert.None || *alsoEnded && problem.Serves() }
+		if problem := webcert.Check(*cert, *tlsKey, host, time.Now()); !right(problem) && (*pageCertificate == "" || !right(webcert.CheckPage(*pageCertificate, host, time.Now()))) {
 			_, _ = fmt.Fprintf(os.Stderr, "keybash: the certificate was refused: %s.\n", problem.Sentence())
 			return errTold
 		}
@@ -327,10 +329,11 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		if e != nil || *cert == "" || *tlsKey == "" {
 			return refused
 		}
-		// The certificate must cover the address people open. While Keybash
-		// runs it takes a new one from the same files (ADR 0037).
+		// The certificate must cover the address people open: the files', or
+		// one an administrator gave on the page later. While Keybash runs it
+		// takes a new one from the same files (ADR 0037).
 		host, _ := ingress.OriginHost(exposed.Origin)
-		certificate, problem := webcert.Open(*cert, *tlsKey, host, time.Now, os.Stderr)
+		certificate, problem := webcert.Open(*cert, *tlsKey, host, store.WebCertificate(), time.Now, os.Stderr)
 		if problem != webcert.None {
 			_, _ = fmt.Fprintf(os.Stderr, "keybash: the certificate was refused: %s.\n", problem.Sentence())
 			return errTold
@@ -396,12 +399,14 @@ func run(args []string, input io.Reader, output io.Writer) error {
 // newServer is the gateway's HTTPS server: TLS 1.3, bounded reads, writes and
 // headers, and its own messages bounded on their way to messages, which systemd
 // keeps in the journal (ADR 0036). certificate names the pair for each new
-// connection. No session is resumed: a browser that resumed one would go by
-// the certificate it began with, after a new one took its place (ADR 0037).
+// connection, and each keeps which it was shown. No session is resumed: a
+// browser that resumed one would go by the certificate it began with, after a
+// new one took its place (ADR 0037).
 func newServer(handler http.Handler, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error), messages io.Writer, now func() time.Time) *http.Server {
 	return &http.Server{
 		Handler:           handler,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certificate, SessionTicketsDisabled: true},
+		ConnContext:       webcert.Conn,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second,
 		MaxHeaderBytes: 8192,

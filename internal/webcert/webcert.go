@@ -1,8 +1,9 @@
 // Package webcert holds the certificate Keybash itself shows browsers, and
 // takes a new one while Keybash runs (ADR 0037). It reads two files an
 // administrator of the server keeps, a certificate with its chain and its
-// private key, and never writes them. A pair that would lock people out is
-// not taken: the one in use stays until a better one is there.
+// private key, and never writes them; an administrator of Keybash may give a
+// pair on a page instead (put.go). A pair that would lock people out is not
+// taken: the one in use stays until a better one is there.
 package webcert
 
 import (
@@ -87,6 +88,7 @@ type State struct {
 	NotBefore time.Time
 	NotAfter  time.Time
 	Print     string // SHA256:hex of the certificate
+	Page      bool   // an administrator gave it on a page; it is not the files'
 }
 
 // Nearness is how near its end a certificate is.
@@ -182,7 +184,8 @@ func parsePair(cert, key []byte) (*tls.Certificate, *x509.Certificate, Problem) 
 		return &pair, leaf, None
 	case !usableKey(leaf):
 		return nil, nil, Key
-	case keyReads(key):
+	// A key that reads is another certificate's.
+	case privateKey(key) != nil:
 		return nil, nil, Mismatch
 	}
 	return nil, nil, Garbled
@@ -215,25 +218,6 @@ func keyLocked(text []byte) bool {
 		if block.Type == "ENCRYPTED PRIVATE KEY" || strings.Contains(block.Headers["Proc-Type"], "ENCRYPTED") {
 			return true
 		}
-	}
-}
-
-// keyReads reports whether the text holds a private key that reads, so a pair
-// that does not load is one of two halves that do not belong together.
-func keyReads(text []byte) bool {
-	for {
-		var block *pem.Block
-		if block, text = pem.Decode(text); block == nil {
-			return false
-		}
-		if block.Type != "PRIVATE KEY" && !strings.HasSuffix(block.Type, " PRIVATE KEY") {
-			continue
-		}
-		_, eight := x509.ParsePKCS8PrivateKey(block.Bytes)
-		_, one := x509.ParsePKCS1PrivateKey(block.Bytes)
-		_, ec := x509.ParseECPrivateKey(block.Bytes)
-		clear(block.Bytes)
-		return eight == nil || one == nil || ec == nil
 	}
 }
 
@@ -279,6 +263,20 @@ func Check(certFile, keyFile, host string, now time.Time) Problem {
 	return check(h.leaf, host, now)
 }
 
+// CheckPage says the same of the certificate alone that an administrator gave
+// on a page, as the gateway leaves it beside its database: its key is in there.
+func CheckPage(certFile, host string, now time.Time) Problem {
+	text, problem := readFile(certFile)
+	if problem != None {
+		return problem
+	}
+	leaf := firstCertificate(text)
+	if leaf == nil {
+		return Garbled
+	}
+	return check(leaf, host, now)
+}
+
 // issuer is the name of who signed the certificate, as one short line.
 func issuer(leaf *x509.Certificate) string {
 	name := leaf.Issuer.CommonName
@@ -318,20 +316,21 @@ type Keeper struct {
 	doubt   [32]byte   // what they held at the last look, when that was not taken
 	told    [32]byte   // what they held when a refusal was last told
 	refused Problem    // why what they hold now is not taken
+	before  *shown     // while a pair from a page is tried: the one to go back to
 }
 
-// Open reads the pair Keybash starts with. It is refused unless the pair
-// Serves; one that has ended starts Keybash, with a line in the journal.
-func Open(certFile, keyFile, host string, now func() time.Time, journal io.Writer) (*Keeper, Problem) {
-	h := readPair(certFile, keyFile)
-	if h.problem == None {
-		h.problem = check(h.leaf, host, now())
-	}
+// Open reads the pair Keybash starts with: the files', or the one kept from a
+// page when there is one and it was put there later. It is refused unless the
+// pair Serves; one that has ended starts Keybash, with a line in the journal.
+func Open(certFile, keyFile, host string, kept *Kept, now func() time.Time, journal io.Writer) (*Keeper, Problem) {
+	h, page := start(readPair(certFile, keyFile), kept, host, now())
 	if !h.problem.Serves() {
 		return nil, h.problem
 	}
 	k := &Keeper{certFile: certFile, keyFile: keyFile, host: host, now: now, journal: journal, used: h.print}
-	k.shown.Store(show(h, host))
+	first := show(h, host)
+	first.state.Page = page
+	k.shown.Store(first)
 	if h.problem != None {
 		k.say("Keybash's own certificate: %s. Browsers refuse it until a new one is in its place.", h.problem.Sentence())
 	}
@@ -344,8 +343,10 @@ func (k *Keeper) say(format string, values ...any) {
 
 // Show is the pair for a connection that begins now (tls.Config's
 // GetCertificate). A connection already open keeps the one it began with.
-func (k *Keeper) Show(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	return k.shown.Load().pair, nil
+func (k *Keeper) Show(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	s := k.shown.Load()
+	k.mark(hello, s)
+	return s.pair, nil
 }
 
 // State is what people are told of the pair in use, and why what the files
@@ -381,6 +382,13 @@ func (k *Keeper) Look() Change {
 func (k *Keeper) take(h held) Change {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.before != nil {
+		return Change{} // one is being tried: the files wait
+	}
+	if k.shown.Load().state.Page && h.problem == Missing {
+		// Nobody needs the files while a pair from a page is in use.
+		h.print = k.used
+	}
 	if h.print == k.used {
 		k.doubt, k.told, k.refused = [32]byte{}, [32]byte{}, None
 		return Change{}

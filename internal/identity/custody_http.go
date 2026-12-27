@@ -307,6 +307,9 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		case "/away.mjs":
 			serveAsset(w, "away.mjs")
 			return
+		case "/certificate.mjs":
+			serveAsset(w, "certificate.mjs")
+			return
 		case "/session-ends.mjs":
 			// How a date is written, for these pages too.
 			serveAsset(w, "session-ends.mjs")
@@ -731,7 +734,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	}
 	// Keybash's own certificate (ADR 0037): administrators only.
 	if r.URL.Path == "/api/certificate" || strings.HasPrefix(r.URL.Path, "/api/certificate/") {
-		l.webCertificateHTTP(w, r, s)
+		l.webCertificateHTTP(w, r, id, s)
 		return
 	}
 	// Copies on this server (ADR 0015): administrators only.

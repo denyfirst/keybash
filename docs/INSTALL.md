@@ -242,7 +242,15 @@ sessions on them do not use it. Installation shows until when it is valid, and
 administrators are told a month, a week and a day before it ends. Once it has
 ended, browsers do not open Keybash at a name at all.
 
-To replace it, on the server:
+**The easy way is on Installation:** choose **Replace**. Keybash makes the
+private key and a request for your authority, and you put the certificate it
+answers with in place on the same card. Or give it a certificate and a key you
+have, as PEM text. Keybash tries the new one in your browser first: if the
+browser does not take it, the one from before is back within a minute.
+
+**On the server it works too,** for a tool that renews certificates by itself,
+or when nobody can open Keybash any more. The last one put in place, on the
+page or here, is the one in use:
 
 1. **Get a certificate for the same name or address,** from your
    organization's authority or a public one, as PEM text: the certificate
@@ -255,6 +263,13 @@ To replace it, on the server:
    openssl pkcs12 -in keybash.pfx -clcerts -nokeys -out cert.pem
    openssl pkcs12 -in keybash.pfx -cacerts -nokeys >>cert.pem
    openssl pkcs12 -in keybash.pfx -nocerts -nodes -out key.pem
+   ```
+
+   A `.p7b` file holds certificates and no key. This takes them out; if it says
+   that it cannot read the file, add `-inform DER`:
+
+   ```sh
+   openssl pkcs7 -in keybash.p7b -print_certs -out cert.pem
    ```
 
 2. **Copy both over the ones Keybash has:**
@@ -278,8 +293,9 @@ To replace it, on the server:
 If the new files are not right, Installation says why, and Keybash goes on
 with the certificate it has. Put the right ones there before Keybash restarts:
 it reads the files again then, and does not start with a pair that does not
-fit. `journalctl -u keybash-gateway` says the same. A certificate that has
-ended is the one exception: Keybash starts with it, and browsers judge it.
+fit. `journalctl -u keybash-gateway` says the same. There are two exceptions.
+With a certificate that has ended Keybash starts, and browsers judge it. With
+one an administrator gave it on Installation it starts whatever the files hold.
 
 If the certificate has ended already, the same steps bring Keybash back: they
 need only the server's console or SSH.

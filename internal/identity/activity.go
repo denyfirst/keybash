@@ -196,13 +196,20 @@ var activityKinds = map[string][]string{
 	"updates-daily":      {"to"},
 	"release-unverified": nil,
 	"release-newer":      {"release"},
-	// Keybash's own certificate (ADR 0037), all with no actor: a new one from
-	// the server's files taken into use, or refused and why, in a word of
-	// webcert's; and the one in use about to end, or ended.
-	"web-certificate-taken":   {"until"},
-	"web-certificate-refused": {"why"},
-	"web-certificate-ends":    {"until"},
-	"web-certificate-ended":   {"until"},
+	// Keybash's own certificate (ADR 0037). With no actor: a new one from the
+	// server's files taken into use, or refused and why, in a word of
+	// webcert's; the one in use about to end, or ended; and one from a page
+	// that no browser took within its minute. By an administrator: a request
+	// made here and for which kind of key, deleted, and a new one put in
+	// place, by its request's key or their own.
+	"web-certificate-taken":    {"until"},
+	"web-certificate-refused":  {"why"},
+	"web-certificate-ends":     {"until"},
+	"web-certificate-ended":    {"until"},
+	"web-certificate-undone":   nil,
+	"web-certificate-asked":    {"key"},
+	"web-certificate-dropped":  nil,
+	"web-certificate-replaced": {"until", "way"},
 	// Copies on this server (ADR 0015): made by the schedule (no actor) or by
 	// an administrator, failed and why, downloaded, and the schedule changed.
 	"backup-made":       {"copy", "replaces"},

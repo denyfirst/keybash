@@ -44,7 +44,7 @@ func TestBrowserOwnCertificate(t *testing.T) {
 	clock := func() time.Time { return time.Unix(now.Load(), 0) }
 	files := newCertificateFiles(t)
 	files.put("127.0.0.1", start.Add(-90*aDay), start.Add(-2*aDay))
-	keeper, problem := webcert.Open(files.cert, files.key, "127.0.0.1", clock, io.Discard)
+	keeper, problem := webcert.Open(files.cert, files.key, "127.0.0.1", nil, clock, io.Discard)
 	if problem != webcert.None {
 		t.Fatalf("the gateway would not start: %s", problem)
 	}

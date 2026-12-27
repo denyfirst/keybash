@@ -197,7 +197,7 @@ func (c *clock) read() time.Time { return c.now }
 
 func open(t *testing.T, f files, c *clock, journal *bytes.Buffer) *Keeper {
 	t.Helper()
-	k, problem := Open(f.cert, f.key, "keybash.lan", c.read, journal)
+	k, problem := Open(f.cert, f.key, "keybash.lan", nil, c.read, journal)
 	if problem != None {
 		t.Fatalf("refused to start: %s", problem)
 	}
@@ -337,7 +337,7 @@ func TestWhatKeybashStartsWith(t *testing.T) {
 	} {
 		cert, key := issue(t, p256(t), c.change)
 		f, journal := put(t, cert, key), &bytes.Buffer{}
-		k, problem := Open(f.cert, f.key, "keybash.lan", (&clock{noon}).read, journal)
+		k, problem := Open(f.cert, f.key, "keybash.lan", nil, (&clock{noon}).read, journal)
 		if problem != c.want || (k == nil) != (c.want != None) {
 			t.Errorf("%s: %q", name, problem)
 		}

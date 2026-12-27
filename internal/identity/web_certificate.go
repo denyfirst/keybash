@@ -12,7 +12,8 @@ import (
 // 0037). The keeper takes a new one from the server's files while Keybash
 // runs; here the gateway has it look once a minute, records what came of it,
 // says in good time that the certificate is about to end, and tells
-// administrators where it stands. Servers and sessions do not use it.
+// administrators where it stands; web_certificate_put.go is how they replace
+// it on a page. Servers and sessions do not use it.
 
 // certificateLook is how often the files are read.
 const certificateLook = time.Minute
@@ -33,8 +34,15 @@ type webCertificateState struct {
 	// memory: after a restart the step it is at is told once more.
 	toldEnd  int64
 	toldStep webcert.Nearness
-	// Entries not written yet, because the store would not take them.
-	owed []activityEntry
+	// What is not written yet, because the store would not take it.
+	owed    []owedCertificate
+	request *webCertificateRequestView // one that waits for its answer
+	making  bool                       // a request's key is being made
+	trial   *webCertificateTrial       // a pair from a page, until it is kept
+	// The certificate of the pair kept from a page, "" for none, and what its
+	// file beside the database holds; nil before the first look.
+	page string
+	file *string
 }
 
 // WebCertificate has the gateway look after its own certificate.
@@ -52,32 +60,37 @@ func WebCertificate(keeper *webcert.Keeper) Option {
 // due, one at a time. The expirer calls it every second.
 func (l *Lab) certificateDueLocked() {
 	c := &l.certificate
-	if c.keeper == nil || l.store == nil || l.closed || c.looking || l.now().Before(c.due) {
+	if c.keeper == nil || l.store == nil || l.closed || c.looking || l.certificateTrialLocked() || l.now().Before(c.due) {
 		return
 	}
 	first := c.due.IsZero()
 	c.due = l.now().Add(certificateLook)
-	if first {
-		return // what it started with was read just now
-	}
 	c.looking = true
 	l.background.Add(1)
 	go func() {
 		defer l.background.Done()
-		change := c.keeper.Look()
+		var change webcert.Change
+		if !first { // what it started with was read just now
+			change = c.keeper.Look()
+		}
 		l.mu.Lock()
-		l.certificateSeenLocked(change)
-		owed, store := c.owed, l.store
+		if !first {
+			l.certificateSeenLocked(change)
+		}
+		owed, store, page, file := c.owed, l.store, c.page, c.file
 		l.mu.Unlock()
+		if (file == nil || *file != page) && store.writeWebCertificateFile(page) == nil {
+			file = &page
+		}
 		written := 0
-		for _, entry := range owed {
-			if store.record(time.Unix(entry.Time, 0), entry) != nil {
+		for _, what := range owed {
+			if what.write(store) != nil {
 				break
 			}
 			written++
 		}
 		l.mu.Lock()
-		c.owed, c.looking = c.owed[written:], false
+		c.owed, c.looking, c.file = c.owed[written:], false, file
 		l.mu.Unlock()
 	}()
 }
@@ -89,10 +102,10 @@ func (l *Lab) certificateSeenLocked(change webcert.Change) {
 	state, _ := c.keeper.State()
 	end := state.NotAfter.Unix()
 	note := func(kind, key, value string) {
-		c.owed = append(c.owed, activityEntry{Time: now.Unix(), Kind: kind, Detail: map[string]string{key: value}})
+		c.owed = append(c.owed, owedCertificate{entry: activityEntry{Time: now.Unix(), Kind: kind, Detail: map[string]string{key: value}}})
 	}
 	if change.Taken {
-		note("web-certificate-taken", "until", strconv.FormatInt(end, 10))
+		l.filesTakenLocked(end)
 	}
 	if change.Refused != webcert.None {
 		note("web-certificate-refused", "why", string(change.Refused))
@@ -122,6 +135,10 @@ type webCertificateView struct {
 	Print     string `json:"print"`
 	State     string `json:"state"`   // "current", "soon", "ended" or "not-yet"
 	Refused   string `json:"refused"` // why the files on the server are not taken; "" when they are
+	Page      bool   `json:"page"`    // an administrator gave it on this page; it is not the files'
+	Trying    int64  `json:"trying"`  // unix seconds until which it is only tried; 0 when it is in use
+	// A request for the next one, waiting for its answer; null when none does.
+	Request *webCertificateRequestView `json:"request"`
 	// The one thing administrators are told of it on their pages now: the
 	// state, or "refused"; "" when there is nothing to do.
 	Notice string `json:"notice"`
@@ -132,7 +149,10 @@ func (l *Lab) webCertificateLocked() webCertificateView {
 		return webCertificateView{}
 	}
 	s, refused := l.certificate.keeper.State()
-	v := webCertificateView{Available: true, Host: s.Host, Issuer: s.Issuer, Self: s.Self, From: s.NotBefore.Unix(), Until: s.NotAfter.Unix(), Now: l.now().Unix(), Print: s.Print, State: "current", Refused: string(refused)}
+	v := webCertificateView{Available: true, Host: s.Host, Issuer: s.Issuer, Self: s.Self, From: s.NotBefore.Unix(), Until: s.NotAfter.Unix(), Now: l.now().Unix(), Print: s.Print, State: "current", Refused: string(refused), Page: s.Page, Request: l.certificate.request}
+	if l.certificate.trial != nil {
+		v.Trying = l.certificate.trial.until.Unix()
+	}
 	switch now := l.now(); {
 	case now.Before(s.NotBefore):
 		v.State = certificateNotYet
@@ -170,18 +190,69 @@ func (l *Lab) certificateNoticeLocked() *certificateNotice {
 	return &certificateNotice{v.Notice, v.Until}
 }
 
-// webCertificateHTTP serves GET /api/certificate, administrators only: the
-// certificate in use and why the files on the server are not taken, if they
-// are not. It is called with l.mu held and releases it.
-func (l *Lab) webCertificateHTTP(w http.ResponseWriter, r *http.Request, s *session) {
-	admin, view := l.roleLocked(s) == roleAdmin && l.store != nil, l.webCertificateLocked()
-	l.mu.Unlock()
-	switch {
-	case !admin:
+// webCertificateHTTP serves Keybash's own certificate to administrators only:
+//
+//	GET  /api/certificate          the one in use, why the files on the server
+//	                               are not taken, and a request that waits
+//	POST /api/certificate/request  {"key": "rsa"|"ecdsa"}: a key made here and
+//	                               its request; 409 while one waits
+//	POST /api/certificate/forget   the request, and its key, are deleted
+//	POST /api/certificate/replace  {"certificate", "key"}, as PEM text: the pair
+//	                               is tried; an empty key is the request's. It
+//	                               answers why not, in a word of webcert's
+//	POST /api/certificate/keep     the browser took it: it stays; 409 with a
+//	                               connection from before it, 410 when it is over
+//
+// Every change but the last needs a factor proved within freshProof (428 asks
+// the page for a code) and counts against the administrator's limit. No answer
+// ever holds a private key. It is called with l.mu held and releases it.
+func (l *Lab) webCertificateHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *session) {
+	if l.roleLocked(s) != roleAdmin || l.store == nil {
+		l.mu.Unlock()
 		refuse(w, 403)
-	case r.URL.Path != "/api/certificate" || r.Method != "GET":
-		refuse(w, 404)
-	default:
+		return
+	}
+	action := r.Method + " " + r.URL.Path
+	if action == "GET /api/certificate" {
+		view := l.webCertificateLocked()
+		l.mu.Unlock()
 		jsonReply(w, view)
+		return
+	}
+	if l.certificate.keeper == nil {
+		l.mu.Unlock()
+		refuse(w, 404)
+		return
+	}
+	switch action {
+	case "POST /api/certificate/request":
+		if l.freshChangeLocked(w, id, s) {
+			l.requestCertificate(w, r, id, s)
+		}
+	case "POST /api/certificate/forget":
+		if !l.freshChangeLocked(w, id, s) {
+			return
+		}
+		if l.certificate.trial != nil {
+			l.mu.Unlock()
+			refuse(w, http.StatusConflict)
+			return
+		}
+		l.changeCertificateLocked(w, id, s, l.noteLocked(s, "web-certificate-dropped"), func(record *webCertificateRecord) error {
+			if record.Request == nil {
+				return errUnchanged
+			}
+			record.Request = nil
+			return nil
+		})
+	case "POST /api/certificate/replace":
+		if l.freshChangeLocked(w, id, s) {
+			l.replaceCertificate(w, r, id, s)
+		}
+	case "POST /api/certificate/keep":
+		l.keepCertificateLocked(w, r, id)
+	default:
+		l.mu.Unlock()
+		refuse(w, 404)
 	}
 }
