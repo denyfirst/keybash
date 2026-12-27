@@ -28,6 +28,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   one address, and people there keep their own limits and their own address in
   Activity (ADR 0029). A test certificate authority can sign for exactly one
   name.
+- The organization's own certificate, or a public one, opens Keybash. A renewed
+  one is taken from its files with no restart and no session closed, one that
+  does not fit is refused in words, and administrators are told a month, a week
+  and a day before it ends (ADR 0037).
 - The gateway reaches only loopback, its listener's networks and the target
   networks root set at install. The kernel denies every other address to its
   unit, even if the gateway is compromised. By default those are exactly the
@@ -242,6 +246,8 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   from source still trusts the code GitHub serves over HTTPS (KB-10).
 - **An independent security audit of an exact release candidate.** CI and the
   maintainer's own review do not count as one.
+- **Replacing Keybash's own certificate from the pages** (ADR 0037, part 2):
+  today root puts the two files in place on the server.
 - **A renewed desktop certificate as an alert:** the hourly check that finds
   one sends none, so an administrator learns of it at their next sign-in, or
   by the alert when someone's session ends on it. A certificate renewed with

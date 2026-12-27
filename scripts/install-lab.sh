@@ -272,6 +272,47 @@ bounded() {
 bounded "${hosts}" || { echo 'the install has no network boundary' >&2; exit 1; }
 echo 'Installed service runs, serves verified HTTPS and accepted the printed bootstrap code'
 
+# Keybash takes a new certificate from its two files while it runs (ADR 0037).
+# Files root put there, which the gateway's own account may not read, are
+# refused in words and the one in use stays; once the account may read them,
+# the same process serves them. It takes three minutes, so one of the two
+# installs does it.
+if test -z "${runtime}"; then
+  "${stage}/bin/keybash-test-tls" --address 127.0.0.1 --output "${work}/next-tls" >/dev/null
+  print_of() { openssl x509 -in "$1" -noout -fingerprint -sha256; }
+  served() { openssl s_client -connect 127.0.0.1:8443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256; }
+  gateway_process() { systemctl show --property=MainPID --value keybash-gateway.service; }
+  gateway_said() { sudo -n journalctl --no-pager --output=cat -u keybash-gateway.service | grep -qF "$1"; }
+  serves_next() { test "$(served)" = "$(print_of "${work}/next-tls/cert.pem")"; }
+  within_three_minutes() {
+    tries=0
+    until "$@"; do
+      tries=$((tries + 1))
+      test "${tries}" -lt 90 || return 1
+      sleep 2
+    done
+  }
+  certificate_failed() {
+    echo "$1" >&2
+    sudo -n ls -l /etc/keybash/tls >&2
+    sudo -n journalctl --no-pager -n 30 -u keybash-gateway.service >&2 || true
+    exit 1
+  }
+  gateway_before="$(gateway_process)"
+  test "$(served)" = "$(print_of "${work}/tls/cert.pem")" || certificate_failed 'the gateway does not serve the certificate it was installed with'
+  sudo -n install -o root -g root -m 0600 "${work}/next-tls/cert.pem" /etc/keybash/tls/cert.pem
+  sudo -n install -o root -g root -m 0600 "${work}/next-tls/key.pem" /etc/keybash/tls/key.pem
+  within_three_minutes gateway_said 'did not take the new certificate: Keybash may not read a file' || certificate_failed 'files the gateway may not read were not told of'
+  test "$(served)" = "$(print_of "${work}/tls/cert.pem")" || certificate_failed 'the certificate in use went with a pair that was refused'
+  sudo -n chown keybash-gateway:keybash-gateway /etc/keybash/tls/cert.pem /etc/keybash/tls/key.pem
+  within_three_minutes serves_next || certificate_failed 'the new certificate was not taken'
+  test "$(gateway_process)" = "${gateway_before}" || certificate_failed 'the gateway restarted to take its certificate'
+  gateway_said 'took the new certificate; it ends on ' || certificate_failed 'the journal does not say that the certificate was taken'
+  # The rest of this lab trusts and gives the pair that is served now.
+  cp -- "${work}/next-tls/ca.pem" "${work}/next-tls/cert.pem" "${work}/next-tls/key.pem" "${work}/tls/"
+  echo 'A new certificate is served by the process that was running; one it may not read is refused in words'
+fi
+
 # The update checker (ADR 0013): its socket listens for the gateway's group
 # only, and each connection starts the checker, which asks GitHub and
 # answers. With no release published yet the answer is R; once there is one,

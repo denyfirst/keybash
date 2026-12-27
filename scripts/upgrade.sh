@@ -293,8 +293,10 @@ fi
 test -n "${networks}" || refuse 'name the networks your servers are in with --target-networks'
 "${stage}/bin/keybash" check-targets --config=/etc/keybash/targets.json --target-networks="${networks}" >/dev/null ||
   refuse 'target networks refused: every catalog server must lie inside them, and none may touch a protected network, loopback, link-local or a metadata address'
+# One that has ended does not stop an upgrade: the gateway starts with it, and
+# may be the only thing that tells people so (ADR 0037).
 # shellcheck disable=SC2086
-"${stage}/bin/keybash" check-tls --tls-cert=/etc/keybash/tls/cert.pem --tls-key=/etc/keybash/tls/key.pem --listen="${listen}" ${exposure} >/dev/null ||
+"${stage}/bin/keybash" check-tls --also-ended --tls-cert=/etc/keybash/tls/cert.pem --tls-key=/etc/keybash/tls/key.pem --listen="${listen}" ${exposure} >/dev/null ||
   refuse 'TLS pair refused by the new version (keybash check-tls)'
 new_rdp=''
 if test "${rdp}" = yes; then

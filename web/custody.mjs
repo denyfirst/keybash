@@ -72,6 +72,7 @@ function clearAll() {
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   if ($('recovery-codes')) $('recovery-codes').value = '';
   if ($('update-notice')) { $('update-notice').hidden = true; $('rail-update').hidden = true; $('update-notice-text').textContent = ''; knownUpdate = ''; }
+  if ($('certificate-notice')) { $('certificate-notice').hidden = true; $('rail-certificate').hidden = true; $('certificate-notice-text').textContent = ''; knownCertificate = null; }
   if ($('backup-notice')) { $('backup-notice').hidden = true; $('rail-backup').hidden = true; backupFailed = false; }
   for (const id of sections) if ($(id)) $(id).hidden = true;
   delete document.body.dataset.stage; delete document.body.dataset.loaded;
@@ -2798,7 +2799,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
-  'updates-daily', 'release-unverified', 'release-newer', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
+  'updates-daily', 'release-unverified', 'release-newer', 'web-certificate-taken', 'web-certificate-refused', 'web-certificate-ends', 'web-certificate-ended', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
   'two-admins-on', 'two-admins-off', 'change-asked', 'change-denied', 'change-withdrawn', 'change-expired', 'console-two-admins-off',
@@ -2969,6 +2970,10 @@ function sentence(e, oneServer = false) {
     case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
     case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
     case 'release-newer': return ['The daily update check found a newer signed release, ', { code: d.release ?? '' }];
+    case 'web-certificate-taken': return [`Keybash took a new certificate of its own from the server’s files; it ends on ${dayOf(Number(d.until) || 0)}`];
+    case 'web-certificate-refused': return [`A new certificate for Keybash itself was not taken: ${certificateWhy[d.why] ?? 'it could not be used'}`];
+    case 'web-certificate-ends': return [`Keybash’s own certificate ends on ${dayOf(Number(d.until) || 0)}: replace it before then`];
+    case 'web-certificate-ended': return [`Keybash’s own certificate ended on ${dayOf(Number(d.until) || 0)}: browsers do not open Keybash until it is replaced`];
     case 'backup-made': {
       // How many older copies it replaces: they go once it is kept.
       const n = Number(d.replaces) || 0, replaces = n === 0 ? '' : n === 1 ? ', replacing the oldest copy' : `, replacing the ${n} oldest copies`;
@@ -3043,7 +3048,7 @@ function changeLine(kind, d, person, at, server, whole = false) {
 const backupWhyShort = { folder: 'the backup folder could not be used', room: 'not enough free disk space', write: 'the copy could not be written',
   check: 'the copy did not read back as it was written, so it was removed', store: 'the database could not be read whole', record: 'it could not be recorded, so the copy was removed' };
 const activityGroupOf = kind => /^(request|access-requested|may-ask|approv|longest|change-|two-admins)/.test(kind) ? 'requests' : kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
-  : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates'
+  : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates' : kind.startsWith('web-certificate') ? 'certificate'
   : kind.startsWith('backup') ? 'backups' : kind.startsWith('alerts-') ? 'alerts' : 'sign';
 const activityIcons = {
   sign: ['M10 7.5 14.5 12 10 16.5', 'M14.5 12H4', 'M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14'],
@@ -3057,6 +3062,7 @@ const activityIcons = {
   console: ['M4 5h16v14H4z', 'M7.5 9l3 3-3 3', 'M12.5 15h4'],
   commands: ['M5 7l4.5 4.5L5 16', 'M11.5 17H19'],
   updates: ['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'M19.5 4.5v4h-4'],
+  certificate: ['M5 4.5h14A1.5 1.5 0 0 1 20.5 6v8.5A1.5 1.5 0 0 1 19 16H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5z', 'M7 8.5h7M7 11.5h4', 'M16.5 11.8a2.7 2.7 0 1 0 0 5.4 2.7 2.7 0 0 0 0-5.4z', 'M15 16.9V21l1.5-1 1.5 1v-4.1'],
   backups: ['M4.7 4.5h14.6a1.2 1.2 0 0 1 1.2 1.2v2.1a1.2 1.2 0 0 1-1.2 1.2H4.7a1.2 1.2 0 0 1-1.2-1.2V5.7a1.2 1.2 0 0 1 1.2-1.2z', 'M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9', 'M10 13h4'],
   // A bell: an alert sent outside Keybash (ADR 0024).
   alerts: ['M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z', 'M10 20.5a2.2 2.2 0 0 0 4 0'],
@@ -3139,7 +3145,7 @@ const activityTabs = [
   { id: 'requests', label: 'Requests', icon: activityIcons.requests },
   { id: 'people', label: 'People', icon: activityIcons.people },
   { id: 'servers', label: 'Servers', icon: activityIcons.server },
-  { id: 'keybash', label: 'Keybash', all: 'All of Keybash', icon: ['M12 3.2l8 4.3v9L12 20.8l-8-4.3v-9z', 'M4 7.5l8 4.3 8-4.3M12 11.8v9'], subs: [['console', 'Console and the record'], ['updates', 'Updates'], ['backups', 'Backups'], ['alerts', 'Alerts']] },
+  { id: 'keybash', label: 'Keybash', all: 'All of Keybash', icon: ['M12 3.2l8 4.3v9L12 20.8l-8-4.3v-9z', 'M4 7.5l8 4.3 8-4.3M12 11.8v9'], subs: [['console', 'Console and the record'], ['certificate', 'Certificate'], ['updates', 'Updates'], ['backups', 'Backups'], ['alerts', 'Alerts']] },
 ];
 // What is chosen: a tab's name, or one group of a tab's second row.
 let activityWhat = '';
@@ -3509,7 +3515,64 @@ async function loadInstallation() {
   installRDP = data.rdp; runningVersion = data.version;
   // A release updates from a release; a build from source, from its checkout.
   if (!updateWayChosen) showUpdateWay(runningVersion && !/-rc/.test(runningVersion) ? 'release' : 'source');
-  await loadReleases();
+  await Promise.all([loadCertificate(), loadReleases()]);
+}
+
+// ── Keybash's own certificate (ADR 0037) ────────────────────────────────
+// What browsers check before they open Keybash. The server takes a new one
+// from its files while it runs; this card says until when the one in use is
+// valid, and why new files were not taken.
+const certificateStates = ['current', 'soon', 'ended', 'not-yet'], certificateNotices = ['soon', 'ended', 'not-yet', 'refused'];
+const certificateWhy = {
+  missing: 'a file is missing', closed: 'Keybash’s own account may not read a file', garbled: 'the files do not hold a certificate and a private key as PEM text',
+  locked: 'the private key is locked with a passphrase', mismatch: 'the private key belongs to another certificate', key: 'browsers do not take its kind of key',
+  purpose: 'it is not a certificate for a website', 'other-name': 'it does not name the address people open Keybash at', 'not-yet': 'it is not valid yet', ended: 'it has ended',
+};
+const secondsOK = value => Number.isSafeInteger(value) && Math.abs(value) < 1e12;
+const certificateOK = d => typeof d === 'object' && d !== null && (d.available === false || d.available === true && typeof d.host === 'string' && d.host.length >= 1 && d.host.length <= 253 &&
+  typeof d.issuer === 'string' && d.issuer.length <= 260 && typeof d.self === 'boolean' && [d.from, d.until, d.now].every(secondsOK) && d.from < d.until &&
+  /^SHA256:[0-9a-f]{64}$/.test(d.print) && certificateStates.includes(d.state) && (d.refused === '' || Object.hasOwn(certificateWhy, d.refused)) && (d.notice === '' || certificateNotices.includes(d.notice)));
+function certificateWords(d) {
+  const until = dayOf(d.until), days = Math.ceil((d.until - d.now) / 86400), left = days <= 1 ? 'within a day' : `in ${days} days`;
+  switch (d.state) {
+    case 'soon': return ['warn', days <= 1 ? 'Ends within a day' : `Ends in ${days} days`, [`It ends on ${until}, ${left}. Replace it before then: after that, browsers do not open Keybash.`]];
+    case 'ended': return ['danger', 'Ended', [`It ended on ${until}. Browsers warn, or do not open Keybash at all, until a new one is in its place.`]];
+    case 'not-yet': return ['danger', 'Not valid yet', [`It is valid from ${dayOf(d.from)}, by this server’s clock. Check that clock, or the certificate.`]];
+    default: return ['current', 'Valid', ['Browsers check it before they open ', { b: d.host }, `. It ends on ${until}, ${left}.`]];
+  }
+}
+async function loadCertificate() {
+  const data = await request('/api/certificate');
+  if (!certificateOK(data)) throw new Error('invalid certificate');
+  // The menu's mark goes by what the card says, as soon as it says it.
+  showCertificate(data.notice ? { state: data.notice, until: data.until } : undefined);
+  $('install-certificate').hidden = !data.available;
+  if (!data.available) return;
+  const [state, pill, words] = certificateWords(data);
+  $('certificate-pill').dataset.state = state; $('certificate-pill').textContent = pill;
+  $('certificate-state').replaceChildren(...words.map(part => typeof part === 'string' ? part : make('strong', '', part.b)));
+  $('certificate-life').dataset.state = data.state;
+  $('certificate-life').style.setProperty('--life', `${(100 * Math.min(1, Math.max(0, (data.now - data.from) / (data.until - data.from)))).toFixed(1)}%`);
+  $('certificate-from').textContent = dayOf(data.from); $('certificate-until').textContent = dayOf(data.until);
+  $('certificate-refused').hidden = !data.refused;
+  $('certificate-refused').textContent = data.refused ? `The new files on the server were not taken: ${certificateWhy[data.refused]}. Keybash goes on with the certificate it has until it restarts.` : '';
+  $('certificate-issuer').textContent = data.self ? 'Itself: each device has to be told to trust it.' : data.issuer || 'An authority it does not name';
+  $('certificate-print').textContent = data.print;
+}
+// Told to administrators on Your servers and by a mark on Installation.
+function showCertificate(notice) {
+  if (notice !== undefined && (typeof notice !== 'object' || notice === null || !certificateNotices.includes(notice.state) || !secondsOK(notice.until))) throw new Error('invalid session');
+  knownCertificate = role === 'admin' && notice ? notice : null;
+  if (!$('rail-certificate')) return;
+  const until = knownCertificate ? dayOf(knownCertificate.until) : '';
+  $('rail-certificate').hidden = !knownCertificate;
+  $('certificate-notice-text').textContent = !knownCertificate ? '' : {
+    soon: `Keybash’s own certificate ends on ${until}. Replace it before then, or browsers will not open Keybash.`,
+    ended: `Keybash’s own certificate ended on ${until}. Browsers warn, or do not open Keybash, until it is replaced.`,
+    'not-yet': 'Keybash’s own certificate is not valid yet, by this server’s clock.',
+    refused: 'A new certificate for Keybash itself was not taken. It goes on with the one it has.',
+  }[knownCertificate.state];
+  $('certificate-notice').hidden = !knownCertificate || route.name !== 'access';
 }
 
 // Who uses it (ADR 0021): the pill, the words, and the move either way. The
@@ -3549,7 +3612,7 @@ click('mode-move', async () => {
 const releaseName = /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const signerLine = 'releases@denyfirst.dev namespaces="keybash-release@denyfirst.dev" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDD7Ie9zRf76RynH052/Abkv5k2nzosQd2DihyQMixVR denyfirst releases';
 const releaseOutcomes = ['', 'found', 'none', 'unverified', 'no-name', 'unreachable', 'unreadable', 'unavailable'];
-let installRDP = false, runningVersion = '', knownUpdate = '', updateWayChosen = false, releaseTimer = 0;
+let installRDP = false, runningVersion = '', knownUpdate = '', knownCertificate = null, updateWayChosen = false, releaseTimer = 0;
 function releasesOK(d) {
   return typeof d === 'object' && d !== null && typeof d.available === 'boolean' && typeof d.running === 'string' && /^(?:v\d{1,4}\.\d{1,4}\.\d{1,4}(?:-rc\d{1,4})?)?$/.test(d.running) &&typeof d.latest === 'string' && (d.latest === '' || releaseName.test(d.latest)) &&
     typeof d.newer === 'boolean' && (!d.newer || d.latest !== '') && releaseOutcomes.includes(d.outcome) && typeof d.checked === 'string' &&
@@ -4011,6 +4074,7 @@ function showPage(ready) {
   // every other page as soon as that page does.
   $('attention-open').hidden = rail === 'servers';
   if ($('update-notice')) $('update-notice').hidden = !ready || !knownUpdate || name !== 'access';
+  if ($('certificate-notice')) $('certificate-notice').hidden = !ready || !knownCertificate || name !== 'access';
   if ($('backup-notice')) $('backup-notice').hidden = !ready || !backupFailed || name !== 'access';
   if (name !== 'backups') scheduleTouched = false;
   for (const [key, each] of Object.entries(pages)) $(each.panel).hidden = !ready || key !== name;
@@ -4097,6 +4161,8 @@ async function loadAccount() {
   // A newer release, told to administrators only; the server says it only to them.
   if (data.update !== undefined && !releaseName.test(data.update)) throw new Error('invalid session');
   showUpdate(ready ? data.update ?? '' : '');
+  // Keybash's own certificate needs someone, told to administrators only (ADR 0037).
+  showCertificate(ready ? data.certificate : undefined);
   // The last backup failed, told to administrators only (ADR 0015).
   if (data.backup_failed !== undefined && data.backup_failed !== true) throw new Error('invalid session');
   showBackupFailed(ready && data.backup_failed === true);

@@ -60,6 +60,9 @@ var alertKinds = []alertKind{
 	{"backup-failed", "health", "a backup failed", "/backups"},
 	{"release-unverified", "health", "a release list did not verify with the release key: do not update", "/installation"},
 	{"release-newer", "health", "a newer signed release is out", "/installation"},
+	{"web-certificate-ends", "health", "Keybash's own certificate ends soon: replace it, or browsers will not open Keybash", "/installation"},
+	{"web-certificate-ended", "health", "Keybash's own certificate has ended: browsers do not open Keybash until it is replaced on its server", "/installation"},
+	{"web-certificate-refused", "health", "a new certificate for Keybash itself was not taken: the one in use stays", "/installation"},
 }
 
 // alertGroupOf is each kind's group, by its word.
@@ -111,7 +114,7 @@ func alertOf(e activityEntry) (string, int) {
 		return "restored", 1
 	case "access-requested":
 		return "request", 1
-	case "backup-failed", "release-unverified", "release-newer":
+	case "backup-failed", "release-unverified", "release-newer", "web-certificate-ends", "web-certificate-ended", "web-certificate-refused":
 		return e.Kind, 1
 	}
 	return "", 0

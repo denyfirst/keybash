@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"io"
 	"math/big"
 	"net"
 	"net/netip"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/denyfirst/keybash/internal/ingress"
+	"github.com/denyfirst/keybash/internal/webcert"
 )
 
 func certificate(t *testing.T, names []string, ips []string, notBefore, notAfter time.Time) tls.Certificate {
@@ -37,25 +39,25 @@ func certificate(t *testing.T, names []string, ips []string, notBefore, notAfter
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
-func TestExposedCertificateMustCoverTheOrigin(t *testing.T) {
+// Browsers check the certificate against the address people open, so the
+// gateway starts with no other; one that has ended starts it all the same.
+func TestTheGatewayStartsOnlyWithACertificateForItsAddress(t *testing.T) {
 	now := time.Now()
-	valid := certificate(t, []string{"keybash.lan"}, []string{"192.168.1.10"}, now.Add(-time.Hour), now.Add(time.Hour))
-	for _, origin := range []string{"https://keybash.lan:8443", "https://192.168.1.10:8443"} {
-		if !covers(valid, origin, now) {
-			t.Fatalf("certificate refused for %s", origin)
-		}
-	}
-	for name, check := range map[string]bool{
-		"other-name":   covers(valid, "https://vault.lan:8443", now),
-		"other-ip":     covers(valid, "https://192.168.1.11:8443", now),
-		"expired":      covers(certificate(t, []string{"keybash.lan"}, nil, now.Add(-2*time.Hour), now.Add(-time.Hour)), "https://keybash.lan:8443", now),
-		"not-yet":      covers(certificate(t, []string{"keybash.lan"}, nil, now.Add(time.Hour), now.Add(2*time.Hour)), "https://keybash.lan:8443", now),
-		"empty":        covers(tls.Certificate{}, "https://keybash.lan:8443", now),
-		"garbage":      covers(tls.Certificate{Certificate: [][]byte{[]byte("not a certificate")}}, "https://keybash.lan:8443", now),
-		"wildcard-sub": covers(certificate(t, []string{"*.lan"}, nil, now.Add(-time.Hour), now.Add(time.Hour)), "https://a.keybash.lan:8443", now),
+	for name, c := range map[string]struct {
+		pair tls.Certificate
+		host string
+		want webcert.Problem
+	}{
+		"name":       {certificate(t, []string{"keybash.lan"}, nil, now.Add(-time.Hour), now.Add(time.Hour)), "keybash.lan", webcert.None},
+		"address":    {certificate(t, nil, []string{"192.168.1.10"}, now.Add(-time.Hour), now.Add(time.Hour)), "192.168.1.10", webcert.None},
+		"ended":      {certificate(t, []string{"keybash.lan"}, nil, now.Add(-2*time.Hour), now.Add(-time.Hour)), "keybash.lan", webcert.None},
+		"other name": {certificate(t, []string{"keybash.lan"}, nil, now.Add(-time.Hour), now.Add(time.Hour)), "vault.lan", webcert.OtherName},
+		"other ip":   {certificate(t, nil, []string{"192.168.1.10"}, now.Add(-time.Hour), now.Add(time.Hour)), "192.168.1.11", webcert.OtherName},
+		"too deep":   {certificate(t, []string{"*.lan"}, nil, now.Add(-time.Hour), now.Add(time.Hour)), "a.keybash.lan", webcert.OtherName},
 	} {
-		if check {
-			t.Fatalf("%s certificate accepted", name)
+		cert, key := pemFiles(t, c.pair)
+		if _, problem := webcert.Open(cert, key, c.host, time.Now, io.Discard); problem != c.want {
+			t.Errorf("%s: %q, want %q", name, problem, c.want)
 		}
 	}
 }
@@ -165,6 +167,17 @@ func TestCheckTLSBeforeInstalling(t *testing.T) {
 		if run([]string{"check-tls", "--tls-cert", pair[0], "--tls-key", pair[1]}, nil, &bytes.Buffer{}) == nil {
 			t.Fatalf("%s TLS pair passed", name)
 		}
+	}
+	// An upgrade takes the pair a running gateway has, ended or not; nothing
+	// else about it is let through.
+	ended := func(args ...string) error {
+		return run(append([]string{"check-tls", "--also-ended"}, args...), nil, &bytes.Buffer{})
+	}
+	if e := ended("--tls-cert", expired, "--tls-key", expiredKey); e != nil {
+		t.Fatal("an upgrade refused a certificate that has ended")
+	}
+	if ended("--tls-cert", cert, "--tls-key", otherKey) == nil || ended("--tls-cert", cert, "--tls-key", key, "--listen", "192.168.1.10:8443", "--allow-from", "192.168.1.0/24", "--server-name", "vault.lan") == nil {
+		t.Fatal("an upgrade took a pair the gateway would not start with")
 	}
 	// The catalog-only flag belongs to check-targets alone.
 	if run([]string{"check-tls", "--tls-cert", cert, "--tls-key", key, "--ssh-only"}, nil, &bytes.Buffer{}) == nil {

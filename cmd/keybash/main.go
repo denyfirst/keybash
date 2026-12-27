@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,6 +32,7 @@ import (
 	"github.com/denyfirst/keybash/internal/sshtransport"
 	"github.com/denyfirst/keybash/internal/updates"
 	"github.com/denyfirst/keybash/internal/version"
+	"github.com/denyfirst/keybash/internal/webcert"
 )
 
 // errTold is a refusal whose reason the command has already printed.
@@ -117,6 +116,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	flags.StringVar(&reached.Gate, "gate", "", "address of a gate in front of an exposed listener that says in X-Forwarded-For who each request is from")
 	cert := flags.String("tls-cert", "", "operator TLS certificate path")
 	tlsKey := flags.String("tls-key", "", "operator TLS private key path")
+	alsoEnded := flags.Bool("also-ended", false, "check-tls: also take a certificate that has ended, as the gateway does when it starts")
 	lost := flags.Bool("lost-mfa", false, "offline recovery also clears a lost factor")
 	admin := flags.Bool("admin", false, "account-recover: also make the account an unblocked administrator")
 	catalog := flags.String("config", "", "root-owned operator target catalog")
@@ -130,7 +130,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || (*lost || *admin) && command != "account-recover" || (*out != "") != (command == "backup") || (*in != "") != (command == "restore") ||
 		(reached.AllowFrom != "" || reached.ServerName != "" || reached.BrowserPort != "" || reached.Gate != "") && !strings.HasPrefix(command, "serve-") && command != "check-tls" || *sshOnlyCatalog && command != "check-targets" ||
 		*targetNetworks != "" && command != "check-targets" && command != "serve-ssh-lab" && command != "serve-remote-lab" ||
-		*printNetworks && (command != "check-targets" || *targetNetworks != "") {
+		*printNetworks && (command != "check-targets" || *targetNetworks != "") || *alsoEnded && command != "check-tls" {
 		return refused
 	}
 	var targets []identity.RemoteTarget
@@ -169,15 +169,16 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		// gateway loads it and covers the origin browsers will use, now.
 		validFlags := true
 		flags.Visit(func(f *flag.Flag) {
-			validFlags = validFlags && (f.Name == "tls-cert" || f.Name == "tls-key" || f.Name == "listen" || f.Name == "allow-from" || f.Name == "server-name" || f.Name == "browser-port" || f.Name == "gate")
+			validFlags = validFlags && (f.Name == "tls-cert" || f.Name == "tls-key" || f.Name == "listen" || f.Name == "allow-from" || f.Name == "server-name" || f.Name == "browser-port" || f.Name == "gate" || f.Name == "also-ended")
 		})
 		exposed, e := ingress.Exposure(reached)
 		if !validFlags || e != nil || *cert == "" || *tlsKey == "" {
 			return refused
 		}
-		pair, e := tls.LoadX509KeyPair(*cert, *tlsKey)
-		if e != nil || !covers(pair, exposed.Origin, time.Now()) {
-			return refused
+		host, _ := ingress.OriginHost(exposed.Origin)
+		if problem := webcert.Check(*cert, *tlsKey, host, time.Now()); problem != webcert.None && !(*alsoEnded && problem.Serves()) {
+			_, _ = fmt.Fprintf(os.Stderr, "keybash: the certificate was refused: %s.\n", problem.Sentence())
+			return errTold
 		}
 		_, e = fmt.Fprintf(output, "TLS certificate valid for %s.\n", exposed.Origin)
 		return e
@@ -326,19 +327,18 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		if e != nil || *cert == "" || *tlsKey == "" {
 			return refused
 		}
-		pair, e := tls.LoadX509KeyPair(*cert, *tlsKey)
-		if e != nil {
-			return refused
-		}
-		// An exposed origin must be one the certificate covers, today; a loopback
-		// lab keeps its operator-managed certificate as before.
-		if exposed.Sources != nil && !covers(pair, exposed.Origin, time.Now()) {
-			return refused
+		// The certificate must cover the address people open. While Keybash
+		// runs it takes a new one from the same files (ADR 0037).
+		host, _ := ingress.OriginHost(exposed.Origin)
+		certificate, problem := webcert.Open(*cert, *tlsKey, host, time.Now, os.Stderr)
+		if problem != webcert.None {
+			_, _ = fmt.Fprintf(os.Stderr, "keybash: the certificate was refused: %s.\n", problem.Sentence())
+			return errTold
 		}
 		// Administrators may ask the update checker install.sh set up, and
 		// alerts go out through the sender it set up (ADR 0024); on a host
 		// without them, a check or a test says so and nothing else changes.
-		options := []identity.Option{identity.CheckReleases(updates.Socket), identity.SendAlerts(alerts.Socket)}
+		options := []identity.Option{identity.CheckReleases(updates.Socket), identity.SendAlerts(alerts.Socket), identity.WebCertificate(certificate)}
 		if exposed.Sources != nil {
 			options = append(options, identity.FromSources(exposed.Sources))
 		}
@@ -369,7 +369,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		if e != nil {
 			return refused
 		}
-		server := newServer(lab, pair, os.Stderr, time.Now)
+		server := newServer(lab, certificate.Show, os.Stderr, time.Now)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		done := make(chan struct{})
@@ -395,11 +395,13 @@ func run(args []string, input io.Reader, output io.Writer) error {
 
 // newServer is the gateway's HTTPS server: TLS 1.3, bounded reads, writes and
 // headers, and its own messages bounded on their way to messages, which systemd
-// keeps in the journal (ADR 0036).
-func newServer(handler http.Handler, pair tls.Certificate, messages io.Writer, now func() time.Time) *http.Server {
+// keeps in the journal (ADR 0036). certificate names the pair for each new
+// connection. No session is resumed: a browser that resumed one would go by
+// the certificate it began with, after a new one took its place (ADR 0037).
+func newServer(handler http.Handler, certificate func(*tls.ClientHelloInfo) (*tls.Certificate, error), messages io.Writer, now func() time.Time) *http.Server {
 	return &http.Server{
 		Handler:           handler,
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}},
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: certificate, SessionTicketsDisabled: true},
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second,
 		MaxHeaderBytes: 8192,
@@ -468,16 +470,6 @@ func reportUnavailable(output io.Writer, e error, targets []identity.RemoteTarge
 		}
 	}
 	return e
-}
-
-// covers reports whether the certificate is valid now for the origin's host.
-func covers(pair tls.Certificate, origin string, now time.Time) bool {
-	if len(pair.Certificate) == 0 {
-		return false
-	}
-	leaf, e := x509.ParseCertificate(pair.Certificate[0])
-	u, ue := url.Parse(origin)
-	return e == nil && ue == nil && leaf.VerifyHostname(u.Hostname()) == nil && !now.Before(leaf.NotBefore) && now.Before(leaf.NotAfter)
 }
 
 // listen opens the TCP listener; an exposed one admits only its networks,

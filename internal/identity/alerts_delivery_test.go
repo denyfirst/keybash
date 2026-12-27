@@ -137,6 +137,10 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		{"backup-failed", map[string]string{"why": "space"}, "backup-failed", 1},
 		{"release-unverified", nil, "release-unverified", 1},
 		{"release-newer", map[string]string{"release": "v1.2.3"}, "release-newer", 1},
+		{"web-certificate-ends", map[string]string{"until": "1"}, "web-certificate-ends", 1},
+		{"web-certificate-ended", map[string]string{"until": "1"}, "web-certificate-ended", 1},
+		{"web-certificate-refused", map[string]string{"why": "mismatch"}, "web-certificate-refused", 1},
+		{"web-certificate-taken", map[string]string{"until": "1"}, "", 0},
 		// No channel can exist yet; a console account is a user.
 		{"first-admin", nil, "", 0},
 		{"console-account-added", nil, "", 0},
@@ -147,7 +151,8 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 	}
 	// Every other kind, whatever its details, makes none.
 	alerting := map[string]bool{"sign-in-refused": true, "passkey-counter": true, "session-ended": true, "person-invited": true, "role-changed": true,
-		"console-account-recovered": true, "restored": true, "access-requested": true, "backup-failed": true, "release-unverified": true, "release-newer": true}
+		"console-account-recovered": true, "restored": true, "access-requested": true, "backup-failed": true, "release-unverified": true, "release-newer": true,
+		"web-certificate-ends": true, "web-certificate-ended": true, "web-certificate-refused": true}
 	for kind, keys := range activityKinds {
 		if alerting[kind] {
 			continue
@@ -170,7 +175,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		}
 		words[kind.word] = true
 	}
-	if len(words) != 13 {
+	if len(words) != 16 {
 		t.Fatalf("%d kinds", len(words))
 	}
 }
@@ -509,7 +514,7 @@ func TestTheLongestMessageFits(t *testing.T) {
 	}
 	telegram := alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Text: text}
 	mail := alerts.Request{Channel: alerts.Mail, Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", From: "a@example.com", To: []string{"b@example.com"}, Subject: subject, Text: text}
-	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 13 kinds of alert" {
+	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 16 kinds of alert" {
 		t.Fatalf("the longest message (%d bytes, subject %q) is refused", len(text), subject)
 	}
 	subject, text = l.alertMore()
