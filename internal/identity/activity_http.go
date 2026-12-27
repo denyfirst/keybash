@@ -23,13 +23,14 @@ var activityGroups = map[string][]string{
 	"requests": {"may-ask-added", "may-ask-removed", "approval-required", "approval-lifted", "approved-time-ended", "approver-added", "approver-removed", "longest-changed",
 		"access-requested", "request-withdrawn", "request-approved", "request-denied", "request-expired", "request-ended",
 		"two-admins-on", "two-admins-off", "change-asked", "change-denied", "change-withdrawn", "change-expired"},
-	"sessions": {"session-started", "session-ended", "session-stopped"},
-	"commands": {"command", "commands-not-shown"},
-	"files":    {"file-downloaded", "file-uploaded", "file-replaced", "folder-made", "renamed", "file-deleted", "folder-deleted"},
-	"console":  {"console-account-added", "console-account-recovered", "console-setup-code", "console-two-admins-off", "restored", "record-trimmed"},
-	"updates":  {"updates-daily", "release-unverified", "release-newer"},
-	"backups":  {"backup-made", "backup-failed", "backup-downloaded", "backups-changed"},
-	"alerts":   {"alerts-channel-set", "alerts-channel-off", "alerts-groups", "alerts-test"},
+	"sessions":    {"session-started", "session-ended", "session-stopped"},
+	"commands":    {"command", "commands-not-shown"},
+	"files":       {"file-downloaded", "file-uploaded", "file-replaced", "folder-made", "renamed", "file-deleted", "folder-deleted"},
+	"console":     {"console-account-added", "console-account-recovered", "console-setup-code", "console-two-admins-off", "restored", "record-trimmed"},
+	"updates":     {"updates-daily", "release-unverified", "release-newer"},
+	"certificate": {"web-certificate-taken", "web-certificate-refused", "web-certificate-ends", "web-certificate-ended"},
+	"backups":     {"backup-made", "backup-failed", "backup-downloaded", "backups-changed"},
+	"alerts":      {"alerts-channel-set", "alerts-channel-off", "alerts-groups", "alerts-test"},
 }
 
 // activityTabs are the Activity page's three wider tabs, each several of
@@ -38,7 +39,7 @@ var activityGroups = map[string][]string{
 var activityTabs = map[string][]string{
 	"signing":     {"sign-ins", "accounts"},
 	"connections": {"sessions", "commands", "files"},
-	"keybash":     {"console", "updates", "backups", "alerts"},
+	"keybash":     {"console", "certificate", "updates", "backups", "alerts"},
 }
 
 // The whole chain is checked when Keybash starts and, when the Activity page

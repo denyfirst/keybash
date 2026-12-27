@@ -37,8 +37,9 @@ keybash serve-remote-lab ... \
 - **`--gate`** is the address of a gate that says itself who each request is
   from (below, "A gate that says who asks"). One address, written canonically,
   inside `--allow-from`. Without it, no request is believed about that.
-- **The TLS certificate** must cover the origin's name or address and be valid
-  at start-up; otherwise the command refuses to serve.
+- **The TLS certificate** must cover the origin's name or address and be one
+  browsers take; otherwise the command refuses to serve and says why. One that
+  has ended is served all the same, for browsers to judge (ADR 0037).
 
 ## What is enforced
 
@@ -145,7 +146,9 @@ beside the gate, are counted by their own connection as before.
 - Clients inside a listed network can still reach the login page. Pre-auth
   attack surface is the same as on loopback, with the per-source limit added.
 - The certificate and its renewal are the operator's (a private CA or their
-  own). Keybash checks it at start-up only; restart after renewal.
+  own). Keybash takes a renewed one from its files without a restart, and says
+  in good time when nobody renewed it (`INSTALL.md`, "Keybash's own
+  certificate").
 - The terminal and RDP protocol labs (`terminalweb`, `rdplab` viewers) remain
   loopback-only; only the identity gateway is exposed.
 
@@ -163,7 +166,7 @@ beside the gate, are counted by their own connection as before.
 `TestPeopleBehindTheNamedGateCountApart`, `TestOnePersonCannotFillTheNamedGate`,
 `TestKeybashBehindAnOrdinaryGate`,
 `TestExposureNeedsNetworksAndASpecificAddress`,
-`TestExposedCertificateMustCoverTheOrigin` and
+`TestTheGatewayStartsOnlyWithACertificateForItsAddress` and
 `TestExposedListenerAdmitsOnlyItsNetworks`. `TestBrowserPasskeys` and
 `TestBrowserFilesPage` open `https://keybash.test`, with no port, in a real
 browser, and `scripts/install-lab.sh` installs behind a gate and upgrades it.

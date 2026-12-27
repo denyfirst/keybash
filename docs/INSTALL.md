@@ -235,6 +235,73 @@ The listener settings reach the gateway unit only through
 `keybash-service-plan`, which applies the gateway's own rules
 (`ingress.Exposure`), so nothing can be injected into a unit line.
 
+## Keybash's own certificate
+
+The browser checks this certificate before it opens Keybash. Servers and the
+sessions on them do not use it. Installation shows until when it is valid, and
+administrators are told a month, a week and a day before it ends. Once it has
+ended, browsers do not open Keybash at a name at all.
+
+To replace it, on the server:
+
+1. **Get a certificate for the same name or address,** from your
+   organization's authority or a public one, as PEM text: the certificate
+   first, then the authority's own, if it sent any. The private key must not
+   be locked with a passphrase. ECDSA P-256 or P-384 is best; RSA of 2048 to
+   8192 bits works too. If you have a `.pfx` file, take both out of it:
+
+   ```sh
+   umask 077
+   openssl pkcs12 -in keybash.pfx -clcerts -nokeys -out cert.pem
+   openssl pkcs12 -in keybash.pfx -cacerts -nokeys >>cert.pem
+   openssl pkcs12 -in keybash.pfx -nocerts -nodes -out key.pem
+   ```
+
+2. **Copy both over the ones Keybash has:**
+
+   ```sh
+   sudo cp cert.pem /etc/keybash/tls/cert.pem
+   sudo cp key.pem /etc/keybash/tls/key.pem
+   ```
+
+   `cp` writes into the files that are there, so they go on belonging to
+   Keybash's own account. With `mv` they would be yours, and Keybash could not
+   read them.
+
+3. **Look at Installation.** Within two minutes it shows the new certificate.
+   Nothing restarts and no session closes. Then delete your copy of the key:
+
+   ```sh
+   shred -u key.pem
+   ```
+
+If the new files are not right, Installation says why, and Keybash goes on
+with the certificate it has. Put the right ones there before Keybash restarts:
+it reads the files again then, and does not start with a pair that does not
+fit. `journalctl -u keybash-gateway` says the same. A certificate that has
+ended is the one exception: Keybash starts with it, and browsers judge it.
+
+If the certificate has ended already, the same steps bring Keybash back: they
+need only the server's console or SSH.
+
+### When something renews it for you
+
+Have it copy the new files the same way. With certbot, for the name
+`keybash.example.com`, save this as
+`/etc/letsencrypt/renewal-hooks/deploy/keybash` and make it executable
+(`chmod 755`):
+
+```sh
+#!/bin/sh
+set -eu
+test "${RENEWED_LINEAGE}" = /etc/letsencrypt/live/keybash.example.com || exit 0
+cp -- "${RENEWED_LINEAGE}/fullchain.pem" /etc/keybash/tls/cert.pem
+cp -- "${RENEWED_LINEAGE}/privkey.pem" /etc/keybash/tls/key.pem
+```
+
+Activity then says "Keybash took a new certificate of its own" at each
+renewal. If a renewal ever fails, the warnings above come in time.
+
 ## Test HTTPS
 
 `keybash-test-tls --name keybash.lan --output DIR` (or `--address IP`) writes
@@ -243,7 +310,8 @@ path length zero, and name-constrained to that one name (every address
 excluded) or that one address (names limited to `.invalid`). Its private key
 is never written, so it cannot sign anything else. Trusting `ca.pem` on a test
 PC, after comparing its printed SHA-256 fingerprint, vouches for this gateway
-only. Production uses the organization's own CA or a public one.
+only. Production uses the organization's own CA or a public one ("Keybash's
+own certificate").
 
 ## The server's clock
 

@@ -3,14 +3,18 @@ package main
 import (
 	"bytes"
 	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/denyfirst/keybash/internal/webcert"
 )
 
 // lockedBuffer is a journal the server's goroutines write to.
@@ -41,7 +45,7 @@ func TestTheServersOwnMessagesAreBounded(t *testing.T) {
 			panic("a failure of Keybash")
 		}
 		_, _ = io.WriteString(w, "here")
-	}), pair, &journal, func() time.Time { return start })
+	}), func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &pair, nil }, &journal, func() time.Time { return start })
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
@@ -86,5 +90,88 @@ func TestTheServersOwnMessagesAreBounded(t *testing.T) {
 	// The limits it had stay.
 	if server.TLSConfig.MinVersion != tls.VersionTLS13 || server.MaxHeaderBytes != 8192 || server.ReadHeaderTimeout != 5*time.Second || server.ReadTimeout != 10*time.Second || server.WriteTimeout != 10*time.Second || server.IdleTimeout != 10*time.Second {
 		t.Error("the server lost a limit")
+	}
+}
+
+// While the gateway runs, a new certificate is shown to every connection that
+// begins after it was taken, even from a browser that was here before; one
+// that was open goes on, under the certificate it began with (ADR 0037).
+func TestANewCertificateIsShownWithoutARestart(t *testing.T) {
+	now := time.Now()
+	pair := func(hours int64) tls.Certificate {
+		return certificate(t, nil, []string{"127.0.0.1"}, now.Add(-time.Hour), now.Add(time.Duration(hours)*time.Hour))
+	}
+	first, second := pair(1000), pair(2000)
+	cert, key := pemFiles(t, first)
+	keeper, problem := webcert.Open(cert, key, "127.0.0.1", time.Now, io.Discard)
+	if problem != webcert.None {
+		t.Fatal(problem)
+	}
+	server := newServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "here") }), keeper.Show, io.Discard, time.Now)
+	listener, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(tls.NewListener(listener, server.TLSConfig)) }()
+	defer func() { _ = server.Close(); <-served }()
+	trust := x509.NewCertPool()
+	for _, c := range []tls.Certificate{first, second} {
+		leaf, e := x509.ParseCertificate(c.Certificate[0])
+		if e != nil {
+			t.Fatal(e)
+		}
+		trust.AddCert(leaf)
+	}
+	// One browser: what it remembers of its earlier connections is kept.
+	browser := &tls.Config{RootCAs: trust, MinVersion: tls.VersionTLS13, ClientSessionCache: tls.NewLRUClientSessionCache(8)}
+	dial := func() *tls.Conn {
+		t.Helper()
+		c, e := tls.Dial("tcp", listener.Addr().String(), browser)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return c
+	}
+	ask := func(c *tls.Conn) {
+		t.Helper()
+		if _, e := io.WriteString(c, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); e != nil {
+			t.Fatal(e)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		answer := make([]byte, 4096)
+		if n, e := c.Read(answer); e != nil || !strings.HasSuffix(string(answer[:n]), "here") {
+			t.Fatalf("the server answered %q, %v", answer[:n], e)
+		}
+	}
+	shown := func(c *tls.Conn) string { return string(c.ConnectionState().PeerCertificates[0].Raw) }
+	open := dial()
+	defer func() { _ = open.Close() }()
+	ask(open)
+	again := dial()
+	ask(again)
+	if again.ConnectionState().DidResume {
+		t.Fatal("a session was resumed: a browser would go on by the certificate it began with")
+	}
+	_ = again.Close()
+	next, nextKey := pemFiles(t, second)
+	for from, to := range map[string]string{next: cert, nextKey: key} {
+		b, e := os.ReadFile(from)
+		if e != nil || os.WriteFile(to, b, 0600) != nil {
+			t.Fatal("the new pair was not put in place")
+		}
+	}
+	if keeper.Look() != (webcert.Change{Taken: true}) {
+		t.Fatal("the new pair was not taken")
+	}
+	ask(open)
+	if shown(open) != string(first.Certificate[0]) {
+		t.Fatal("an open connection changed its certificate")
+	}
+	after := dial()
+	defer func() { _ = after.Close() }()
+	ask(after)
+	if shown(after) != string(second.Certificate[0]) || after.ConnectionState().DidResume {
+		t.Fatal("a new connection was shown the old certificate")
 	}
 }

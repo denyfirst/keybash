@@ -119,6 +119,32 @@ func TestEveryLinkInADocumentLeadsSomewhere(t *testing.T) {
 	}
 }
 
+// The pages link to the documents as GitHub shows them; a heading that was
+// renamed would leave somebody at the top of a long page.
+func TestEveryLinkFromAPageToADocumentLeadsSomewhere(t *testing.T) {
+	document := regexp.MustCompile(`https://github\.com/denyfirst/keybash/blob/main/([A-Za-z0-9_./-]+)(?:#([A-Za-z0-9_-]+))?`)
+	pages, err := filepath.Glob(filepath.Join("..", "..", "web", "*.*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := 0
+	for _, page := range pages {
+		if ext := filepath.Ext(page); ext != ".html" && ext != ".mjs" {
+			continue
+		}
+		name := "web/" + filepath.Base(page)
+		for _, match := range document.FindAllStringSubmatch(repositoryFile(t, name), -1) {
+			links++
+			if text := repositoryFile(t, match[1]); match[2] != "" && !anchors(text)[match[2]] {
+				t.Errorf("%s links to %s#%s, which has no such heading", name, match[1], match[2])
+			}
+		}
+	}
+	if links < 2 {
+		t.Fatalf("found %d links from the pages: this test looks in the wrong place", links)
+	}
+}
+
 func TestADeadLinkIsFound(t *testing.T) {
 	documents := map[string]string{
 		"README.md":     "# Top\n",

@@ -600,6 +600,9 @@ func TestADesktopStopsBeforeTheServerWhenItsCertificateChanged(t *testing.T) {
 		if e != nil {
 			t.Fatal("valid socket refused")
 		}
+		// One person has two sessions at a time, and one that ends holds its
+		// place until the gateway has finished with it.
+		defer desktopsFinish(t, f.l)
 		defer socket.CloseNow()
 		if socket.Write(ctx, websocket.MessageBinary, desktopRequest(t, bob.csrf+"."+raw)) != nil {
 			t.Fatal("request write failed")
@@ -671,6 +674,22 @@ func TestADesktopStopsBeforeTheServerWhenItsCertificateChanged(t *testing.T) {
 	}
 }
 
+// desktopsFinish waits until the gateway has finished with every desktop.
+func desktopsFinish(t *testing.T, l *Lab) {
+	t.Helper()
+	for until := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		l.mu.Lock()
+		finished := len(l.remote.sockets) == 0
+		l.mu.Unlock()
+		if finished {
+			return
+		}
+		if time.Now().After(until) {
+			t.Fatal("a desktop did not finish")
+		}
+	}
+}
+
 // Windows needs a moment after a desktop to one account ends before it starts
 // the next one's picture, so a desktop opened at once waits out the rest of
 // the settle, before anything reaches the server; one opened after it does
@@ -706,17 +725,7 @@ func TestADesktopOpenedAtOnceWaitsForTheLastOneToSettle(t *testing.T) {
 		}
 		took := time.Since(began)
 		_ = socket.Close(websocket.StatusNormalClosure, "")
-		for until := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			f.l.mu.Lock()
-			finished := len(f.l.remote.sockets) == 0
-			f.l.mu.Unlock()
-			if finished {
-				break
-			}
-			if time.Now().After(until) {
-				t.Fatal("the desktop did not finish")
-			}
-		}
+		desktopsFinish(t, f.l)
 		return took
 	}
 	if took := open(); took >= settle {

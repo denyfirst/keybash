@@ -117,8 +117,10 @@ type Lab struct {
 	// Copies on this server (ADR 0015).
 	backup backupState
 	// Alerts by e-mail and Telegram (ADR 0024); see SendAlerts.
-	alert      alertState
-	background sync.WaitGroup
+	alert alertState
+	// Keybash's own certificate (ADR 0037); see WebCertificate.
+	certificate webCertificateState
+	background  sync.WaitGroup
 	// Where a refused desktop's line goes; see Journal. nil: nowhere.
 	journal   io.Writer
 	journalMu sync.Mutex
@@ -257,6 +259,8 @@ func (l *Lab) everySecondLocked() {
 	// Requests nobody answered in time expire (ADR 0019).
 	l.requestsDueLocked()
 	l.scheduledBackupLocked()
+	// Keybash's own certificate: a new one is taken, an old one told of (ADR 0037).
+	l.certificateDueLocked()
 	// Alerts from what Activity recorded (ADR 0024).
 	l.alertsDueLocked()
 }

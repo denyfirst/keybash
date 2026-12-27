@@ -182,6 +182,7 @@ jobs:
           go test -tags=browserlab -race -run='^TestBrowserPasskeys$' -timeout=3m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserLostConnection$' -timeout=4m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserAlertsPage$' -timeout=3m ./internal/identity
+          go test -tags=browserlab -race -run='^TestBrowserOwnCertificate$' -timeout=3m ./internal/identity
           go test -tags=browserlab -race -run='^TestDemoInputBoundary$|^TestDemoWorkerCancellation$|^TestInteractiveDemoBrowser$' -timeout=2m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserTerminalLab$' -timeout=3m ./internal/sshtransport
           go test -tags=browserlab -race -run='^TestBrowserTerminalOnTheGPU$' -timeout=3m ./internal/sshtransport

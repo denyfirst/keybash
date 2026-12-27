@@ -5,7 +5,8 @@ package sshtransport
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -186,9 +187,13 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	if raw, e := init.Output(); e != nil || len(strings.TrimSpace(string(raw))) != 43 {
 		t.Fatal("service private initialization failed")
 	} // Never print the bootstrap fixture code.
-	pub, private, _ := ed25519.GenerateKey(rand.Reader)
+	// The gateway starts only with a kind of key browsers take (ADR 0037).
+	private, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
 	cert := &x509.Certificate{SerialNumber: big.NewInt(80), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, e := x509.CreateCertificate(rand.Reader, cert, cert, pub, private)
+	der, e := x509.CreateCertificate(rand.Reader, cert, cert, private.Public(), private)
 	if e != nil {
 		t.Fatal(e)
 	}

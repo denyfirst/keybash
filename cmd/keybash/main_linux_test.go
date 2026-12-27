@@ -183,6 +183,10 @@ func TestOperatorLinuxBackupKeyRecoveryAndRestore(t *testing.T) {
 	if _, e := call("init", "", at(dirs["data4"], filepath.Join(dirs["keys3"], "gate.key"), "--gate", "10.8.0.1")...); e == nil {
 		t.Fatal("init accepted a gate")
 	}
+	// Only check-tls takes a certificate that has ended on request.
+	if _, e := call("init", "", at(dirs["data4"], filepath.Join(dirs["keys3"], "ended.key"), "--also-ended")...); e == nil {
+		t.Fatal("init accepted check-tls's flag")
+	}
 	code, e := call("init", "", at(dirs["data"], key)...)
 	if e != nil {
 		t.Fatal("valid private Linux init refused")

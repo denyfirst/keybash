@@ -553,9 +553,10 @@ lines; their sessions are recorded with who, where and how long.
 **Tabs** at the top choose what it shows: **Everything**, **Sign-ins**
 (signing in and out; passwords, codes and passkeys), **Connections**
 (sessions, command lines, files), **Requests**, **People**, **Servers**, and
-**Keybash** (the console and the record, updates, backups, alerts). The three
-that hold several kinds offer each as a second row. **Show only** narrows it
-further to one person, one server or one day; **Show everything** clears every
+**Keybash** (the console and the record, its own certificate, updates, backups,
+alerts). The three that hold several kinds offer each as a second row. **Show
+only** narrows it further to one person, one server or one day; **Show
+everything** clears every
 choice; **Show older** goes further back. With one server chosen, the page says
 which, and each line leaves its name out; a line about the server itself says
 "this server".
@@ -629,7 +630,9 @@ on once a channel is set up:
 - **Health:** a session did not start because of a fault in Keybash itself,
   not in the server; a backup failed; a release list did not verify with the
   release key ("Do not update"); a newer signed release is out, found by the
-  daily check on [Installation](#installation) when it is on.
+  daily check on [Installation](#installation) when it is on; Keybash's own
+  certificate ends in a month, a week or a day, or has ended, or a new one was
+  not taken.
 
 Nothing else is sent: not ordinary sign-ins, sessions, commands or files.
 
@@ -759,6 +762,30 @@ What this copy runs, and how to update it.
 - **Server keys and passwords** are encrypted on this server under its own
   key. Nobody is ever shown them: they leave only to sign people in.
 - **Sent to us:** nothing. This copy reports to no one.
+
+### Keybash's own certificate
+
+Administrators only. What browsers check before they open Keybash; servers and
+sessions do not use it. The line runs from the day it began to the day it
+ends, and the mark on it is today.
+
+- **Valid:** nothing to do.
+- **Ends in … days:** from a month before the end, or from the last quarter of
+  a shorter certificate's life. Your servers says it too, and a dot stands on
+  Installation in the menu. Replace it before that day.
+- **Ended:** browsers warn, or do not open Keybash at all, until a new one is
+  in its place.
+- **Not valid yet:** by the server's clock its first day has not come. Look at
+  that clock first (`INSTALL.md`, "The server's clock").
+
+**To replace it,** someone with root on the server puts the new certificate and
+its key in place of the two files the card names. Keybash takes them within
+two minutes; nothing restarts and open sessions stay. When the new files are
+not right, the card says why, and Keybash goes on with the certificate it has.
+`INSTALL.md` has the steps, under "Keybash's own certificate".
+
+Activity records each new certificate, each one that was not taken and each
+warning, under Keybash, Certificate.
 
 ### Who uses it
 
