@@ -144,9 +144,9 @@ the same power, so their reach needs a limit the gateway cannot lift.
     server's own screen; the page is never told what it should be.
   - The gateway reads every RDP server hourly and before each session. An
     administrator sees a mark on the rail and a line above every page, and the
-    person connecting is told no password was sent. There is no mail yet, so an
-    administrator sees this at the next sign-in. What was read is kept in memory
-    only and changes no record.
+    person connecting is told no password was sent. Since 28 December Activity
+    and an alert say it too (ADR 0024). What was read is kept in memory only and
+    changes no server's record.
   - After an administrator accepts a new certificate, each person still accepts
     it once on their own connection. A compromised administrator account could
     otherwise point someone's stored password at another machine.

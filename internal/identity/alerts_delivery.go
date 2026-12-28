@@ -56,6 +56,8 @@ var alertKinds = []alertKind{
 	{"console", "security", "an account was recovered on the server's console", "/activity"},
 	{"restored", "security", "a backup was restored", "/activity"},
 	{"not-started", "health", "a session did not start because of a fault in Keybash itself", "/activity"},
+	{"server-certificate-changed", "security", "a server shows a different certificate: nobody can connect to its desktop until an administrator checks it", "/servers"},
+	{"server-certificate-ended", "health", "a server's certificate has ended: nobody can connect to its desktop until it has a new one", "/servers"},
 	{"request", "requests", "a request for access waits for an answer", "/requests"},
 	{"backup-failed", "health", "a backup failed", "/backups"},
 	{"release-unverified", "health", "a release list did not verify with the release key: do not update", "/installation"},
@@ -114,7 +116,7 @@ func alertOf(e activityEntry) (string, int) {
 		return "restored", 1
 	case "access-requested":
 		return "request", 1
-	case "backup-failed", "release-unverified", "release-newer", "web-certificate-ends", "web-certificate-ended", "web-certificate-refused":
+	case "server-certificate-changed", "server-certificate-ended", "backup-failed", "release-unverified", "release-newer", "web-certificate-ends", "web-certificate-ended", "web-certificate-refused":
 		return e.Kind, 1
 	}
 	return "", 0
@@ -315,7 +317,7 @@ func alertTime(at, now time.Time) string {
 // alertMessage is the subject and text of a message for what was gathered:
 // for each kind, its sentence, how many and since when; for each page, one
 // link. It is never longer than the sender takes: every sentence once and
-// four links fit whatever this copy's name.
+// five links fit whatever this copy's name.
 func (l *Lab) alertMessage(pending map[string]alertCount, now time.Time) (string, string) {
 	head := l.alertHead()
 	var gathered []alertKind

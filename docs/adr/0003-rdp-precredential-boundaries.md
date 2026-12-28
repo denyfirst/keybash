@@ -95,8 +95,9 @@ real six-month renewal has not been seen yet.
 
 The gateway reads each RDP server's certificate hourly and just before a session
 opens. These reads hold no credential and authorize nothing, as the section above
-requires: they only tell an administrator and the person connecting, earlier and
-more clearly, that the pin no longer matches. A read that fails decides nothing,
+requires: they only tell an administrator, on the pages and by an alert (ADR
+0024), and the person connecting, earlier and more clearly, that the pin no
+longer matches. A read that fails decides nothing,
 and the worker checks its own handshake whatever a read saw.
 
 Each read is a complete TLS handshake, so the server proves it holds the key of

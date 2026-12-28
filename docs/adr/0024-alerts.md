@@ -521,6 +521,9 @@ on every channel set up.
   | a release list did not verify with the release key | Health | `release-unverified` | Installation |
   | a newer signed release is out | Health | `release-newer` | Installation |
   | a session did not start because of a fault in Keybash itself (since ADR 0031) | Health | `session-ended` with why `not-started` | Activity |
+  | Keybash's own certificate ends soon, has ended, or a new one was not taken (since ADR 0037) | Health | `web-certificate-ends`, `web-certificate-ended`, `web-certificate-refused` | Installation |
+  | a server shows a different certificate (since 28 December, below) | Security | `server-certificate-changed` | Servers |
+  | a server's certificate has ended (since 28 December, below) | Health | `server-certificate-ended` | Servers |
 
   Activity writes a group's first refused sign-in alone, with count 1, and
   the rest of its ten minutes in one entry when they end: a later entry of
@@ -555,7 +558,7 @@ on every channel set up.
   > Open: https://keybash.lan/requests
 
   Several kinds are a count, then a line each, with one link per page,
-  kinds of one page together. All twelve at once, with the longest name a
+  kinds of one page together. Every kind at once, with the longest name a
   host can have, stay under the sender's 3500 bytes. A mail subject that
   the copy's name would make longer than 200 bytes says "Keybash:" alone;
   so does the test message's.
@@ -668,6 +671,38 @@ Tests:
   the other way, a saved token required again, `failing` empty after a
   refusal, a view with a test badge refused, port 465 or a group's chat
   number refused by the page, and the Requests switch hidden from a team.
+
+### A desktop's certificate (28 December)
+
+Windows renews its RDP certificate about every six months, and nobody can
+connect until an administrator has checked the new one on the server's own
+screen (ADR 0003, ADR 0005). The gateway finds this within the hour, but only
+the pages said so: an administrator who did not sign in heard of it from the
+first person who could not work. Now Activity says it, and an alert comes
+from that, as from everything else.
+
+- **When:** a read, hourly or as a desktop opens, finds that the server shows
+  another certificate than the one accepted, or still shows the accepted one
+  after its end. A server that does not answer makes no entry: nobody could
+  check it.
+- **Once** for each accepted certificate, and once more when one that ended is
+  followed by a new one, since then there is something to check. A server that
+  goes back to the accepted certificate and changes again is told again, at
+  most once in 24 hours, so one that alternates does not fill Activity.
+- **After a restart** a server that still waits is told once more: what was
+  told lives in memory, as what was read does. An entry the store did not take
+  is written at the next read.
+- **Never the fingerprint.** Neither the entry nor the alert holds the one that
+  was read. An administrator brings it from the server's own screen, and must
+  not find it on a page to copy.
+- **Security** for a different certificate: a renewal is the usual reason, and a
+  machine in the middle looks the same. **Health** for one that ended.
+- **Not told:** that a certificate ends soon. Windows makes the next one by
+  itself, and there is nothing to do before it has.
+
+`TestARenewedCertificateIsToldOnce`, `TestAnEndedCertificateIsToldOnce`,
+`TestADesktopStopsBeforeTheServerWhenItsCertificateChanged` and
+`TestBrowserServersPage` check it.
 
 ## Tests, when built
 

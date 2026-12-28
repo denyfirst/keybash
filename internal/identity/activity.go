@@ -103,6 +103,11 @@ var activityKinds = map[string][]string{
 	"server-identity": {"fingerprint", "asked"},
 	"server-address":  {"from", "to", "fingerprint", "unchecked", "asked"}, // moved (ADR 0005); fingerprint when the identity changed
 	"server-removed":  nil,
+	// What the gateway read of an RDP server, with no actor (ADR 0024): it
+	// shows another certificate than its pin, or its pin ended. Never the
+	// fingerprint it read: that comes from the server's own screen.
+	"server-certificate-changed": nil,
+	"server-certificate-ended":   {"until"},
 	// "servers" is how many servers an account change reaches, when more
 	// than one (ADR 0018); with one, the entry names it.
 	"account-added":          {"kind", "servers"},

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"maps"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -169,11 +170,9 @@ func (l *Lab) reloadServersLocked() error {
 		}
 	}
 	l.remote.targets, l.remote.unchecked, l.remote.accounts, l.remote.untilFirst = targets, unchecked, infos, untilFirst
-	for id := range l.remote.seen {
-		if _, listed := targets[id]; !listed {
-			delete(l.remote.seen, id)
-		}
-	}
+	gone := func(id string) bool { _, listed := targets[id]; return !listed }
+	maps.DeleteFunc(l.remote.seen, func(id, _ string) bool { return gone(id) })
+	maps.DeleteFunc(l.remote.told, func(id string, _ certificateTold) bool { return gone(id) })
 	l.cutLeasesLocked()
 	if re := l.reloadRequestsLocked(); e == nil {
 		e = re

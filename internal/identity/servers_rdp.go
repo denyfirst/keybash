@@ -1,8 +1,10 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
+	"strconv"
 	"time"
 
 	"github.com/denyfirst/keybash/internal/rdpcert"
@@ -63,8 +65,9 @@ func usableLeaf(cert *x509.Certificate, target *targetguard.NamedTarget, now tim
 
 // WatchCertificates has the gateway read every RDP server's certificate at this
 // interval, one server at a time, and just before an RDP session opens, so a
-// certificate Windows renewed is seen before someone needs the server. What it
-// sees lives in memory only: a restart forgets it and reads again.
+// certificate Windows renewed is seen before someone needs the server, and
+// Activity and an alert say so (ADR 0024). What it sees lives in memory only: a
+// restart forgets it and reads again.
 func WatchCertificates(every time.Duration) Option {
 	return func(l *Lab) error {
 		if every <= 0 || l.watchEvery != 0 {
@@ -113,11 +116,88 @@ func (l *Lab) readCertificates(ctx context.Context) {
 			return
 		}
 		if e == nil && cert != nil {
-			l.mu.Lock()
-			l.noteCertificateLocked(t.ID, cert)
-			l.mu.Unlock()
+			l.certificateRead(t, cert)
 		}
 	}
+}
+
+// certificateToldAgain is the shortest time between two entries about one
+// server with the same pin: one that goes back and forth tells once a day.
+const certificateToldAgain = 24 * time.Hour
+
+// certificateTold is what Activity was told of an RDP server nobody can
+// connect to until an administrator checks it. It lives in memory: after a
+// restart a server that still waits is told once more.
+type certificateTold struct {
+	pin   string // the pin it was told for
+	at    time.Time
+	ended bool // that the pin ended, and
+	other bool // that the server shows another certificate
+	over  bool // the server fitted its pin again since
+}
+
+// certificateRead notes what a server showed, and has Activity say so the
+// first time nobody can connect because of it: alerts are made of that. The
+// entry never holds the certificate's fingerprint, which an administrator
+// must bring from the server's own screen.
+func (l *Lab) certificateRead(t RemoteTarget, cert *x509.Certificate) {
+	l.mu.Lock()
+	if listed, ok := l.remote.targets[t.ID]; !ok || !bytes.Equal(listed.Identity, t.Identity) {
+		l.mu.Unlock()
+		return // gone, or given a new pin while it was read
+	}
+	l.noteCertificateLocked(t.ID, cert)
+	before := l.remote.told[t.ID]
+	entry, news := l.certificateNewsLocked(t)
+	if !news || l.store == nil || l.closed {
+		l.mu.Unlock()
+		return
+	}
+	store := l.store
+	l.background.Add(1)
+	l.mu.Unlock()
+	defer l.background.Done()
+	if store.record(time.Unix(entry.Time, 0), entry) != nil {
+		// Not written: the next read tells it.
+		l.mu.Lock()
+		l.remote.told[t.ID] = before
+		l.mu.Unlock()
+	}
+}
+
+// certificateNewsLocked is the entry a read of t calls for, if any, and marks
+// it told: that the server shows another certificate than its pin, or that the
+// pin the server still shows has ended.
+func (l *Lab) certificateNewsLocked(t RemoteTarget) (activityEntry, bool) {
+	now, pin, told := l.now(), identityFingerprint(t), l.remote.told[t.ID]
+	pinned, e := x509.ParseCertificate(t.Identity)
+	other, ended := l.certificateChangedLocked(t), e == nil && !now.Before(pinned.NotAfter)
+	if !other && !ended {
+		if told.pin != "" {
+			told.over = true
+			l.remote.told[t.ID] = told
+		}
+		return activityEntry{}, false
+	}
+	if told.pin != pin || told.over && now.Sub(told.at) >= certificateToldAgain {
+		told = certificateTold{pin: pin}
+	}
+	entry := activityEntry{Time: now.Unix(), Server: t.ID}
+	switch {
+	case told.over || told.other:
+		return activityEntry{}, false
+	case other:
+		told.other = true
+		entry.Kind = "server-certificate-changed"
+	case told.ended:
+		return activityEntry{}, false
+	default:
+		told.ended = true
+		entry.Kind, entry.Detail = "server-certificate-ended", map[string]string{"until": strconv.FormatInt(pinned.NotAfter.Unix(), 10)}
+	}
+	told.at = now
+	l.remote.told[t.ID] = told
+	return entry, true
 }
 
 // noteCertificateLocked records what a server showed, if it is still listed.
@@ -176,8 +256,8 @@ func (l *Lab) serverShowsAnother(ctx context.Context, target RemoteTarget) bool 
 	if e != nil || cert == nil {
 		return false
 	}
+	l.certificateRead(target, cert)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.noteCertificateLocked(target.ID, cert)
 	return l.certificateChangedLocked(target)
 }

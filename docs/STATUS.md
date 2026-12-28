@@ -152,8 +152,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   console as when adding. Open sessions to it end.
 - When Windows renews its RDP certificate, nothing accepts it by itself. Keybash
   reads each desktop's certificate hourly and before each session: the person
-  connecting is told no password was sent, an administrator sees a mark and a
-  line on every page, and a fingerprint from the server's own screen settles it.
+  connecting is told no password was sent, an administrator gets an alert and sees
+  a mark and a line on every page, and a fingerprint from the server's own screen
+  settles it. A certificate renewed with the same key is treated like any other:
+  it has not been seen, and each one is checked.
 - Auditors read the Servers page, and nothing is open to everyone. Servers in
   an older `targets.json` move into the page once at the first start, with no
   account.
@@ -207,9 +209,10 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
 **Alerts** (ADR 0024)
 - Short messages to administrators by e-mail or Telegram, read from Activity:
   security events (such as many refused sign-ins, a new administrator, a
-  session ended by a changed server identity, a passkey that looks copied, a
-  console recovery or a restore), requests that wait, and health (a failed
-  backup, a newer signed release, a release list that does not verify).
+  session ended by a changed server identity, a desktop whose certificate changed,
+  a passkey that looks copied, a console recovery or a restore), requests that
+  wait, and health (a failed backup, a newer signed release, a release list that
+  does not verify, a certificate that ended).
 - A message names the kind of event, how many and when, never a person,
   server, address or command; at most one a minute and thirty an hour. A
   separate sender, handed one message and its channel's secret at a time,
@@ -248,11 +251,6 @@ keep only test data on it. The plan is `PRODUCT-PLAN.md`; the stages are
   from source still trusts the code GitHub serves over HTTPS (KB-10).
 - **An independent security audit of an exact release candidate.** CI and the
   maintainer's own review do not count as one.
-- **A renewed desktop certificate as an alert:** the hourly check that finds
-  one sends none, so an administrator learns of it at their next sign-in, or
-  by the alert when someone's session ends on it. A certificate renewed with
-  the same key is treated like any other: it has not been seen, and each one
-  is checked.
 - **Adding RDP to an installation built without it:** `upgrade.sh` keeps the mode
   it finds, so this needs a reinstall.
 - An SSH bastion or jump host, and an RDP domain field.

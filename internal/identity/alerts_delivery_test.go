@@ -135,6 +135,9 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		{"restored", nil, "restored", 1},
 		{"access-requested", map[string]string{"reason": "deploy"}, "request", 1},
 		{"backup-failed", map[string]string{"why": "space"}, "backup-failed", 1},
+		{"server-certificate-changed", nil, "server-certificate-changed", 1},
+		{"server-certificate-ended", map[string]string{"until": "1"}, "server-certificate-ended", 1},
+		{"server-identity", map[string]string{"fingerprint": "x"}, "", 0},
 		{"release-unverified", nil, "release-unverified", 1},
 		{"release-newer", map[string]string{"release": "v1.2.3"}, "release-newer", 1},
 		{"web-certificate-ends", map[string]string{"until": "1"}, "web-certificate-ends", 1},
@@ -152,7 +155,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 	// Every other kind, whatever its details, makes none.
 	alerting := map[string]bool{"sign-in-refused": true, "passkey-counter": true, "session-ended": true, "person-invited": true, "role-changed": true,
 		"console-account-recovered": true, "restored": true, "access-requested": true, "backup-failed": true, "release-unverified": true, "release-newer": true,
-		"web-certificate-ends": true, "web-certificate-ended": true, "web-certificate-refused": true}
+		"web-certificate-ends": true, "web-certificate-ended": true, "web-certificate-refused": true, "server-certificate-changed": true, "server-certificate-ended": true}
 	for kind, keys := range activityKinds {
 		if alerting[kind] {
 			continue
@@ -170,12 +173,12 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 	// Every kind has its group, sentence and page, and is reached.
 	words := map[string]bool{}
 	for _, kind := range alertKinds {
-		if !slices.Contains(alertGroups, kind.group) || kind.sentence == "" || !slices.Contains([]string{"/activity", "/requests", "/backups", "/installation"}, kind.page) || words[kind.word] {
+		if !slices.Contains(alertGroups, kind.group) || kind.sentence == "" || !slices.Contains([]string{"/activity", "/servers", "/requests", "/backups", "/installation"}, kind.page) || words[kind.word] {
 			t.Errorf("kind %+v", kind)
 		}
 		words[kind.word] = true
 	}
-	if len(words) != 16 {
+	if len(words) != 18 {
 		t.Fatalf("%d kinds", len(words))
 	}
 }
@@ -509,12 +512,12 @@ func TestTheLongestMessageFits(t *testing.T) {
 		pending[kind.word] = alertCount{count: 999999999, first: long.Unix(), last: long.Unix()}
 	}
 	subject, text := l.alertMessage(pending, time.Now())
-	if strings.Count(text, "Open: ") != 4 {
+	if strings.Count(text, "Open: ") != 5 {
 		t.Fatalf("links: %d", strings.Count(text, "Open: "))
 	}
 	telegram := alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Text: text}
 	mail := alerts.Request{Channel: alerts.Mail, Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", From: "a@example.com", To: []string{"b@example.com"}, Subject: subject, Text: text}
-	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 16 kinds of alert" {
+	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 18 kinds of alert" {
 		t.Fatalf("the longest message (%d bytes, subject %q) is refused", len(text), subject)
 	}
 	subject, text = l.alertMore()
