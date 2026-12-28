@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/sftpclient"
 	"github.com/denyfirst/keybash/internal/sshkey"
 	"github.com/denyfirst/keybash/internal/terminalweb"
 	"golang.org/x/crypto/ssh"
@@ -256,11 +257,18 @@ func serveSSHWorker(ctx context.Context, input io.ReadCloser, output io.WriteClo
 		return ErrProcess
 	}
 	defer terminal.Close()
+	var files *sftpclient.Client
+	if session.files {
+		if files, err = openFiles(ctx, terminal); err != nil {
+			_ = writeWorkerFrame(output, frameFailed, nil)
+			return ErrProcess
+		}
+	}
 	if writeWorkerFrame(output, frameReady, nil) != nil {
 		return ErrProcess
 	}
 	if session.files {
-		return serveFiles(ctx, cancel, terminal, input, output, session.mode)
+		return serveFiles(ctx, cancel, files, input, output, session.mode)
 	}
 	var workers, readers sync.WaitGroup
 	var outMu sync.Mutex

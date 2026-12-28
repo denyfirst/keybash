@@ -308,6 +308,13 @@ try {
   tree = await say('tree'); assert.deepEqual([1, 2, 3].map(n => tree[`${old}/page-${n}.txt`]), ['from this computer: page-1.txt', 'old page-2.txt', 'from this computer: page-3.txt']);
   await fresh(); const twice = mine('twice.txt'); for (let i = 0; i < 2; i++) await files.locator('#upload-input').setInputFiles([twice]);
   assert.equal((await sheet('#replace-dialog'))[0], 'Replace twice.txt?'); await files.locator('#replace-dialog button[value=skip]').click(); await over();
+  // A server that stops halfway, or would let others open the file: the line
+  // says so, and the folder shows what is there now, not what was.
+  await fresh(); await upload('half.txt', 'open.txt'); await over();
+  await upload('half.txt', 'open.txt'); await sheet('#replace-dialog'); await files.locator('#replace-all').check(); await files.locator('#replace-confirm').click(); await over();
+  assert.deepEqual((await lines()).filter(line => line.includes('[failed]')).sort(), ['half.txt [failed] The server did only a part of it. Look in this folder for a name that begins with .keybash- before you try again.',
+    'open.txt [failed] Nothing was replaced: the server would not give the new file the permissions of the one there.']);
+  await row('.keybash-replaced-').waitFor(); assert.deepEqual([await row('half.txt').count(), await row('open.txt').count()], [0, 1], 'the folder shows what was there before');
 
   // A file on this computer that changes before its turn, or while it is
   // read, is said, and the ones after it go on.

@@ -14,7 +14,7 @@ const MAX_ENTRIES = 10000;
 // Upload bytes the socket may hold before the page waits for it to drain.
 const QUEUED = 1024 * 1024;
 const kinds = new Set(['dir', 'file', 'link', 'other']);
-const reasons = new Set(['exists', 'missing', 'denied', 'not-empty', 'too-large', 'not-allowed', 'failed', 'cancelled']);
+const reasons = new Set(['exists', 'missing', 'denied', 'not-empty', 'too-large', 'not-allowed', 'failed', 'cancelled', 'not-kept', 'in-part']);
 
 async function api(path, method = 'GET', body = undefined, csrf = '') {
   const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey(), 'X-Keybash-CSRF': csrf }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) });

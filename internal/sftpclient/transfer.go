@@ -345,6 +345,21 @@ func (d *downloader) drain() error {
 // the partial file is left for the caller to remove. Cancellation works as
 // for Download; next should also return when ctx ends.
 func (c *Client) Upload(ctx context.Context, path string, size, limit int64, next func() ([]byte, error)) error {
+	return c.create(ctx, path, "", size, limit, next)
+}
+
+// UploadOver is Upload for a file that is to replace the one at over. Only its
+// owner may open path until it is complete; then, before it is closed, it gets
+// the owner, group and permissions the file at over has by now. When the
+// server does not give it those, UploadOver fails with ErrNotKept (keepAccess).
+func (c *Client) UploadOver(ctx context.Context, path, over string, size, limit int64, next func() ([]byte, error)) error {
+	if err := checkPath(over); err != nil {
+		return err
+	}
+	return c.create(ctx, path, over, size, limit, next)
+}
+
+func (c *Client) create(ctx context.Context, path, over string, size, limit int64, next func() ([]byte, error)) error {
 	if err := checkPath(path); err != nil {
 		return err
 	}
@@ -364,12 +379,20 @@ func (c *Client) Upload(ctx context.Context, path string, size, limit int64, nex
 	id := c.begin(typeOpen)
 	c.putString(path)
 	c.putU32(openWrite | openCreat | openExcl)
-	c.putU32(0)
+	if over == "" {
+		c.putU32(0)
+	} else {
+		c.putU32(attrPerms)
+		c.putU32(0o600)
+	}
 	h, err := c.openReply(id)
 	if err != nil {
 		return ctxErr(ctx, err)
 	}
 	err = c.upload(ctx, h, uint64(size), next)
+	if err == nil && over != "" {
+		err = c.keepAccess(h, path, over)
+	}
 	if !c.broken {
 		if cerr := c.closeHandle(h); err == nil {
 			err = cerr
@@ -379,6 +402,71 @@ func (c *Client) Upload(ctx context.Context, path string, size, limit int64, nex
 		return ctxErr(ctx, err)
 	}
 	return nil
+}
+
+// keepAccess gives the new file at path, open as h, the owner, group and
+// permissions of the file at over. It fails when the new file could then be
+// opened by others than the old one, or by fewer:
+//   - the permissions have to be the same. On a Windows server the right to
+//     run a file comes from its name, so it is left out there;
+//   - the group has to be the same, unless it may do no more and no less than
+//     everybody else;
+//   - the owner has to be the same when this account is root. Nobody else can
+//     give a file away, so a file of somebody else's becomes this account's.
+//
+// Set-user-ID, set-group-ID and sticky were given to the old contents and are
+// never set. The changes go through the handle, never through a name, which
+// could be another file's by now.
+func (c *Client) keepAccess(h []byte, path, over string) error {
+	old, err := c.attrsAt(typeLstat, over)
+	if err != nil {
+		return err
+	}
+	if old.Kind != KindFile {
+		return ErrNotKept
+	}
+	is, err := c.attrsAt(typeLstat, path)
+	if err != nil {
+		return err
+	}
+	owner := is.UID
+	if owner == 0 {
+		owner = old.UID
+	}
+	if is.UID != owner || is.GID != old.GID {
+		if is, err = c.setAttrs(h, path, attrUIDGID, owner, old.GID); err != nil {
+			return err
+		}
+	}
+	if is.Mode != old.Mode {
+		if is, err = c.setAttrs(h, path, attrPerms, old.Mode); err != nil {
+			return err
+		}
+	}
+	differ := is.Mode ^ old.Mode
+	if onDrive(path) {
+		differ &^= 0o111
+	}
+	group := is.GID == old.GID || old.Mode>>3&7 == old.Mode&7
+	if is.Kind != KindFile || is.UID != owner || !group || differ != 0 {
+		return ErrNotKept
+	}
+	return nil
+}
+
+// setAttrs asks the server to change the open file h, whose name is path, and
+// returns what it is afterwards: a server may refuse, or do only a part.
+func (c *Client) setAttrs(h []byte, path string, flag uint32, values ...uint32) (Attr, error) {
+	id := c.begin(typeFsetstat)
+	c.putBytes(h)
+	c.putU32(flag)
+	for _, v := range values {
+		c.putU32(v)
+	}
+	if err := c.statusCall(id); errors.Is(err, ErrProtocol) {
+		return Attr{}, err
+	}
+	return c.attrsAt(typeLstat, path)
 }
 
 func (c *Client) upload(ctx context.Context, h []byte, size uint64, next func() ([]byte, error)) error {

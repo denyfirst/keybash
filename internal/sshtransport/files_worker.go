@@ -43,19 +43,27 @@ type filesWorker struct {
 	discard uint64
 }
 
-// serveFiles runs after the worker said ready. The gateway sends requests,
-// cancels and upload bytes; anything out of place ends the session.
-func serveFiles(ctx context.Context, cancel context.CancelFunc, terminal *Terminal, input io.ReadCloser, output io.WriteCloser, mode terminalweb.FilesMode) error {
-	defer cancel()
+// filesSetup is how long a server may take to say its first SFTP word.
+var filesSetup = 10 * time.Second
+
+// openFiles waits for the server's SFTP version, before the worker says ready:
+// a page is never told that a server works which has said nothing.
+func openFiles(ctx context.Context, terminal *Terminal) (*sftpclient.Client, error) {
 	// The SFTP server's own messages are never shown; they are read so the
 	// channel's window keeps moving.
 	go func() { _, _ = io.Copy(io.Discard, terminal.channel.Stderr()) }()
-	start, stop := context.WithTimeout(ctx, 10*time.Second)
-	client, err := sftpclient.New(start, terminal.channel)
-	stop()
-	if err != nil {
-		return ErrProcess
-	}
+	setup, stop := context.WithTimeout(ctx, filesSetup)
+	defer stop()
+	// Only the connection's end makes a read return that no answer comes to.
+	over := context.AfterFunc(setup, func() { _ = terminal.Close() })
+	defer over()
+	return sftpclient.New(setup, terminal.channel)
+}
+
+// serveFiles runs after the worker said ready. The gateway sends requests,
+// cancels and upload bytes; anything out of place ends the session.
+func serveFiles(ctx context.Context, cancel context.CancelFunc, client *sftpclient.Client, input io.ReadCloser, output io.WriteCloser, mode terminalweb.FilesMode) error {
+	defer cancel()
 	frames := make(chan fileFrame, 2)
 	go func() {
 		defer close(frames)
@@ -162,6 +170,8 @@ func failure(err error) terminalweb.FileFailure {
 		return terminalweb.FailCancelled
 	case errors.Is(err, sftpclient.ErrTooLarge), errors.Is(err, sftpclient.ErrTooMany):
 		return terminalweb.FailTooLarge
+	case errors.Is(err, sftpclient.ErrNotKept):
+		return terminalweb.FailNotKept
 	case errors.As(err, &status) && status.Code == sftpclient.StatusNoSuchFile:
 		return terminalweb.FailMissing
 	case errors.As(err, &status) && status.Code == sftpclient.StatusPermissionDenied:
@@ -406,11 +416,24 @@ func (w *filesWorker) get(ctx context.Context, r terminalweb.FileRequest) error 
 	return w.done(r.ID, uint64(size), "") // #nosec G115 -- a size the client counted, at most the limit
 }
 
+// hidden names a file of Keybash's own beside the one at name.
+func hidden(name, what string) (string, error) {
+	var random [8]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", terminalweb.FailFailed
+	}
+	beside := path.Join(path.Dir(name), ".keybash-"+what+"-"+hex.EncodeToString(random[:]))
+	if !terminalweb.ValidFilePath(beside) {
+		return "", terminalweb.FailFailed
+	}
+	return beside, nil
+}
+
 // put uploads to a fresh hidden name in the same folder, then gives it its
 // name, so a cancelled or failed upload never leaves half a file under the
-// real name, and a replaced file stays whole until the new one is complete.
-// The hidden part is removed whenever the SFTP stream still works, the
-// link to the page ending in the middle included.
+// real name, and a replaced file stays whole until the new one is complete
+// and has its permissions. The hidden part is removed whenever the SFTP
+// stream still works, the link to the page ending in the middle included.
 func (w *filesWorker) put(ctx context.Context, r terminalweb.FileRequest) error {
 	attr, taken, err := w.exists(r.Path)
 	if err != nil {
@@ -419,13 +442,9 @@ func (w *filesWorker) put(ctx context.Context, r terminalweb.FileRequest) error 
 	if taken && (r.Op == terminalweb.OpPut || attr.Kind != sftpclient.KindFile) {
 		return terminalweb.FailExists
 	}
-	var random [8]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return terminalweb.FailFailed
-	}
-	part := path.Join(path.Dir(r.Path), ".keybash-upload-"+hex.EncodeToString(random[:]))
-	if !terminalweb.ValidFilePath(part) {
-		return terminalweb.FailFailed
+	part, err := hidden(r.Path, "upload")
+	if err != nil {
+		return err
 	}
 	left := r.Size
 	accepted := false
@@ -461,7 +480,12 @@ func (w *filesWorker) put(ctx context.Context, r terminalweb.FileRequest) error 
 		}
 	}
 	// An empty file sends no bytes, so it gets no go-ahead: only done.
-	err = w.client.Upload(ctx, part, int64(r.Size), terminalweb.MaxFileSize, next) // #nosec G115 -- at most MaxFileSize, checked by ValidFileRequest
+	size := int64(r.Size) // #nosec G115 -- at most MaxFileSize, checked by ValidFileRequest
+	if taken {
+		err = w.client.UploadOver(ctx, part, r.Path, size, terminalweb.MaxFileSize, next)
+	} else {
+		err = w.client.Upload(ctx, part, size, terminalweb.MaxFileSize, next)
+	}
 	if err != nil {
 		if accepted && !errors.Is(err, errCancelled) && !fatal(err) {
 			w.discard = left
@@ -474,12 +498,10 @@ func (w *filesWorker) put(ctx context.Context, r terminalweb.FileRequest) error 
 		return err
 	}
 	if taken {
-		if err := w.client.Remove(r.Path); err != nil {
-			_ = w.client.Remove(part)
+		if err := w.replace(part, r.Path); err != nil {
 			return err
 		}
-	}
-	if err := w.client.Rename(part, r.Path); err != nil {
+	} else if err := w.client.Rename(part, r.Path); err != nil {
 		_ = w.client.Remove(part)
 		if _, now, e := w.exists(r.Path); e == nil && now {
 			return terminalweb.FailExists
@@ -487,4 +509,53 @@ func (w *filesWorker) put(ctx context.Context, r terminalweb.FileRequest) error 
 		return err
 	}
 	return w.done(r.ID, r.Size, "")
+}
+
+// replace gives the complete new file, part, the name of the one it replaces.
+// Where the server does that in one step, one of the two has the name at every
+// moment. Elsewhere the old one first steps aside under a hidden name, takes
+// its own back when the new one does not get it, and is removed only once the
+// new one has it. So whatever fails, and wherever the session ends, one of
+// them is there whole; FailInPart says that a hidden name is left.
+func (w *filesWorker) replace(part, name string) error {
+	if w.client.OneStep(name) {
+		err := w.client.Replace(part, name)
+		if err == nil || fatal(err) {
+			return err
+		}
+		if _, there, e := w.exists(name); e != nil || !there {
+			// A server for which it was not one step.
+			return inPart(e)
+		}
+		_ = w.client.Remove(part)
+		return err
+	}
+	aside, err := hidden(name, "replaced")
+	if err == nil {
+		err = w.client.Rename(name, aside)
+	}
+	if err != nil {
+		_ = w.client.Remove(part)
+		return err
+	}
+	if err = w.client.Rename(part, name); err != nil {
+		back := w.client.Rename(aside, name)
+		_ = w.client.Remove(part)
+		if back != nil {
+			return inPart(back)
+		}
+		return err
+	}
+	if err = w.client.Remove(aside); err != nil {
+		return inPart(err)
+	}
+	return nil
+}
+
+// inPart is how a replace ended that err stopped halfway.
+func inPart(err error) error {
+	if fatal(err) {
+		return err
+	}
+	return terminalweb.FailInPart
 }

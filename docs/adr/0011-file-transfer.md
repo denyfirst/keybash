@@ -55,8 +55,9 @@ What we have to build on:
 - **Download only.** When the server is set to it, the page shows only
   Download and opening folders, and says why.
 - **An upload never leaves half a file.** It goes to a hidden name in the
-  same folder and is renamed into place once complete; a replaced file is
-  removed only then. A cancelled or failed upload removes its hidden file.
+  same folder and is renamed into place once complete; a replaced file stays
+  until then, and the new one has its permissions ("What a replace keeps"
+  below). A cancelled or failed upload removes its hidden file.
 
 ### The administrator's switch
 
@@ -99,12 +100,16 @@ What we have to build on:
   - `OPEN`: for reading a regular file (checked with `STAT` first, since
     opening a FIFO can hold the server), or for a new file, always
     `CREAT|EXCL`. A replace the person confirmed uploads to a fresh hidden
-    name like any upload; the old file is removed only once the new one is
-    complete, and the new one renamed into its place;
+    name like any upload, and takes the old file's place only once it is
+    complete;
   - `READ` and `WRITE`;
   - `MKDIR`, `RMDIR`, `REMOVE` and `RENAME`. Version 3's rename never replaces
-    an existing name.
-- Nothing else is sent: no attribute changes, links or extensions.
+    an existing name;
+  - for a replace alone (since 29 December 2026), `FSETSTAT` on the new file
+    while it is still open, and OpenSSH's `posix-rename@openssh.com` where
+    the server offers it.
+- Nothing else is sent: no other attribute changes, no links, and no other
+  extension.
 - An outside library would bring a large client and server. About twelve
   hundred lines here are easier to bound and fuzz.
 - **Bounds.**
@@ -124,7 +129,7 @@ What we have to build on:
   - file bytes are binary frames of at most 32 KiB, with the terminal's
     window of 32 unacknowledged frames.
   - Failures are fixed words: `exists`, `missing`, `denied`, `not-empty`,
-    `too-large`, `not-allowed`, `failed`.
+    `too-large`, `not-allowed`, `failed`, `not-kept`, `in-part`.
 - **Gateway to worker.** New frame kinds for a request, a batch of entries,
   data, done, failed and cancel. Each has its limit checked before
   allocation, like today's frames.
@@ -178,6 +183,49 @@ with nothing confusing, and for a way to leave a Files tab.
 - **Rows** tint when pointed at and more when chosen, in one colour, with a
   mark at a chosen row's edge. A folder's name reads as a link: it never
   lifts or glows like a button.
+
+### What a replace keeps (29 December 2026)
+
+A replace used to remove the old file and then rename the new one into its
+place. When the server allowed the first and refused the second, both were
+gone. And the new file had the permissions of any new file, so a replaced
+`.env` could be read by every account on the server, and a script no longer
+ran. Now:
+
+- **One of the two files is always there whole.** Where the server offers
+  `posix-rename@openssh.com`, the new file takes the old one's place in one
+  step. Elsewhere the old file steps aside under a hidden name
+  (`.keybash-replaced-`), the new one takes the name, and only then is the old
+  one removed; if the new one does not get the name, the old one takes it back.
+  Windows servers go this second way even though they offer the extension:
+  Keybash does not rely on every version of theirs doing it in one step.
+- **What cannot be undone is said.** If the server stops in between, the page
+  says that a name beginning with `.keybash-` is left in the folder, and
+  Activity says that it was done in part. The page reads the folder again
+  after a failure too.
+- **The new file has the old one's permissions, or nothing is replaced.** Until
+  it is complete only its owner may open it (mode 0600). Then, before it takes
+  the name, it gets the permissions the old file has by then, its group, and,
+  when the account is root, its owner. Keybash looks at what the server made
+  of it. If the permissions differ, or the group does and it may do more or
+  less than everybody else, the old file stays and the page says why.
+- **What it does not carry over.** Set-user-ID, set-group-ID and sticky, which
+  were given to the old contents. Access lists, SELinux labels and other names
+  of the same file (hard links), which SFTP version 3 does not show. On Windows
+  the new file has the folder's access list; if that lets others read or write
+  it where the old one did not, or the other way round, nothing is replaced.
+  A file of somebody else's, in a folder where the account may replace it,
+  becomes the account's.
+
+Writing into the old file instead would keep all of it, but a connection that
+ends in the middle would leave half a file under the real name.
+
+### Ready means the server answered (29 December 2026)
+
+The worker says ready only once the server has said its SFTP version, and
+closes the connection when that takes more than ten seconds. A server that
+accepts Files and then says nothing is one that could not be reached, not a
+page that waits forever.
 
 ## Phases
 

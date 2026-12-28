@@ -4,14 +4,16 @@
 // bounded whatever the server sends.
 //
 // Only these requests are ever sent: INIT, OPEN, CLOSE, READ, WRITE, LSTAT,
-// FSTAT, OPENDIR, READDIR, REMOVE, MKDIR, RMDIR, REALPATH, STAT and RENAME.
-// Attributes are never changed, links are never read or made, and no
-// extension is used, even when the server offers one.
+// FSTAT, FSETSTAT, OPENDIR, READDIR, REMOVE, MKDIR, RMDIR, REALPATH, STAT,
+// RENAME, and EXTENDED for one extension, posix-rename@openssh.com, where the
+// server offers version 1 of it. Attributes are changed only of a file this
+// client just made and still holds open (UploadOver), and links are never
+// read or made.
 //
 // Every length from the server is checked before memory is set aside:
 //   - a packet is 5 to MaxPacket bytes;
 //   - VERSION must say 3 and carries at most 32 extensions of at most
-//     1024 bytes per string, which are read and ignored;
+//     1024 bytes per string; all but the one above are ignored;
 //   - a handle is 1 to 256 bytes, a resolved path or a long name at most
 //     4096 bytes, and a NAME reply holds at most 1024 entries;
 //   - a listed name longer than 255 bytes is skipped, as are "." and "..";
@@ -66,6 +68,7 @@ const (
 	typeWrite    = 6
 	typeLstat    = 7
 	typeFstat    = 8
+	typeFsetstat = 10
 	typeOpendir  = 11
 	typeReaddir  = 12
 	typeRemove   = 13
@@ -79,7 +82,12 @@ const (
 	typeData     = 103
 	typeName     = 104
 	typeAttrs    = 105
+	typeExtended = 200
 )
+
+// posixRename is OpenSSH's rename that gives a file another's name, and so its
+// place, in one step.
+const posixRename = "posix-rename@openssh.com"
 
 const (
 	attrSize      = 0x00000001
@@ -107,6 +115,9 @@ var (
 	ErrTooLarge = errors.New("sftp: file too large")
 	// ErrPath means a path was refused before anything was sent.
 	ErrPath = errors.New("sftp: invalid path")
+	// ErrNotKept means a new file did not get the group and permissions of
+	// the one it was to replace, or that there is no such file any more.
+	ErrNotKept = errors.New("sftp: permissions not kept")
 
 	errBusy  = errors.New("sftp: client already in use")
 	errChunk = errors.New("sftp: upload chunk empty, over ChunkSize or past the declared size")
@@ -169,6 +180,9 @@ type Attr struct {
 	Size    uint64 // 0 when absent
 	ModTime uint32 // 0 when absent
 	HasSize bool
+	// Who may do what with it: its owner and group, and the nine permission
+	// bits. 0 when absent.
+	UID, GID, Mode uint32
 }
 
 // Entry is one listed name. Name is a copy the caller may keep; it holds the
@@ -185,6 +199,7 @@ type Client struct {
 	lastID uint32
 	broken bool
 	busy   bool
+	posix  bool // the server offers posixRename
 	hdr    [4]byte
 	handle [maxHandle]byte
 	rbuf   []byte // reused for every reply, at most MaxPacket bytes
@@ -217,16 +232,15 @@ func New(ctx context.Context, rw io.ReadWriter) (*Client, error) {
 	if v := r.u32(); r.bad || v != 3 {
 		return nil, c.fail("server version is not 3")
 	}
-	// Extensions are read only to check their bounds; none is ever used.
 	for pairs := 0; len(r.b) > 0; pairs++ {
 		if pairs == maxExtPairs {
 			return nil, c.fail("too many extensions")
 		}
-		r.str(maxExtString)
-		r.str(maxExtString)
+		name, version := r.str(maxExtString), r.str(maxExtString)
 		if r.bad {
 			return nil, c.fail("malformed extension")
 		}
+		c.posix = c.posix || string(name) == posixRename && string(version) == "1"
 	}
 	return c, nil
 }
@@ -283,6 +297,10 @@ func (c *Client) stat(typ byte, path string) (Attr, error) {
 		return Attr{}, err
 	}
 	defer c.leave()
+	return c.attrsAt(typ, path)
+}
+
+func (c *Client) attrsAt(typ byte, path string) (Attr, error) {
 	id := c.begin(typ)
 	c.putString(path)
 	rt, body, err := c.call(id)
@@ -417,6 +435,38 @@ func (c *Client) Rename(from, to string) error {
 		return err
 	}
 	return c.simple(typeRename, from, to, false)
+}
+
+// OneStep reports whether Replace puts a file in path's place in one step.
+// Windows offers the extension too, but its older servers remove the file that
+// is there first.
+func (c *Client) OneStep(path string) bool { return c.posix && !onDrive(path) }
+
+// Replace gives from the name to, whatever file has it, by posixRename.
+func (c *Client) Replace(from, to string) error {
+	if err := checkPath(from); err != nil {
+		return err
+	}
+	if err := checkPath(to); err != nil {
+		return err
+	}
+	if !c.posix {
+		return &StatusError{Code: StatusOpUnsupported}
+	}
+	if err := c.enter(); err != nil {
+		return err
+	}
+	defer c.leave()
+	id := c.begin(typeExtended)
+	c.putString(posixRename)
+	c.putString(from)
+	c.putString(to)
+	return c.statusCall(id)
+}
+
+// onDrive reports whether path is one of a Windows server's, /C:/like/this.
+func onDrive(path string) bool {
+	return len(path) > 2 && path[2] == ':' && (path[1]|0x20 >= 'a' && path[1]|0x20 <= 'z') && (len(path) == 3 || path[3] == '/')
 }
 
 func (c *Client) simple(typ byte, path, to string, attrs bool) error {
@@ -733,11 +783,11 @@ func (r *reader) attrs() Attr {
 		a.HasSize = true
 	}
 	if flags&attrUIDGID != 0 {
-		r.u32()
-		r.u32()
+		a.UID, a.GID = r.u32(), r.u32()
 	}
 	if flags&attrPerms != 0 {
-		a.Kind = kindOf(r.u32())
+		perm := r.u32()
+		a.Kind, a.Mode = kindOf(perm), perm&0o777
 	}
 	if flags&attrACModTime != 0 {
 		r.u32()

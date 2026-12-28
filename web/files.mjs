@@ -348,6 +348,8 @@ const reasons = {
   'too-large': 'Files of up to 2 GB can be moved here.',
   'not-allowed': 'This server does not allow that.',
   failed: 'The server could not do that.',
+  'not-kept': 'Nothing was replaced: the server would not give the new file the permissions of the one there.',
+  'in-part': 'The server did only a part of it. Look in this folder for a name that begins with .keybash- before you try again.',
   ended: 'The session ended before the server answered.',
   unsent: 'Not started: the session ended.',
   unreadable: 'The file on this computer changed or cannot be read. Choose it again.',
@@ -586,8 +588,9 @@ async function upload(batch, file, item) {
       break;
     } catch (error) {
       // The server knows better than a list read earlier: a name that came
-      // there since asks too.
-      if (replace || error?.reason !== 'exists') throw error;
+      // there since asks too. After any other word the list is read again, as
+      // it may no longer be true.
+      if (replace || error?.reason !== 'exists') { changed(batch.dir); throw error; }
       replace = true;
     }
   }

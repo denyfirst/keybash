@@ -374,6 +374,14 @@ server with its picture and colour, the account, and what it allows.
   to a hidden name first and takes its real name only when complete, so a
   cancelled one leaves nothing behind. Neither does one cut short by a
   closed tab or a lost network, as long as the server still answers.
+- **Replacing a file:** the one there stays until the new one is complete. The
+  new one gets its permissions and group, so a private file stays private and
+  a script still runs. If the server does not allow that, nothing is replaced
+  and the page says so. Special rights (set-user-ID, access lists) are not
+  carried over. If the server stops halfway, the page tells you to look for a
+  name that begins with `.keybash-`: `.keybash-replaced-…` is the file that was
+  there, and `.keybash-upload-…` the new one. Rename the one you want, and
+  delete the other.
 - **New folder**, **Rename** (F2) and **Delete** (only files and empty
   folders; of a link, only the link). Each asks in a sheet that names the
   folder it is about.

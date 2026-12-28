@@ -153,7 +153,7 @@ func TestWhatTheServerDidAfterThePageLeftIsRecorded(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			server := &memorySFTP{files: map[string]*memoryFile{"/srv/a": {[]byte("A"), 0644}, "/srv/b": {[]byte("B"), 0600}}}
+			server := &memorySFTP{files: map[string]*memoryFile{"/srv/a": {data: []byte("A"), mode: 0644}, "/srv/b": {data: []byte("B"), mode: 0600}}}
 			server.before = func(kind byte) {
 				if kind == c.slow {
 					time.Sleep(300 * time.Millisecond)
@@ -186,7 +186,7 @@ func TestWhatTheServerDidAfterThePageLeftIsRecorded(t *testing.T) {
 	// the worker, held up by a page that takes nothing more, ends at once.
 	t.Run("a download", func(t *testing.T) {
 		t.Parallel()
-		server := &memorySFTP{files: map[string]*memoryFile{"/srv/customers.sql": {bytes.Repeat([]byte("k"), size), 0600}}}
+		server := &memorySFTP{files: map[string]*memoryFile{"/srv/customers.sql": {data: bytes.Repeat([]byte("k"), size), mode: 0600}}}
 		notes := &fileNotes{}
 		conn, over := filesSession(t, server, notes)
 		say := func(text string) {

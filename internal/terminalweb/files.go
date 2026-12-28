@@ -108,13 +108,19 @@ const (
 	FailNotAllowed FileFailure = "not-allowed"
 	FailFailed     FileFailure = "failed"
 	FailCancelled  FileFailure = "cancelled"
+	// FailNotKept: a new file would not have had the permissions of the one it
+	// was to replace, which is therefore still there.
+	FailNotKept FileFailure = "not-kept"
+	// FailInPart: the server did only a part of a replace, and a file is left
+	// in the folder under a hidden name of Keybash's.
+	FailInPart FileFailure = "in-part"
 )
 
 // A FileFailure is also the error the worker returns for it.
 func (f FileFailure) Error() string { return "file operation failed: " + string(f) }
 
 var failures = map[FileFailure]bool{FailExists: true, FailMissing: true, FailDenied: true, FailNotEmpty: true,
-	FailTooLarge: true, FailNotAllowed: true, FailFailed: true, FailCancelled: true}
+	FailTooLarge: true, FailNotAllowed: true, FailFailed: true, FailCancelled: true, FailNotKept: true, FailInPart: true}
 
 func ValidFailure(failure FileFailure) bool { return failures[failure] }
 

@@ -2836,7 +2836,7 @@ const endWords = {
   refused: ': the server sent something Keybash does not accept', unrecorded: ': Keybash could not write its record', 'identity-changed': ': the server showed another identity than the approved one', 'admin-ended': ', when an administrator ended it', 'connection-lost': ': the connection to their browser was lost',
   blocked: ', when an administrator blocked them on it', 'access-ended': ', when their access ended at the time set',
 };
-const outcomeWords = { cancelled: 'cancelled', exists: 'refused: the name is taken', missing: 'refused: it is not there', denied: 'refused: the server account may not', 'not-empty': 'refused: the folder is not empty', 'too-large': 'refused: too large', 'not-allowed': 'refused: the server allows downloads only', failed: 'failed',
+const outcomeWords = { cancelled: 'cancelled', exists: 'refused: the name is taken', missing: 'refused: it is not there', denied: 'refused: the server account may not', 'not-empty': 'refused: the folder is not empty', 'too-large': 'refused: too large', 'not-allowed': 'refused: the server allows downloads only', failed: 'failed', 'not-kept': 'refused: the new file would not have had the old one’s permissions', 'in-part': 'done in part: a file is left there under a name that begins with .keybash-',
   unfinished: 'cut off: the session ended', unknown: 'no answer came before the session ended: it may have been done' };
 function duration(seconds) {
   const s = Number(seconds);

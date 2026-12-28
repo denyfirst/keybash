@@ -110,7 +110,9 @@ at most 32 frames unacknowledged, and session lifetime/revocation end the child.
 The child has no listener or child-selected second connection. The separate
 manager's authenticated Unix control listener is described in `SSH-MANAGER-LAB.md`.
 
-Setup is bounded to ten seconds; the child bounds initial startup to five.
+Setup is bounded to ten seconds; the child bounds initial startup to five. A
+Files worker says it is ready only once the server has said its SFTP version,
+which it waits ten seconds for (ADR 0011).
 Close/owner cancellation closes private pipes, kills the managed sandbox
 and waits at most two seconds for reaping. bwrap's parent-death/PID boundary
 also owns descendants, and what a bwrap ended too early leaves, its starter ends

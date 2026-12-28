@@ -65,7 +65,7 @@ func FuzzSFTPReply(f *testing.F) {
 
 	zero := make([]byte, ChunkSize)
 	f.Fuzz(func(t *testing.T, op byte, replies []byte) {
-		stream := &fuzzStream{t: t, r: bytes.NewReader(append(pkt(typeVersion, uint32(3)), replies...))}
+		stream := &fuzzStream{t: t, r: bytes.NewReader(append(pkt(typeVersion, uint32(3), posixRename, "1"), replies...))}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var before, after runtime.MemStats
@@ -75,7 +75,7 @@ func FuzzSFTPReply(f *testing.F) {
 			t.Fatalf("valid VERSION refused: %v", err)
 		}
 		const limit = 1 << 20
-		switch op % 5 {
+		switch op % 7 {
 		case 0:
 			kept := 0
 			_ = c.List("/d", 100, func(e Entry) error {
@@ -110,6 +110,10 @@ func FuzzSFTPReply(f *testing.F) {
 				left -= n
 				return zero[:n], nil
 			})
+		case 5:
+			_ = c.UploadOver(ctx, "/u", "/over", 3, limit, func() ([]byte, error) { return zero[:3], nil })
+		case 6:
+			_ = c.Replace("/u", "/over")
 		case 4:
 			if p, err := c.RealPath("."); err == nil && (len(p) == 0 || len(p) > maxPath || p[0] != '/') {
 				t.Fatalf("RealPath returned %q", p)
