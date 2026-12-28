@@ -55,8 +55,8 @@ guacamole-server 1.6.0 and FreeRDP 3.33.1 leave with everything only they used:
 
 - the source build (`scripts/build-native-runtime.sh`), Keybash's patches and
   its OpenSSL identity callback (`native/`), and the clipboard codec mutations;
-- their libraries and OpenSSL's legacy provider in the RDP runtime, which now
-  holds the proxy, `setpriv` and the OS libraries they load;
+- their libraries and OpenSSL's legacy provider in the RDP runtime, which holds
+  the proxy alone since 20 December (ADR 0026);
 - the gateway's PNG viewer, the Guacamole wire and clipboard codecs, and their
   pacing (`internal/rdplab`);
 - the freshness watches on FreeRDP and guacamole-server.
@@ -68,8 +68,8 @@ test peer ("RDP test peer").
 
 ## IronRDP browser client build (2026-11-17)
 
-Step 1 of ADR 0008's order of work. Nothing here ships yet: the desktop page
-uses the build from step 3.
+Step 1 of ADR 0008's order of work. The desktop page has used this build since
+step 3, and every release carries it.
 
 - Source: IronRDP (Devolutions, MIT OR Apache-2.0) at its release
   `ironrdp-v0.19.0`, commit `de18d6d59a6f13f2d0f56f8ddd92bf0f4a6fc680`
@@ -341,8 +341,8 @@ uses the build from step 3.
   A crate without one stops the build until reviewed, and the list goes
   beside the output (`CRATES.txt`), with the licence texts of the compiled
   ones (see Licence above).
-- CI builds twice in different directories and compares every byte, and runs
-  `ironrdp-egfx`'s tests once.
+- CI builds twice in different directories and compares every byte, and runs the
+  tests of `ironrdp-egfx` and `ironrdp-testsuite-core` once.
 - Advisories:
   - The build records every crate cargo really compiled (`BUILT.txt`).
   - `cargo audit` reads IronRDP's whole lock, which also holds its native
@@ -548,8 +548,8 @@ ring.
 
 The weekly check (ADR 0027) found these pins behind. Each moves to its newest
 release, and every licence text is unchanged. The RDP proxy's own crates
-(tokio 1.54.2, zeroize 1.9.2, x509-cert 0.3.2) move with IronRDP 0.19.0, whose
-lock holds the same versions, so the proxy changes once and is measured once.
+(tokio, zeroize 1.9.2, x509-cert 0.3.2) moved with IronRDP 0.19.0 a day later, so
+the proxy changed once and was measured once.
 
 - `github.com/coder/websocket` 1.8.15 to 1.8.17. Every desktop, terminal and
   file stream passes through it. Reviewed in the source:
@@ -664,7 +664,7 @@ in the product.
 
 ## Toolchain security update (2026-11-11)
 
-The current pin is Go 1.26.11. The live vulnerability gate reported
+The pin was moved to Go 1.26.11 (`go.mod` names today's). The live vulnerability gate reported
 GO-2026-6859 on 1.26.10: an HTTP/1 server can crash through a race on a
 request body bounded by `MaxBytesReader`, which Keybash uses for every JSON
 body. 1.26.11 contains the upstream correction. See the
@@ -721,7 +721,7 @@ is not part of the test; the factor confirmation with a current code remains
 the end-to-end proof. The module and sum are unchanged.
 
 Licenses are in `docs/third-party/`. `go list -deps`/`govulncheck` inventory
-includes the existing crypto/sys packages, bbolt, OTP and barcode. Sum-file
+included the crypto/sys packages, bbolt, OTP and barcode at the time. Sum-file
 entries additionally include upstream test/tool dependencies; they are not
 all linked runtime packages. No newly adopted reachable symbol/package advisory
 was reported by the scan; the excluded OpenPGP module advisory below remains.
@@ -782,7 +782,7 @@ review each upgrade and rerun dependency, vulnerability and protocol gates.
 `golang.org/x/crypto v0.58.0` (tag commit
 `8fdf07b3114278fb3b78c1cf1814e08bd851eb4c`, published 2026-10-09) is the Go
 extended crypto module, maintained through the Go project. It requires Go
-1.26.0; Keybash remains pinned to Go 1.26.9. The initial direct runtime import was
+1.26.0; Keybash was then pinned to Go 1.26.9. The initial direct runtime import was
 `golang.org/x/crypto/ssh`. Use `go mod verify` and the checksum database; no
 vendored protocol fork, custom crypto or external SSH executable is introduced.
 
@@ -814,10 +814,13 @@ Do not waive a future reachable SSH vulnerability based on this scoped result.
 Inspected the pinned module source: `client.go`, `client_auth.go`,
 `handshake.go`, `common.go`, `cipher.go` and `channel.go`. Host-key signature
 verification and our pin callback precede client authentication. The library
-tries `none` before supplied auth methods; Keybash refuses setup unless its
-verified signer actually signed. No password, keyboard-interactive or agent
-fallback is configured. Host and user keys are Ed25519-only for this lab;
-certificate and RSA/ECDSA support require separate review and tests.
+tries `none` before supplied auth methods; Keybash refuses setup unless its own
+credential was actually used, which happens only after the host key matched its
+pin. A session offers one credential, with no fallback to another and no agent: a
+key (Ed25519, ECDSA, or RSA of 2048 to 8192 bits signing with SHA-2; the gateway
+itself makes only Ed25519 ones), or a password, also through a single hidden
+keyboard-interactive prompt. Host keys are Ed25519 only, and SSH certificates are
+not taken.
 
 Key exchange and ciphers use `SupportedAlgorithms()`, rather than legacy
 defaults; MACs are explicitly SHA-256/SHA-512 (including EtM). Legacy key
@@ -905,9 +908,9 @@ the pinned Go standard library's X.509. The tagged Linux isolation fixture uses
 runner-provided util-linux unshare/setpriv and sudo, and only a temporary fixed
 test child. This does not package a sandbox. See ADR 0003 for limits.
 
-Production database and vault dependencies remain unapproved. Review
-their exact versions, full graph, license, advisories,
-resource limits and update process before adding them.
+The database is bbolt, reviewed under "Durable custody" above. A new dependency
+gets the same review first: its exact version, full graph, license, advisories,
+resource limits and update process.
 
 Primary references: [SSH API at the pinned version](https://pkg.go.dev/golang.org/x/crypto@v0.58.0/ssh),
 [upstream source](https://github.com/golang/crypto/tree/v0.58.0/ssh), and
@@ -916,8 +919,8 @@ Primary references: [SSH API at the pinned version](https://pkg.go.dev/golang.or
 
 ## Operating-system marks (2026-10-30)
 
-Connection cards can show the mark of the server's operating system, picked by
-the connection's owner. The marks for Ubuntu, Debian, Fedora, Red Hat, Rocky
+A server's cards can show the mark of its operating system, picked by an
+administrator. The marks for Ubuntu, Debian, Fedora, Red Hat, Rocky
 Linux, AlmaLinux, CentOS, Arch Linux, Alpine Linux, openSUSE, Linux Mint, Kali
 Linux, Gentoo, NixOS, Raspberry Pi, FreeBSD, macOS (Apple) and Linux (Tux)
 come from Simple Icons `simple-icons@16.35.0` (npm, released 2026-10-11),

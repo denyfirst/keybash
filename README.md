@@ -2,11 +2,12 @@
 
 A Denyfirst self-hosted SSH and RDP workspace, in development.
 
-Keybash will let individuals and small teams keep their own credentials and
-work on servers from a browser. Deployment is exclusively self-hosted, with
-bundled local assets and no required vendor relay, cloud account, or telemetry.
-Security comes before convenience; comfortable clipboard and keyboard behavior
-are designed and tested alongside the security boundaries.
+Individuals and small teams work on their servers from a browser. The keys and
+passwords of those servers stay in one place, and nobody can read them back.
+Keybash is exclusively self-hosted, with bundled local assets and no vendor
+relay, cloud account or telemetry. Security comes before convenience;
+comfortable clipboard and keyboard behavior is designed and tested alongside the
+security boundaries.
 
 **Current status:** in development and not released; keep only test data on
 it. [What exists and what remains before a release](docs/STATUS.md). In short:
@@ -15,23 +16,31 @@ it. [What exists and what remains before a release](docs/STATUS.md). In short:
   systemd. HTTPS on loopback or on named LAN/VPN networks only, and the kernel
   lets the gateway reach only the networks its servers are in
   ([installing](docs/INSTALL.md), [LAN ingress](docs/LAN-INGRESS.md)).
-- Accounts with Argon2id passwords, mandatory TOTP and recovery codes, roles
-  and invitations, all managed on the web pages. What each page is for is in
-  [the guide](docs/GUIDE.md), which every page links to.
+- Accounts with Argon2id passwords, mandatory TOTP, passkeys and recovery codes,
+  roles and invitations, all managed on the web pages. What each page is for is
+  in [the guide](docs/GUIDE.md), which every page links to.
 - Servers are added on the Servers page; their host key or certificate is
   checked on the server's console and pinned
   ([server trust](docs/SERVER-TRUST-LAB.md)). Each server has accounts: a key
   Keybash makes, or a password typed once, sealed under its own data key and
   never shown. People sign in only as the accounts they are put on
-  ([ADR 0010](docs/adr/0010-server-accounts.md)).
+  ([ADR 0010](docs/adr/0010-server-accounts.md)), until a set day if there is
+  one, and after somebody approved it where an account says so
+  ([ADR 0019](docs/adr/0019-access-on-request.md)).
 - SSH terminals through a sandboxed worker per session
-  ([SSH worker](docs/SSH-PROCESS-LAB.md), [manager](docs/SSH-MANAGER-LAB.md)).
+  ([SSH worker](docs/SSH-PROCESS-LAB.md), [manager](docs/SSH-MANAGER-LAB.md)),
+  and files over the same connection
+  ([ADR 0011](docs/adr/0011-file-transfer.md)).
 - Windows desktops run IronRDP in the browser (WebAssembly, drawn on the GPU,
   H.264 through WebCodecs) behind Keybash's own RDP proxy, written in Rust. The
   proxy pins the server's certificate on its own TLS before any credential
   leaves it, and the browser never sees the password
   ([ADR 0008](docs/adr/0008-video-path.md), [the desktop page](docs/BROWSER-RDP-PAGE.md),
   [the proxy](docs/BROWSER-RDP-PROXY.md)).
+- A record of sign-ins, changes, sessions and typed command lines
+  ([ADR 0012](docs/adr/0012-activity-record.md)), a page of the sessions open
+  now, and alerts by e-mail or Telegram
+  ([ADR 0024](docs/adr/0024-alerts.md)).
 - Encrypted backups made on a schedule by the running server, checked and
   kept on its Backups page, and restore ([backup](docs/BACKUP-RESTORE.md)).
 - Signed commits, CodeQL, static and vulnerability analysis, Linux CI that
@@ -95,17 +104,17 @@ and separate release signer identities; private keys are never copied here.
 
 Keybash is a Denyfirst product, developed in this public repository. It is
 licensed under the AGPL-3.0 (see Licence below); no production release has
-been made yet. No independent audit is claimed. The self-hosted gateway will
-need access to active credentials; the vault is not a zero-knowledge
-guarantee against host compromise.
+been made yet. No independent audit is claimed. The self-hosted gateway has
+access to the credentials it uses; the vault is not a zero-knowledge guarantee
+against host compromise.
 
 ## Licence
 
 AGPL-3.0. See [`LICENSE`](LICENSE). Third-party licences are listed in
 [`docs/third-party/README.md`](docs/third-party/README.md).
 
-- **Everything here is free, for good.** That includes access on request, Two
-  administrators, backups, updates and Activity. No feature moves from this
+- **Everything here is free, for good.** That includes access on request,
+  passkeys, backups, updates, alerts and Activity. No feature moves from this
   repository to a paid edition
   ([ADR 0020](docs/adr/0020-free-and-business-editions.md)).
 - **A Business edition** for organisations (directory sign-in, provisioning,

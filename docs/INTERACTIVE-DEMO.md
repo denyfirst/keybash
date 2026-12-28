@@ -73,15 +73,13 @@ or use one of the unused recovery codes on the guide page.
   - the paste review;
   - Ctrl+C and Ctrl+L;
   - how the terminal looks when resized.
-- **Desktop:** a test picture marked SIMULATION; clicks and typing change it.
-  Backspace, Enter, local full screen and the **Disconnect** button.
 - **Revocation:** open the sample, then choose **Sign out** in the menu. Its
   view must close.
 
 The terminal is a list of synthetic commands, not a Linux shell. There is no
 vim, tmux, real filesystem, process or job control, shell quoting or real SSH
-protocol here. The desktop is not Windows, and this preview starts no native
-RDP or NLA server. The separate SSH and native RDP CI tests are the protocol
+protocol here. There is no desktop either: the desktop page runs a real RDP
+client, which needs a real server. The separate SSH and native RDP CI tests are the protocol
 evidence; this demo does not replace them. Metadata and page titles show that
 it is a simulation; nothing leads to a real server or a local shell.
 
@@ -117,14 +115,12 @@ also a one-hour maximum.
 The headless Edge check covers:
 - the guide;
 - the normal bootstrap, MFA and re-verification flow;
-- the two owned samples and the terminal's answer;
-- an actual pixel change on the desktop from the keyboard and mouse;
+- the sample server and the terminal's answer;
 - revocation at sign-out.
 
-Linux CI runs the same check with Chromium and the race detector. The
-test-only parser refuses malformed, clipboard and out-of-bounds input. The
-existing transport, identity and native security gates stay in place.
+Linux CI runs the same check with Chromium and the race detector. The simulated
+terminal answers its fixed commands and executes nothing. The existing transport, identity and native security gates stay in place.
 
 For feedback, say which screen, which step and what you expected, for example:
-"Desktop → full screen → Esc: the size stayed like this; I wanted it to…".
+"Terminal → full screen → Esc: the size stayed like this; I wanted it to…".
 Never put credentials or recovery codes in feedback text or screenshots.

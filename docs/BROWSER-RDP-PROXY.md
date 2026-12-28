@@ -19,7 +19,7 @@ The boundary stays exactly as `RDP-WORKSPACE-INTEGRATION.md` describes it:
 The Go worker keeps every check it makes today, and keeps descriptor 3 (the
 socket to Windows) to itself. Instead of guacd it starts
 `/opt/keybash-rdp/bin/keybash-rdp-proxy`, which reaches Windows through the
-same loopback bridge guacd uses (`127.0.0.1:3390`), and talks to the gateway
+same loopback bridge guacd used (`127.0.0.1:3390`), and talks to the gateway
 over the worker's pipes. The proxy is written in Rust on IronRDP's connector,
 TLS and RDCleanPath crates, at the commit `scripts/build-ironrdp-web.sh` pins.
 
@@ -45,7 +45,7 @@ most 64 KiB:
   it already has, and shows nothing else.
 
 The proxy reads the pinned certificate from `/run/keybash/approved.pem` and
-the server name from `/run/keybash/name`, as FreeRDP does now.
+the server name from `/run/keybash/name`, as FreeRDP did.
 
 ## The handshake
 
@@ -108,20 +108,18 @@ The proxy relays both ways and checks what it passes on
   - it carries no auto-reconnect cookie, so the page cannot reach a session
     the proxy did not sign in for;
   - a program to run instead of the desktop, a working folder or RemoteApp
-    ends the session as "refused". Today's guacd path never asks for them.
+    ends the session as "refused". The guacd path never asked for them.
 - `drdynvc` chunks must come in order, uncompressed, and a message is at most
   16 MiB.
 - Neither side may have the other gather more than 64 MiB of a message that
-  comes in parts (`MAX_GATHERED`, since 19 December). IronRDP in the page has
-  no such bound at the pinned commit, so a hostile Windows server could fill
-  the page's memory by never finishing one. The largest desktop's picture,
-  full HD at 200%, is 32 MiB with no compression.
+  comes in parts (`MAX_GATHERED`, since 19 December), or a hostile Windows
+  server could fill the page's memory by never finishing one. The largest
+  desktop's picture, full HD at 200%, is 32 MiB with no compression.
   - A dynamic channel message counts as the whole its first part declares.
   - A fast-path update from Windows counts as its fragments so far.
-  - The proxy checks this because every byte from Windows passes it, and the
-    browser's module stays as it is. After the pin, IronRDP bounds dynamic
-    channel messages itself, also at 64 MiB (#2593); its fast-path fragments
-    still have no bound there.
+  - The proxy checks this because every byte from Windows passes it. Since
+    0.19.0 the page's IronRDP bounds dynamic channel messages itself, also at 64
+    MiB (#2593); its fast-path fragments still have no bound there.
 - Anything malformed, oversized or out of order ends the session as
   "refused".
 - On `drdynvc`, Windows may ask for any dynamic channel, but the browser may
@@ -203,8 +201,9 @@ Decision).
 
 ## Why a desktop was refused
 
-The page says only "refused". An administrator finds why in the gateway's
-journal, one line for each desktop that ended so:
+The page says only that Keybash ended the session because the server sent
+something it does not accept, whichever side it was. An administrator finds why
+in the gateway's journal, one line for each desktop that ended so:
 
 ```text
 journalctl -u keybash-gateway | grep 'desktop refused'
@@ -280,7 +279,7 @@ Examples:
     3e3, `--with-rdp` builds a runtime of the proxy alone);
   - the native lab ran the proxy in the sandbox against the FreeRDP sample
     server with NLA (since 3e3, against the test peer).
-  The gateway's relay to the browser comes with the page in step 3.
+  The gateway's relay to the browser came with the page in step 3.
 - **2c.** The `drdynvc` allowlist with display-control bounds, then the text
   clipboard filter.
   - The first part is done. Unit tests cover each rule. An end-to-end test plays
@@ -294,8 +293,8 @@ Examples:
     browser's text (Windows asked for it) and wrote it back with " back"
     added; Windows' format lists reached the browser holding only Unicode
     text, and the paste returned "Keybash clipboard: héllo 🙂 back".
-  - The gateway still sends the setup with the clipboard off. Step 3 turns it
-    on with the page, whose clipboard runs only on the person's own copy and
+  - The gateway sent the setup with the clipboard off until step 3 (3d) turned
+    it on with the page, whose clipboard runs only on the person's own copy and
     paste.
 - **2d.** Randomised tests of every parser the proxy runs on bytes it does not
   control (`rdp-proxy/src/fuzz.rs`): the PDU splitter, the channel checks on

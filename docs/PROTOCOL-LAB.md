@@ -113,4 +113,4 @@ Its rules hold for the proxy: NLA and TLS identity verification, the approved
 certificate pinned exactly at a literal address, no certificate-ignore or
 first-use trust, and a changed certificate fails before any credential leaves.
 File/image clipboard and device redirection remain deferred.
-These are investigation gates, not claims that RDP or clipboard already works.
+Desktops and the text clipboard have worked since (`BROWSER-RDP-PAGE.md`).

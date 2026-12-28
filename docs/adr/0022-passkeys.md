@@ -2,8 +2,9 @@
 
 Date: 2026-12-09. Status: accepted; part 1 built: the check and the store on
 10 December 2026, the gateway's requests on 11 December; part 2, the pages,
-built on 11 December; part 3, Passkeys only, on 13 December. It is item 6
-of the roadmap approved on 27 November ("passkeys"), and it answers the open
+built on 11 December; part 3, Passkeys only, on 13 December. Amended by ADR 0032
+(a page key beside the cookie) and ADR 0033 (what follows a change to a person's
+factors). It is item 6 of the roadmap approved on 27 November ("passkeys"), and it answers the open
 decision in `PRODUCT-PLAN.md`, "When passkeys come", with the relying-party,
 name and backup questions left there.
 The maintainer asked for the safest choice in each case (7 December); the
@@ -233,8 +234,7 @@ test PC, and a test certificate for that name.
 ## Built so far
 
 The check and the store (part 1's first step) are in `passkey.go` and
-`passkey_store.go`. Nothing asks for a passkey yet: no request reaches them
-until the next step. Their tests:
+`passkey_store.go`. The requests that use them are below. Their tests:
 
 - `TestPasskeysBelongToTheExactName`: the relying party, and none under an
   address, a name without a dot, or a malformed origin.

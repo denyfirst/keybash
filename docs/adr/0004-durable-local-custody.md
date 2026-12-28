@@ -1,6 +1,7 @@
 # 0004 — Embedded transactional custody with a separate instance key
 
-Date: 2026-10-15. Status: accepted for the Linux single-process laboratory.
+Date: 2026-10-15. Status: accepted for the Linux single-process laboratory,
+and kept for the product. Amended by ADR 0035 (what is removed leaves the file).
 
 Choose pinned bbolt for fsynced exclusive transactions, including account
 revisions, MFA replay/budget and one-time recovery consumption. PostgreSQL was

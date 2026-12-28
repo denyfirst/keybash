@@ -1,8 +1,8 @@
 # Operator-controlled connection capacity
 
-Service integration update: `LINUX-SERVICE-LAB.md` now adds a source systemd
-plan and actual aggregate kernel-limit gate. The earlier text below describes
-this admission milestone; an installer and measured sizing still remain.
+Update: the installed units add aggregate kernel limits (`LINUX-SERVICE-LAB.md`,
+`INSTALL.md`). The text below describes the admission milestone; measured sizing
+still remains.
 
 20 October 2026. Remote connections now use finite, immutable operator-selected
 admission bounds. These are resource controls, not licensing tiers. Existing
@@ -80,8 +80,7 @@ also starts the compiled manager CLI at ten slots from a root-owned catalog.
 This is admission correctness evidence, not a ten-active-worker benchmark.
 All prior SSH/native RDP/browser/race/fuzz and provenance gates remain required.
 
-Finite admission does not enforce an aggregate RAM/CPU/pids budget. Kernel
-cgroups/service policy, dedicated installed identities/units, measured host
-profiles, production RDP/clipboard, real VM/browser matrix, backup/restore,
-packaging and independent exact-candidate audit remain product gates. No service
-is installed, no real credential is used and no production release is made.
+Finite admission alone enforces no aggregate RAM, CPU or process budget: the
+installed slice does (`LINUX-SERVICE-LAB.md`). Measured host profiles, the real
+server and browser matrix and an independent audit of the exact candidate remain.
+These tests use no real credential, and no production release is made.

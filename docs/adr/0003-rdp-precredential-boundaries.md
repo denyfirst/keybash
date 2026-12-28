@@ -1,6 +1,9 @@
 # ADR 0003: credential-free RDP boundary experiments
 
-Date: 2026-10-13. Updated: 2026-10-14. Status: accepted for the lab; production native adoption pending.
+Date: 2026-10-13. Updated: 2026-10-14. Status: accepted. Its certificate rules
+stand, amended by ADR 0036 (RSA key sizes). ADR 0008 replaced guacd and FreeRDP with
+Keybash's own proxy, so the probe, the Guacamole codec and the adoption gate below
+are a record.
 
 ## Decision
 
@@ -68,7 +71,7 @@ as an SSH server is by its host key:
 - **Kept:** the exact DER pin, on the worker's own handshake before CredSSP;
   TLS >=1.2 with ECDHE and an AEAD; HYBRID; the validity period; not a CA and no
   certificate signing; no unhandled critical extension; the serverAuth EKU; the
-  key strengths; OpenSSL's auth level 2. No ignore option, and first-use trust
+  key strengths; OpenSSL's auth level 2 while FreeRDP was the client. No ignore option, and first-use trust
   only as an administrator's explicit, marked choice (see the update below).
 - **Dropped for this kind only:** the name check, because there is no name.
 - **Changed for this kind only:** the key usage must allow digital signature or
@@ -128,8 +131,8 @@ own screen", ticked when they open:
 - **What it risks:** whoever is between the gateway and the server at that
   moment is pinned instead of the server, and the Windows passwords people send
   reach them. Every later change is still caught as with any pin: a renewal is
-  never accepted by itself, it still raises the alarm, and each person still
-  accepts a new pin on their own connection.
+  never accepted by itself, it still raises the alarm, and nobody connects until
+  an administrator accepts the new pin (ADR 0010).
 - **Only here:** a server from the operator's file, a server with a DNS name
   and an SSH server never carry the mark. The API takes `unchecked` only in an
   RDP server's fingerprint field, where it cannot be taken for a fingerprint.

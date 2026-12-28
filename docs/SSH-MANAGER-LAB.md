@@ -85,10 +85,10 @@ session, whose Bubblewrap lives, is never touched. The RDP manager does the same
 
 There is no hard aggregate memory guarantee or kernel-uninterruptible-task kill
 guarantee. Configured finite slots bound accepted goroutines/children; the OS's socket
-backlog and host resource policy remain outside this bound. Dedicated installed
-worker identity (the laboratory still uses shared UID/GID 65534), aggregate
-cgroups, restrictive service units, package/runtime dependency delivery,
-manager restart/upgrade operations and deployment egress policy remain gates.
+backlog and host resource policy remain outside this bound. The installed units add
+a worker identity of its own (the laboratory still uses the shared UID/GID 65534),
+aggregate cgroups, a restrictive service policy and the network limits
+(`LINUX-SERVICE-LAB.md`, `INSTALL.md`).
 
 ## Evidence
 
@@ -111,6 +111,5 @@ the originals. All previous SSH child, owned-browser, native RDP and fuzz gates
 remain required. Windows/macOS builds refuse this Linux-only boundary.
 
 These gates and adversarial maintainer self-review are not independent audit.
-Operator target/host-key approval UI, production RDP manager/clipboard, service
-integration, recovery/backup and independent review of an exact release
-candidate remain required before production credential custody/remote access.
+Independent review of an exact release candidate remains required before production
+credential custody and remote access.

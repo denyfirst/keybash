@@ -12,8 +12,9 @@ The Servers page, the Open button, the desktop tab and its session bar look
 and work as they do now:
 
 - Screen: the size menu, and Smooth or Sharp, kept with the account;
-- Copy: the desktop's text is shown in the copy panel, for the person to take;
-- Paste: the person's own text, reviewed before it is sent;
+- Copy: the desktop's text goes to the person's clipboard when they ask;
+- Paste: the person's own text, shown first when it has several lines or hidden
+  characters;
 - special keys (Ctrl+Alt+Del), fullscreen, disconnect and reconnect;
 - the end reasons, in the same words.
 
@@ -140,9 +141,12 @@ The setup turns the clipboard on; the proxy keeps it to text
 (`BROWSER-RDP-PROXY.md`). The page acts only on what the person does:
 
 - what Windows copies is held in the page, and nothing writes the person's
-  own clipboard by itself. Copy shows it in the copy panel, as now;
-- Paste reads the person's own clipboard only when they press it, shows the
-  text for review, and sends it only when they confirm.
+  own clipboard by itself. Copy writes it there, and so does the person's own
+  Ctrl+C on the desktop, for the one copy that follows within five seconds; the
+  copy panel opens only when the browser refuses;
+- Paste reads the person's own clipboard only when they press it or Ctrl+V. One
+  line goes at once; several lines, or hidden characters, are shown first and
+  go only when they confirm.
 - A paste Windows does not take within three seconds is not typed. If
   Windows never answered, the notice says to sign out of Windows if this
   keeps happening: Windows' clipboard program, rdpclip, can stop answering a
@@ -182,9 +186,8 @@ guacd and FreeRDP use leaves, each part in its own pull request:
   Tested against a test proxy. The real proxy's own path through the worker
   sandbox is the native lab's (2b); the whole path meets Windows with the
   page in 3d.
-- **3d.** The page: `/remote/rdp/<id>` serves `remote-desktop.html`, IronRDP
-  in place of guacd, with the same session bar. A server's shared password
-  (ADR 0009) opens the same page at `/remote/shared/rdp/<server>`:
+- **3d.** The page: `/remote/rdp/<account>` serves `remote-desktop.html`, IronRDP
+  in place of guacd, with the same session bar:
   - **The module** loads under the page's own policy, which alone adds
     `'wasm-unsafe-eval'`. The page's one WebSocket opens only to the desktop
     endpoint. IronRDP does not pass the socket's close on, so the page reads

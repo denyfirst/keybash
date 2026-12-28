@@ -62,8 +62,8 @@ already open keeps the files it started with; the next one gets the new ones.
 
 ## Limits
 
-- The proxy is built against Ubuntu 24.04's C library. It runs on that version
-  and newer ones.
+- The proxy is built against Ubuntu 24.04's C library. It is tried there and on
+  Debian 13 and 12 (`INSTALL.md`, "Evidence").
 - A future `setpriv` that needs another library would stop desktops and SSH
   sessions until Keybash adds it. It fails closed, and since ADR 0031 the page,
   Activity and an alert say that it is Keybash's own fault.

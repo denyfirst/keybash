@@ -39,7 +39,8 @@ keybash serve-remote-lab ... \
   inside `--allow-from`. Without it, no request is believed about that.
 - **The TLS certificate** must cover the origin's name or address and be one
   browsers take; otherwise the command refuses to serve and says why. One that
-  has ended is served all the same, for browsers to judge (ADR 0037).
+  has ended, or is not valid yet, is served all the same, for browsers to judge
+  (ADR 0037).
 
 ## What is enforced
 
@@ -149,8 +150,8 @@ beside the gate, are counted by their own connection as before.
   own). Keybash takes a renewed one from its files without a restart, and says
   in good time when nobody renewed it (`INSTALL.md`, "Keybash's own
   certificate").
-- The terminal and RDP protocol labs (`terminalweb`, `rdplab` viewers) remain
-  loopback-only; only the identity gateway is exposed.
+- The terminal's protocol lab (`terminalweb`) remains loopback-only; only the
+  identity gateway is exposed.
 
 ## Evidence
 

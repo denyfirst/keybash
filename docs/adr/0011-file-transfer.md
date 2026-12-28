@@ -1,9 +1,8 @@
 # 0011 — Files: moving files to and from a server in the browser
 
-Date: 2026-11-27. Status: accepted. The maintainer asked for it on the same
-day: a Files page that is good to look at and easy to use, with security
-still first. Its look waits for their go-ahead before the server side is
-built. It keeps every rule of ADR 0005, ADR 0009 and ADR 0010.
+Date: 2026-11-27. Status: accepted and built. The maintainer asked for it on
+the same day: a Files page that is good to look at and easy to use, with security
+still first. It keeps every rule of ADR 0005, ADR 0009 and ADR 0010.
 
 ## Context
 
@@ -89,7 +88,7 @@ What we have to build on:
 
 - It lives in the worker. It speaks SFTP version 3, the version OpenSSH
   serves, with only these requests:
-  - `REALPATH`, `OPENDIR`, `READDIR`, `CLOSE`, `LSTAT` and `STAT`;
+  - `REALPATH`, `OPENDIR`, `READDIR`, `CLOSE`, `LSTAT`, `STAT` and `FSTAT`;
   - `OPEN`: for reading a regular file (checked with `STAT` first, since
     opening a FIFO can hold the server), or for a new file, always
     `CREAT|EXCL`. A replace the person confirmed uploads to a fresh hidden
@@ -99,8 +98,8 @@ What we have to build on:
   - `MKDIR`, `RMDIR`, `REMOVE` and `RENAME`. Version 3's rename never replaces
     an existing name.
 - Nothing else is sent: no attribute changes, links or extensions.
-- An outside library would bring a large client and server. Fewer than a
-  thousand lines here are easier to bound and fuzz.
+- An outside library would bring a large client and server. About twelve
+  hundred lines here are easier to bound and fuzz.
 - **Bounds.**
   - A server packet is at most 256 KiB, checked before it is read.
   - A name is at most 255 bytes, and a path at most 4096.

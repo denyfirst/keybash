@@ -151,13 +151,12 @@ The custody page adds owned connections, catalog/credential selectors, deletion
 and navigation to SSH/RDP views: the terminal page (xterm) and the IronRDP
 desktop page. The capability stays in memory and is sent only in the first socket
 frame; background/BFCache handling cannot revive an abandoned async launch.
-SSH paste preview and focused RDP input remain enforced. RDP clipboard/remote
-resize are still disabled. Explicit SSH clipboard permission applies only to
-the terminal document. No external service, CDN or runtime dependency is added.
+SSH paste preview and focused RDP input remain enforced. Explicit SSH clipboard
+permission applies only to the terminal document. No external service, CDN or runtime dependency is added.
 
 "Connect" opens each session in its own tab (`target=_blank`, `rel=noopener`;
 both pages are same-origin with COOP `same-origin`), and the tab is titled
-with the connection's name, read from `/api/connections` and set as text.
+with the server's name, read from `/api/access` and set as text.
 A session page is the session alone, filling the window under one slim bar:
 it has no menu and no link away, because leaving the page ends its session.
 The bar says the connection's state and name and holds the tools. A terminal
@@ -185,26 +184,25 @@ click on the page, and closing the session leaves full screen. An ended
 session keeps its reason on the page, with Connect again, which only reloads
 the page and so asks for a new one-use lease.
 
-`cmd/keybash serve-lab` deliberately remains custody-only: operator catalog
-configuration, an installed isolated launcher, target trust/approval UI and
-safe deployment have not been packaged. The full linked flow is exercised by
+`cmd/keybash serve-lab` deliberately remains custody-only; an installed gateway
+runs `serve-ssh-lab` or `serve-remote-lab` (`INSTALL.md`). The full linked flow is exercised by
 the integration harness through `NewRemoteLab`. Real server credentials are
 not used and production service/release is not authorized by this source PR.
 
 For manual UI feedback, `scripts/demo.ps1` runs a disposable, opt-in test-only
-preview with simulated terminal/desktop workers. It uses ordinary MFA and owned
-connection APIs, not an installed launcher or a CLI admission exception. This
+preview with a simulated terminal. It uses ordinary MFA and the server-account
+APIs, not an installed launcher or a CLI admission exception. This
 does not change the custody-only `serve-lab` behavior or establish real Windows/
 Linux support. See `INTERACTIVE-DEMO.md` for scope and shutdown instructions.
 
 Required evidence includes `TestOwnedRemoteLeaseOwnershipReplayExpiryAndRevocation`,
 `TestOwnedRemoteExpiryLimitsAndDelete`, `TestOwnedRemoteSocketEchoLogoutAndLateSetup`,
-`TestOwnedRemoteFreshStateCredentialDeletionAndOtherAccount`,
-`TestOwnedConnectionEnvelopePersistenceAndOwnerBinding`,
-`TestOwnedRemoteChangedApprovalRefusesStoredConnection`,
+`TestOwnedRemoteNeedsAReadySessionAndOnlyItsPeople`,
+`TestServerAccountEnvelopeIsSealedAndBoundToItsID`,
+`TestOwnedRemoteChangedApprovalRefusesTheAccount`,
 `TestOwnedRemoteConstructorAndMalformedRequests`, the portable browser pipe
 regression, actual SSH key-auth/PTY browser integration and actual isolated
 native NLA/viewer/broker integration. See `VERIFICATION.md` for sabotage and
-separate adversarial maintainer self-review. Independent candidate audit,
-installed workers, packaging/update/restore/key rotation, real host/browser/
-clipboard/load matrices and separately authorized signed release remain gates.
+separate adversarial maintainer self-review. Independent candidate audit, instance
+key rotation, real host/browser/clipboard/load matrices and a separately authorized
+signed release remain gates.
