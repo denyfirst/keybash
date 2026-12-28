@@ -2,8 +2,9 @@
 
 Date: 2026-12-08. Status: accepted. This writes down the maintainer's
 decision of 6 December 2026 on an open core, with the details settled from
-7 to 9 December. Nothing in it is built yet except the leak guard. On 9
-December 2026, before any release, the maintainer removed Two administrators
+7 to 9 December. What concerns this repository is built: the leak guard, one
+install for Personal and Team (ADR 0021), the check of every shipped licence, and
+`TRADEMARKS.md`. Of the Business edition nothing is. On 9 December 2026, before any release, the maintainer removed Two administrators
 (ADR 0019) and put a superadmin in the Business edition instead (below). On
 18 December 2026, also before any release, they moved signing in through an
 organisation's provider (ADR 0025, withdrawn) from the free edition to
@@ -26,7 +27,7 @@ to rule out both.
 - Everything in this repository today, and everything added to it later.
 - Among others: access on request and approvers (ADR 0019), blocked and
   time-limited access (ADR 0016), backups, updates, Activity, restricted
-  accounts (`restrict,command=…` keys), passkeys (ADR 0022) and alerts
+  accounts (`restrict,pty` keys), passkeys (ADR 0022) and alerts
   (ADR 0024).
 - **Signing in** is Keybash's own: a password with an authenticator app's
   code, or passkeys. Signing in through an organisation's provider (OpenID

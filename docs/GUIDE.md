@@ -180,8 +180,8 @@ A server's state:
 - **Ending soon:** Windows renews it by itself; Keybash then asks you to check
   the new one.
 - **Not checked:** it was added without comparing it on the server's own
-  screen, so Keybash cannot be sure it is your server. **Check identity**
-  compares it now.
+  screen, so Keybash cannot be sure it is your server. **Check now** on its page
+  compares it.
 - **Not reachable:** it is outside the networks this Keybash may reach, or its
   identity cannot be used.
 
@@ -270,7 +270,6 @@ folder's tick takes all of its servers that can have it. A server that cannot
 says why, and stays unticked:
 - it already has an account of that name, whatever the case;
 - it is a desktop, which signs in with a password, not a key;
-- it is not reachable, or its identity needs checking;
 - it holds 16 accounts already.
 
 The name must already exist on each server.
@@ -460,8 +459,8 @@ any approver.
 - **Deny** says no, with your reason if you give one. Their card shows it.
 - **End now**, under Active now, closes the time at once and ends
   their sessions through it. They stay on the account and can ask again.
-  Administrators also have Take off and Block, on the account's page; Block
-  closes a running time too.
+  Administrators can also block them, or take them off with **Change who**, on
+  the account's page; blocking closes a running time too.
 
 Each answer needs your phone if you have not confirmed with it in the last ten
 minutes, and each is in [Activity](#activity), on its **Requests** tab.
@@ -497,7 +496,7 @@ records who ended it, and the session's own end says why.
 Ending a session takes nothing away: the person can open it again. To keep
 them out, use **End and block** instead. It asks first like End. It ends the
 session and blocks the person on that account in one step, until you unblock
-them on the server's page. Their page then says **An administrator blocked
+them on the account's page. Their page then says **An administrator blocked
 your access to this server**.
 
 To keep them out of everything, block them on People.
@@ -609,7 +608,7 @@ the copies. Without it no copy can be opened, by anyone.
 
 **Restoring** puts a copy onto a new server, from its command line:
 `BACKUP-RESTORE.md`, under "Restoring a copy". Everyone sets up their phone
-again; passwords stay.
+again, and adds their passkeys again; passwords stay.
 
 ## Alerts
 
@@ -622,12 +621,11 @@ on once a channel is set up:
 - **Security:** the right password of someone who uses Passkeys only was
   refused; five wrong codes or more in a row followed a right password, so
   someone may know it; a passkey's counter went back, which suggests a copy;
-  ten refused sign-ins or more in one ten-minute group, for one person or from
-  one address; a session ended because a server showed another identity; a
+  ten refused sign-ins or more in ten minutes, for one person from one
+  address; a session ended because a server showed another identity; a
   desktop's server shows a different certificate, usually because Windows
   renewed it, and nobody can connect until you check it on Servers;
-  someone became an administrator (invited as one, made one, or added on the
-  server's console); an account recovered on the console; a backup restored.
+  someone became an administrator (invited as one, or made one); an account recovered on the console; a backup restored.
 - **Requests:** a request for access waits for an answer. In Just me nobody
   asks, so the page leaves this group out.
 - **Health:** a session did not start because of a fault in Keybash itself,
@@ -644,7 +642,7 @@ Nothing else is sent: not ordinary sign-ins, sessions, commands or files.
 page that shows it, in fixed sentences. For example:
 
 ```text
-Keybash (keybash.example.com): a request for access waits for an answer. 2 since 14:02.
+Keybash (keybash.example.com): a request for access waits for an answer. 2 since 14:02 UTC.
 Open: https://keybash.example.com/requests
 ```
 

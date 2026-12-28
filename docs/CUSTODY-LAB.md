@@ -142,9 +142,9 @@ Every account has one role, kept inside its encrypted record:
 
 | Role | What it may do |
 | --- | --- |
-| user (stored empty) | its own keys, passwords and connections, and its own account |
-| `admin` | the same, plus the Users page and the Installation page |
-| `auditor` | its own account only: no key, password, connection, server route or terminal |
+| user (stored empty) | the servers whose accounts list it, and its own account |
+| `admin` | the same, plus servers and their accounts, people, requests, open sessions, Activity, backups, alerts and Installation |
+| `auditor` | reads servers, requests, open sessions and Activity, and its own account; signs in to no server and changes nothing else |
 | `approver` | the same as a user, plus the Requests page: it answers requests for access to the accounts that name it as an approver, or name none (ADR 0019) |
 
 The bootstrap account is an administrator. A store from before roles that has
@@ -267,9 +267,10 @@ on the server, which the person pastes through the terminal's paste review.
 Imported records cannot claim to be made here. Encrypted backups hold it like
 any record, so a restore keeps it working.
 
-The workspace has a page per path, one document behind the session:
-`/` connections (or the keys when there is no operator catalog), `/keys`
-and `/account`. The script shows the part the path names, and the menu marks
+The workspace has a page per path, one document behind the session: `/` for the
+person's servers, `/files` and `/account`, and for those whose role opens them
+`/servers`, `/accounts`, `/users`, `/requests`, `/sessions`, `/activity`,
+`/backups`, `/alerts` and `/installation`. The script shows the part the path names, and the menu marks
 it. On a phone the menu folds behind one button, in a bar that names the
 page; the button opens the pages and Sign out, and Escape or a tap elsewhere
 folds them again. Before the first connection a short guide lists the three
@@ -314,7 +315,8 @@ rejection gives manual selection guidance. Revealed secrets auto-hide after
 60 seconds and on background/pagehide. One-time recovery codes survive a tab
 switch for saving, but clear on pagehide/logout or acknowledgment. BFCache
 restoration clears and reloads state. This cannot erase OS clipboard history.
-This slice's copy is vault text, not the still-disabled RDP clipboard feature.
+This is not the desktop's clipboard, which has its own rules
+(`BROWSER-RDP-PAGE.md`).
 
 ## Operator laboratory
 
@@ -332,7 +334,8 @@ go run ./cmd/keybash serve-lab --data /srv/keybash-data --key-file /srv/keybash-
 
 Visit `https://127.0.0.1:8443/login`, enter the one-time code, create a unique
 password, enroll MFA, and save recovery codes separately. There is no TLS trust
-bypass or public-listener flag. This is not yet a supported installation guide.
+bypass. The listener is loopback unless `--allow-from` names the networks it
+admits (`LAN-INGRESS.md`). To install Keybash, follow `INSTALL.md` instead.
 `bootstrap-renew` reissues setup before initialization only. Stop the lab before
 `account-add` or `account-recover` (optional `--lost-mfa`, and `--admin` to make
 the account an unblocked administrator). These read exactly two
@@ -347,7 +350,7 @@ the tool never deletes/replaces an installation or silently generates a lost key
 
 ## Evidence and remaining work
 
-`TestCustodyHTTPBootstrapMFAAndVault`, `TestCustodyMFAReplayRecoveryAndRestart`,
+`TestCustodyHTTPBootstrapAndMFA`, `TestCustodyMFAReplayRecoveryAndRestart`,
 `TestCustodyFactorFailuresPersistAndReplacementKeepsOldMFA`,
 `TestCustodyCiphertextOwnerBindingTamperAndPlaintextAbsence`,
 `TestCustodyRandomEnvelopesQuotaAndHTTPIsolation`,
@@ -367,8 +370,6 @@ cookie and opens nothing with it.
 See `VERIFICATION.md` for deliberate sabotage and adversarial self-review.
 
 Follow-up: `OWNED-REMOTE-LAB.md` links owned records/MFA/custody to synthetic
-SSH and isolated native RDP browser sessions with revocation. Remaining:
-installed isolated workers/operator configuration; measured protocol convenience/clipboard;
-complete workspace; hardened install/updates, privacy-safe audit, tested backup/
-restore/key recovery/rotation, real server/browser/load matrix, independent
-review of an exact release candidate and separately authorized signed release.
+SSH and isolated native RDP browser sessions with revocation. The installer, the
+workspace, Activity, backup and restore have been built since. What remains is in
+`STATUS.md`.

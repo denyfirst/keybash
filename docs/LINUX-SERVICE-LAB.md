@@ -1,9 +1,11 @@
-# Source systemd SSH service integration
+# Source systemd service integration
 
-20 October 2026. This is an offline source plan and a disposable Linux/amd64
-systemd/cgroup-v2 acceptance gate. It is not a signed package, production
-deployment, public ingress or RDP service. Nothing is installed on the
-maintainer's Windows computer. Use synthetic credentials until release gates pass.
+20 October 2026, brought up to date on 28 December. This is an offline source plan
+and a disposable Linux/amd64 systemd/cgroup-v2 acceptance gate. It is not a signed
+package or a production deployment. `scripts/install.sh` writes the units of this
+plan and starts them (`INSTALL.md`); with remote desktops the plan has an RDP
+manager too. Nothing is installed on the maintainer's Windows computer. Use
+synthetic credentials until release gates pass.
 
 ## Plan and identities
 
@@ -11,8 +13,8 @@ Build `cmd/keybash`, `cmd/keybash-ssh-manager`, `cmd/keybash-ssh-worker`,
 `cmd/keybash-service-check`, and the offline `cmd/keybash-service-plan` from the
 same reviewed commit with the pinned toolchain. The worker must be static
 (`CGO_ENABLED=0`). Hash that exact worker image, not a path or a later rebuild.
-The plan command writes four public files to a NEW administrator-selected
-staging directory; it never installs files, creates accounts or starts services.
+The plan command writes eight public files, nine with remote desktops, to a NEW
+administrator-selected staging directory; it never installs files, creates accounts or starts services.
 Existing output refuses. Staging uses rooted, exclusive file creation.
 
 Example with illustrative **unused** numeric identities (verify that both names
@@ -44,14 +46,14 @@ explicit dedicated identity. A partial/invalid pair or gateway collision refuses
 
 ## Fixed layout and administrator steps
 
-The generated units expect the following operator-provisioned layout. This
-document is a source integration guide; an automatic installer, upgrade and
-rollback mechanism remains a separate gate.
+The generated units expect the following layout. `scripts/install.sh` makes it,
+`upgrade.sh` replaces the programs and puts them back if the new ones do not
+start, and `uninstall.sh` takes it away but for the data (`INSTALL.md`).
 
 | Path | Authority and contents |
 |---|---|
-| `/usr/local/libexec/keybash/` | Root-owned, non-writable by services; the four runtime executables, worker digest matching the generated manager unit |
-| `/etc/keybash/targets.json` | Root-owned public offline SSH-only catalog, non-writable by services; same snapshot loaded by gateway/manager |
+| `/usr/local/libexec/keybash/` | Root-owned, non-writable by services; the programs, five or with remote desktops eight, worker digest matching the generated manager unit |
+| `/etc/keybash/targets.json` | Root-owned public offline catalog, non-writable by services; same snapshot loaded by gateway/manager |
 | `/var/lib/keybash/` | Gateway-owned mode 0700 durable custody data |
 | `/etc/keybash/keys/` | Separate gateway-owned mode 0700 directory, mode 0600 `instance.key` |
 | `/etc/keybash/tls/` | Gateway-owned mode 0700 directory, operator-trusted `cert.pem` and mode 0600 `key.pem` |
@@ -100,9 +102,10 @@ Manager stop/loss stops the bound gateway. Control-group shutdown includes all
 descendants; existing manager parent-death and owned-process cancellation remain,
 and each manager ends what an ended Bubblewrap leaves (`SSH-MANAGER-LAB.md`).
 There is no automatic restart loop. Recovery/restart is an explicit operator
-operation. The listener stays trusted TLS 1.3 on **127.0.0.1:8443** with existing
-Host/Origin/MFA/owner/trust checks: reverse-proxy/public-origin support is not
-introduced, and exposing this port through an arbitrary proxy is not supported.
+operation. The listener is TLS 1.3 on **127.0.0.1:8443**, with every Host, Origin,
+MFA and permission check, unless the plan names an address and the networks it
+admits (`LAN-INGRESS.md`). A gate in front of it is named with `--gate` (ADR
+0029); an unnamed one is only another client.
 
 ## Aggregate kernel policy
 
@@ -113,7 +116,7 @@ memory 256–1048576 MiB and tasks 128–32768. They are finite engineering rang
 not measured hardware recommendations or a promise of 128 active SSH sessions.
 Configure admission capacity separately through the shared catalog.
 
-Every service ExecStartPre checks actual cgroup-v2 membership and kernel
+The gateway and the managers check, in ExecStartPre, actual cgroup-v2 membership and kernel
 `cpu.max`, `memory.max`, `memory.swap.max`, and `pids.max` at the common parent,
 including exact intended values. Missing controllers/files, unlimited/mismatched
 values or wrong ancestry refuse before the application/socket starts. It is a
@@ -162,9 +165,8 @@ and restrictive mutations must fail intended assertions, then sources restore
 and affected gates rerun. The other actual SSH/native RDP/browser/race/fuzz and
 signing/analysis gates stay required. See `VERIFICATION.md` for executed evidence.
 
-Production RDP service/clipboard, public TLS ingress, tested runtime packaging,
-fresh-host installer/upgrade/restore, load/VM/browser sizing and independent
-review of an exact candidate remain gates. This is maintainer-tested integration,
+Load, VM and browser sizing, public internet ingress and independent review of an
+exact candidate remain gates. This is maintainer-tested integration,
 not an independent audit or authorization to deploy real credentials.
 
 Primary references: [systemd resource controls](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html),

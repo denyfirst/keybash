@@ -1,5 +1,10 @@
 # Foundation verification
 
+This is a log of evidence from 13 to 20 October 2026, the newest of it mostly
+first. Each part describes the code of its day: what it says is missing may be built
+since, and what it names may be gone. Evidence since then is in each decision's
+"Tests" (`adr/`), in `SECURITY-INVARIANTS.md` and in the pull requests.
+
 ## Source systemd services and aggregate kernel boundary — 2026-10-20
 
 `LINUX-SERVICE-LAB.md` records the exact layout, source-only plan, identities,
@@ -648,8 +653,8 @@ actionlint. Analysis module versions were inspected and match CI pins.
 Linux/macOS/Windows vet and build are also run. Linux race evidence comes from
 CI because the local Windows environment is not the release environment.
 
-The pinned toolchain is Go 1.26.9. The runtime module has no third-party
-requirements. This does not pre-approve future SSH/RDP or crypto dependencies.
+The toolchain was then pinned to Go 1.26.9, and the runtime module had no
+third-party requirements. This does not pre-approve future SSH/RDP or crypto dependencies.
 
 ## Deliberate behavioral mutations
 

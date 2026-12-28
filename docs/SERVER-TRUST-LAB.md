@@ -1,5 +1,13 @@
 # Operator-configured server identity review
 
+> **Since 24 November 2026 (ADR 0010) this is a record.** People no longer create
+> or approve connections. An administrator adds a server on the Servers page,
+> while Keybash runs, and confirms its identity there once; every session checks
+> that pin (`INSTALL.md`, `adr/0005-web-managed-servers.md`,
+> `adr/0010-server-accounts.md`). The owner's decisions below, their review
+> dialog, their limits and their tests are history. The formats of a fingerprint,
+> what the pin covers, and that a changed server gets no password still hold.
+
 19 October 2026. The owned loopback lab now requires an explicit owner decision
 before creating or reapproving an SSH/RDP connection. This adds a user interface
 for reviewing the existing trusted operator catalog. Installing that catalog,

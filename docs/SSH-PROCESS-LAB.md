@@ -4,9 +4,9 @@
 amd64 worker. It is a privileged **laboratory manager**, not a root web gateway,
 installer, production service or authorization for real credentials. The
 custody-only CLI stays unchanged. A later source slice adds an authenticated
-manager for an unprivileged gateway: see `SSH-MANAGER-LAB.md`. Operator
-target/trust configuration and UI, packaging and independent
-candidate audit remain required. Porch and Rootwell are untouched.
+manager for an unprivileged gateway: see `SSH-MANAGER-LAB.md`. An installed
+Keybash runs the worker through that manager (`INSTALL.md`); an independent
+candidate audit remains required. Porch and Rootwell are untouched.
 
 ## Admission and custody
 
@@ -71,7 +71,8 @@ The fixed bwrap invocation creates private mount/network/PID/IPC/UTS namespaces,
 an empty network namespace and a read-only root. It mounts only the approved
 worker, setpriv, three required runtime libraries, proc and minimal dev. No home,
 DB/control path, Docker socket, general /usr tree or host shell is mounted.
-Trusted setpriv drops to real host UID/GID 65534, clears supplementary groups,
+Trusted setpriv drops to the worker identity root chose, 65534 when none is given
+as in this lab, clears supplementary groups,
 every capability set and enables no-new-privileges **before Go worker startup**.
 This avoids doing per-thread privilege changes in a running Go process.
 
@@ -93,14 +94,14 @@ socket probe before reading credentials. Unsupported sandbox conditions refuse.
 Core/file output is limited to zero; descriptors to 64, CPU to 60 seconds and
 process/thread RLIMIT_NPROC to 1024 for that real UID, which desktops share
 (the slice's TasksMax is the tighter bound). Runtime GOMAXPROCS=2 and
-GOMEMLIMIT=64MiB are hints, not a hard process-memory ceiling. Aggregate cgroup
-quotas and a dedicated per-installation service identity remain gates; shared
-UID 65534 and a privileged manager are for this isolated laboratory only.
+GOMEMLIMIT=64MiB are hints, not a hard process-memory ceiling. The installed units
+add aggregate cgroup limits and an identity of the worker's own
+(`LINUX-SERVICE-LAB.md`); the shared UID 65534 is for this laboratory only.
 
 ## IPC and lifetime
 
 Binary frames carry a one-byte type and a four-byte length checked before
-allocation. Startup is at most 1024 bytes, terminal input 32 KiB, resize eight
+allocation. Startup is at most 12 KiB, terminal input 32 KiB, resize eight
 bytes, and output chunks 8192 bytes. Only one startup is accepted; input and
 resize cannot change connection parameters. Two output queues per stream are
 bounded to two chunks each. There is no lifetime output total: bounded frames,

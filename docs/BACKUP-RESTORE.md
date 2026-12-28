@@ -110,7 +110,7 @@ installation's recovery code (`KB1-…`); without it no copy opens.
    ```
 
 3. Give each person the setup code printed for them. Everyone sets up their
-   phone again; passwords stay.
+   phone again, and adds their passkeys again; passwords stay.
 
 Restore refuses a copy that does not open with that key, one changed by even a
 byte, and a directory that already holds a database. Pointing an installed
@@ -131,23 +131,26 @@ database's exclusive lock, so the service is stopped while `backup` or
 
 ## What a backup is
 
-A logical copy of every custody namespace (state, accounts, name index,
-servers, their accounts, and each account's chosen look), read in one
-transaction. Before anything is written, every record is read as the service
+A logical copy of every custody namespace, read in one transaction: the state,
+the people's accounts and their name index, the servers, the accounts on them,
+each person's chosen look, the Activity record, the requests for access, and the
+installation's settings, with the alert channels' secrets and Keybash's own
+certificate among them. Before anything is written, every record is read as the service
 would read it: the state's tag, each account, one name-index entry per
-account, each look under its own account's name, each server, and each
-server account under its own listed server, with a name of its own there and
-only people who exist and are not auditors, within the write quotas (256
-accounts, 256 servers, 16 accounts per server and 2048 overall, one look per
-account). A store holding any other namespace, a nested one, a record that does
+account, each look under its own account's name, each server, each server
+account on listed servers only, with a name of its own on each and only people
+who exist and are not auditors, and each entry, request and setting, within the
+write quotas (256 accounts, 256 servers, 16 accounts per server and 2048 overall,
+one look per account). A store holding any other namespace, a nested one, a record that does
 not read, or anything earlier versions kept for the personal path (ADR 0010)
 is refused rather than backed up in part.
 
 A backup taken by an earlier version still restores. Its personal keys,
 passwords and connections and its shared credentials are read past and
 dropped, and its servers' access lists are erased, in the restore's own
-transaction; the restored instance then has servers and people but no
-accounts on them until an administrator adds some.
+transaction. Server accounts an earlier version kept under one server become
+accounts on that server (ADR 0018). A copy from before server accounts has
+servers and people but no accounts on them until an administrator adds some.
 
 The copy is sealed with AES-256-GCM (random nonce) under a key derived from the
 instance key by HKDF for that one file (a random 32-byte salt). The header,
@@ -181,8 +184,9 @@ transaction. On any refusal the new file is removed; an existing database is
 never touched. The restored instance keeps its instance ID, so the same key
 opens it.
 
-Every account's TOTP seed and recovery codes are cleared and a fresh one-time
-setup code is issued, exactly as `account-recover --lost-mfa` does. An old
+Every account's TOTP seed, recovery codes and passkeys are cleared, its
+"Passkeys only" is turned off, and a fresh one-time setup code is issued, exactly
+as `account-recover --lost-mfa` does. An old
 backup would otherwise bring back recovery codes used since it was made, or a
 factor that was replaced because it leaked. Passwords are kept; enrolling again
 needs the password and the setup code together. Users delete the old Keybash

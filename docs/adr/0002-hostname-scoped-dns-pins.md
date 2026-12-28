@@ -40,16 +40,16 @@ A multi-address name with one unapproved address is refused even if another
 address would be usable. The eventual UI must make this decision understandable
 without teaching users to disable verification. Pins are trusted configuration,
 not an authorization system; callers cannot obtain policy or pin selection from
-an unchecked user request. The future session manager owns policy revocation.
+an unchecked user request. The gateway owns policy revocation.
 
 The resolver is installation infrastructure, not an isolated network worker.
 One API lookup can involve A/AAAA queries, caching, hosts files, or CNAMEs;
 the claim is one logical lookup and no hostname re-resolution by the TCP dial.
 Timeout handling relies on the standard resolver honoring context. Established
-connections outlive the setup context and need later session lifecycle rules.
+connections outlive the setup context; the gateway ends them with the session.
 
-guacd does not use this Go connection. Before adopting it, a separate enforced
-literal-target/egress path and RDP identity behavior must be demonstrated.
+guacd, which did not use this Go connection, was not kept (ADR 0008). Keybash's
+RDP proxy gets a connection this guard made.
 
 ## Evidence and references
 

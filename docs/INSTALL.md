@@ -294,8 +294,8 @@ If the new files are not right, Installation says why, and Keybash goes on
 with the certificate it has. Put the right ones there before Keybash restarts:
 it reads the files again then, and does not start with a pair that does not
 fit. `journalctl -u keybash-gateway` says the same. There are two exceptions.
-With a certificate that has ended Keybash starts, and browsers judge it. With
-one an administrator gave it on Installation it starts whatever the files hold.
+With a certificate that has ended, or is not valid yet, Keybash starts, and
+browsers judge it. With one an administrator gave it on Installation it starts whatever the files hold.
 
 If the certificate has ended already, the same steps bring Keybash back: they
 need only the server's console or SSH.
@@ -336,7 +336,7 @@ against the server's clock, one 30-second step either way. When the server's
 clock is off by a minute or more, every right code is refused; between 30
 seconds and a minute, some are. The refusal on the page then says how far
 the server's clock is from the device's, and which way (`GUIDE.md`,
-"Account").
+"Your account").
 
 Keep the clock set from the network. `timedatectl` shows
 `System clock synchronized: yes`, and `timedatectl timesync-status` shows the
@@ -463,15 +463,19 @@ server:
 
 A server may have several accounts, up to 16, each with its own people: for
 example `deploy` for most people and `root` for one. Each account's card
-shows who signs in with it (**Change who**) and, for a key, its state: **Not
-set up yet** until the key has opened a session, then **Set up**. Its key
-action follows the state: **Put the key on the server** shows the line again;
+shows who signs in with it and, for a key, its state: **Not set up yet** until
+the key has opened a session, then **Set up**. Until then, **Put the key on the
+server** shows the line again. **Take off** takes the account off this server;
+**Remove** is there instead when it is on no other.
+
+**Edit** opens the account's own page. There, **Change who** chooses its people.
 **Replace key** makes a new key that waits beside the current one, and
 **Switch to the new key** shows the new line, then **Use the new key** once
 it is on the server (or **Discard the new key**). A password account has
-**Change password** instead. **Remove** is at the end of each card. Taking
-someone off an account, or removing it, ends their open sessions through it
-at once. When the server refuses an account's key, its session page says so
+**Change password** instead.
+
+Taking someone off an account, or removing it, ends their open sessions through
+it at once. When the server refuses an account's key, its session page says so
 ("its line is not on the server yet, or there is no such account there")
 rather than only that the session closed; a refused password says the same
 of the name or password.
@@ -499,9 +503,10 @@ A Windows desktop (**Desktop (RDP)**, on an installation built with
 
 On a server's page, its identity card has **Check identity** (accept a new
 host key or certificate, for example after a reinstall, in the same way; open
-sessions end, and new ones use it). Under **This server** are **Rename**, a
-picture of what runs on it (**Choose**), and **Remove server** (open sessions
-end, and its accounts go with it).
+sessions end, and new ones use it). Under **Settings** are its name and address
+(**Edit**), a picture of what runs on it, its folder, file transfer (SSH servers)
+and **Remove server** (open sessions end, and an account on no other server goes
+with it).
 
 The page adds servers only inside the gateway's target networks
 (`--target-networks`, set at install or with `upgrade.sh`); a server added
@@ -533,8 +538,9 @@ Services on the server; Windows then makes one.
 ### When a desktop ends as "refused"
 
 Keybash ended the desktop because the browser or Windows sent something it
-does not accept. The page says only "refused"; the gateway's journal says
-which side sent what, in one line per desktop, as root:
+does not accept. The page says only that Keybash ended the session because the
+server sent something it does not accept; the gateway's journal says which side
+sent what, in one line per desktop, as root:
 
 ```sh
 journalctl -u keybash-gateway | grep 'desktop refused'

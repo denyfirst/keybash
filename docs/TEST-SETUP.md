@@ -26,8 +26,9 @@ manual steps below stay to explain and check what those scripts do.
   checks.
 
 Keep only test data on the targets. The RDP clipboard test does not cover
-files, images, printers, disks or audio. No particular Windows version or
-keyboard matrix has been confirmed on a VM in this repository yet.
+files, images, printers, disks or audio. Windows Server 2025 has been tried on a
+test VM (`BROWSER-RDP-LAB.md`); no other Windows version and no keyboard matrix
+has.
 
 ## Preparing the source
 
@@ -139,7 +140,8 @@ these already exist; never write over an existing Keybash or another product:
 - `/var/lib/keybash`
 - the `keybash-gateway` and `keybash-worker` accounts, and the UIDs and GIDs
   you choose
-- `keybash*.service`, `keybash.slice` and `/run/keybash*-manager`
+- `keybash*.service`, `keybash*.socket`, `keybash.slice`,
+  `/run/keybash*-manager`, `/run/keybash-updates` and `/run/keybash-alerts`
 
 Copy every `keybash*` Go program from the stage to
 `/usr/local/libexec/keybash/`, root-owned with no group or world write, and
@@ -161,13 +163,18 @@ runtime_digest=$(/usr/local/libexec/keybash/keybash-rdp-inventory /usr/local/lib
 /usr/local/libexec/keybash/keybash-service-plan --gateway-uid=65533 --gateway-gid=65533 \
   --worker-uid=65531 --worker-gid=65531 --worker-digest="$ssh_digest" \
   --rdp-worker-digest="$rdp_digest" --rdp-runtime-digest="$runtime_digest" \
+  --target-networks=10.91.0.0/24 \
   --cpu-percent=200 --memory-mib=1024 --tasks=512 --output="$(pwd)/test-stage/units"
 ```
 
-The plan only creates new staging files. Review the five files first.
-`keybash.conf` is the sysusers policy: put it at `/etc/sysusers.d/keybash.conf`
-and the four units in `/etc/systemd/system/`, root-owned, mode 0644. Create the
-accounts with `systemd-sysusers /etc/sysusers.d/keybash.conf`.
+`--target-networks` names the networks your targets are in, here the example's.
+The kernel refuses the gateway every other address; without it the plan sets no
+such limit, and `scripts/install.sh` refuses a plan like that.
+
+The plan only creates new staging files. Review the nine files first.
+`keybash.conf` is the sysusers policy: put it at `/etc/sysusers.d/keybash.conf`,
+and the eight units (the slice, five services and two sockets) in
+`/etc/systemd/system/`, root-owned, mode 0644. Create the accounts with `systemd-sysusers /etc/sysusers.d/keybash.conf`.
 
 `/var/lib/keybash`, `/etc/keybash/keys` and `/etc/keybash/tls` are separate
 gateway-owned 0700 directories. The catalog `/etc/keybash/targets.json` is a
@@ -179,9 +186,10 @@ different file from the catalog and the TLS private key.
 sudo /usr/local/libexec/keybash/keybash check-targets --config=/etc/keybash/targets.json
 sudo -u keybash-gateway /usr/local/libexec/keybash/keybash init \
   --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key
-sudo systemd-analyze verify /etc/systemd/system/keybash*.service /etc/systemd/system/keybash.slice
+sudo systemd-analyze verify /etc/systemd/system/keybash*.service /etc/systemd/system/keybash*.socket \
+  /etc/systemd/system/keybash.slice
 sudo systemctl daemon-reload
-sudo systemctl start keybash-gateway.service
+sudo systemctl start keybash-updates.socket keybash-alerts.socket keybash-gateway.service
 ```
 
 `init` shows a one-time bootstrap secret. Take it in a private local terminal
@@ -203,8 +211,9 @@ with the trusted test HTTPS. Then go through, in order:
 1. the bootstrap;
 2. a separate sign-in password;
 3. MFA and the recovery codes;
-4. importing a test SSH key or password;
-5. a connection, confirming the server's full fingerprint separately;
+4. adding a server, comparing its full fingerprint on its own screen;
+5. adding an account on it, with a key Keybash makes or a password you type, and
+   putting yourself on it;
 6. Connect.
 
 If there is a status or stale-trust error, fix the certificate, the address or
@@ -218,7 +227,8 @@ accepted; other connections are closed before TLS. Details: `LAN-INGRESS.md`.
 
 1. The gateway certificate's SAN holds the name (`DNS:keybash.lan`) or address
    (`IP:192.168.1.10`) browsers will use. If the certificate does not cover
-   that name, or has expired, the service does not start.
+   that name, the service does not start. One that has ended is served all the
+   same, and browsers judge it.
 2. Instead of `--listen 127.0.0.1:8443`, give the service:
    ```sh
    --listen 192.168.1.10:8443 --allow-from 192.168.1.0/24 --server-name keybash.lan
@@ -238,31 +248,33 @@ Check these tasks and write down the expected and the actual result:
 1. In SSH: Unicode, Ctrl+C, the arrows, vim and nano, PTY resize, and the
    review of a multi-line paste.
 2. On Windows, open Notepad and send non-Latin text, an emoji and a newline in
-   both directions. After a remote copy, use Keybash's **Copy** button. The
-   local clipboard must not change by itself.
+   both directions. After Ctrl+C on the desktop, the text is on this computer's
+   clipboard too. After a copy made any other way, use Keybash's **Copy**
+   button; the local clipboard must not change by itself.
 3. Refuse the clipboard permission; copy and paste must still work through the
    text panel. A paste must not add an Enter. Files and HTML must not pass as a
    channel.
 4. Check 1280×720 and full screen. If the server does not support display
    updates, the remote size shown does not change until it is confirmed; there
    is no hidden reconnect or password retry.
-5. Sign-out, deleting a credential or connection, and stopping a manager cut
-   an active session. A new sign-in does not resume the old session by itself.
-6. A wrong password, a changed host key or certificate, and another owner's
-   resources are refused. Never test these with real credentials.
+5. Sign-out, removing the account or the server, and stopping a manager cut an
+   active session. A new sign-in does not resume the old session by itself.
+6. A wrong password, a changed host key or certificate, and a server whose
+   accounts do not list you are refused. Never test these with real credentials.
 
 The source test flow has no lifetime output limit:
-- Native output, instructions and pixel work are paced by a per-second budget.
-  Going over it slows the session down rather than closing it.
-- There are limits of 32 KiB of text and 128 clipboard operations in each
-  direction (one returns each second), and 4 resizes a second.
+- What a browser sends to a desktop is paced at 2048 messages and 256 KiB a
+  second; going over it slows the desktop down rather than closing it. A terminal
+  takes 512 messages and 256 KiB of input a second, and going over that ends it.
+- There are limits of 32 KiB of text and 128 clipboard transfers in each
+  direction (one returns each second).
 - Session, CPU, RAM and task limits are finite.
 - Long daily sessions and a wide browser and Windows matrix have not been
   measured.
 - Running out of resources can close an active session too.
 
 After the test, stop the services with
-`systemctl stop keybash-gateway keybash-ssh-manager keybash-rdp-manager`, and
-keep or delete the disposable VMs as your snapshot policy says. Before
-production, restore and upgrade, sizing, public ingress and an independent
-audit of an exact candidate must each be completed.
+`systemctl stop keybash-gateway keybash-ssh-manager keybash-rdp-manager
+keybash-updates.socket keybash-alerts.socket`, and keep or delete the disposable VMs as your snapshot policy says. Before
+production, sizing, public ingress and an independent audit of an exact candidate
+must each be completed.

@@ -37,11 +37,11 @@ const MAX_SVC_MESSAGE: u32 = 16 * 1024 * 1024;
 
 /// The most a side may have the other gather for one message that comes in
 /// parts: the whole a dynamic channel message declares in its first part, or
-/// the fast-path fragments sent so far. The browser's IronRDP bounds neither
-/// at the pinned commit, so without this a hostile Windows server could fill
-/// the page's memory by never finishing one. The largest desktop's picture,
-/// full HD at 200%, is 32 MiB with no compression at all; 64 MiB is also what
-/// IronRDP takes for a dynamic channel message after the pin (its #2593).
+/// the fast-path fragments sent so far. The browser's IronRDP bounds only the
+/// first of the two, so without this a hostile Windows server could fill the
+/// page's memory by never finishing one. The largest desktop's picture, full
+/// HD at 200%, is 32 MiB with no compression at all; 64 MiB is also what
+/// IronRDP takes for a dynamic channel message (its #2593).
 pub const MAX_GATHERED: usize = 64 * 1024 * 1024;
 
 // Static virtual channel chunk flags (MS-RDPBCGR 2.2.6.1.1).

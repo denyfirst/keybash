@@ -147,9 +147,9 @@ the same power, so their reach needs a limit the gateway cannot lift.
     person connecting is told no password was sent. Since 28 December Activity
     and an alert say it too (ADR 0024). What was read is kept in memory only and
     changes no server's record.
-  - After an administrator accepts a new certificate, each person still accepts
-    it once on their own connection. A compromised administrator account could
-    otherwise point someone's stored password at another machine.
+  - After an administrator accepts a new certificate, everyone on the server's
+    accounts can connect again; since ADR 0010 nobody else accepts it. What a
+    compromised administrator account could do with that is under "Consequences".
 - **Moving a server,** decided on 2026-12-04: a server at a literal address
   moves to another address or port inside the target networks without being
   added again. Its accounts, the people on them, its folder and its record
@@ -176,7 +176,7 @@ the same power, so their reach needs a limit the gateway cannot lift.
   - The store refuses a move computed against an identity that changed
     meanwhile, one to where another listed server answers, and an unchecked
     identity for anything but an administrator's own RDP server.
-- Next: **D**.
+- **D** was decided as ADR 0009, then replaced by ADR 0010, which is built.
 
 ## Consequences
 
@@ -185,19 +185,18 @@ the same power, so their reach needs a limit the gateway cannot lift.
   or the internet.
 - A compromised administrator account can add servers inside the target
   networks and connect to them with credentials it holds. The fresh phone
-  code, the kernel boundary and the audit record (planned) limit and record
-  that. It still cannot read other people's secrets.
+  code, the kernel boundary and Activity (ADR 0012) limit and record that. It still cannot read other people's secrets.
 - With its phone code, such an account can already put itself on any server
   account and connect. Moving a server to a different identity adds one
   thing: a host it controls inside the target networks can be pinned as the
   server, and then receives the passwords sent through that server's password
   accounts. A key account's key never leaves the gateway, and its signature is
   bound to one session. The move needs a fresh factor and is recorded with the
-  new fingerprint. Whether a move to a different identity, like putting oneself
-  on an account, should need a second administrator is for the approvers
-  decision.
-- The access lists and server changes are written to the audit record once
-  that exists; until then they are visible on the Servers page only.
+  new fingerprint. ADR 0019 asked whether a move to a different identity, like
+  putting oneself on an account, should need a second administrator: it was built,
+  and removed before any release.
+- Changes to servers and to who is on their accounts are written to Activity
+  (ADR 0012).
 - Each phase is merged only with success, refusal, malformed-input and abuse
   tests, and with sabotage in both directions:
   - A: unit rendering and a real systemd install that cannot reach an

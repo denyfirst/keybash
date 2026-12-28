@@ -394,8 +394,7 @@ Building Part 2 settled these details, within the decision above:
 
 - More than one approval for one request.
 - Asking for an account one is not on May ask for.
-- Alerts outside Keybash when a request waits: the next roadmap item adds
-  them.
+- Alerts outside Keybash when a request waits: ADR 0024 added them.
 - A request for only some of an account's servers.
 - Approving from outside Keybash, by mail or chat.
 
@@ -449,8 +448,8 @@ Following `ENGINEERING.md`, with sabotage both ways:
   like anyone, and never approves their own request.
 - The reason is typed by people and kept as typed (shown escaped). Someone
   could still type a secret there despite the warning.
-- Until alerts exist, a request is answered only as fast as an approver
-  opens Keybash.
+- Where no alert channel is set up (ADR 0024), a request is answered only as
+  fast as an approver opens Keybash.
 
 ## Build order
 
@@ -499,8 +498,8 @@ account's page that repeated the marks on that page's people.
   auditors, the rules. The Answered list is gone. An answered, withdrawn,
   expired or ended request leaves the page, and `GET /api/requests` no
   longer sends it, nor a denial's reason or who ended an access. Activity
-  keeps every request and its answer for good, in its Requests tab, and
-  Requests links there for those who read Activity.
+  keeps every request and its answer as long as its other entries, a year at
+  most, in its Requests tab, and Requests links there for those who read Activity.
 - **Approvers still do not read Activity.** It shows people, servers and
   command lines, which approving does not need. An approver sees what waits
   for them and the access they gave that is still running. What they

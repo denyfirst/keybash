@@ -165,10 +165,11 @@ jobs:
         run: |
           set -eu
           go vet ./...
-          # internal/identity alone takes two to five minutes under -race: every
-          # fixture account is hashed with Argon2 at its production cost, which
-          # tests do not lower. Ten minutes still stops a hang.
-          go test -race -shuffle=on -count=1 -timeout=10m ./...
+          # internal/identity alone takes five to eight minutes under -race, as
+          # fast as the runner is: every fixture account is hashed with Argon2
+          # at its production cost, which tests do not lower. Twenty minutes
+          # still stops a hang.
+          go test -race -shuffle=on -count=1 -timeout=20m ./...
           go test -tags=browserlab -race -run='^TestBrowserPasswordLogin$' -timeout=90s ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserDurableCustody$' -timeout=2m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserPageKey$' -timeout=2m ./internal/identity

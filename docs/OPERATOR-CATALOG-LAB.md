@@ -2,13 +2,15 @@
 
 19 October 2026. The operator can now supply the immutable target catalog as
 bounded JSON. `keybash check-targets --config /absolute/path/targets.json`
-performs offline validation and prints only a count. It opens no database,
-listener, DNS lookup, target TCP stream or worker. No dependency changes.
+performs offline validation and prints how many servers it holds, the capacity,
+and any server that cannot be used now. It opens no database, listener, DNS
+lookup, target TCP stream or worker. No dependency changes.
 
 Since 6 November 2026 servers are managed on the Servers page. The file is
 optional: its servers move into that page once, at the first start of the
 gateway (`INSTALL.md`, `adr/0005-web-managed-servers.md`), and it is still read
-for its protected networks and capacity.
+for its protected networks and capacity. Owners' decisions about a server, which
+the text below names, ended with ADR 0010; what is said of the file still holds.
 
 ## Schema and authority
 
@@ -72,8 +74,8 @@ certificate against one. An RDP server at a literal address is added on the
 Servers page instead, where an administrator compares its exact certificate on
 its own screen (ADR 0003).
 
-`protected_networks` is mandatory and nonempty to require an explicit deployment
-decision. The operator must actually list database/control/host infrastructure
+`protected_networks` is mandatory, and may be an empty list: the target networks
+named at the install bound what can be reached (`INSTALL.md`). The operator must actually list database/control/host infrastructure
 and custom translation ranges: the program cannot infer or prove completeness.
 Protected ranges override every target approval. Existing loopback, link-local,
 metadata, non-unicast and unsupported translation/tunnel exclusions stay in
@@ -101,9 +103,8 @@ gateway can read public metadata but cannot change the root-owned catalog.
 
 `ParseCatalog` is a portable internal validator, not a file-authority API. Runtime
 commands use the checked `LoadCatalog` path. Neither the browser nor a stored
-connection can call it or replace a running catalog. Restart is required;
-existing in-memory sessions/leases die and stored owner decisions are checked
-against the new host/port/IP/key snapshot before reuse.
+connection can call it or replace a running catalog. Restart is required, and
+existing in-memory sessions and leases die with it.
 
 ## Explicit SSH-only integration command
 
@@ -115,10 +116,12 @@ keybash serve-ssh-lab --data /private/data --key-file /separate/instance.key \
   --config /operator/targets.json --ssh-manager /run/keybash/ssh-manager.sock
 ```
 
-This is an integration entry point, not an installer or production release.
-It requires Linux/amd64, a nonroot gateway UID other than reserved worker UID
-65534, a nonroot primary GID, private existing custody paths, numeric loopback
-TLS and an entirely SSH catalog. A missing/invalid catalog or any RDP entry
+This is an integration entry point, not an installer or production release. An
+installed gateway runs it, or `serve-remote-lab` with `--rdp-manager`, which opens
+desktops too (`LINUX-SERVICE-LAB.md`). It requires Linux/amd64, a nonroot gateway
+UID other than reserved worker UID 65534, a nonroot primary GID, private existing
+custody paths, a numeric TLS address, loopback unless `--allow-from` is given
+(`LAN-INGRESS.md`), and an entirely SSH catalog. A missing/invalid catalog or any RDP entry
 refuses the whole command before custody open. There is no in-process SSH
 fallback and no native RDP launcher. The configured root manager still checks
 the exact gateway UID/primary GID; the gateway checks the socket/root peer,
@@ -127,8 +130,8 @@ The manager socket is validated on launch; HTTPS readiness alone does not
 prove a worker or remote server is available. Existing manager image/hash,
 namespace, descriptor and cancellation checks remain mandatory.
 
-Login/MFA/owner checks, a ready MFA session for trust decisions bound to the catalog pin, one-use lease, guarded
-DNS/TCP and logout/revocation remain unchanged. SIGINT/SIGTERM close the lab
+Login, MFA and permission checks, the one-use lease, guarded DNS/TCP and
+logout/revocation remain unchanged. SIGINT/SIGTERM close the lab
 and shut down HTTPS; credentials/configuration contents are never logged.
 Use synthetic credentials until installation, recovery and independent review
 gates pass. This change installs or runs no service on the maintainer machine.
@@ -146,8 +149,6 @@ SIGTERM. Its target is synthetic and never dialed. Actual SSH/manager/native
 RDP/browser tests remain separate required gates; the CLI test does not claim
 an actual end-to-end remote connection through this new entry point.
 
-Installed service units/dedicated identities, aggregate cgroups, production
-RDP launcher and clipboard, non-loopback trusted TLS ingress, backup/restore,
-real VM/browser matrix, packaging/upgrades and independent review of an exact
-release candidate remain gates. Passing CI and maintainer self-review are not
+A real server and browser matrix and independent review of an exact release
+candidate remain gates (`STATUS.md`). Passing CI and maintainer self-review are not
 an independent audit or permission to deploy/use production credentials.

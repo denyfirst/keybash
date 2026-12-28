@@ -156,8 +156,8 @@ The maintainer's own sketch:
 - On its first start, this version turns each account into an account on that
   one server. It keeps the same ID, secret, people, terms and record of who
   set it. Nobody loses access, and no session needs anything new.
-- A backup from an earlier version restores and is turned the same way at the
-  next start.
+- A backup from an earlier version restores and is turned the same way in the
+  restore itself.
 
 ### Domain accounts and Active Directory, later
 
@@ -178,9 +178,9 @@ The maintainer's own sketch:
 
 - Changing passwords on the servers themselves (rotation).
 - An SSH certificate authority, which would need no line per account at all.
-- Approvals (the approvers ADR, next).
-- The Servers list view, which comes before the approvers. Its rows and those
-  of Accounts are the same design.
+- Approvals: ADR 0019, built since.
+- The Servers list view, built since. Its rows and those of Accounts are the same
+  design.
 
 ## Tests
 
@@ -220,7 +220,8 @@ Following `ENGINEERING.md`, with sabotage both ways:
   itself on any account and connect (ADR 0005). This decision adds no way for
   it to read a password it does not know. Moving a server to a different
   identity still is one (ADR 0005). The same proof, typing the password
-  again, could close it; the approvers decision takes that up.
+  again, could close it; ADR 0019 took it up with a second administrator, which was
+  not kept.
 - A key account's line left on a server it was taken off still accepts that
   key until someone deletes it. Only Keybash holds the key, and replacing the
   key ends that too.

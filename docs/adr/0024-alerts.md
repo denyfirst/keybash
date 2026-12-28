@@ -47,11 +47,11 @@ set up.
 - **Security:**
   - the right password of a person who uses Passkeys only was refused;
   - a passkey's counter went back, which suggests a copy;
-  - ten refused sign-ins or more in one ten-minute group, for one person or
-    from one address (Activity already groups them so);
+  - ten refused sign-ins or more in one ten-minute group, for one person from
+    one address (Activity already groups them so);
   - a session ended because the server showed another identity;
-  - someone became an administrator: invited as one, made one, or added on
-    the server's console;
+  - someone became an administrator: invited as one, or made one (on the
+    server's console that is a recovery, next);
   - an account was recovered on the console, or a backup restored.
 - **Requests:** a request for access waits for an answer.
 - **Health:**

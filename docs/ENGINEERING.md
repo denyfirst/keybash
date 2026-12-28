@@ -50,11 +50,11 @@ itself. Key rotation requires authorization by an already trusted key.
 
 ## Gates
 
-The initial implementation pins the Go toolchain in `go.mod`. Formatting,
-module cleanliness, vet, shuffled tests, build, Linux race tests, staticcheck,
-gosec, govulncheck, actionlint, and invariant citations are CI gates. Linux,
-macOS, and Windows compilation is checked; this does not promise a Windows or
-macOS deployment package. The first deployment target remains Linux.
+`go.mod` pins the Go toolchain. Formatting, module cleanliness, vet, shuffled
+tests, build, Linux race tests, staticcheck, gosec, govulncheck, actionlint, and
+invariant citations are CI gates. Linux, macOS, and Windows compilation is
+checked; this does not promise a Windows or macOS deployment package. Keybash is
+deployed on Linux.
 
 "Build and test", the name `main` requires, waits for the jobs that run at the
 same time: the services and desktops on a real systemd, the tests with the
@@ -81,27 +81,25 @@ Local PowerShell entry point: `./scripts/check.ps1`. CI tool versions are
 listed in `.github/workflows/ci.yml`; local analysis uses those versions.
 Diagnostic and mutation outputs belong outside the tracked repository.
 
-No third-party GitHub actions run in the initial workflow. Private checkout
+No workflow runs a GitHub action, of a third party or of GitHub's own. The checkout
 uses the job's short-lived, read-only GitHub token without persisting it in
 Git config. Untrusted PR code receives no signing or production secrets.
 
 ## Dependencies
 
-The target guard uses the Go standard library. SSH adopts the pinned dependency
-reviewed in `DEPENDENCIES.md`. The browser lab also adopts the reviewed local
-xterm and WebSocket packages, with PTY tooling confined to tests. Desktops run
+The target guard uses the Go standard library. SSH uses the pinned dependency
+reviewed in `DEPENDENCIES.md`, and the terminal page the reviewed local xterm and
+WebSocket packages, with PTY tooling confined to tests. Desktops run
 IronRDP (pinned commit plus the patches in `ironrdp/`) in the browser and
 Keybash's RDP proxy on the server; `DEPENDENCIES.md` records their review and
 `NATIVE-RDP-LAB.md` the native lab. The native success/refusal/mutation gate
-is required on every CI run. The password
-identity lab uses the reviewed Argon2id package from the existing pinned crypto
-module. Durable custody adopts the reviewed bbolt/OTP modules and standard Go
-envelope encryption; see `DEPENDENCIES.md` and `CUSTODY-LAB.md`. The
-credential-free RDP experiments add no dependency; their TLS probe cannot
-authorize another connection or stand in for native worker isolation.
+is required on every CI run. Sign-in uses the reviewed Argon2id package from the
+same pinned crypto module. The database is the reviewed bbolt module with
+envelope encryption from Go's standard library; see `DEPENDENCIES.md` and
+`CUSTODY-LAB.md`.
 Each adoption needs a review of maintenance, license, transitive dependencies,
-vulnerabilities, parser limits, and update policy. Runtime assets will be
-bundled and locally served; external CDN and telemetry are not required.
+vulnerabilities, parser limits, and update policy. Runtime assets are bundled and
+served locally; there is no external CDN and no telemetry.
 
 ## Releases
 

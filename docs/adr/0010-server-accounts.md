@@ -100,14 +100,14 @@ The maintainer decided on 2026-11-24:
   Nobody reaches a server again until an administrator sets up its
   accounts. Nothing is carried over: there are no users yet (maintainer,
   2026-11-18).
-- The erased records were sealed under the instance key. The database may
-  keep their freed pages until it is rewritten, still sealed.
+- The erased records were sealed under the instance key. Since ADR 0035 their
+  freed pages are overwritten with zeros too.
 - The credentials namespace itself stays, empty. An earlier binary, put back
   without a restore, then still opens the database and finds no personal
   records.
 - A backup taken by an earlier version still restores. The erased
-  namespaces are skipped, and the old access lists are erased on the next
-  start.
+  namespaces are skipped, and the old access lists are erased in the restore
+  itself.
 
 ### Pages
 
@@ -143,8 +143,8 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - A password was typed by a person, who therefore knows it. Only a key made
   here is unknown to everyone.
 - Everyone on one account appears on the server as that account. Only Keybash
-  knows which person it was. The record of who connected where and when is
-  the next phase, not this one.
+  knows which person it was: Activity records who connected where and when
+  (ADR 0012).
 - A compromised gateway can use every secret it holds. The kernel boundary
   (ADR 0005, A) still limits where it can reach, and `restrict,pty` limits what
   a key can do there.

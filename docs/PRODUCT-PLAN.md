@@ -6,9 +6,8 @@ marked with their date. Status of what exists today: `STATUS.md`.
 
 ## 1. Goal and agreed boundaries
 
-Individuals and small teams keep their SSH keys and SSH/RDP accounts safely in
-one place, connect to their servers from the browser, and do their daily work
-comfortably.
+Individuals and small teams keep the SSH and RDP accounts of their servers safely
+in one place, connect from the browser, and do their daily work comfortably.
 
 Priority order: security → terminal/RDP comfort → breadth of features.
 Comfort is designed together with the security decisions, not after them.
@@ -18,8 +17,9 @@ Comfort is designed together with the security decisions, not after them.
 - The customer runs their own infrastructure, keys, backups and network egress.
 - A browser is enough for daily use. The first server installation is an
   administrator's job.
-- PAM approval, automatic account discovery and privileged credential rotation
-  are out of scope.
+- Automatic account discovery and changing passwords on the servers by itself are
+  out of scope. Approval was too, until 6 December 2026: access on request is
+  built (ADR 0019).
 - Porch and Rootwell are not changed; they are read only, when needed. Keybash
   is developed in its own folder and repository.
 - Signing in grants access to the application; the backend still checks every
@@ -29,14 +29,14 @@ Comfort is designed together with the security decisions, not after them.
   light and dark schemes, readable text and visible keyboard focus. The UI is
   in English.
 
-The stack, vault model, timeouts and stages below were initial proposals and
-are revised by evidence. The boundaries above are the direction the maintainer
-approved.
+The stack, vault model, timeouts and stages below began as proposals and were
+revised by evidence; they say what was built. The boundaries above are the
+direction the maintainer approved.
 
 ## 2. What it gives the user
 
-It removes the question "where is my key, which account did I use, which
-program do I open?".
+It removes the questions "where is the key, which account is it, which program do I
+open?".
 
 The usual path: sign in with MFA → find or choose the server → Connect → work
 in the terminal or on the desktop. Where security needs a server identity
@@ -48,9 +48,9 @@ December 2026, ADR 0019):
 - **User:** reaches the servers an administrator puts them on.
 - **Approver:** connects like a user, and answers other people's requests
   for access where an account's rule lets them; never their own.
-- **Administrator:** also adds servers and their accounts, invites, blocks,
-  resets and deletes people and changes roles. An administrator never sees
-  another person's password.
+- **Administrator:** also adds servers and their accounts, answers requests,
+  ends sessions, invites, blocks, resets and deletes people and changes roles.
+  An administrator never sees another person's password.
 - **Auditor:** reads what happened; reaches no server and holds no secret.
 
 Administrators add SSH and Windows RDP servers on the Servers page
@@ -154,9 +154,9 @@ trust boundary.
 
 ### Credentials and the vault
 
-- Connections and credentials are separate objects. One credential may serve
-  several authorized connections; changing a credential shows which
-  connections it affects.
+- An account on a server is a key or a password, the servers it is on, and the
+  people who sign in as it (ADR 0010, 0018). A change to it reaches each of its
+  servers at once.
 - Each record has its own random data key and is sealed with an AEAD cipher;
   the data keys are protected by a separate instance key. Only established
   cryptographic libraries are used; no home-made algorithms.
@@ -169,10 +169,11 @@ trust boundary.
   its one authorized session. Plaintext secrets live as briefly as possible;
   erasure from RAM is not guaranteed.
 - Secrets never go into URLs, process arguments, shared environment variables,
-  the clipboard, logs or browser storage. Imports are checked in memory;
-  writing a private key to a temporary file is not the normal path.
-- Revealing a secret needs its owner and fresh authentication. By default the
-  page shows a name, a type and a fingerprint.
+  the clipboard, logs or browser storage. Keybash makes the key of an account
+  itself and imports none; what an administrator gives, a password or the key of
+  Keybash's own certificate, is checked in memory.
+- Nobody can read a saved key or password back, administrators included. A page
+  shows an account's name and kind, and the public half of its key.
 - The sign-in password and remote passwords are different things. Sign-in
   passwords are stored with a modern password hash, never with reversible
   encryption.
@@ -231,8 +232,8 @@ trust boundary.
 
 ### SSH
 
-Selection and copy, a paste shortcut, right click, scrollback, search, font
-size, tabs, full screen, remote PTY resize and connection status.
+Selection and copy, a paste shortcut, scrollback, text size, full screen, remote
+PTY resize and connection status. Each session is a browser tab of its own.
 
 Ctrl+C keeps stopping a command; copy is Ctrl+Shift+C, or the platform's own
 rule, and the page says which. Tab, Ctrl+D, Esc, the arrows, vim, nano, htop,
@@ -248,8 +249,8 @@ output is never rendered as HTML.
 
 ### RDP
 
-Text copy and paste in both directions, resize, full screen, keyboard layout
-choice and a panel for special keys.
+Text copy and paste in both directions, resize, zoom, full screen, and a button
+for Ctrl+Alt+Del. The keyboard layout is the one set in Windows.
 
 With clipboard permission the copy is direct; without it, a plain local Copy
 and Paste panel is used. Clipboard text goes only to the intended session,
@@ -267,21 +268,28 @@ covers only a matrix that was actually measured. Managing connections is meant
 to work on a phone; desktop-grade terminal and RDP comfort on a phone is a later
 stage.
 
-## 7. Features of the first working version
+## 7. Features of the first version
+
+As built; `STATUS.md` has each in full.
 
 | Area | Covers |
 |---|---|
-| Connections | SSH/RDP, host, port, credential binding, RDP domain, folders, labels, favourites, search |
-| Credentials | OpenSSH private key import, passphrase, password, key generation; fingerprint, name, affected connections |
-| Workspace | SSH/RDP sessions, copy and paste, full screen, size, clear errors and disconnect |
-| Account | MFA, recovery codes, password change, active sign-in sessions and their revocation |
+| Servers | SSH and RDP, by address and port, with a checked identity; folders and search |
+| Accounts on servers | A key Keybash makes or a password typed once; the servers it is on, its people, when their access ends, and whether they ask first |
+| Workspace | SSH terminals, RDP desktops and files; copy and paste, full screen, size, clear errors and disconnect |
+| A person's account | Password, phone, passkeys and recovery codes |
 | Backup | Encrypted backup, separate key recovery, restore to a clean system |
-| Administration | Accounts and roles, target network policy, timeouts, an audit record and version information |
+| Administration | People and roles, requests, open sessions, the Activity record, alerts, Keybash's own certificate, version and updates |
 
-Imports and exports check format, size and ownership; error messages never
-show secret content.
+What is given to Keybash is checked for its form, its size and who gives it; error
+messages never show secret content.
 
-**Audit (decided 1 November 2026, not yet built):**
+Planned here at first and not built: importing private keys (Keybash makes its
+own), an RDP domain field, labels and favourites, a search in the terminal's
+scrollback, a choice of keyboard layout for desktops, and a list of the browsers
+a person is signed in with.
+
+**The Activity record (decided 1 November 2026, built; ADR 0012):**
 - Auditors and administrators read an append-only record of administrator
   actions and of who connected where and when.
 - It also includes a readable log of the command lines typed in SSH sessions:
@@ -290,30 +298,28 @@ show secret content.
 - There are no keystrokes, no terminal output, no clipboard content and no
   session video.
 - Users are told that commands are recorded.
-- The record is encrypted, hash-chained, size-capped and kept for a set time.
+- The record is encrypted, hash-chained, size-capped and kept for a year.
   It is not claimed to be immutable against the host administrator.
 
-Built since this list was written: server accounts that people use without
-seeing them (ADR 0010, 0018), the Files page over SFTP (ADR 0011) and
-passkeys (ADR 0022). Later candidates: an SSH bastion or jump host, import
-from existing vaults and wider device support. None of them may delay the
-first version's security and comfort checks.
+Later candidates: an SSH bastion or jump host, import from existing vaults and
+wider device support. None of them may delay the first version's security and
+comfort checks.
 
 ## 8. Installation, upgrades and recovery
 
-Installation is from source onto a fresh Linux host with systemd
-(`INSTALL.md`). Server sizes and parallel session limits will be published
-from load tests; no minimum RAM or CPU is promised yet.
+Installation is onto a fresh Linux host with systemd, from source or, once there
+is one, from a signed release (`INSTALL.md`, `VERIFY.md`). Server sizes and
+parallel session limits will be published from load tests; no minimum RAM or CPU
+is promised yet.
 
-Public-facing access is HTTPS only; a private CA or the customer's own
-certificate gives local HTTPS. If a public CA or ACME is chosen, its outbound
-network needs are stated. Internal ports are never published.
+Access is HTTPS only, with a certificate of the customer's own authority or a public
+one (ADR 0037). Keybash asks no public authority for one by itself. Internal ports
+are never published.
 
-The package carries the web assets, protocol components and the runtime they
-need. Versions are pinned. Signed releases, checksums, a dependency inventory
-and upgrade instructions are prepared before the first release. An offline
-package can be distributed separately; daily operation is tested without
-internet access.
+The package carries the web assets and the protocol components; a desktop's worker
+uses the libraries of the server's own system (ADR 0026). Versions are pinned. The
+tooling for signed releases, checksums, a dependency inventory and upgrade
+instructions is in place before the first release.
 
 A backup covers the database, the metadata that must be kept, and the
 version. The decryption key is kept apart; a backup never holds it. Restore
@@ -326,8 +332,7 @@ again; onboarding says so plainly.
 
 Before an upgrade there is a backup. The limits of migrations and of going
 back to an old version are documented; a single button that undoes every
-migration is not promised. Nothing is uploaded to Denyfirst; a user may export
-a redacted support bundle if they choose.
+migration is not promised. Nothing is uploaded to Denyfirst.
 
 ## 9. Stages and exit conditions
 
@@ -344,8 +349,8 @@ Stages are not dates. Security and UX are designed in parallel.
 
 ## 10. Acceptance criteria for a release
 
-- User A cannot read, edit, export or connect with user B's connection,
-  credential or session identifiers; reattaching a socket is tested too.
+- A person cannot read, change or connect with an account they are not on, nor
+  with another person's session identifiers; reattaching a socket is tested too.
 - Revocation and sign-out close the application session within the target. An
   expired token or ticket, or another origin, cannot open a socket.
 - A changed SSH host key or an untrusted RDP certificate blocks the
@@ -371,8 +376,8 @@ Stages are not dates. Security and UX are designed in parallel.
   vault, the protocols or the supply chain; a manual security review
   complements automated scanning.
 
-Comfort will be measured on these tasks: adding a server, importing a key,
-finding a connection, working with text in SSH, pasting both ways in RDP, and
+Comfort will be measured on these tasks: adding a server, putting an account's key
+on it, finding a server, working with text in SSH, pasting both ways in RDP, and
 restoring from a backup. The same tasks are compared with Apache Guacamole and
 similar tools. Claims such as "no other product has this" or "the most
 secure" are never made without evidence.
@@ -389,8 +394,9 @@ Production credentials are never used in technical trials.
 
 ## 12. Technical sources
 
-Official documents read on 12 October 2026. The product decisions here are
-ours; the sources ground the components' behaviour and security limits.
+Official documents read on 12 October 2026, when Guacamole was the candidate for
+desktops; IronRDP replaced it (ADR 0008). The product decisions here are ours; the
+sources ground the components' behaviour and security limits.
 
 - [Guacamole architecture](https://guacamole.apache.org/doc/gug/guacamole-architecture.html)
 - [Guacamole Docker: guacd isolation and its authentication boundary](https://guacamole.apache.org/doc/gug/guacamole-docker.html)

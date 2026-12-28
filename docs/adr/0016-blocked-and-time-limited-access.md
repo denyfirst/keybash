@@ -178,9 +178,9 @@ recorded (ADR 0012).
   Folders of servers, later, may set them for many at once.
 - **Unblocking does not reopen anything.** The person connects again
   themselves.
-- **An account record is at most 64 KiB, written and read.** The largest the
-  rules allow is about 56 KiB: the longest password, every person listed and
-  a term for each. Nothing larger is ever stored, so no record is written
+- **An account record is at most 96 KiB, written and read** (64 KiB before ADR
+  0018). The largest the rules allow is about 85 KiB: the longest password, every
+  person listed with a term, every server linked and every approver named. Nothing larger is ever stored, so no record is written
   that every later read would refuse.
 - **The expirer takes 32 people off a second.** Each removal is its own
   written transaction while the gateway's lock is held. The access of the
