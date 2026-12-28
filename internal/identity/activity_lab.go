@@ -14,7 +14,8 @@ import (
 // step, is written at once; the rest of its ten minutes become one entry with
 // their count when the ten minutes end. Someone who cannot sign in can then
 // write at most two entries per address and account every ten minutes, and
-// cannot push the record's history out.
+// however many addresses they have, only into a part of the record that holds
+// nothing else (recordRefused).
 const (
 	refusalWindow  = 10 * time.Minute
 	maxRefusalKeys = 4096
@@ -174,44 +175,16 @@ func (l *Lab) sessionEnded(ctx context.Context, started sessionRecord, why strin
 	_ = l.store.record(now, e)
 }
 
-// Command lines are recorded one by one up to a burst per person, then one
-// every two seconds (ADR 0012). Past that, lines are counted, and the count
-// is recorded with the person's next line or when the session ends: a flood
-// of lines cannot push the rest of the record out, and it still shows.
-const (
-	commandBurst  = 300
-	commandRefill = 2 * time.Second
-)
-
-type commandBudget struct {
-	left float64
-	at   time.Time
-}
-
-// commandAllowedLocked spends one of owner's command lines, if one is left.
-func (l *Lab) commandAllowedLocked(owner string, now time.Time) bool {
-	if l.commands == nil {
-		l.commands = map[string]*commandBudget{}
-	}
-	b := l.commands[owner]
-	if b == nil {
-		b = &commandBudget{left: commandBurst, at: now}
-		l.commands[owner] = b
-	}
-	b.left = min(commandBurst, b.left+max(0, now.Sub(b.at).Seconds())/commandRefill.Seconds())
-	b.at = now
-	if b.left < 1 {
-		return false
-	}
-	b.left--
-	return true
-}
-
-// commandLog records one terminal session's command lines.
+// commandLog records one terminal session's command lines, one by one while
+// their person has room in the record (takeRoom). Past that, lines are
+// counted, and the count is recorded with the person's next line or when the
+// session ends: a flood of lines cannot push out what others did, and it
+// still shows.
 type commandLog struct {
 	l       *Lab
 	started sessionRecord
-	fast    int // lines past the budget, not yet counted in the record
+	many    int // lines the person had no room for, not yet counted in the record
+	full    int // the same of Enters in full-screen programs
 }
 
 // note records one Enter's line before the Enter reaches the server; an
@@ -222,20 +195,14 @@ func (c *commandLog) note(n terminalweb.CommandNote) error {
 		return errRefused
 	}
 	now := l.now()
+	// The Enters of a full-screen program are written with the next line, or
+	// at the end: their count takes no room, so by itself it could fill the
+	// record.
+	c.full += n.FullScreen
 	if n.FullScreen > 0 {
-		return l.store.record(now, c.counted(now, n.FullScreen, "full-screen"))
-	}
-	l.mu.Lock()
-	allowed := l.commandAllowedLocked(c.started.entry.Actor, now)
-	l.mu.Unlock()
-	if !allowed {
-		c.fast++
 		return nil
 	}
-	var entries []activityEntry
-	if c.fast > 0 {
-		entries = append(entries, c.counted(now, c.fast, "too-fast"))
-	}
+	entries := c.uncounted(now)
 	e := c.started.entry
 	e.Time, e.Kind, e.Detail = now.Unix(), "command", map[string]string{}
 	if n.Line != "" {
@@ -247,11 +214,26 @@ func (c *commandLog) note(n terminalweb.CommandNote) error {
 	if n.Cut {
 		e.Detail["cut"] = "yes"
 	}
-	if err := l.store.record(now, append(entries, e)...); err != nil {
+	switch err := l.store.record(now, append(entries, e)...); {
+	case errors.Is(err, errRecordLimit):
+		c.many++
+	case err != nil:
 		return err
+	default:
+		c.many, c.full = 0, 0
 	}
-	c.fast = 0
 	return nil
+}
+
+// uncounted is an entry for each kind of line no entry has counted yet.
+func (c *commandLog) uncounted(now time.Time) (entries []activityEntry) {
+	if c.full > 0 {
+		entries = append(entries, c.counted(now, c.full, "full-screen"))
+	}
+	if c.many > 0 {
+		entries = append(entries, c.counted(now, c.many, "too-many"))
+	}
+	return entries
 }
 
 func (c *commandLog) counted(now time.Time, count int, why string) activityEntry {
@@ -265,15 +247,9 @@ func (c *commandLog) end(fullScreen int) {
 	if c.l.store == nil {
 		return
 	}
+	c.full += fullScreen
 	now := c.l.now()
-	var entries []activityEntry
-	if fullScreen > 0 {
-		entries = append(entries, c.counted(now, fullScreen, "full-screen"))
-	}
-	if c.fast > 0 {
-		entries = append(entries, c.counted(now, c.fast, "too-fast"))
-	}
-	if len(entries) > 0 {
+	if entries := c.uncounted(now); len(entries) > 0 {
 		_ = c.l.store.record(now, entries...)
 	}
 }

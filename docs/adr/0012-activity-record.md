@@ -63,7 +63,8 @@ Part 1, this change:
   not end says how many bytes had gone out. Opening a folder is not recorded.
 - **The server's console:** an account added or recovered there, a new setup
   code, a restore.
-- **The record itself:** when old entries leave it (how many, up to when).
+- **The record itself:** when old entries leave it (how many, up to when), and
+  when one person's entries have filled the room one person has.
 
 Part 2, the change after it: **command lines** typed in a terminal, below.
 
@@ -87,17 +88,28 @@ keystrokes, the clipboard, names typed that are not an account.
 
 ### How it is kept
 
-- **Blocks.** Entries go into sealed blocks in a new namespace,
-  `activity-v1`: at most 32 KiB of entries per block, sealed like every other
-  record (a fresh key wrapped by the instance key, the block's number and
-  revision in its associated data).
+- **Blocks.** Entries go into sealed blocks: at most 32 KiB of entries per
+  block, sealed like every other record (a fresh key wrapped by the instance
+  key, the block's number and revision in its associated data).
+- **Three parts** (since 29 December 2026), each in a namespace of its own,
+  so that what fills one pushes nothing out of another:
+
+  | Part | Holds | Blocks at most |
+  | --- | --- | --- |
+  | `activity-v1` | sign-ins, sessions and every change made in Keybash | 448 |
+  | `activity-work-v1` | files and command lines: what people do on servers | 512 |
+  | `activity-refused-v1` | sign-ins refused before anything was proved, which whoever reaches the page can cause | 64 |
+
+  Entries are numbered together, in the order they were written, and every
+  reader (the page, the alerts) gets them as one record in that order.
 - **The chain.** Each entry carries an HMAC-SHA256, keyed by a key derived
-  from the instance key for this alone, over the previous entry's HMAC, its
-  own number and its contents. The record's head (the next number and the
-  last HMAC), and where it now starts, live in the store's metadata, which is
-  itself authenticated. A removed, reordered or changed entry or block breaks
-  the chain.
-- **Checked.** The whole chain is checked at every start and in every backup.
+  from the instance key for this alone, over the previous entry's HMAC in its
+  part, the part's name, its own number and its contents. The next number,
+  and each part's head (its last HMAC) and where it now starts, live in the
+  store's metadata, which is itself authenticated. A removed, reordered or
+  changed entry or block breaks its part's chain, and so does one moved from
+  another part.
+- **Checked.** The chains are checked whole at every start and in every backup.
   A break does not stop Keybash, which would let damage to the file stop it:
   the Activity page says so in red, with where it broke, and the record goes
   on from its head.
@@ -120,11 +132,39 @@ keystrokes, the clipboard, names typed that are not an account.
     with the time the server was asked at.
   - An entry the store does not take ends the session, and is tried again
     every minute.
-- **Bounded.** At most 1,024 blocks (32 MiB of entries, about 90,000), so
-  that sealed it still fits a backup beside everything else, and entries are
-  kept for a year. The oldest whole blocks leave first, and an
-  entry says how many and up to when. Refused sign-ins are grouped so that
-  someone who cannot sign in cannot push the record's history out.
+- **Bounded.** At most 1,024 blocks in the three parts together (32 MiB of
+  entries, about 90,000), so that sealed it still fits a backup beside
+  everything else, and entries are kept for a year. A part's oldest whole
+  blocks leave first, and an entry in that part says how many and up to when.
+  Refused sign-ins are grouped, and have a part of their own: someone who
+  cannot sign in, from however many addresses, pushes nothing out but older
+  refusals.
+- **Leaving too soon.** When entries less than 30 days old leave to make room,
+  the entry says that, at most once a week, and alerts administrators (ADR
+  0024). Older refusals leaving are no alert. So do entries that left before
+  they were read for alerts.
+- **One person's room** (since 29 December 2026). In each of the first two
+  parts a person's entries have 1 MiB at once and 256 KiB more each day: about
+  3,000 ordinary command lines, and 700 a day after that. One person, or
+  whoever has their sign-in, can then not push out what others did.
+  - Past it, **command lines and file operations go on and are counted**. The
+    count of a terminal's lines is written with the person's next line that has
+    room, or at the session's end. The count of a Files page's operations, with
+    the downloads, uploads, failures and bytes among them, is held in
+    `files-asked-v1` before the server is asked for the first of them, taken up
+    to date at most once a second, and written at the session's end, or by the
+    next start.
+  - Past it, **a change or a session does not happen**: there is no change
+    without its entry. 64 KiB are kept back for signing in, confirming, ending
+    a session and blocking someone, so that whoever uses a stolen sign-in
+    cannot keep its person out by filling the room with changes.
+  - What ends, what counts the rest and refused sign-ins are always written: a
+    session's start and a sign-in take the room of their end as well. A wrong
+    code to confirm with is always written too, and takes what room is left.
+  - The first refusal for want of room in a day is an entry of its own,
+    `record-limit`, which alerts administrators.
+  - The room is counted in memory: a restart of Keybash, which no page offers,
+    gives it back.
 - **Long paths.** An entry holds at most 6 KiB once encoded, and escaping can
   make a path of control characters six times longer. Such a path loses its
   middle, on whole characters, and the entry says "cut"; where it starts and
@@ -171,10 +211,12 @@ What follows from reading the screen:
 - **A line is at most 4096 bytes**; a longer one is cut on a whole character
   and says so, as is one that does not fit an entry once escaped.
 
-**Flooding.** One person's lines are written one by one up to 300, then one
-every two seconds. Lines past that are counted, and the count is written
-with their next line or at the session's end, so a flood of lines cannot push
-older entries out of the record, and still shows.
+**Flooding.** One person's lines are written one by one while that person has
+room in the record (above). Lines past it are counted, and the count is
+written with their next line that has room, or at the session's end, so a
+flood of lines cannot push out what others did, and still shows. The Enters
+pressed in a full-screen program are written the same way, with the next line
+or at the end.
 
 **What it does not claim.** It records what was typed at a prompt, as shown;
 it is not a record of everything that ran. A person with a shell can run what
@@ -197,12 +239,16 @@ Following `ENGINEERING.md`, with sabotage both ways:
   and a moved head;
 - refused sign-ins grouped, unknown names never written;
 - the limits: block size, count, age, and the entry that says what left;
+- one person doing as much as they can, and strangers from many addresses,
+  pushing out nothing that others did; a full room said, counted or refused,
+  and keeping nobody from their next sign-in or from blocking someone;
 - only administrators and auditors reading it, and no way to change it;
 - backup and restore keeping it, and an earlier backup without it restoring;
 - command lines: the screen model against what shells, line editors, ConPTY
   and full-screen programs send, and fuzzed; each line recorded before its
   Enter is sent, also behind a slow link; hidden input never recorded; an
-  unrecorded line never sent; pastes, full-screen programs and the budget.
+  unrecorded line never sent; pastes, full-screen programs and lines past a
+  person's room.
 
 ## Limits
 
@@ -214,3 +260,6 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - **Addresses** are as Keybash sees them: an IPv4 address or an IPv6 /64,
   and none on a gateway that serves only itself.
 - **Grouped refusals** count attempts; they do not list each one.
+- **Many people at once.** The room is one person's. An administrator who
+  invites a crowd and signs in as each can still fill a part; entries then
+  leave too soon, and that alerts.

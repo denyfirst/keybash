@@ -144,6 +144,11 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		{"web-certificate-ended", map[string]string{"until": "1"}, "web-certificate-ended", 1},
 		{"web-certificate-refused", map[string]string{"why": "mismatch"}, "web-certificate-refused", 1},
 		{"web-certificate-taken", map[string]string{"until": "1"}, "", 0},
+		{"record-limit", map[string]string{"of": "work"}, "record-limit", 1},
+		{"record-limit", map[string]string{"of": "changes"}, "record-limit", 1},
+		{"record-trimmed", map[string]string{"count": "9", "of": "work", "young": "yes"}, "record-young", 1},
+		{"record-trimmed", map[string]string{"count": "9", "of": "work"}, "", 0},
+		{"files-not-listed", map[string]string{"count": "9"}, "", 0},
 		// No channel can exist yet; a console account is a user.
 		{"first-admin", nil, "", 0},
 		{"console-account-added", nil, "", 0},
@@ -155,7 +160,8 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 	// Every other kind, whatever its details, makes none.
 	alerting := map[string]bool{"sign-in-refused": true, "passkey-counter": true, "session-ended": true, "person-invited": true, "role-changed": true,
 		"console-account-recovered": true, "restored": true, "access-requested": true, "backup-failed": true, "release-unverified": true, "release-newer": true,
-		"web-certificate-ends": true, "web-certificate-ended": true, "web-certificate-refused": true, "server-certificate-changed": true, "server-certificate-ended": true}
+		"web-certificate-ends": true, "web-certificate-ended": true, "web-certificate-refused": true, "server-certificate-changed": true, "server-certificate-ended": true,
+		"record-limit": true, "record-trimmed": true}
 	for kind, keys := range activityKinds {
 		if alerting[kind] {
 			continue
@@ -178,7 +184,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		}
 		words[kind.word] = true
 	}
-	if len(words) != 18 {
+	if len(words) != 21 {
 		t.Fatalf("%d kinds", len(words))
 	}
 }
@@ -517,7 +523,7 @@ func TestTheLongestMessageFits(t *testing.T) {
 	}
 	telegram := alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Text: text}
 	mail := alerts.Request{Channel: alerts.Mail, Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", From: "a@example.com", To: []string{"b@example.com"}, Subject: subject, Text: text}
-	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 18 kinds of alert" {
+	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 21 kinds of alert" {
 		t.Fatalf("the longest message (%d bytes, subject %q) is refused", len(text), subject)
 	}
 	subject, text = l.alertMore()
@@ -554,7 +560,7 @@ func TestTheCursorAndTheReading(t *testing.T) {
 	last := head(t, f.store)
 	var seen []uint64
 	for after := start; ; {
-		page, more, e := f.store.activityAfter(after, 64)
+		page, more, _, e := f.store.activityAfter(after, 64)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -569,17 +575,17 @@ func TestTheCursorAndTheReading(t *testing.T) {
 	if len(seen) != int(last-start) || seen[0] != start+1 || seen[len(seen)-1] != last || !slices.IsSorted(seen) { // #nosec G115 -- a test's few entries
 		t.Fatalf("read %d entries from %d to %d", len(seen), seen[0], seen[len(seen)-1])
 	}
-	if page, more, _ := f.store.activityAfter(last, 64); len(page) != 0 || more {
+	if page, more, _, _ := f.store.activityAfter(last, 64); len(page) != 0 || more {
 		t.Fatal("read past the newest entry")
 	}
 	// Each entry is found by its number, wherever its block is.
 	var blocks int
-	_ = f.store.view(func(tx *bolt.Tx) error { blocks = tx.Bucket(activityBucket).Stats().KeyN; return nil })
+	_ = f.store.view(func(tx *bolt.Tx) error { blocks = tx.Bucket(recordWork.bucket).Stats().KeyN; return nil })
 	if blocks < 4 {
 		t.Fatalf("only %d blocks", blocks)
 	}
 	for seq := uint64(1); seq <= last; seq++ {
-		if page, _, e := f.store.activityAfter(seq-1, 1); e != nil || len(page) != 1 || page[0].Seq != seq {
+		if page, _, _, e := f.store.activityAfter(seq-1, 1); e != nil || len(page) != 1 || page[0].Seq != seq {
 			t.Fatalf("entry %d read as %+v", seq, page)
 		}
 	}
@@ -587,20 +593,20 @@ func TestTheCursorAndTheReading(t *testing.T) {
 	// order.
 	var key, original []byte
 	_ = f.store.view(func(tx *bolt.Tx) error {
-		c := tx.Bucket(activityBucket).Cursor()
+		c := tx.Bucket(recordWork.bucket).Cursor()
 		c.Last()
 		k, v := c.Prev()
 		key, original = slices.Clone(k), slices.Clone(v)
 		return nil
 	})
-	if e := f.store.update(func(tx *bolt.Tx) error { return tx.Bucket(activityBucket).Put(key, []byte("not a sealed block")) }); e != nil {
+	if e := f.store.update(func(tx *bolt.Tx) error { return tx.Bucket(recordWork.bucket).Put(key, []byte("not a sealed block")) }); e != nil {
 		t.Fatal(e)
 	}
-	page, _, e := f.store.activityAfter(start, 10000)
+	page, _, _, e := f.store.activityAfter(start, 10000)
 	if e != nil || len(page) == 0 || len(page) >= int(last-start) || page[len(page)-1].Seq != last || !slices.IsSortedFunc(page, func(a, b activityEntry) int { return int(a.Seq) - int(b.Seq) }) { // #nosec G115 -- a test's few entries
 		t.Fatalf("around a broken block: %d entries", len(page))
 	}
-	if e = f.store.update(func(tx *bolt.Tx) error { return tx.Bucket(activityBucket).Put(key, original) }); e != nil {
+	if e = f.store.update(func(tx *bolt.Tx) error { return tx.Bucket(recordWork.bucket).Put(key, original) }); e != nil {
 		t.Fatal(e)
 	}
 	if f.store.moveAlertCursor(last+1) == nil || f.store.moveAlertCursor(last) != nil || f.store.moveAlertCursor(start) != nil || cursorOf(t, f.store) != int64(last) { // #nosec G115 -- a test's few entries

@@ -355,6 +355,40 @@ func TestAFileEntrySaysHowMuchMoved(t *testing.T) {
 	}
 }
 
+// What a Files session did past its person's room is in Activity as a count
+// once the session is over.
+func TestAFilesSessionPastTheRoomLeavesItsCount(t *testing.T) {
+	f := filesFixture(t)
+	f.setFiles("both")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn := f.socket(ctx, "/api/remote/files-socket", f.lease("/api/remote/files", 200))
+	if _, _, e := conn.Read(ctx); e != nil {
+		t.Fatal("no ready")
+	}
+	leaveRoom(t, f.store, mustLookup(t, f.store, "bob").ID, recordWork, 0, time.Now())
+	for _, id := range []string{"1", "2"} {
+		_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"remove","id":`+id+`,"path":"/srv/deploy/a"}`))
+		if _, reply, e := conn.Read(ctx); e != nil || !bytes.Contains(reply, []byte(`"done"`)) {
+			t.Fatalf("not done past the room: %s, %v", reply, e)
+		}
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	var kinds []string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		page := readActivityPage(t, f.alice, "")
+		if kinds = kindsOf(page)[:2]; kinds[0] == "session-ended" {
+			if got, _ := findKind(page, "files-not-listed"); got.Detail["count"] != "2" || got.ActorName != "bob" {
+				t.Errorf("the count reads %+v", got)
+			}
+			break
+		}
+	}
+	if !slices.Equal(kinds, []string{"session-ended", "files-not-listed"}) {
+		t.Fatalf("recorded %v", kinds)
+	}
+}
+
 // The whole way: a page that goes right after asking leaves its entry, before
 // the session's end, whether the server answered after it or not at all.
 func TestAPageThatGoesRightAfterAskingLeavesItsEntry(t *testing.T) {

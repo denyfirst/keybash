@@ -2807,7 +2807,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed', 'server-certificate-changed', 'server-certificate-ended',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
-  'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
+  'file-deleted', 'folder-deleted', 'files-not-listed', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed', 'record-limit',
   'updates-daily', 'release-unverified', 'release-newer', 'web-certificate-taken', 'web-certificate-refused', 'web-certificate-ends', 'web-certificate-ended', 'web-certificate-undone', 'web-certificate-asked', 'web-certificate-dropped', 'web-certificate-replaced', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
@@ -2972,13 +2972,24 @@ function sentence(e, oneServer = false) {
     case 'commands-not-shown': {
       const n = Number(d.count) || 0;
       if (d.why === 'full-screen') return [who, ` pressed Enter ${n === 1 ? 'once' : `${n} times`} in a full-screen program on `, ...at, ': those lines are not recorded'];
-      return [who, ` typed ${n === 1 ? 'one more line' : `${n} more lines`} on `, ...at, ', faster than Keybash records them one by one'];
+      return [who, ` typed ${n === 1 ? 'one more line' : `${n} more lines`} on `, ...at, ': past their share of this record, lines are counted, not listed'];
+    }
+    case 'files-not-listed': {
+      const n = key => Number(d[key]) || 0, all = n('count'), some = (k, one, more) => k ? [k === 1 ? `one ${one}` : `${k} ${more}`] : [];
+      const kinds = [...some(n('downloads'), 'download', 'downloads'), ...some(n('uploads'), 'upload', 'uploads'), ...some(all - n('downloads') - n('uploads'), 'other change', 'other changes')];
+      const more = [...kinds, ...(d.size ? [`${bytesWord(d.size)} in all`] : []), ...(n('failed') ? [`${n('failed')} failed or refused`] : [])];
+      return [who, ` did ${all === 1 ? 'one more thing' : `${all} more things`} with files on `, ...at, ` (${more.join(', ')}): past their share of this record, such things are counted, not listed`];
     }
     case 'console-account-added': return ['On the server’s console, the account ', person, ' was added'];
     case 'console-account-recovered': return ['On the server’s console, ', person, `’s password was replaced${(d.what ?? '').includes('phone') ? ' and their authenticator reset' : ''}${(d.what ?? '').includes('admin') ? ', and they were made an administrator' : ''}`];
     case 'console-setup-code': return ['On the server’s console, a new setup code was made'];
     case 'restored': return ['Keybash was restored from a backup'];
-    case 'record-trimmed': return [`${d.count ?? 'Some'} older entries, up to ${d.until ? dateText(new Date(Number(d.until) * 1000), true) : 'then'}, left the record: it keeps a year and about 90,000 entries`];
+    case 'record-trimmed': {
+      const what = { work: 'older entries about files and command lines', refused: 'older refused sign-ins' }[d.of] ?? 'older entries';
+      return [`${d.count ?? 'Some'} ${what}, up to ${d.until ? dateText(new Date(Number(d.until) * 1000), true) : 'then'}, left the record: it keeps a year and about 90,000 entries${d.young ? '. That is less than 30 days ago: much was recorded since' : ''}`];
+    }
+    case 'record-limit': return d.of === 'work' ? [who, ' filled their share of this record: what they do on servers is counted, not listed, until there is room again'] :
+      [who, ' filled their share of this record: their changes and new sessions are refused until there is room again'];
     case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
     case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
     case 'release-newer': return ['The daily update check found a newer signed release, ', { code: d.release ?? '' }];

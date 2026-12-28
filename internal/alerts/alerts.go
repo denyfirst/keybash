@@ -47,7 +47,7 @@ const (
 const (
 	// MaxText is under Telegram's 4096 characters, so a message is never
 	// cut there.
-	MaxText       = 3500
+	MaxText       = 4000
 	MaxSubject    = 200
 	MaxRecipients = 10
 	MaxSecret     = 256 // a mail username or password

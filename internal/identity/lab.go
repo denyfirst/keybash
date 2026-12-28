@@ -92,7 +92,6 @@ type Lab struct {
 	proofs       map[string]*window           // wrong passwords typed per server account, by its ID; see proofLeftLocked
 	asks         map[string]*window           // requests for access sent per person, by their ID; see asksLeftLocked
 	refusals     map[refusalKey]*refusalCount // refused sign-ins waiting to be recorded
-	commands     map[string]*commandBudget    // command lines each person may still record one by one
 	// Files operations whose entry the store did not take yet, and when it is
 	// asked again; see filesLog.
 	filesOwed  []owedFile

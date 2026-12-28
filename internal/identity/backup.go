@@ -67,8 +67,9 @@ type backupBucket struct {
 
 var backupBuckets = []backupBucket{{1, metaBucket, false, false}, {2, accountBucket, false, false}, {3, nameBucket, false, false}, {4, credentialBucket, false, true},
 	{5, connectionBucket, true, true}, {6, serverBucket, true, false}, {7, preferenceBucket, true, false}, {8, sharedBucket, true, true}, {9, serverAccountV1Bucket, true, false},
-	{10, activityBucket, true, false}, {11, installationBucket, true, false}, {12, serverAccountBucket, true, false}, {13, requestBucket, true, false},
-	{14, changeBucket, true, true}, {15, filesAskedBucket, true, false}}
+	{10, recordMain.bucket, true, false}, {11, installationBucket, true, false}, {12, serverAccountBucket, true, false}, {13, requestBucket, true, false},
+	{14, changeBucket, true, true}, {15, filesAskedBucket, true, false},
+	{16, recordWork.bucket, true, false}, {17, recordRefused.bucket, true, false}}
 
 type backupFile struct {
 	Header, Sealed []byte // Header is also the sealed body's associated data
@@ -349,16 +350,24 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 	if _, e := s.requests(tx); e != nil {
 		return BackupSummary{}, errRefused
 	}
-	// Every block of the activity record reads, within its count; whether the
-	// chain holds is reported, not required.
-	if b := tx.Bucket(activityBucket); b != nil {
-		blocks := uint64(0)
+	// Every block of the activity record's parts reads, within the count of all
+	// of them together: a backup from before the parts has all in the main one.
+	// Whether the chains hold is reported, not required.
+	room := uint64(0)
+	for _, part := range activityParts {
+		room += part.blocks + 1
+	}
+	for _, part := range activityParts {
+		b := tx.Bucket(part.bucket)
+		if b == nil {
+			continue
+		}
 		if b.ForEach(func(k, _ []byte) error {
-			blocks++
-			if len(k) != 8 || blocks > activityMaxBlocks+1 {
+			if len(k) != 8 || room == 0 {
 				return errRefused
 			}
-			_, _, e := s.readBlock(b, binary.BigEndian.Uint64(k))
+			room--
+			_, _, e := s.readBlock(b, part, binary.BigEndian.Uint64(k))
 			return e
 		}) != nil {
 			return BackupSummary{}, errRefused
