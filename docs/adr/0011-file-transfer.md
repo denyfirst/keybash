@@ -42,7 +42,14 @@ What we have to build on:
   straight there.
 - **Actions.** Upload (the button, or dropping files on the page), New
   folder, Rename, Delete and Download, on the row and on a selection.
-- **Transfers tray.** It shows each transfer's progress, speed and a Cancel.
+- **Transfers tray.** It shows each transfer's progress, speed and a Cancel,
+  from the moment its files were chosen, and how each one ended. A delete of
+  several things is there too, with how far it is and a Stop.
+- **The folder is the one that was open.** A change or a transfer takes its
+  folder when it is asked for, from the row or the button itself, and never
+  from the folder the page shows later. A sheet names that folder.
+- **One question at a time.** A sheet that is wanted while another is open
+  waits for it, so one answer never counts for two files.
 - **Keyboard.** Enter opens a folder, Backspace goes up, F2 renames, Delete
   deletes. The page never needs a mouse.
 - **Download only.** When the server is set to it, the page shows only
@@ -217,7 +224,13 @@ Following `ENGINEERING.md`, with sabotage both ways:
   ended or revoked at that moment: then the worker is stopped at once.
   Disconnect cancels first, so it leaves none.
 - **One operation at a time.** While a file moves, opening another folder
-  waits for it; a folder goes ahead of transfers still waiting.
+  waits for it; a folder goes ahead of transfers and deletes still waiting.
+  Each of those keeps the whole path it was asked for with, so it does not
+  matter which folder is open when its turn comes.
+- **A file that changes while it moves.** A download that ends before the
+  size the server announced is refused by the page; one that grew meanwhile
+  is kept up to where it was read. A file on the person's computer that
+  changes before or while it is sent is not uploaded, and the page says so.
 - **CPU.** The worker's limit on CPU time also ends a Files session. The page
   then offers to connect again.
 - **Windows** servers need OpenSSH with its SFTP subsystem, which Windows

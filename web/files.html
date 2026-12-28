@@ -35,8 +35,8 @@
           <div class="files-actions">
             <label class="files-filter"><span class="visually-hidden">Filter this folder</span><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg><input id="filter" type="search" placeholder="Filter" autocomplete="off" spellcheck="false" maxlength="255"></label>
             <button id="refresh" type="button" class="ghost icon-button" title="Refresh" aria-label="Refresh"><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
-            <button id="new-folder" type="button" class="secondary write-only"><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span>New folder</span></button>
-            <button id="upload" type="button" class="write-only"><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/></svg><span>Upload</span></button>
+            <button id="new-folder" type="button" disabled class="secondary write-only"><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span>New folder</span></button>
+            <button id="upload" type="button" disabled class="write-only"><svg class="button-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3"/></svg><span>Upload</span></button>
             <input id="upload-input" type="file" multiple hidden>
           </div>
         </div>
@@ -94,15 +94,17 @@
   <dialog id="name-dialog">
     <form id="name-form" method="dialog">
       <h2 id="name-title">New folder</h2>
+      <p class="sheet-where"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span class="visually-hidden">In the folder </span><span id="name-where"></span></p>
       <label for="name-input" id="name-label">Name</label>
       <input id="name-input" autocomplete="off" spellcheck="false" maxlength="255" required>
       <p id="name-hint" class="hint"></p>
-      <div class="dialog-actions"><button value="cancel" class="secondary" formnovalidate>Cancel</button><button id="name-save" value="save">Create</button></div>
+      <div class="dialog-actions"><button id="name-cancel" type="button" class="secondary">Cancel</button><button id="name-save" value="save">Create</button></div>
     </form>
   </dialog>
   <dialog id="delete-dialog">
     <form method="dialog">
       <h2 id="delete-title">Delete this file?</h2>
+      <p class="sheet-where"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span class="visually-hidden">In the folder </span><span id="delete-where"></span></p>
       <p id="delete-hint" class="hint">It is removed from the server. This cannot be undone.</p>
       <div class="dialog-actions"><button value="cancel" class="secondary">Cancel</button><button id="delete-confirm" value="delete" class="danger">Delete</button></div>
     </form>
@@ -117,6 +119,7 @@
   <dialog id="replace-dialog">
     <form method="dialog">
       <h2 id="replace-title">Replace this file?</h2>
+      <p class="sheet-where"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg><span class="visually-hidden">In the folder </span><span id="replace-where"></span></p>
       <p id="replace-hint" class="hint">A file with this name is already in the folder. Replacing it overwrites it on the server.</p>
       <label class="files-check"><input id="replace-all" type="checkbox"> Do the same for the other files in this upload</label>
       <div class="dialog-actions"><button value="skip" class="secondary">Keep it</button><button id="replace-confirm" value="replace">Replace</button></div>

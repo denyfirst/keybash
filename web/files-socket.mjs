@@ -26,6 +26,10 @@ async function api(path, method = 'GET', body = undefined, csrf = '') {
   return JSON.parse(text);
 }
 
+// Beside the server's words, four of this page's own: 'ended', the session
+// ended before this was answered; 'unsent', it had not been asked for yet;
+// 'unreadable', a file on this computer could not be read to its end; and
+// 'short', a download stopped before the size it was announced with.
 const fail = reason => Object.assign(new Error(reason), { reason });
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -76,18 +80,24 @@ export async function openFiles(account, { ended, quiet, back }) {
   }
   function run(message, extra = {}) {
     return new Promise((resolve, reject) => {
-      if (closed) { reject(fail('failed')); return; }
+      if (closed) { reject(fail('unsent')); return; }
       const operation = { message: { ...message, id: nextID++ }, resolve, reject, entries: [], parts: [], received: 0, ...extra };
       operation.start = () => {
         if (operation.signal?.aborted) { finish(operation, fail('cancelled')); return; }
         socket.send(JSON.stringify(operation.message));
-        operation.signal?.addEventListener('abort', () => {
-          if (current === operation && !closed) socket.send(JSON.stringify({ type: 'cancel', id: operation.message.id }));
-        }, { once: true });
+        operation.started?.();
+        operation.signal?.addEventListener('abort', () => cancel(operation), { once: true });
       };
       waiting.push(operation);
       pump();
     });
+  }
+
+  // The server lets go of what it holds for the operation, then answers.
+  function cancel(operation) {
+    if (current !== operation || closed || operation.cancelled) return;
+    operation.cancelled = true;
+    socket.send(JSON.stringify({ type: 'cancel', id: operation.message.id }));
   }
 
   async function sendFile(operation) {
@@ -97,8 +107,11 @@ export async function openFiles(account, { ended, quiet, back }) {
       if (closed || current !== operation || operation.failed) return;
       if (operation.signal?.aborted) return; // the cancel is already on its way
       while (socket.bufferedAmount > QUEUED) { await wait(15); if (closed) return; }
-      const piece = await file.slice(sent, Math.min(sent + CHUNK, file.size)).arrayBuffer();
+      const end = Math.min(sent + CHUNK, file.size);
+      let piece = null;
+      try { piece = await file.slice(sent, end).arrayBuffer(); } catch { /* it changed or went away on this computer */ }
       if (closed || current !== operation || operation.failed || operation.signal?.aborted) return;
+      if (piece?.byteLength !== end - sent) { operation.unreadable = true; cancel(operation); return; }
       socket.send(piece);
       sent += piece.byteLength;
       operation.progress?.(sent);
@@ -130,13 +143,16 @@ export async function openFiles(account, { ended, quiet, back }) {
           finish(operation, null, { path: data.path, entries: operation.entries });
         } else if (operation.message.type === 'get') {
           if (!operation.accepted || data.size !== operation.received) { close(); return; }
+          // A file that grew meanwhile is whole up to where it was read; one
+          // that ended before its size is not, and is never handed over.
+          if (operation.received < operation.size) { finish(operation, fail('short')); return; }
           finish(operation, null, new Blob(operation.parts));
         } else finish(operation, null);
         return;
       case 'failed':
         if (!reasons.has(data.reason)) { close(); return; }
         operation.failed = true;
-        finish(operation, fail(data.reason));
+        finish(operation, fail(operation.unreadable ? 'unreadable' : data.reason));
         return;
     }
     close();
@@ -167,7 +183,8 @@ export async function openFiles(account, { ended, quiet, back }) {
       clearTimeout(timer); watch?.stop();
       closed = true;
       const message = lost ? lostMessage : why ?? 'The connection to the server closed.';
-      for (const operation of [current, ...waiting.splice(0)]) if (operation) operation.reject(fail('failed'));
+      current?.reject(fail('ended'));
+      for (const operation of waiting.splice(0)) operation.reject(fail('unsent'));
       current = null;
       if (ready) ended(message, { lost }); else reject(new Error(message));
     };
@@ -200,12 +217,13 @@ export async function openFiles(account, { ended, quiet, back }) {
         list: path => run({ type: 'list', path }),
         mkdir: path => run({ type: 'mkdir', path }),
         rename: (path, to) => run({ type: 'rename', path, to }),
-        remove: path => run({ type: 'remove', path }),
-        rmdir: path => run({ type: 'rmdir', path }),
-        download: (path, { signal, progress } = {}) => run({ type: 'get', path }, { signal, progress }),
-        upload: (path, file, { replace = false, signal, progress } = {}) => {
+        // started is called when the operation's turn comes.
+        remove: (path, { started } = {}) => run({ type: 'remove', path }, { started }),
+        rmdir: (path, { started } = {}) => run({ type: 'rmdir', path }, { started }),
+        download: (path, { signal, started, progress } = {}) => run({ type: 'get', path }, { signal, started, progress }),
+        upload: (path, file, { replace = false, signal, started, progress } = {}) => {
           if (file.size > MAX_FILE) return Promise.reject(fail('too-large'));
-          return run({ type: replace ? 'replace' : 'put', path, size: file.size }, { file, signal, progress });
+          return run({ type: replace ? 'replace' : 'put', path, size: file.size }, { file, signal, started, progress });
         },
       });
     };

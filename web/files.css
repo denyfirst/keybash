@@ -455,9 +455,32 @@ a.files-back:hover { background: var(--paper-sunk); border-color: var(--ink-fain
 .transfer[data-state="failed"] progress::-webkit-progress-value { background: var(--insecure); }
 .transfer[data-state="failed"] progress::-moz-progress-bar { background: var(--insecure); }
 .transfer[data-state="failed"] .transfer-detail { color: var(--insecure); }
+/* Its turn has not come, the server's own file was kept, or the person
+   stopped it: nothing to look at. */
+.transfer:is([data-state="waiting"], [data-state="kept"], [data-state="cancelled"]) .row-glyph { stroke: var(--ink-faint); }
+.transfer:is([data-state="waiting"], [data-state="kept"], [data-state="cancelled"]) progress { visibility: hidden; }
 
 dialog:is(#name-dialog, #delete-dialog, #replace-dialog, #leave-dialog) { width: min(28rem, 92vw); }
 dialog h2 { margin-bottom: 0.4rem; }
+/* The folder a sheet is about, on the sunk paper: a sheet can open while the
+   page is on its way to another one. */
+.sheet-where {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  max-height: 6.5rem;
+  margin: 0.6rem 0 0.9rem;
+  padding: 0.5rem 0.75rem;
+  overflow-y: auto;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+  background: var(--paper-sunk);
+  border-radius: var(--radius);
+}
+.sheet-where svg { flex: none; width: 1.05rem; height: 1.2rem; fill: color-mix(in srgb, var(--folder, var(--tool)) 16%, transparent); stroke: var(--folder, var(--tool)); stroke-width: 1.7; stroke-linejoin: round; }
 .files-check { display: flex; align-items: center; gap: 0.5rem; margin: 1rem 0 0; font-weight: 500; }
 .files-check input { width: auto; margin: 0; accent-color: var(--tool); }
 
