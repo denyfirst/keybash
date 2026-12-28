@@ -16,6 +16,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"log"
 	"math/big"
@@ -118,6 +119,13 @@ func TestBrowserReplaceCertificate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	first, e := tls.LoadX509KeyPair(files.cert, files.key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	known := x509.NewCertPool()
+	known.AddCert(first.Leaf)
+	known.AddCert(authority.cert)
 	controls := map[string]func([]byte) (any, error){
 		// The authority answers a request, or signs for a key made elsewhere.
 		"sign": func(request []byte) (any, error) {
@@ -142,6 +150,15 @@ func TestBrowserReplaceCertificate(t *testing.T) {
 			}
 			certificate, e := authority.sign(key.Public(), start.Add(-aDay), start.Add(200*aDay))
 			return []string{certificate, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))}, e
+		},
+		// What a newcomer who knows what the browser knows is shown.
+		"served": func([]byte) (any, error) {
+			connection, e := (&tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: known}}).DialContext(ctx, "tcp", listener.Addr().String())
+			if e != nil {
+				return nil, e
+			}
+			defer func() { _ = connection.Close() }()
+			return fmt.Sprintf("SHA256:%x", sha256.Sum256(connection.(*tls.Conn).ConnectionState().PeerCertificates[0].Raw)), nil
 		},
 		"minute": func([]byte) (any, error) {
 			now.Add(61)
@@ -175,10 +192,6 @@ func TestBrowserReplaceCertificate(t *testing.T) {
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(tls.NewListener(listener, server.TLSConfig)) }()
 	defer func() { _ = server.Close(); <-served }()
-	first, e := tls.LoadX509KeyPair(files.cert, files.key)
-	if e != nil {
-		t.Fatal(e)
-	}
 	config, _ := json.Marshal(struct {
 		Origin, Code, Password, Control, Screenshots string
 		Between                                      string   // the certificate between, as its bytes

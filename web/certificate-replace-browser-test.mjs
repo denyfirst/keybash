@@ -2,7 +2,6 @@ import { chromium, request as requests } from 'playwright';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHmac, X509Certificate } from 'node:crypto';
-import { connect } from 'node:tls';
 // An administrator replaces Keybash's own certificate on Installation (ADR
 // 0037, part 2). This browser checks certificates as a person's does: it knows
 // the first one and the authority's certificate between, and takes no other.
@@ -35,7 +34,7 @@ const shot = async (name, whole = true) => { if (config.Screenshots) await page.
 const step = async name => { await page.locator(`#certificate-dialog[data-step=${name}]`).waitFor({ state: 'visible' }); };
 const said = () => page.locator('#certificate-dialog .dialog-notice').textContent();
 // What a browser that comes now is shown, asked past the page.
-const served = () => new Promise((done, failed) => { const socket = connect({ host: at.hostname, port: Number(at.port), rejectUnauthorized: false }, () => { const { fingerprint256 } = socket.getPeerCertificate(); socket.destroy(); done('SHA256:' + fingerprint256.replaceAll(':', '').toLowerCase()); }); socket.on('error', failed); });
+const served = () => control('served');
 const print = certificate => 'SHA256:' + new X509Certificate(certificate).fingerprint256.replaceAll(':', '').toLowerCase();
 const file = (name, content) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(content) });
 const between = Buffer.from(config.Between, 'base64');

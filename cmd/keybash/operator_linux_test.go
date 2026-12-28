@@ -149,8 +149,8 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 		t.Fatal("root remote gateway accepted")
 	}
 	child := command(args...)
-	var diagnostics bytes.Buffer
-	child.Stdout, child.Stderr = &diagnostics, &diagnostics
+	diagnostics := &lockedBuffer{}
+	child.Stdout, child.Stderr = diagnostics, diagnostics
 	if child.Start() != nil {
 		t.Fatal("fixture CLI start failed")
 	}
@@ -160,7 +160,8 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 	certParsed, _ := x509.ParseCertificate(der)
 	roots := x509.NewCertPool()
 	roots.AddCert(certParsed)
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}}
+	// One connection at a time, so that one alone is from before the certificate.
+	transport := &http.Transport{MaxConnsPerHost: 1, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}}
 	defer transport.CloseIdleConnections()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Transport: transport, Jar: jar, Timeout: 5 * time.Second}
@@ -266,7 +267,7 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 	// The administrator puts a new certificate in place on the page (ADR 0037):
 	// the key is made here, an authority answers, and it stays once somebody
 	// who takes it came back over a new connection.
-	if diagnostics.Len() != 0 {
+	if diagnostics.String() != "" {
 		t.Fatal("configured CLI logged sensitive state")
 	}
 	authority := certifyReplacement(t, roots, func(path string, body map[string]string, status int) []byte {
@@ -307,9 +308,9 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 	if command(upgrade...).Run() == nil || command(append(upgrade, "--page-certificate", beside)...).Run() != nil {
 		t.Fatal("an upgrade does not go by the certificate from the page")
 	}
-	diagnostics.Reset()
+	diagnostics = &lockedBuffer{}
 	again := command(args...)
-	again.Stdout, again.Stderr = &diagnostics, &diagnostics
+	again.Stdout, again.Stderr = diagnostics, diagnostics
 	if again.Start() != nil {
 		t.Fatal("fixture CLI start failed")
 	}
