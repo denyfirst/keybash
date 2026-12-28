@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -434,7 +436,7 @@ func TestRDPRenewalNeedsTheConsoleFingerprint(t *testing.T) {
 
 // What the gateway reads tells people and administrators; it writes nothing and
 // grants nothing, and it follows the server back as well as away.
-func TestCertificateWatchTellsPeopleAndWritesNothing(t *testing.T) {
+func TestCertificateWatchChangesNoServer(t *testing.T) {
 	f, reads, _ := desktopFixture(t)
 	id, old := addDesktop(t, f, reads, "Desk", "10.20.0.8:3389")
 	bob, b := f.person("bob", roleUser)
@@ -521,6 +523,166 @@ func TestCertificateWatchTellsPeopleAndWritesNothing(t *testing.T) {
 	f.l.mu.Unlock()
 	if state1 == "changed" || state2 != "" || ends != 0 {
 		t.Fatalf("certificate states %q %q %d", state1, state2, ends)
+	}
+}
+
+// toldOf is what Activity was told of desktops' certificates, oldest first.
+func toldOf(t *testing.T, f *adminLab) string {
+	t.Helper()
+	var said []string
+	for _, e := range entries(t, f.store, activityFilter{Kinds: map[string]bool{"server-certificate-changed": true, "server-certificate-ended": true}}) {
+		said = append(said, strings.TrimPrefix(e.Kind, "server-certificate-"))
+	}
+	slices.Reverse(said)
+	return strings.Join(said, ", ")
+}
+
+// A certificate Windows renewed is told once: in Activity, which an alert
+// comes from, naming the server there and never the fingerprint read, which
+// an administrator brings from the server's own screen.
+func TestARenewedCertificateIsToldOnce(t *testing.T) {
+	f, reads, _ := desktopFixture(t)
+	sender := &fakeSender{}
+	withSender(f, sender)
+	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	const at = "10.20.0.8:3389"
+	id, old := addDesktop(t, f, reads, "Desk", at)
+	addDesktop(t, f, reads, "Other", "10.20.0.9:3389")
+	shows := func(cert *x509.Certificate, want string) {
+		t.Helper()
+		reads.set(at, cert)
+		f.l.readCertificates(context.Background())
+		if told := toldOf(t, f); told != want {
+			t.Fatalf("told %q, want %q", told, want)
+		}
+	}
+	accept := func(cert *x509.Certificate) {
+		t.Helper()
+		reads.set(at, cert)
+		f.alice.expect("POST", "/api/servers/"+id+"/key", inputJSON(map[string]string{"fingerprint": certificatePrint(cert)}), 204)
+	}
+	shows(old, "")
+	renewed := windowsLeaf(t, nil)
+	// While the record does not take it, it waits for the next read.
+	seals := func(n uint64) {
+		t.Helper()
+		if f.store.db.Update(func(tx *bolt.Tx) error {
+			m, e := f.store.meta(tx)
+			if e != nil {
+				return e
+			}
+			m.Seals = n
+			return f.store.putMeta(tx, m)
+		}) != nil {
+			t.Fatal("fixture budget failed")
+		}
+	}
+	seals(1 << 31)
+	shows(renewed, "")
+	seals(0)
+	shows(renewed, "changed")
+	all := entries(t, f.store, activityFilter{Kinds: map[string]bool{"server-certificate-changed": true}})
+	if e := all[0]; e.Server != id || e.ServerName != "Desk" || e.Actor != "" || e.Person != "" || e.Time != f.now.Unix() || len(e.Detail) != 0 {
+		t.Fatalf("the entry: %+v", e)
+	}
+	// The alert says what to do and where, and names nothing.
+	f.deliver(alertGather)
+	want := "Keybash (127.0.0.1): a server shows a different certificate: nobody can connect to its desktop until an administrator checks it. At " + clock(f.now.Add(-alertGather), f.now) + ".\nOpen: " + origin + "/servers"
+	if sent := texts(sender, 0); len(sent) != 1 || sent[0] != want {
+		t.Fatalf("sent %q, want %q", sent, want)
+	}
+	// Told for this pin: neither the next read, nor yet another certificate,
+	// nor a server that does not answer says it again.
+	shows(renewed, "changed")
+	shows(windowsLeaf(t, nil), "changed")
+	reads.fail(at, errors.New("synthetic: unreachable"))
+	f.l.readCertificates(context.Background())
+	shows(renewed, "changed")
+	// Accepted, it is over; the next one is told at once.
+	accept(renewed)
+	shows(renewed, "changed")
+	next := windowsLeaf(t, nil)
+	shows(next, "changed, changed")
+	// A read that began before a pin was accepted says nothing of the new one.
+	f.l.mu.Lock()
+	before := f.l.remote.targets[id]
+	f.l.mu.Unlock()
+	accept(next)
+	f.l.certificateRead(before, renewed)
+	if row, _ := serverRow(listServersView(t, f.alice), id); row.Certificate != "current" {
+		t.Fatalf("a read from before the new pin made it %q", row.Certificate)
+	}
+	shows(next, "changed, changed")
+	// One that goes back and forth is told once a day.
+	shows(renewed, "changed, changed, changed")
+	shows(next, "changed, changed, changed")
+	shows(renewed, "changed, changed, changed")
+	f.advance(certificateToldAgain - time.Second)
+	shows(renewed, "changed, changed, changed")
+	f.advance(time.Second)
+	shows(renewed, "changed, changed, changed, changed")
+	shows(renewed, "changed, changed, changed, changed")
+	f.advance(2 * certificateToldAgain)
+	shows(renewed, "changed, changed, changed, changed")
+	// A server taken out of the list is forgotten, and a gateway that is
+	// closing writes nothing more.
+	if f.store.deleteServer(mustLookup(t, f.store, "alice").ID, id) != nil {
+		t.Fatal("the server was not removed")
+	}
+	f.l.mu.Lock()
+	target := f.l.remote.targets[id]
+	_ = f.l.reloadServersLocked()
+	_, kept := f.l.remote.told[id]
+	f.l.mu.Unlock()
+	if kept {
+		t.Fatal("a removed server is still remembered")
+	}
+	f.l.certificateRead(target, windowsLeaf(t, nil))
+	reads.set("10.20.0.9:3389", renewed)
+	if f.l.Close() != nil {
+		t.Fatal("close failed")
+	}
+	f.l.readCertificates(context.Background())
+	if told := toldOf(t, f); told != "changed, changed, changed, changed" {
+		t.Fatalf("after the server and the gateway were gone: %q", told)
+	}
+}
+
+// A pin that ended while the server still shows it is told as that, and the
+// certificate Windows makes next as a changed one: each once.
+func TestAnEndedCertificateIsToldOnce(t *testing.T) {
+	f, reads, _ := desktopFixture(t)
+	const at = "10.20.0.8:3389"
+	id, _ := addDesktop(t, f, reads, "Desk", at)
+	short := windowsLeaf(t, func(c *x509.Certificate) { c.NotAfter = f.now.Add(time.Minute) })
+	reads.set(at, short)
+	f.alice.expect("POST", "/api/servers/"+id+"/key", inputJSON(map[string]string{"fingerprint": certificatePrint(short)}), 204)
+	next := windowsLeaf(t, nil)
+	for i, step := range []struct {
+		after time.Duration
+		cert  *x509.Certificate // nil: it does not answer
+		want  string
+	}{
+		{short.NotAfter.Sub(f.now) - time.Second, short, ""},
+		{time.Second, nil, ""}, // nobody can check a server that is off
+		{0, short, "ended"},
+		{time.Hour, short, "ended"},
+		{time.Hour, next, "ended, changed"},
+		{time.Hour, short, "ended, changed"},
+		{48 * time.Hour, next, "ended, changed"},
+	} {
+		f.advance(step.after)
+		if reads.set(at, step.cert); step.cert == nil {
+			reads.fail(at, errors.New("synthetic: off"))
+		}
+		f.l.readCertificates(context.Background())
+		if told := toldOf(t, f); told != step.want {
+			t.Fatalf("step %d: told %q, want %q", i, told, step.want)
+		}
+	}
+	ended := entries(t, f.store, activityFilter{Kinds: map[string]bool{"server-certificate-ended": true}})
+	if e := ended[0]; e.Server != id || e.Actor != "" || len(e.Detail) != 1 || e.Detail["until"] != strconv.FormatInt(short.NotAfter.Unix(), 10) {
+		t.Fatalf("the entry: %+v", e)
 	}
 }
 
@@ -656,6 +818,9 @@ func TestADesktopStopsBeforeTheServerWhenItsCertificateChanged(t *testing.T) {
 		t.Fatalf("with the proxy refusing, the socket said %s", got)
 	}
 	worker.refuse.Store(false)
+	if told := toldOf(t, f); told != "changed" {
+		t.Fatalf("two desktops that met another certificate told %q", told)
+	}
 	// The read cannot grant anything: when it fails the proxy decides, holding
 	// the pin, and when it is lost the proxy still gets only the pin.
 	reads.set("10.20.0.8:3389", old)

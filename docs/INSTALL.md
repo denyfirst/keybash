@@ -516,8 +516,9 @@ username or password, and never accepts a new one by itself:
 
 - **The person connecting** sees that the server changed and that no password
   was sent.
-- **An administrator** sees a mark on the rail and a line above every page, at
-  their next sign-in. There is no mail yet.
+- **An administrator** sees a mark on the rail and a line above every page, and
+  gets an alert within the hour if a channel is set up (see
+  [Sending alerts](#sending-alerts)). Activity says which server.
 - **To fix it:** **Check identity** on that server, run the command on the
   server's own screen and paste the line. This takes about half a minute and
   needs that screen: a hypervisor console, or SSH through Keybash if the server

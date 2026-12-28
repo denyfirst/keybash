@@ -173,7 +173,8 @@ you add the account people sign in as.
 A server's state:
 - **Ready:** people on its accounts can connect.
 - **Identity changed:** it shows a different host key or certificate, usually
-  because Windows renewed its own. Nobody can connect until you check it.
+  because Windows renewed its own. Nobody can connect until you check it. For a
+  desktop, Keybash finds this within the hour and sends an [alert](#alerts).
 - **Certificate ended:** nobody can connect until you check the certificate
   the server shows now.
 - **Ending soon:** Windows renews it by itself; Keybash then asks you to check
@@ -622,7 +623,9 @@ on once a channel is set up:
   refused; five wrong codes or more in a row followed a right password, so
   someone may know it; a passkey's counter went back, which suggests a copy;
   ten refused sign-ins or more in one ten-minute group, for one person or from
-  one address; a session ended because a server showed another identity;
+  one address; a session ended because a server showed another identity; a
+  desktop's server shows a different certificate, usually because Windows
+  renewed it, and nobody can connect until you check it on Servers;
   someone became an administrator (invited as one, made one, or added on the
   server's console); an account recovered on the console; a backup restored.
 - **Requests:** a request for access waits for an answer. In Just me nobody
@@ -630,7 +633,8 @@ on once a channel is set up:
 - **Health:** a session did not start because of a fault in Keybash itself,
   not in the server; a backup failed; a release list did not verify with the
   release key ("Do not update"); a newer signed release is out, found by the
-  daily check on [Installation](#installation) when it is on; Keybash's own
+  daily check on [Installation](#installation) when it is on; the certificate
+  accepted for a desktop's server has ended; Keybash's own
   certificate ends in a month, a week or a day, or has ended, or a new one was
   not taken.
 

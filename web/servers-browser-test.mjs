@@ -1120,6 +1120,8 @@ try {
   assert.equal(sentences[0], 'alice took bob off kbtest on Desk', 'the newest entry is not the last change');
   assert(sentences.includes('alice added Build box (terminal at 10.20.0.7:22)'), 'the added server is not in the record');
   assert(sentences.includes('alice moved Build box from 10.20.0.7:22 to 10.20.0.17:22'), 'the move is not in the record');
+  // What the gateway found by itself is told once, whatever it read after.
+  assert.equal(sentences.filter(text => text === 'Desk shows a different certificate than the one accepted: nobody can connect to it until an administrator checks it').length, 1, 'the renewed certificate is not in the record once');
   // Added straight into a folder, the line says which; a desktop added
   // unchecked into one carries five details, the most of any kind, and reads.
   await page.route(config.Origin + '/api/activity', async route => {
@@ -1127,12 +1129,15 @@ try {
     const added = data.entries.find(e => e.kind === 'server-added' && e.server_name === 'Build box'), seq = Math.max(...data.entries.map(e => e.seq));
     data.entries.unshift({ ...added, seq: seq + 2, detail: { ...added.detail, folder: 'Production' } },
       { ...added, seq: seq + 1, server_name: 'Desk', detail: { protocol: 'rdp', fingerprint: added.detail.fingerprint, address: '10.20.0.8:3389', unchecked: 'yes', folder: 'Finance' } });
+    data.entries.unshift({ seq: seq + 3, time: added.time, kind: 'server-certificate-ended', server: added.server, server_name: 'Desk', detail: { until: String(added.time) } });
     data.entries = data.entries.slice(0, 50);
     await route.fulfill({ response, body: JSON.stringify(data) });
   });
   await page.reload(); await page.locator('.activity-entry, #notice:not(:empty)').first().waitFor(); await settled();
   assert.equal(await page.locator('#notice').textContent(), '', 'the page refused an entry with five details');
-  assert.deepEqual((await page.locator('.activity-sentence').allTextContents()).slice(0, 2), ['alice added Build box (terminal at 10.20.0.7:22) into the folder Production', 'alice added Desk (desktop at 10.20.0.8:3389) into the folder Finance, without checking it on its own screen']);
+  const newest = await page.locator('.activity-sentence').allTextContents();
+  assert.match(newest[0], /^The certificate of Desk ended on \d{1,2} \w+ \d{4}: nobody can connect to it until it has a new one$/);
+  assert.deepEqual(newest.slice(1, 3), ['alice added Build box (terminal at 10.20.0.7:22) into the folder Production', 'alice added Desk (desktop at 10.20.0.8:3389) into the folder Finance, without checking it on its own screen']);
   await page.unroute(config.Origin + '/api/activity'); await page.reload(); await page.locator('.activity-entry').first().waitFor(); await settled();
   assert(sentences.some(text => /^alice signed in/.test(text)), 'the sign-in is not in the record');
   assert(await page.locator('#activity-broken').isHidden(), 'the record says it broke');
@@ -1170,6 +1175,7 @@ try {
   const one = await page.locator('.activity-sentence').allTextContents();
   assert.equal(one[0], 'alice took bob off kbtest', 'a line about an account still names the chosen server');
   assert.deepEqual(one.filter(text => /\bDesk\b/.test(text)), [], 'a line repeats the chosen server');
+  assert(one.includes('This server shows a different certificate than the one accepted: nobody can connect to it until an administrator checks it'), `the renewed certificate does not say this server: ${one.join(' | ')}`);
   assert(one.some(text => text.startsWith('alice added this server (desktop at ')), `the server’s own line does not say this server: ${one.join(' | ')}`);
   await page.locator('#activity-clear').click(); await settled();
   assert(await page.locator('#activity-scope').isHidden(), 'the one-server note stayed for every server');

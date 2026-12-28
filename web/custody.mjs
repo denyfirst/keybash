@@ -874,7 +874,7 @@ function pastedPrint(id) {
 }
 const needsChecking = server => server.certificate === 'changed' || server.certificate === 'expired';
 // An administrator is told on every page: a mark on the rail and a line above
-// the page. There is no mail yet, so this is seen at the next sign-in.
+// the page. An alert says it too, once a channel is set up (ADR 0024).
 function paintAttention(servers) {
   const needing = role === 'admin' ? servers.filter(needsChecking) : [];
   $('rail-attention').hidden = $('attention').hidden = !needing.length;
@@ -2804,7 +2804,7 @@ async function reloadPersonOrList(id) { if (route.name === 'person') await loadP
 // by its kind's word alone.
 const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'confirmed', 'confirm-refused', 'signed-out', 'invite-taken', 'reset-taken',
   'phone-set', 'phone-replaced', 'password-changed', 'recovery-renewed', 'passkey-added', 'passkey-removed', 'passkey-counter', 'passkeys-only-on', 'passkeys-only-off', 'person-invited', 'role-changed', 'person-blocked', 'person-unblocked', 'phone-reset',
-  'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed',
+  'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed', 'server-certificate-changed', 'server-certificate-ended',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
   'file-deleted', 'folder-deleted', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed',
@@ -2923,6 +2923,8 @@ function sentence(e, oneServer = false) {
     case 'server-picture': return [who, ' set what runs on ', server, `: ${systems[d.system]?.title ?? 'none'}`];
     case 'server-files': return [who, ' set file transfer on ', server, ` to ${filesWordsLong[d.files] ?? d.files}`];
     case 'server-identity': return [who, ' accepted a new identity for ', server];
+    case 'server-certificate-changed': return [oneServer ? 'This server' : server, ' shows a different certificate than the one accepted: nobody can connect to it until an administrator checks it'];
+    case 'server-certificate-ended': return ['The certificate of ', server, ` ended on ${dayOf(Number(d.until) || 0)}: nobody can connect to it until it has a new one`];
     case 'server-address': return [who, ' moved ', server, ' from ', { b: d.from ?? '?' }, ' to ', { b: d.to ?? '?' }, d.fingerprint ? `, with a new identity${d.unchecked ? ' not checked on its own screen' : ''}` : ''];
     case 'server-removed': return [who, ' removed ', server];
     case 'account-added': return [who, ' added the account ', ...at, d.kind === 'password' ? ' with a password' : ' with a key made by Keybash'];

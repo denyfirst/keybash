@@ -69,6 +69,7 @@ type remoteConfig struct {
 	scans               int               // running now
 	watching            bool              // see WatchCertificates
 	seen                map[string]string // fingerprint each RDP server last showed
+	told                map[string]certificateTold
 	rdp                 RDPWorker
 	leases              map[[32]byte]*remoteLease
 	// desktopEnds is when the last desktop to each server and Windows
@@ -154,7 +155,7 @@ func NewRemoteLabWithLimits(origin string, store *Store, targets []RemoteTarget,
 	if !limits.Valid() || len(targets) > 256 {
 		return nil, errRefused
 	}
-	config := &remoteConfig{limits: limits, targets: make(map[string]RemoteTarget), sockets: make(map[string]int), ssh: worker, rdp: rdp, leases: make(map[[32]byte]*remoteLease), scan: scanHostKey, scanRDP: scanCertificate, seen: make(map[string]string),
+	config := &remoteConfig{limits: limits, targets: make(map[string]RemoteTarget), sockets: make(map[string]int), ssh: worker, rdp: rdp, leases: make(map[[32]byte]*remoteLease), scan: scanHostKey, scanRDP: scanCertificate, seen: make(map[string]string), told: make(map[string]certificateTold),
 		desktopEnds: make(map[string]time.Time), desktopSettle: desktopSettle}
 	seen := make(map[string]bool, len(targets))
 	var addresses []netip.Addr
