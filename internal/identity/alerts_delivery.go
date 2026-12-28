@@ -61,7 +61,7 @@ var alertKinds = []alertKind{
 	{"release-unverified", "health", "a release list did not verify with the release key: do not update", "/installation"},
 	{"release-newer", "health", "a newer signed release is out", "/installation"},
 	{"web-certificate-ends", "health", "Keybash's own certificate ends soon: replace it, or browsers will not open Keybash", "/installation"},
-	{"web-certificate-ended", "health", "Keybash's own certificate has ended: browsers do not open Keybash until it is replaced on its server", "/installation"},
+	{"web-certificate-ended", "health", "Keybash's own certificate has ended: browsers do not open Keybash until it is replaced", "/installation"},
 	{"web-certificate-refused", "health", "a new certificate for Keybash itself was not taken: the one in use stays", "/installation"},
 }
 

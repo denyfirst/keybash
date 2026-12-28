@@ -132,8 +132,9 @@ func (s *Store) setDailyCheck(on bool, note activityEntry) error {
 
 // verifyInstallation is the backup's check of the namespace: the update
 // check's record, the backup schedule's (ADR 0015), the server folders (ADR
-// 0017), the mode (ADR 0021) and the alert settings, secrets and cursor (ADR
-// 0024), each readable and the last three agreeing, and nothing else. An
+// 0017), the mode (ADR 0021), the alert settings, secrets and cursor (ADR
+// 0024) and Keybash's own certificate from a page (ADR 0037), each readable
+// and the alerts' three agreeing, and nothing else. An
 // earlier version's Two administrators setting was erased before this runs
 // (eraseRetired).
 func (s *Store) verifyInstallation(tx *bolt.Tx) error {
@@ -154,6 +155,8 @@ func (s *Store) verifyInstallation(tx *bolt.Tx) error {
 			_, _, e = s.mode(tx)
 		case string(alertsKey), string(alertSecretsKey), string(alertCursorKey):
 			_, _, e = s.alertConfig(tx)
+		case string(webCertificateKey):
+			_, _, e = s.webCertificate(tx)
 		default:
 			e = errRefused
 		}

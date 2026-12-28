@@ -898,6 +898,51 @@ button.secondary[data-copied], .command-head button.copy-chip[data-copied] { col
 .certificate-refused[hidden] { display: none; }
 .certificate-print { overflow-wrap: anywhere; }
 #rail-certificate:not([hidden]) + #rail-update { margin-left: 0.55rem; }
+.certificate-elsewhere { flex: 1 1 14rem; align-self: center; margin: 0; font-size: 0.84rem; }
+#certificate-replace[aria-disabled=true], #certificate-replace[aria-disabled=true]:hover { cursor: default; color: var(--paper); background: var(--ink-soft); border-color: var(--ink-soft); }
+/* A request that waits for the authority's answer: on the sunken surface, as
+   something not yet in use. */
+.certificate-request { margin: 1.2rem 0 0; padding: 0.95rem 1rem 0.75rem; background: var(--paper-sunk); border: 1px dashed color-mix(in srgb, var(--ink-faint) 45%, var(--rule)); border-radius: var(--radius); }
+.certificate-request[hidden] { display: none; }
+.certificate-request-title { margin: 0 0 0.2rem; font-size: 0.94rem; }
+.certificate-request .hint { margin: 0; max-width: var(--measure); }
+.certificate-request .command-box { margin: 0.8rem 0 0.5rem; background: var(--card); }
+.certificate-pem { display: block; max-height: 6.4rem; overflow: auto; padding: 0.6rem 0.85rem; font-size: 0.74rem; line-height: 1.5; white-space: pre; }
+.certificate-request-actions { display: flex; flex-wrap: wrap; gap: 0.3rem 0.6rem; }
+.certificate-request-actions button { margin: 0; }
+/* The sheet: what is given, by the way that is chosen, then how it goes. */
+#certificate-dialog:not([data-step=give]) .certificate-give, #certificate-dialog[data-step=give] .certificate-try { display: none; }
+#certificate-dialog:not([data-way=ask]) .certificate-ask, #certificate-dialog[data-way=ask] .certificate-paste, #certificate-dialog:not([data-way=own]) .certificate-own { display: none; }
+.certificate-host { overflow-wrap: anywhere; }
+.certificate-files { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-top: 1.1rem; }
+.certificate-files > button { flex: none; margin: 0; }
+.certificate-files > .hint { flex: 1 1 14rem; }
+#certificate-dialog textarea { min-height: 0; font-size: 0.72rem; white-space: pre; overflow: auto; }
+/* A private key is not read over a shoulder. */
+.hidden-text:not(:placeholder-shown) { -webkit-text-security: disc; }
+.certificate-paste > .hint { margin-top: 0.9rem; }
+/* This browser and the certificate, with the way between them: lit while it is
+   tried, whole once it is taken, broken where it was not. */
+.certificate-scene { --tone: var(--tool); display: block; width: min(100%, 17rem); margin: 1.4rem auto 1rem; fill: none; stroke: var(--ink-soft); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.scene-tile { fill: var(--card); }
+.scene-dot { fill: var(--ink-faint); stroke: none; }
+.scene-faint { stroke: var(--rule); stroke-width: 2.4; }
+.scene-way { stroke: color-mix(in srgb, var(--ink-faint) 45%, transparent); stroke-dasharray: 1 6; stroke-width: 2.4; }
+.scene-lit { stroke: var(--tone); stroke-width: 2.6; stroke-dasharray: 26 100; animation: scene-run 1.5s linear infinite; }
+.scene-seal, .scene-mark .scene-tile { stroke: var(--tone); }
+.scene-mark, .scene-took, .scene-not { visibility: hidden; stroke: var(--tone); stroke-width: 2.2; }
+@keyframes scene-run { from { stroke-dashoffset: 26; } to { stroke-dashoffset: -100; } }
+#certificate-dialog[data-step=kept] .certificate-scene { --tone: var(--strong); }
+#certificate-dialog[data-step=kept] .scene-lit { stroke-dasharray: none; animation: none; }
+#certificate-dialog[data-step=undone] .certificate-scene { --tone: var(--insecure); }
+#certificate-dialog[data-step=undone] .scene-lit { display: none; }
+#certificate-dialog:is([data-step=kept], [data-step=undone]) .scene-mark, #certificate-dialog[data-step=kept] .scene-took, #certificate-dialog[data-step=undone] .scene-not { visibility: visible; }
+#certificate-dialog:not([data-step=give]) { text-align: center; }
+.certificate-try-text { max-width: 27rem; margin: 0 auto; font-size: 0.94rem; color: var(--ink-soft); }
+.certificate-left { display: grid; justify-items: center; gap: 0.45rem; max-width: 17rem; margin: 1.2rem auto 0.4rem; }
+#certificate-dialog:not([data-step=try]) .certificate-left, #certificate-dialog[data-step=try] .certificate-try .dialog-actions, #certificate-dialog:not([data-step=undone]) #certificate-again { display: none; }
+.certificate-try .dialog-actions { justify-content: center; }
+@media (prefers-reduced-motion: reduce) { #certificate-dialog[data-step=try] .scene-lit { stroke: color-mix(in srgb, var(--tone) 55%, var(--card)); stroke-dasharray: none; animation: none; } }
 /* ── Backups (ADR 0015): the last copy and the schedule side by side, the
    copies under them, each row a copy with its Download. ─────────────────── */
 #backups-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr)); align-items: start; gap: 1rem; }

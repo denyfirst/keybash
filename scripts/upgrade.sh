@@ -294,9 +294,15 @@ test -n "${networks}" || refuse 'name the networks your servers are in with --ta
 "${stage}/bin/keybash" check-targets --config=/etc/keybash/targets.json --target-networks="${networks}" >/dev/null ||
   refuse 'target networks refused: every catalog server must lie inside them, and none may touch a protected network, loopback, link-local or a metadata address'
 # One that has ended does not stop an upgrade: the gateway starts with it, and
-# may be the only thing that tells people so (ADR 0037).
+# may be the only thing that tells people so (ADR 0037). Neither do files that
+# are wrong, or gone, where an administrator gave the certificate on the page:
+# the gateway leaves that one, without its key, beside the database.
+page_certificate=''
+if test -f /var/lib/keybash/certificate.pem && test ! -L /var/lib/keybash/certificate.pem; then
+  page_certificate='--page-certificate=/var/lib/keybash/certificate.pem'
+fi
 # shellcheck disable=SC2086
-"${stage}/bin/keybash" check-tls --also-ended --tls-cert=/etc/keybash/tls/cert.pem --tls-key=/etc/keybash/tls/key.pem --listen="${listen}" ${exposure} >/dev/null ||
+"${stage}/bin/keybash" check-tls --also-ended ${page_certificate} --tls-cert=/etc/keybash/tls/cert.pem --tls-key=/etc/keybash/tls/key.pem --listen="${listen}" ${exposure} >/dev/null ||
   refuse 'TLS pair refused by the new version (keybash check-tls)'
 new_rdp=''
 if test "${rdp}" = yes; then

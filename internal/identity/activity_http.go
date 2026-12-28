@@ -28,7 +28,7 @@ var activityGroups = map[string][]string{
 	"files":       {"file-downloaded", "file-uploaded", "file-replaced", "folder-made", "renamed", "file-deleted", "folder-deleted"},
 	"console":     {"console-account-added", "console-account-recovered", "console-setup-code", "console-two-admins-off", "restored", "record-trimmed"},
 	"updates":     {"updates-daily", "release-unverified", "release-newer"},
-	"certificate": {"web-certificate-taken", "web-certificate-refused", "web-certificate-ends", "web-certificate-ended"},
+	"certificate": {"web-certificate-taken", "web-certificate-refused", "web-certificate-ends", "web-certificate-ended", "web-certificate-undone", "web-certificate-asked", "web-certificate-dropped", "web-certificate-replaced"},
 	"backups":     {"backup-made", "backup-failed", "backup-downloaded", "backups-changed"},
 	"alerts":      {"alerts-channel-set", "alerts-channel-off", "alerts-groups", "alerts-test"},
 }

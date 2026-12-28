@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -96,6 +97,66 @@ func TestTheServersOwnMessagesAreBounded(t *testing.T) {
 // While the gateway runs, a new certificate is shown to every connection that
 // begins after it was taken, even from a browser that was here before; one
 // that was open goes on, under the certificate it began with (ADR 0037).
+// A connection keeps which certificate it began with, so whoever comes back
+// over a new one is known to have taken the new certificate (ADR 0037).
+func TestTheServerKnowsWhichCertificateAConnectionWasShown(t *testing.T) {
+	now := time.Now()
+	pair := func(days time.Duration) (string, string) {
+		cert, key := pemFiles(t, certificate(t, nil, []string{"127.0.0.1"}, now.Add(-time.Hour), now.Add(days*24*time.Hour)))
+		return cert, key
+	}
+	cert, key := pair(50)
+	keeper, problem := webcert.Open(cert, key, "127.0.0.1", nil, time.Now, io.Discard)
+	if problem != webcert.None {
+		t.Fatal(problem)
+	}
+	server := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, keeper.Fresh(r.Context()))
+	}), keeper.Show, io.Discard, time.Now)
+	listener, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(tls.NewListener(listener, server.TLSConfig)) }()
+	defer func() { _ = server.Close(); <-served }()
+	browser := func() *http.Client {
+		return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true}}} // #nosec G402 -- what is shown, not who is trusted, is tested.
+	}
+	ask := func(c *http.Client) string {
+		t.Helper()
+		answer, e := c.Get("https://" + listener.Addr().String())
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer func() { _ = answer.Body.Close() }()
+		text, _ := io.ReadAll(answer.Body)
+		return string(text)
+	}
+	open := browser()
+	defer open.CloseIdleConnections()
+	if ask(open) != "true" {
+		t.Fatal("the server does not know what a connection was shown")
+	}
+	next, nextKey := pair(90)
+	read := func(name string) string {
+		text, e := os.ReadFile(name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(text)
+	}
+	given, problem := webcert.Read(read(next), read(nextKey), "127.0.0.1", time.Now())
+	if _, tried := keeper.Try(given); problem != webcert.None || !tried {
+		t.Fatalf("the new pair is not tried: %q", problem)
+	}
+	fresh := browser()
+	defer fresh.CloseIdleConnections()
+	if ask(open) != "false" || ask(fresh) != "true" {
+		t.Fatal("a connection from before the new certificate passes for one that took it")
+	}
+}
+
 func TestANewCertificateIsShownWithoutARestart(t *testing.T) {
 	now := time.Now()
 	pair := func(hours int64) tls.Certificate {
@@ -103,7 +164,7 @@ func TestANewCertificateIsShownWithoutARestart(t *testing.T) {
 	}
 	first, second := pair(1000), pair(2000)
 	cert, key := pemFiles(t, first)
-	keeper, problem := webcert.Open(cert, key, "127.0.0.1", time.Now, io.Discard)
+	keeper, problem := webcert.Open(cert, key, "127.0.0.1", nil, time.Now, io.Discard)
 	if problem != webcert.None {
 		t.Fatal(problem)
 	}
