@@ -365,6 +365,15 @@ func TestBrowserFilesPage(t *testing.T) {
 			}
 			mode := "download"
 			switch r.URL.Path {
+			case "/__fixture/unanswered":
+				// A delete whose answer never came, as a start records it.
+				if store.record(time.Now(), activityEntry{Kind: "file-deleted", Actor: alice.ID, Server: catalog.ID, Account: account,
+					Detail: map[string]string{"path": "/srv/deploy/gone.txt", "outcome": string(terminalweb.FileUnknown)}}) != nil {
+					w.WriteHeader(409)
+					return
+				}
+				_, _ = w.Write([]byte("{}"))
+				return
 			case "/__fixture/account":
 				// Alice, now an administrator, on the catalog server's
 				// account, which allows upload and download.

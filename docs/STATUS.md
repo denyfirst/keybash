@@ -199,9 +199,9 @@ left before a release is at the end of this page and in `ROADMAP.md`.
 - A record for administrators and auditors of sign-ins, every change,
   sessions, file transfers and the command lines typed in terminals, as the
   screen showed them at Enter. Each entry is written with its change, or
-  before its session or line goes ahead; entries are chained one to the next
-  and kept a year. Tabs sort it: sign-ins, connections, requests, people,
-  servers and Keybash itself.
+  before its session, line or file operation goes ahead; entries are chained
+  one to the next and kept a year. Tabs sort it: sign-ins, connections,
+  requests, people, servers and Keybash itself.
 - A Sessions page (ADR 0014): every terminal, desktop and Files session open
   now, for administrators and auditors. An administrator ends one with their
   phone confirmed in the last ten minutes; the ending is recorded first, and

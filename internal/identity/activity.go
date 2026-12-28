@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"sort"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -375,9 +376,30 @@ func (s *Store) named(tx *bolt.Tx, e activityEntry, now time.Time) activityEntry
 // unrecorded.
 var cuttable = []string{"path", "to", "line"}
 
+// cutFloor is what a detail keeps, encoded, while another one is still longer:
+// a rename's two paths share the room.
+const cutFloor = 2 * 1024
+
+// shortened takes out of the middle of value what does not fit size bytes once
+// encoded, on whole characters. Where a path or a line starts and what it ends
+// with say the most: the end is the file's own name.
+func shortened(value string, size int) string {
+	const gap = "…"
+	runes, half := []rune(value), (size-len(gap))/2
+	fits := func(part func(n int) []rune) []rune {
+		return part(sort.Search(len(runes), func(n int) bool {
+			data, _ := json.Marshal(string(part(n + 1)))
+			return len(data)-len(`""`) > half
+		}))
+	}
+	head := fits(func(n int) []rune { return runes[:n] })
+	tail := fits(func(n int) []rune { return runes[len(runes)-n:] })
+	return string(head) + gap + string(tail)
+}
+
 // fitted chains an entry onto previous and encodes it. An entry too long to
-// keep has its longest cuttable detail shortened, on a whole character, and
-// says so with "cut"; any other entry too long is refused.
+// keep has its longest cuttable detail shortened and says so with "cut"; any
+// other entry too long is refused.
 func (s *Store) fitted(previous []byte, entry activityEntry) (activityEntry, []byte, error) {
 	for range 8 {
 		entry.MAC = nil
@@ -393,26 +415,27 @@ func (s *Store) fitted(previous []byte, entry activityEntry) (activityEntry, []b
 		if over <= 0 {
 			return entry, data, nil
 		}
-		key := ""
+		key, longest := "", 0
 		for _, k := range cuttable {
-			if len(entry.Detail[k]) > len(entry.Detail[key]) {
-				key = k
+			if data, _ := json.Marshal(entry.Detail[k]); entry.Detail[k] != "" && len(data) > longest {
+				key, longest = k, len(data)
 			}
 		}
 		if key == "" || !contains(activityKinds[entry.Kind], "cut") {
 			return entry, nil, errRefused
 		}
 		value := entry.Detail[key]
-		_, first := utf8.DecodeRuneInString(value)
-		keep := max(first, len(value)-over-len(`,"cut":"yes"`))
-		for keep > first && !utf8.RuneStart(value[keep]) {
-			keep--
+		encoded, _ := json.Marshal(value)
+		size := len(encoded) - len(`""`) - over - len(`,"cut":"yes"`)
+		if len(encoded) > cutFloor {
+			size = max(size, cutFloor-len(`""`))
 		}
-		if keep >= len(value) {
+		short := shortened(value, size)
+		if len(short) >= len(value) {
 			return entry, nil, errRefused
 		}
 		detail := maps.Clone(entry.Detail)
-		detail[key], detail["cut"] = value[:keep], "yes"
+		detail[key], detail["cut"] = short, "yes"
 		entry.Detail = detail
 	}
 	return entry, nil, errRefused

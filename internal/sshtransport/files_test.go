@@ -347,7 +347,7 @@ func TestFilesProcessStreamPassesOnlyWhatDecodes(t *testing.T) {
 	}
 	defer outR.Close()
 	defer outW.Close()
-	s := &processStream{ctx: ctx, cancel: cancel, in: inW, out: outR, replies: make(chan terminalweb.FileReply, 8)}
+	s := &processStream{ctx: ctx, cancel: cancel, in: inW, out: outR, replies: make(chan terminalweb.FileReply, 8), drained: make(chan struct{})}
 
 	// What is never valid is refused before anything is written.
 	if s.Upload(nil) == nil || s.Upload(make([]byte, terminalweb.FileChunk+1)) == nil || s.Cancel(0) == nil || s.Send(terminalweb.FileRequest{ID: 1, Op: "exec"}) == nil {
@@ -427,7 +427,7 @@ func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
 			t.Fatal("pipe failed")
 		}
 		t.Cleanup(func() { _ = inR.Close(); _ = inW.Close(); cancel(); revoke() })
-		done, eof := make(chan struct{}), make(chan bool, 1)
+		done, drained, eof := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
 		read := make(chan struct{})
 		go func() {
 			_, _ = io.Copy(io.Discard, inR)
@@ -448,7 +448,8 @@ func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
 		}()
 		s := &processStream{ctx: ctx, cancel: cancel, in: inW, done: done}
 		if files {
-			s.replies = make(chan terminalweb.FileReply, 1)
+			s.replies, s.drained = make(chan terminalweb.FileReply, 1), drained
+			go func() { <-done; close(drained) }() // its last word was read
 		}
 		return s, revoke, eof
 	}

@@ -44,9 +44,17 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	// read for the newest copy, before l.mu is taken.
 	store.sweepPartials()
 	newest := store.newestCopy()
+	// Files operations a stop cut off get their entries (ADR 0012), before
+	// anything new is recorded.
+	left, e := store.filesLeft()
+	if e != nil {
+		_ = l.Close()
+		return nil, errRefused
+	}
 	l.mu.Lock()
 	clear(l.accounts)
-	l.store = store
+	l.store, l.filesOwed = store, left
+	l.filesOwedLocked()
 	l.startReleasesLocked()
 	l.startBackupsLocked(newest)
 	l.startAlertsLocked()

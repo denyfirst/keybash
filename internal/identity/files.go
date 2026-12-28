@@ -173,7 +173,8 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 	// The session is in the activity record before anything opens, and so
 	// is every file it moves or changes.
 	started, recorded := l.sessionStarted(lease, "files")
-	if !recorded {
+	record, e := l.newFilesLog(started)
+	if !recorded || e != nil {
 		say, done := context.WithTimeout(ctx, time.Second)
 		_ = socket.Write(say, websocket.MessageText, []byte(`{"type":"ended","reason":"unrecorded"}`))
 		done()
@@ -225,8 +226,5 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 		l.sessions[id].last = l.now()
 		return nil
 	}
-	observe := func(r terminalweb.FileRequest, failure terminalweb.FileFailure, size uint64) error {
-		return l.fileRecorded(started, r, failure, size)
-	}
-	why = string(terminalweb.FilesRelay(ctx, socket, stream, mode, activity, observe))
+	why = string(terminalweb.FilesRelay(ctx, socket, stream, mode, activity, record))
 }

@@ -73,6 +73,8 @@ type processStream struct {
 	stdout, stderr processOutput
 	// A Files session's replies, in order; closed when the worker ends.
 	replies chan terminalweb.FileReply
+	// Closed with it, once the worker's last word was read and passed on.
+	drained chan struct{}
 	// Closing in tells a Files worker the link ended (Close).
 	closeIn sync.Once
 }
@@ -142,8 +144,8 @@ func (s *processStream) Resize(columns, rows uint32) error {
 }
 
 // filesGrace is how long a Files worker may run once its input is closed:
-// enough to finish the upload writes in flight and remove the hidden part
-// of an upload cut short.
+// enough to finish the operation in hand and say how it came out, or to remove
+// the hidden part of an upload cut short.
 var filesGrace = 5 * time.Second
 
 func (s *processStream) Close() error {
@@ -151,18 +153,24 @@ func (s *processStream) Close() error {
 		return nil
 	}
 	// A Files worker learns that the link ended from its input closing, and
-	// may remove what an upload cut short left before it exits, by itself or
-	// at filesGrace. A terminal, and a worker whose session was revoked or
-	// ended, is stopped at once.
+	// may finish what it has in hand before it exits, by itself or at
+	// filesGrace. Its last word is still in the pipe then, and stopping the
+	// stream would drop it: the record needs to know what was done. A
+	// terminal, and a worker whose session was revoked or ended, is stopped at
+	// once.
 	if s.replies != nil && s.ctx.Err() == nil {
 		s.closeIn.Do(func() { _ = s.in.Close() })
 		grace := time.NewTimer(filesGrace)
-		select {
-		case <-s.done:
-		case <-s.ctx.Done():
-		case <-grace.C:
+		defer grace.Stop()
+		for _, over := range []<-chan struct{}{s.done, s.drained} {
+			select {
+			case <-over:
+				continue
+			case <-s.ctx.Done():
+			case <-grace.C:
+			}
+			break
 		}
-		grace.Stop()
 	}
 	s.cancel()
 	select {
@@ -231,6 +239,7 @@ func (s *processStream) Replies() <-chan terminalweb.FileReply { return s.replie
 // here; a frame that does not decode, or that a Files worker never sends,
 // ends the session.
 func (s *processStream) filesDemux() {
+	defer close(s.drained)
 	defer close(s.replies)
 	for {
 		kind, data, err := readWorkerFrame(s.out)

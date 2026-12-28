@@ -133,9 +133,10 @@ database's exclusive lock, so the service is stopped while `backup` or
 
 A logical copy of every custody namespace, read in one transaction: the state,
 the people's accounts and their name index, the servers, the accounts on them,
-each person's chosen look, the Activity record, the requests for access, and the
-installation's settings, with the alert channels' secrets and Keybash's own
-certificate among them. Before anything is written, every record is read as the service
+each person's chosen look, the Activity record with any file operation still
+waiting for its answer, the requests for access, and the installation's
+settings, with the alert channels' secrets and Keybash's own certificate among
+them. Before anything is written, every record is read as the service
 would read it: the state's tag, each account, one name-index entry per
 account, each look under its own account's name, each server, each server
 account on listed servers only, with a name of its own on each and only people

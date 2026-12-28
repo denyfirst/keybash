@@ -532,6 +532,7 @@ try {
   assert.equal(await chip.locator('.chip-term').count(), 0, 'the chip keeps a removed end');
   await page.locator('#term-cancel').click();
   // Each change is in the record, in plain words.
+  await fixture('/__fixture/unanswered');
   await page.goto(config.Origin + '/activity'); await page.locator('.activity-entry').first().waitFor(); await settled();
   const sentences = await page.locator('.activity-sentence').allTextContents();
   for (const text of ['alice blocked alice on deploy', 'alice unblocked alice on deploy', 'alice removed the end of alice’s access to deploy']) {
@@ -539,6 +540,10 @@ try {
   }
   assert(sentences.some(line => new RegExp(`^alice let alice use deploy on .+ until ${day}, \\d{2}:\\d{2}$`).test(line)), 'the end set is not in the record');
   assert(sentences.some(line => /Files page on deploy on .+, when an administrator blocked them on it$/.test(line)), 'the Files page ending is not in the record');
+  // What the end of a session cut off is there too, and what is not known.
+  assert(sentences.some(line => /^alice uploaded \/srv\/deploy\/.*cut-1\.txt to .+ \(cut off: the session ended\)$/.test(line)), 'an upload cut off by the end is not in the record');
+  assert(!sentences.some(line => /cut-2\.txt/.test(line)), 'the record holds an upload the server was never asked for');
+  assert(sentences.some(line => /^alice deleted \/srv\/deploy\/gone\.txt on .+ \(no answer came before the session ended: it may have been done\)$/.test(line)), 'a delete nobody answered does not say so');
 
   stage = 'a failed first load';
   // A first load that fails says so, and still sets the next poll: the page

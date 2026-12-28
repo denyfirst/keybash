@@ -210,15 +210,15 @@ Following `ENGINEERING.md`, with sabotage both ways:
 ## Limits
 
 - **The record.** ADR 0012 writes each operation that moves or changes a
-  file, with its person, server, account, path, size and outcome. Opening a
-  folder is not recorded.
+  file, with its person, server, account, path, size and outcome, and writes
+  it down before the server is asked. Opening a folder is not recorded.
 - **The server decides the rest.** Keybash does not inspect what is moved.
   The account's rights on the server decide what can be read or written.
 - **Large downloads use the browser's memory**, up to the 2 GiB limit.
 - **A link lost mid-upload.** If the tab's connection breaks in the middle of
   an upload, because the tab was closed or the network went, the gateway
-  closes the worker's input and gives it up to five seconds to finish the
-  writes in flight and remove the hidden `.keybash-upload-` part (since 18
+  closes the worker's input and gives it up to five seconds to finish what it
+  has in hand and remove the hidden `.keybash-upload-` part (since 18
   December 2026). The part can still stay if the SSH connection itself broke,
   if the server did not answer within those seconds, or if the session was
   ended or revoked at that moment: then the worker is stopped at once.

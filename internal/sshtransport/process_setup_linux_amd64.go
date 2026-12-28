@@ -15,7 +15,7 @@ func newProcessStream(ctx context.Context, cancel context.CancelFunc, in, out *o
 	s := &processStream{ctx: ctx, cancel: cancel, in: in, out: out, done: done}
 	s.stdout = processOutput{ctx: ctx, queue: make(chan []byte, 2)}
 	s.stderr = processOutput{ctx: ctx, queue: make(chan []byte, 2)}
-	s.replies = make(chan terminalweb.FileReply, 2)
+	s.replies, s.drained = make(chan terminalweb.FileReply, 2), make(chan struct{})
 	context.AfterFunc(ctx, func() { _ = in.Close(); _ = out.Close() })
 	return s
 }
