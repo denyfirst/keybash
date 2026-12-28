@@ -47,9 +47,9 @@ const (
 	MaxBackupFile   = maxBackupBody + 4096
 	maxBackupRecord = 160 * 1024
 	// The records the quotas allow, the requests for access, the changes an
-	// earlier version let wait for a second administrator (ADR 0019), and the
-	// activity record's blocks.
-	maxBackupEntries = 8192 + maxRequests + retiredChanges + 1024 + 64
+	// earlier version let wait for a second administrator (ADR 0019), the
+	// activity record's blocks, and Files operations waiting for their answer.
+	maxBackupEntries = 8192 + maxRequests + retiredChanges + 1024 + maxFilesAsked + 64
 )
 
 // backupBuckets is every namespace a backup carries, in file order. A store
@@ -68,7 +68,7 @@ type backupBucket struct {
 var backupBuckets = []backupBucket{{1, metaBucket, false, false}, {2, accountBucket, false, false}, {3, nameBucket, false, false}, {4, credentialBucket, false, true},
 	{5, connectionBucket, true, true}, {6, serverBucket, true, false}, {7, preferenceBucket, true, false}, {8, sharedBucket, true, true}, {9, serverAccountV1Bucket, true, false},
 	{10, activityBucket, true, false}, {11, installationBucket, true, false}, {12, serverAccountBucket, true, false}, {13, requestBucket, true, false},
-	{14, changeBucket, true, true}}
+	{14, changeBucket, true, true}, {15, filesAskedBucket, true, false}}
 
 type backupFile struct {
 	Header, Sealed []byte // Header is also the sealed body's associated data
@@ -359,6 +359,20 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 				return errRefused
 			}
 			_, _, e := s.readBlock(b, binary.BigEndian.Uint64(k))
+			return e
+		}) != nil {
+			return BackupSummary{}, errRefused
+		}
+	}
+	// Files operations waiting for their answer, each a whole entry: a copy
+	// taken meanwhile carries them, and a start on it records them as such.
+	if b := tx.Bucket(filesAskedBucket); b != nil {
+		n := 0
+		if b.ForEach(func(k, _ []byte) error {
+			if n++; n > maxFilesAsked {
+				return errRefused
+			}
+			_, e := s.readFileAsked(b, string(k))
 			return e
 		}) != nil {
 			return BackupSummary{}, errRefused

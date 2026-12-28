@@ -62,6 +62,7 @@ func finishProcessSetup(s *processStream, setup context.Context, host string, pi
 		return ErrProcess
 	}
 	if session.files {
+		s.drained = make(chan struct{})
 		go s.filesDemux()
 	} else {
 		go s.demux()

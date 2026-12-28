@@ -531,7 +531,10 @@ What is in it:
   that breathes while the terminal is connected; its title says what is
   recorded.
 - **Files:** each download, upload, replace, new folder, rename and delete,
-  with its path and size.
+  with its path and size, also when the page was closed before the server
+  answered. **Cut off** means it did not come to its end; a download then says
+  how much of the file had gone out. **No answer came** means the server was
+  asked and may have done it: look there.
 - **The server's console:** an account added or recovered there, a new setup
   code, a restore.
 

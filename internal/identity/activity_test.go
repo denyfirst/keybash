@@ -2,6 +2,7 @@ package identity
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
@@ -117,8 +118,8 @@ func TestActivityRefusesWhatItDoesNotKnow(t *testing.T) {
 func TestActivityFitsLongPaths(t *testing.T) {
 	s, alice := activityStore(t)
 	now := time.Now()
-	controls := "/" + strings.Repeat("\x01", 2000) + strings.Repeat("é", 1000)
-	markup := "/" + strings.Repeat("<&>", 1365)
+	controls := "/" + strings.Repeat("\x01", 2000) + strings.Repeat("é", 1000) + "/which.txt"
+	markup := "/srv/" + strings.Repeat("<&>", 1358) + "/customers.sql"
 	if s.record(now,
 		activityEntry{Kind: "renamed", Actor: alice, Detail: map[string]string{"path": controls, "to": markup, "outcome": "done"}},
 		activityEntry{Kind: "file-downloaded", Actor: alice, Detail: map[string]string{"path": markup, "size": "1", "outcome": "done"}},
@@ -137,9 +138,18 @@ func TestActivityFitsLongPaths(t *testing.T) {
 	if download.Detail["cut"] != "yes" || rename.Detail["cut"] != "yes" {
 		t.Fatal("a shortened path was not marked cut")
 	}
-	for _, c := range []struct{ got, whole string }{{download.Detail["path"], markup}, {rename.Detail["path"], controls}, {rename.Detail["to"], markup}} {
-		if c.got == "" || !utf8.ValidString(c.got) || !strings.HasPrefix(c.whole, c.got) {
-			t.Fatalf("a shortened path reads %q…", c.got[:min(len(c.got), 20)])
+	// What goes is the middle: a reader sees where the file is and its name,
+	// and as much as there is room for, a rename's two paths alike.
+	for _, c := range []struct {
+		got, whole, end string
+		room            int
+	}{{download.Detail["path"], markup, "/customers.sql", 5000}, {rename.Detail["path"], controls, "/which.txt", 1900}, {rename.Detail["to"], markup, "/customers.sql", 1900}} {
+		head, tail, cut := strings.Cut(c.got, "…")
+		if !cut || !utf8.ValidString(c.got) || !strings.HasPrefix(c.whole, head) || !strings.HasSuffix(c.whole, tail) || !strings.HasSuffix(tail, c.end) || len(head) < 100 {
+			t.Fatalf("a shortened path reads %q … %q", c.got[:min(len(c.got), 20)], c.got[max(0, len(c.got)-20):])
+		}
+		if data, _ := json.Marshal(c.got); len(data) < c.room {
+			t.Errorf("%d bytes of a path kept, room for %d", len(data), c.room)
 		}
 	}
 	if c := check(t, s); c.Broken || c.Entries != 3 {

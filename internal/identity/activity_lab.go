@@ -174,34 +174,6 @@ func (l *Lab) sessionEnded(ctx context.Context, started sessionRecord, why strin
 	_ = l.store.record(now, e)
 }
 
-var fileKinds = map[terminalweb.FileOp]string{
-	terminalweb.OpGet: "file-downloaded", terminalweb.OpPut: "file-uploaded", terminalweb.OpReplace: "file-replaced",
-	terminalweb.OpMkdir: "folder-made", terminalweb.OpRename: "renamed", terminalweb.OpRemove: "file-deleted", terminalweb.OpRmdir: "folder-deleted",
-}
-
-// fileRecorded records one Files operation's outcome, in its session's name.
-func (l *Lab) fileRecorded(started sessionRecord, r terminalweb.FileRequest, failure terminalweb.FileFailure, size uint64) error {
-	kind, known := fileKinds[r.Op]
-	if !known || l.store == nil {
-		return nil
-	}
-	now := l.now()
-	e := started.entry
-	e.Time, e.Kind = now.Unix(), kind
-	outcome := "done"
-	if failure != "" {
-		outcome = string(failure)
-	}
-	e.Detail = map[string]string{"path": r.Path, "outcome": outcome}
-	if r.Op == terminalweb.OpRename {
-		e.Detail["to"] = r.To
-	}
-	if failure == "" && (r.Op == terminalweb.OpGet || r.Op == terminalweb.OpPut || r.Op == terminalweb.OpReplace) {
-		e.Detail["size"] = strconv.FormatUint(size, 10)
-	}
-	return l.store.record(now, e)
-}
-
 // Command lines are recorded one by one up to a burst per person, then one
 // every two seconds (ADR 0012). Past that, lines are counted, and the count
 // is recorded with the person's next line or when the session ends: a flood

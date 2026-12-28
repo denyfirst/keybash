@@ -30,6 +30,9 @@ type filesSSHWorker struct {
 	mu               sync.Mutex
 	modes            []terminalweb.FilesMode
 	refuse           error
+	// Files sessions opened from now on answer a request only once their link
+	// is closed, or never.
+	late, never bool
 }
 
 func (w *filesSSHWorker) OpenSSH(ctx context.Context, t *targetguard.NamedTarget, pin []byte, user string, auth sshkey.Credential) (terminalweb.Stream, error) {
@@ -46,20 +49,22 @@ func (w *filesSSHWorker) OpenFiles(ctx context.Context, _ *targetguard.NamedTarg
 	w.files.Add(1)
 	w.mu.Lock()
 	w.modes = append(w.modes, mode)
-	refuse := w.refuse
+	refuse, late, never := w.refuse, w.late, w.never
 	w.mu.Unlock()
 	if refuse != nil {
 		return nil, refuse
 	}
-	s := &folderStream{replies: make(chan terminalweb.FileReply, 16)}
+	s := &folderStream{replies: make(chan terminalweb.FileReply, 16), late: late, never: never}
 	context.AfterFunc(ctx, func() { _ = s.Close() })
 	return s, nil
 }
 
 type folderStream struct {
-	mu      sync.Mutex
-	closed  bool
-	replies chan terminalweb.FileReply
+	mu          sync.Mutex
+	closed      bool
+	replies     chan terminalweb.FileReply
+	late, never bool
+	waiting     []terminalweb.FileReply // said once the link closes
 }
 
 func (s *folderStream) Send(r terminalweb.FileRequest) error {
@@ -73,7 +78,13 @@ func (s *folderStream) Send(r terminalweb.FileRequest) error {
 		s.replies <- terminalweb.FileReply{Kind: terminalweb.ReplyDone, ID: r.ID, Path: "/srv/deploy"}
 		return nil
 	}
-	s.replies <- terminalweb.FileReply{Kind: terminalweb.ReplyDone, ID: r.ID}
+	switch done := (terminalweb.FileReply{Kind: terminalweb.ReplyDone, ID: r.ID}); {
+	case s.never:
+	case s.late:
+		s.waiting = append(s.waiting, done)
+	default:
+		s.replies <- done
+	}
 	return nil
 }
 func (s *folderStream) Upload([]byte) error                   { return nil }
@@ -84,6 +95,9 @@ func (s *folderStream) Close() error {
 	defer s.mu.Unlock()
 	if !s.closed {
 		s.closed = true
+		for _, reply := range s.waiting {
+			s.replies <- reply
+		}
 		close(s.replies)
 	}
 	return nil

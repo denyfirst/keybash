@@ -93,6 +93,10 @@ type Lab struct {
 	asks         map[string]*window           // requests for access sent per person, by their ID; see asksLeftLocked
 	refusals     map[refusalKey]*refusalCount // refused sign-ins waiting to be recorded
 	commands     map[string]*commandBudget    // command lines each person may still record one by one
+	// Files operations whose entry the store did not take yet, and when it is
+	// asked again; see filesLog.
+	filesOwed  []owedFile
+	filesRetry time.Time
 	// Passkey sign-in challenges waiting, by their cookie's ID (ADR 0022).
 	passkeySignIns map[[32]byte]passkeyWaiting
 	// The activity record's chain as last walked, and when (activityHTTP).
@@ -252,6 +256,7 @@ func (l *Lab) everySecondLocked() {
 	}
 	l.sweepLocked()
 	l.flushRefusalsLocked(false)
+	l.filesOwedLocked()
 	l.dailyReleaseLocked()
 	// Access that reached its end (ADR 0016): its sessions end now, and its
 	// people are taken off the account.

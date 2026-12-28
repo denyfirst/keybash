@@ -118,6 +118,16 @@ var failures = map[FileFailure]bool{FailExists: true, FailMissing: true, FailDen
 
 func ValidFailure(failure FileFailure) bool { return failures[failure] }
 
+// How an operation came out whose answer the relay did not live to pass on.
+// The record alone takes these two; a worker never says them.
+const (
+	// The session ended in the middle: the server did not do it, or a
+	// download did not leave whole.
+	FileUnfinished FileFailure = "unfinished"
+	// The server was asked, and its answer never came: it may have done it.
+	FileUnknown FileFailure = "unknown"
+)
+
 // FileReplyKind is what the worker said about the current operation.
 type FileReplyKind uint8
 
@@ -140,7 +150,9 @@ type FileReply struct {
 }
 
 // FilesStream is one Files session's worker. Replies is closed when the
-// worker ends; its Reason (a Reasoned stream) says why, if it knows.
+// worker ends; its Reason (a Reasoned stream) says why, if it knows. Close
+// lets it finish what it has in hand, within a limit, and returns once its
+// last word is in Replies, which the relay reads meanwhile.
 type FilesStream interface {
 	Send(FileRequest) error
 	Upload([]byte) error
@@ -317,9 +329,10 @@ type fileOperation struct {
 	mu       sync.Mutex
 	id       uint32
 	op       FileOp
+	sent     bool // the server is being asked for it
 	accepted bool
 	left     uint64 // bytes an accepted upload may still send
-	received uint64 // bytes a download has sent
+	received uint64 // bytes of a download that went out to the page
 	// A failed upload's bytes still on their way from the page, which are
 	// dropped rather than ending the session.
 	discard uint64
@@ -334,10 +347,16 @@ func (f *fileOperation) finish(id uint32) (FileRequest, bool) {
 	return request, f.end(id)
 }
 
-// FileObserver is told how each operation that moves or changes a file
-// ended: its request, the failure word ("" when done) and the bytes it moved.
-// An error ends the session, as one whose record cannot be written.
-type FileObserver func(r FileRequest, failure FileFailure, size uint64) error
+// FileObserver writes down each operation that moves or changes a file. Asked
+// comes before the server is asked for it, which happens only when it returned
+// no error. Ended says how it came out, once for each: the failure's word, or
+// "" when it was done, and the bytes that moved, a download's cut short too.
+// An operation refused here has an Ended alone. An error from either ends the
+// session, as one whose record cannot be written.
+type FileObserver interface {
+	Asked(FileRequest) error
+	Ended(r FileRequest, how FileFailure, size uint64) error
+}
 
 func (f *fileOperation) begin(r FileRequest) bool {
 	f.mu.Lock()
@@ -345,8 +364,97 @@ func (f *fileOperation) begin(r FileRequest) bool {
 	if f.id != 0 {
 		return false
 	}
-	f.id, f.op, f.accepted, f.left, f.received, f.discard, f.request = r.ID, r.Op, false, r.Size, 0, 0, r
+	f.id, f.op, f.sent, f.accepted, f.left, f.received, f.discard, f.request = r.ID, r.Op, false, false, r.Size, 0, 0, r
 	return true
+}
+
+// send asks the server for the operation in flight. One that could not be
+// asked for whole never reached it.
+func (f *fileOperation) send(stream FilesStream, r FileRequest) error {
+	f.mark(true)
+	err := stream.Send(r)
+	if err != nil {
+		f.mark(false)
+	}
+	return err
+}
+func (f *fileOperation) mark(sent bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sent = sent
+}
+
+// moved is how many bytes the operation in flight moved once it is done, or
+// as far as it came: for a download, what went out to the page.
+func (f *fileOperation) moved(done bool) uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.op == OpGet:
+		return f.received
+	case done:
+		return f.request.Size
+	}
+	return 0
+}
+
+// over says how the operation still open when the relay has ended came out;
+// last is the worker's last word, which the page was no longer told.
+func (f *fileOperation) over(last FileReply) (r FileRequest, how FileFailure, size uint64, open bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.id == 0 {
+		return FileRequest{}, "", 0, false
+	}
+	r = f.request
+	answered := last.ID == r.ID
+	done := answered && last.Kind == ReplyDone
+	failed := answered && last.Kind == ReplyFailed && ValidFailure(last.Failure)
+	switch {
+	case failed:
+		return r, last.Failure, f.received, true
+	case r.Op == OpGet && !(done && last.Size == f.received):
+		// The server sent the rest, or would have; the page has only this.
+		return r, FileUnfinished, f.received, true
+	case r.Op == OpGet:
+		return r, "", f.received, true
+	case done:
+		return r, "", r.Size, true
+	case !f.sent, f.left > 0:
+		return r, FileUnfinished, 0, true
+	}
+	return r, FileUnknown, r.Size, true
+}
+
+// lastWord reads what the worker still says after the relay ended, until it is
+// gone, and returns how it said its last operation came out. Reading on also
+// lets it finish: one that waits to be read does not see that its link closed.
+func lastWord(replies <-chan FileReply, gone <-chan struct{}) (last FileReply) {
+	take := func(reply FileReply, open bool) bool {
+		if reply.Kind == ReplyDone || reply.Kind == ReplyFailed {
+			last = reply
+		}
+		return open
+	}
+	for {
+		select {
+		case reply, open := <-replies:
+			if !take(reply, open) {
+				return last
+			}
+		case <-gone:
+			for {
+				select {
+				case reply, open := <-replies:
+					if !take(reply, open) {
+						return last
+					}
+				default:
+					return last
+				}
+			}
+		}
+	}
 }
 func (f *fileOperation) end(id uint32) bool {
 	f.mu.Lock()
@@ -389,16 +497,17 @@ func filesRelay(ctx context.Context, conn *websocket.Conn, stream FilesStream, m
 	defer conn.CloseNow()
 	defer stream.Close()
 	conn.SetReadLimit(fileRequestLimit + FileChunk)
-	closed := make(chan struct{})
+	closed, gone := make(chan struct{}), make(chan struct{})
 	var reason Reason // set before closed is closed, read after
 	context.AfterFunc(ctx, func() {
 		defer close(closed)
 		_ = stream.Close()
+		close(gone)
 		reason = endReason(session, ctx, stream)
 		sayEnded(conn, reason)
 		_ = conn.CloseNow()
 	})
-	runFiles(ctx, cancel, newPulse(conn, every, lost), stream, mode, activity, observe, creditTimeout)
+	runFiles(ctx, cancel, newPulse(conn, every, lost), stream, gone, mode, activity, observe, creditTimeout)
 	cancel(nil)
 	<-closed
 	return reason
@@ -408,19 +517,24 @@ func filesRelay(ctx context.Context, conn *websocket.Conn, stream FilesStream, m
 // cause says why; the ending then tells the page and closes the socket,
 // which is what stops a read or write in progress. The socket is never read
 // or written with a context the ending cancels: that would close it before
-// the page heard why.
-func runFiles(ctx context.Context, end context.CancelCauseFunc, life *pulse, stream FilesStream, mode FilesMode, activity func() error, observe FileObserver, wait time.Duration) {
+// the page heard why. gone closes once the ending has closed the stream.
+func runFiles(ctx context.Context, end context.CancelCauseFunc, life *pulse, stream FilesStream, gone <-chan struct{}, mode FilesMode, activity func() error, observe FileObserver, wait time.Duration) {
 	conn := life.conn
 	var op fileOperation
-	// record tells the observer how an operation ended; a record that cannot
-	// be written ends the session with its own word.
-	record := func(r FileRequest, failure FileFailure, size uint64) bool {
-		if observe == nil || r.Op == OpList || observe(r, failure, size) == nil {
-			return true
+	// asked and record tell the observer of an operation and how it ended; a
+	// record that cannot be written ends the session with its own word.
+	written := func(err error) bool {
+		if err != nil {
+			end(ReasonUnrecorded)
 		}
-		end(ReasonUnrecorded)
-		return false
+		return err == nil
 	}
+	observed := func(r FileRequest) bool { return observe != nil && r.Op != OpList }
+	asked := func(r FileRequest) bool { return !observed(r) || written(observe.Asked(r)) }
+	record := func(r FileRequest, how FileFailure, size uint64) bool {
+		return !observed(r) || written(observe.Ended(r, how, size))
+	}
+	var last FileReply // what the worker said last, after the relay ended
 	window := &flow{credit: make(chan struct{}, 1)}
 	socket := context.WithoutCancel(ctx)
 	refuse := func() { end(ReasonRefused) }
@@ -438,7 +552,7 @@ func runFiles(ctx context.Context, end context.CancelCauseFunc, life *pulse, str
 	workers.Go(func() { life.keep(ctx, func() { end(ReasonLost) }) })
 	// The writer: every reply from the worker, in order.
 	workers.Go(func() {
-		defer end(nil)
+		defer func() { end(nil); last = lastWord(stream.Replies(), gone) }()
 		for {
 			select {
 			case <-ctx.Done():
@@ -509,13 +623,24 @@ func runFiles(ctx context.Context, end context.CancelCauseFunc, life *pulse, str
 					}
 					continue
 				}
-				if stream.Send(request) != nil {
+				// Written down first: the page may be gone before the
+				// server answers.
+				if !asked(request) {
+					op.end(request.ID)
+					return
+				}
+				if op.send(stream, request) != nil {
 					return
 				}
 			}
 		}
 	})
 	workers.Wait()
+	// Nothing more is asked for or answered. An operation the page left, or
+	// was cut off from, has its entry too.
+	if r, how, size, open := op.over(last); open {
+		record(r, how, size)
+	}
 }
 
 // acceptChunk takes upload bytes only for an accepted upload, never more
@@ -546,10 +671,11 @@ func acceptChunk(op *fileOperation, data []byte) (forward, ok bool) {
 // passes it to the page. A reply that does not fit ends the session.
 func forwardReply(ctx, socket context.Context, conn *websocket.Conn, op *fileOperation, window *flow, reply FileReply, send func(any) bool, record func(FileRequest, FileFailure, uint64) bool, wait time.Duration) bool {
 	op.mu.Lock()
-	id, kind, accepted := op.id, op.op, op.accepted
+	id, kind, sent, accepted := op.id, op.op, op.sent, op.accepted
 	op.mu.Unlock()
-	// Data belongs to the operation in flight; everything else names it.
-	if id == 0 || (reply.Kind != ReplyData && reply.ID != id) || (reply.Kind == ReplyData && reply.ID != 0) {
+	// Data belongs to the operation in flight; everything else names it, and
+	// nothing answers one before the server was asked.
+	if id == 0 || !sent || (reply.Kind != ReplyData && reply.ID != id) || (reply.Kind == ReplyData && reply.ID != 0) {
 		return false
 	}
 	switch reply.Kind {
@@ -575,16 +701,19 @@ func forwardReply(ctx, socket context.Context, conn *websocket.Conn, op *fileOpe
 		return send(map[string]any{"type": "accept", "id": id})
 	case ReplyData:
 		op.mu.Lock()
-		op.received += uint64(len(reply.Data))
-		over := op.received > MaxFileSize
+		received := op.received + uint64(len(reply.Data))
 		op.mu.Unlock()
-		if kind != OpGet || !accepted || len(reply.Data) == 0 || len(reply.Data) > FileChunk || over {
+		if kind != OpGet || !accepted || len(reply.Data) == 0 || len(reply.Data) > FileChunk || received > MaxFileSize {
 			return false
 		}
 		sequence, ok := reserveCredit(ctx, window, wait)
 		if !ok {
 			return false
 		}
+		// Counted once it goes out, not while it waits for the page.
+		op.mu.Lock()
+		op.received = received
+		op.mu.Unlock()
 		frame := make([]byte, 4+len(reply.Data))
 		binary.BigEndian.PutUint32(frame, sequence)
 		copy(frame[4:], reply.Data)
@@ -603,8 +732,9 @@ func forwardReply(ctx, socket context.Context, conn *websocket.Conn, op *fileOpe
 		if kind == OpGet || kind == OpPut || kind == OpReplace {
 			message["size"] = reply.Size
 		}
+		size := op.moved(true)
 		request, ok := op.finish(id)
-		return ok && record(request, "", reply.Size) && send(message)
+		return ok && record(request, "", size) && send(message)
 	case ReplyFailed:
 		if !ValidFailure(reply.Failure) {
 			return false
@@ -614,8 +744,9 @@ func forwardReply(ctx, socket context.Context, conn *websocket.Conn, op *fileOpe
 			op.discard = op.left
 		}
 		op.mu.Unlock()
+		size := op.moved(false)
 		request, ok := op.finish(id)
-		return ok && record(request, reply.Failure, 0) && send(map[string]any{"type": "failed", "id": id, "reason": reply.Failure})
+		return ok && record(request, reply.Failure, size) && send(map[string]any{"type": "failed", "id": id, "reason": reply.Failure})
 	}
 	return false
 }

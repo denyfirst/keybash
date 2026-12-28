@@ -347,7 +347,7 @@ func TestFilesProcessStreamPassesOnlyWhatDecodes(t *testing.T) {
 	}
 	defer outR.Close()
 	defer outW.Close()
-	s := &processStream{ctx: ctx, cancel: cancel, in: inW, out: outR, replies: make(chan terminalweb.FileReply, 8)}
+	s := &processStream{ctx: ctx, cancel: cancel, in: inW, out: outR, replies: make(chan terminalweb.FileReply, 8), drained: make(chan struct{})}
 
 	// What is never valid is refused before anything is written.
 	if s.Upload(nil) == nil || s.Upload(make([]byte, terminalweb.FileChunk+1)) == nil || s.Cancel(0) == nil || s.Send(terminalweb.FileRequest{ID: 1, Op: "exec"}) == nil {
@@ -408,10 +408,10 @@ func TestWorkerKindsRoundTrip(t *testing.T) {
 	}
 }
 
-// Closing a Files stream closes the worker's input first and gives the
-// worker filesGrace to end by itself, which it does once an upload cut short
-// has removed its hidden part. A worker that does not end is stopped at
-// filesGrace. A stream whose session was revoked, and a terminal's, is
+// Closing a stream closes the worker's input first and gives the worker
+// filesGrace to end by itself, which a Files worker does once an upload cut
+// short has removed its hidden part, and a terminal's at once. A worker that
+// does not end is stopped at filesGrace. A stream whose session was revoked is
 // stopped at once, its input left open.
 func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
 	saved := filesGrace
@@ -427,7 +427,7 @@ func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
 			t.Fatal("pipe failed")
 		}
 		t.Cleanup(func() { _ = inR.Close(); _ = inW.Close(); cancel(); revoke() })
-		done, eof := make(chan struct{}), make(chan bool, 1)
+		done, drained, eof := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
 		read := make(chan struct{})
 		go func() {
 			_, _ = io.Copy(io.Discard, inR)
@@ -448,7 +448,8 @@ func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
 		}()
 		s := &processStream{ctx: ctx, cancel: cancel, in: inW, done: done}
 		if files {
-			s.replies = make(chan terminalweb.FileReply, 1)
+			s.replies, s.drained = make(chan terminalweb.FileReply, 1), drained
+			go func() { <-done; close(drained) }() // its last word was read
 		}
 		return s, revoke, eof
 	}
@@ -475,8 +476,8 @@ func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
 		t.Fatalf("a revoked Files worker waited %v, or had its input closed", took)
 	}
 	s, _, eof = worker(false, true)
-	if took := closed(s); took >= filesGrace || <-eof {
-		t.Fatalf("a terminal waited %v, or had its input closed", took)
+	if took := closed(s); took >= filesGrace/2 || !<-eof {
+		t.Fatalf("a terminal waited %v, or was not told", took)
 	}
 	filesGrace = 200 * time.Millisecond
 	s, _, eof = worker(true, false)

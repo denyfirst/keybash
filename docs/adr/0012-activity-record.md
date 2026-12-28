@@ -58,8 +58,9 @@ Part 1, this change:
   server, the account and the address; and its end, with how long it lasted
   and why it ended, in the same fixed words the page shows.
 - **Files:** each download, upload, replace, new folder, rename and delete,
-  with the path, the size and how it ended (done, cancelled, or the failure's
-  word). Opening a folder is not recorded.
+  with the path, the size and how it ended (done, cancelled, the failure's
+  word, cut off by the end of the session, or no answer). A download that did
+  not end says how many bytes had gone out. Opening a folder is not recorded.
 - **The server's console:** an account added or recovered there, a new setup
   code, a restore.
 - **The record itself:** when old entries leave it (how many, up to when).
@@ -103,15 +104,32 @@ keystrokes, the clipboard, names typed that are not an account.
 - **Fail closed.** An entry is written in the same transaction as the change
   it records, so there is no change without its entry. A sign-in or a session
   whose entry cannot be written does not happen.
+- **Files, before and after** (since 29 December 2026). The gateway writes an
+  operation down before it asks the server for it, and never asks for one it
+  could not write down: `files-asked-v1` holds, for each Files session, the
+  one operation without an answer, as the entry it becomes if none ever comes.
+  When the answer is there, the entry with its outcome is written and the
+  waiting record goes, in one transaction. The page is told only after that.
+  - A page may be gone before the answer: closed, cut off, or signed out. The
+    worker then has up to five seconds to finish what it has in hand, and the
+    gateway reads its answer all the same.
+  - What cannot have been done says so (**cut off**): an upload whose bytes
+    did not all arrive, a download that did not go out whole. Everything else
+    without an answer **may have been done**, and the entry says that.
+  - When Keybash itself stops in the middle, its next start writes the entry,
+    with the time the server was asked at.
+  - An entry the store does not take ends the session, and is tried again
+    every minute.
 - **Bounded.** At most 1,024 blocks (32 MiB of entries, about 90,000), so
   that sealed it still fits a backup beside everything else, and entries are
   kept for a year. The oldest whole blocks leave first, and an
   entry says how many and up to when. Refused sign-ins are grouped so that
   someone who cannot sign in cannot push the record's history out.
 - **Long paths.** An entry holds at most 6 KiB once encoded, and escaping can
-  make a path of control characters six times longer. Such a path is
-  shortened, on a whole character, and the entry says "cut"; its operation is
-  still recorded. Nothing else is cut. The page shows a control or direction
+  make a path of control characters six times longer. Such a path loses its
+  middle, on whole characters, and the entry says "cut"; where it starts and
+  the file's own name stay, and its operation is still recorded. A command
+  line is shortened the same way. Nothing else is cut. The page shows a control or direction
   character in a path as a visible mark, as the Files page does.
 - **Backups** carry the record, and a restore keeps it, with an entry for the
   restore.
@@ -173,6 +191,8 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - an entry for every recorded action, with its fixed words and no secret;
 - a change and its entry together or not at all, including a store that
   cannot write the entry;
+- a Files operation in the record whatever becomes of the page, the link, the
+  worker or Keybash itself while the server works on it;
 - the chain refusing a changed, removed, reordered or replayed entry or block,
   and a moved head;
 - refused sign-ins grouped, unknown names never written;
