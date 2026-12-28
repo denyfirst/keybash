@@ -73,9 +73,10 @@ type processStream struct {
 	stdout, stderr processOutput
 	// A Files session's replies, in order; closed when the worker ends.
 	replies chan terminalweb.FileReply
-	// Closed with it, once the worker's last word was read and passed on.
+	// Closed with it, once the worker's last word was read and passed on; nil
+	// where nothing reads one: in a terminal, and until a Files session runs.
 	drained chan struct{}
-	// Closing in tells a Files worker the link ended (Close).
+	// Closing in tells the worker the link ended (Close).
 	closeIn sync.Once
 }
 type processOutput struct {
@@ -143,26 +144,30 @@ func (s *processStream) Resize(columns, rows uint32) error {
 	return s.send(frameResize, data[:])
 }
 
-// filesGrace is how long a Files worker may run once its input is closed:
-// enough to finish the operation in hand and say how it came out, or to remove
-// the hidden part of an upload cut short.
+// filesGrace is how long a worker may run once its input is closed: enough for
+// a Files worker to finish the operation in hand and say how it came out, or to
+// remove the hidden part of an upload cut short.
 var filesGrace = 5 * time.Second
 
 func (s *processStream) Close() error {
 	if s == nil {
 		return nil
 	}
-	// A Files worker learns that the link ended from its input closing, and
-	// may finish what it has in hand before it exits, by itself or at
-	// filesGrace. Its last word is still in the pipe then, and stopping the
-	// stream would drop it: the record needs to know what was done. A
-	// terminal, and a worker whose session was revoked or ended, is stopped at
-	// once.
-	if s.replies != nil && s.ctx.Err() == nil {
+	// The worker learns that the link ended from its input closing. A
+	// terminal's, and one whose session never began, exits then. A Files worker
+	// may first finish what it has in hand, and its last word is still in the
+	// pipe when it exits; stopping the stream would drop it, and the record
+	// needs to know what was done. filesGrace bounds all of it, and a worker
+	// whose session was revoked or ended is stopped at once.
+	if s.ctx.Err() == nil {
 		s.closeIn.Do(func() { _ = s.in.Close() })
 		grace := time.NewTimer(filesGrace)
 		defer grace.Stop()
-		for _, over := range []<-chan struct{}{s.done, s.drained} {
+		waits := []<-chan struct{}{s.done}
+		if s.drained != nil {
+			waits = append(waits, s.drained)
+		}
+		for _, over := range waits {
 			select {
 			case <-over:
 				continue

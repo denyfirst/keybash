@@ -408,10 +408,10 @@ func TestWorkerKindsRoundTrip(t *testing.T) {
 	}
 }
 
-// Closing a Files stream closes the worker's input first and gives the
-// worker filesGrace to end by itself, which it does once an upload cut short
-// has removed its hidden part. A worker that does not end is stopped at
-// filesGrace. A stream whose session was revoked, and a terminal's, is
+// Closing a stream closes the worker's input first and gives the worker
+// filesGrace to end by itself, which a Files worker does once an upload cut
+// short has removed its hidden part, and a terminal's at once. A worker that
+// does not end is stopped at filesGrace. A stream whose session was revoked is
 // stopped at once, its input left open.
 func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
 	saved := filesGrace
@@ -476,8 +476,8 @@ func TestFilesStreamCloseGivesTheWorkerItsGrace(t *testing.T) {
 		t.Fatalf("a revoked Files worker waited %v, or had its input closed", took)
 	}
 	s, _, eof = worker(false, true)
-	if took := closed(s); took >= filesGrace || <-eof {
-		t.Fatalf("a terminal waited %v, or had its input closed", took)
+	if took := closed(s); took >= filesGrace/2 || !<-eof {
+		t.Fatalf("a terminal waited %v, or was not told", took)
 	}
 	filesGrace = 200 * time.Millisecond
 	s, _, eof = worker(true, false)

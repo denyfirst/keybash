@@ -15,7 +15,7 @@ func newProcessStream(ctx context.Context, cancel context.CancelFunc, in, out *o
 	s := &processStream{ctx: ctx, cancel: cancel, in: in, out: out, done: done}
 	s.stdout = processOutput{ctx: ctx, queue: make(chan []byte, 2)}
 	s.stderr = processOutput{ctx: ctx, queue: make(chan []byte, 2)}
-	s.replies, s.drained = make(chan terminalweb.FileReply, 2), make(chan struct{})
+	s.replies = make(chan terminalweb.FileReply, 2)
 	context.AfterFunc(ctx, func() { _ = in.Close(); _ = out.Close() })
 	return s
 }
@@ -62,6 +62,7 @@ func finishProcessSetup(s *processStream, setup context.Context, host string, pi
 		return ErrProcess
 	}
 	if session.files {
+		s.drained = make(chan struct{})
 		go s.filesDemux()
 	} else {
 		go s.demux()
