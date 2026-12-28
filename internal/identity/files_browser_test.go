@@ -33,11 +33,67 @@ type memoryFolder struct {
 	mu    sync.Mutex
 	nodes map[string]*memoryNode
 	modes []terminalweb.FilesMode
+	// While gate is set, everything but a listing waits for a step from it,
+	// so a test can open another folder between two operations.
+	gate chan struct{}
 }
 type memoryNode struct {
 	dir  bool
+	link bool // a link to a folder
 	data []byte
 	time uint32
+	// A size to announce past what is there, as of a file cut short meanwhile.
+	announced uint64
+}
+
+// fill puts two folders with the same names and other contents in place.
+func (m *memoryFolder) fill() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := uint32(time.Now().Unix())
+	const site, old = "/srv/deploy/site", "/srv/deploy/site/old"
+	for name := range m.nodes {
+		if strings.HasPrefix(name, site) {
+			delete(m.nodes, name)
+		}
+	}
+	for _, name := range []string{site, old, old + "/full"} {
+		m.nodes[name] = &memoryNode{dir: true, time: now}
+	}
+	for _, page := range []string{"page-1.txt", "page-2.txt", "page-3.txt"} {
+		m.nodes[site+"/"+page] = &memoryNode{data: []byte("live " + page), time: now}
+		m.nodes[old+"/"+page] = &memoryNode{data: []byte("old " + page), time: now}
+	}
+	m.nodes[old+"/full/inside.txt"] = &memoryNode{data: []byte("inside"), time: now}
+	m.nodes[old+"/current"] = &memoryNode{link: true, time: now}
+	m.nodes[old+"/short.log"] = &memoryNode{data: bytes.Repeat([]byte("line\n"), 8000), time: now, announced: 100000}
+}
+
+// control answers the browser test: hold, step and free the operations, fill
+// the folders, and tree, what the server holds now.
+func (m *memoryFolder) control(what string) (map[string]string, bool) {
+	if what == "fill" {
+		m.fill()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch what {
+	case "fill", "tree":
+	case "hold":
+		m.gate = make(chan struct{}, 64)
+	case "step":
+		m.gate <- struct{}{}
+	case "free":
+		close(m.gate)
+		m.gate = nil
+	default:
+		return nil, false
+	}
+	tree := map[string]string{}
+	for name, node := range m.nodes {
+		tree[strings.ToValidUTF8(name, "?")] = string(node.data[:min(len(node.data), 200)])
+	}
+	return tree, true
 }
 
 func newMemoryFolder() *memoryFolder {
@@ -81,6 +137,7 @@ type memoryFiles struct {
 	replies chan terminalweb.FileReply
 	upload  *terminalweb.FileRequest
 	body    bytes.Buffer
+	cancel  uint32 // a cancel that came before its operation was looked at
 }
 
 func (s *memoryFiles) reply(r terminalweb.FileReply) {
@@ -96,6 +153,20 @@ func (s *memoryFiles) done(id uint32, size uint64, where string) {
 }
 
 func (s *memoryFiles) Send(r terminalweb.FileRequest) error {
+	s.folder.mu.Lock()
+	gate := s.folder.gate
+	s.folder.mu.Unlock()
+	if gate == nil || r.Op == terminalweb.OpList {
+		return s.handle(r)
+	}
+	go func() {
+		<-gate
+		_ = s.handle(r)
+	}()
+	return nil
+}
+
+func (s *memoryFiles) handle(r terminalweb.FileRequest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.folder
@@ -123,10 +194,14 @@ func (s *memoryFiles) Send(r terminalweb.FileRequest) error {
 		for _, name := range names {
 			n := m.nodes[name]
 			kind := terminalweb.KindFile
+			target := terminalweb.KindOther
 			if n.dir {
 				kind = terminalweb.KindDir
 			}
-			entries = append(entries, terminalweb.FileEntry{Name: []byte(path.Base(name)), Kind: kind, Size: uint64(len(n.data)), Time: n.time})
+			if n.link {
+				kind, target = terminalweb.KindLink, terminalweb.KindDir
+			}
+			entries = append(entries, terminalweb.FileEntry{Name: []byte(path.Base(name)), Kind: kind, Target: target, Size: max(uint64(len(n.data)), n.announced), Time: n.time})
 		}
 		if len(entries) > 0 {
 			s.reply(terminalweb.FileReply{Kind: terminalweb.ReplyEntries, ID: r.ID, Entries: entries})
@@ -168,11 +243,11 @@ func (s *memoryFiles) Send(r terminalweb.FileRequest) error {
 			s.fail(r.ID, terminalweb.FailMissing)
 			return nil
 		}
-		data := bytes.Clone(node.data)
+		data, size := bytes.Clone(node.data), max(uint64(len(node.data)), node.announced)
 		go func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			s.reply(terminalweb.FileReply{Kind: terminalweb.ReplyAccept, ID: r.ID, Size: uint64(len(data))})
+			s.reply(terminalweb.FileReply{Kind: terminalweb.ReplyAccept, ID: r.ID, Size: size})
 			for rest := data; len(rest) > 0; {
 				n := min(len(rest), terminalweb.FileChunk)
 				s.reply(terminalweb.FileReply{Kind: terminalweb.ReplyData, Data: rest[:n]})
@@ -193,6 +268,10 @@ func (s *memoryFiles) Send(r terminalweb.FileRequest) error {
 		s.upload = &r
 		s.body.Reset()
 		s.reply(terminalweb.FileReply{Kind: terminalweb.ReplyAccept, ID: r.ID})
+		if s.cancel == r.ID {
+			s.upload = nil
+			s.fail(r.ID, terminalweb.FailCancelled)
+		}
 	}
 	return nil
 }
@@ -219,7 +298,9 @@ func (s *memoryFiles) Cancel(id uint32) error {
 	if s.upload != nil && s.upload.ID == id {
 		s.upload = nil
 		s.fail(id, terminalweb.FailCancelled)
+		return nil
 	}
+	s.cancel = id
 	return nil
 }
 func (s *memoryFiles) Replies() <-chan terminalweb.FileReply { return s.replies }
@@ -236,8 +317,9 @@ func (s *memoryFiles) Close() error {
 // TestBrowserFilesPage drives the Files page in a browser through the real
 // gateway and relay: the card's Files button, a folder with a hidden
 // character and an unreadable name, moving around, a new folder, an upload,
-// its download, a replace, a rename, a delete, and the switch going to
-// Download only while the page is open.
+// its download, a replace, a rename, a delete, all of these again while another
+// folder is opened in between, and the switch going to Download only while the
+// page is open.
 func TestBrowserFilesPage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
@@ -264,6 +346,16 @@ func TestBrowserFilesPage(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/__fixture/") {
 			if r.Method != "POST" || r.Header.Get("X-Fixture-Control") != control {
 				w.WriteHeader(403)
+				return
+			}
+			if what, ok := strings.CutPrefix(r.URL.Path, "/__fixture/files/"); ok {
+				tree, ok := folder.control(what)
+				if !ok {
+					w.WriteHeader(404)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(tree)
 				return
 			}
 			alice, e := store.lookup("alice")

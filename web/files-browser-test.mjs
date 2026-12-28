@@ -1,6 +1,8 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
 const config = JSON.parse(readFileSync(0, 'utf8'));
 // Reached by a name on port 443, as behind a gate: the browser maps
@@ -31,6 +33,7 @@ const fixture = async path => {
 };
 let stage = 'bootstrap';
 let files;
+const local = mkdtempSync(join(tmpdir(), 'keybash-files-')); // the person's own computer
 try {
   await page.goto(config.Origin + '/login'); await page.locator('#setup-code').fill(config.Code); await page.locator('#setup-user').fill('alice'); await page.locator('#setup-password').fill(config.Password); await page.locator('#bootstrap button').click();
   await page.waitForURL(config.Origin + '/'); await settled();
@@ -129,7 +132,8 @@ try {
   await files.locator('#name-input').fill('a/b'); await files.locator('#name-save').click();
   assert.match(await files.locator('#name-hint').textContent(), /slash/);
   assert(await files.locator('#name-dialog').isVisible(), 'a refused name closed the sheet');
-  await files.locator('#name-input').fill('reports'); await files.locator('#name-save').click();
+  // Enter makes it, as Create does.
+  await files.locator('#name-input').fill('reports'); await files.locator('#name-input').press('Enter');
   await row('reports').waitFor();
   await row('reports').locator('.name-open').click();
   await files.waitForFunction(() => document.getElementById('empty').hidden === false);
@@ -160,6 +164,181 @@ try {
   await files.locator('#delete-confirm').click();
   await files.waitForFunction(() => document.getElementById('empty').hidden === false);
 
+  stage = 'another folder opened meanwhile';
+  // What a person chose in one folder stays there, whatever folder the page
+  // shows by the time it is done. The fixture lets one operation through at a
+  // time, and a folder that was pressed goes ahead of the ones that wait.
+  const say = text => fixture(`/__fixture/files/${text}`);
+  const old = '/srv/deploy/site/old', site = '/srv/deploy/site';
+  const here = label => files.waitForFunction(label => document.querySelector('#crumbs .crumb-here')?.textContent === label && document.body.dataset.busy === undefined, label);
+  const crumb = label => files.locator('#crumbs button').filter({ hasText: new RegExp(`^${label}$`) });
+  const lines = () => files.locator('.transfer').evaluateAll(all => all.map(li => `${li.querySelector('.transfer-name').textContent} [${li.dataset.state}] ${li.querySelector('.transfer-detail').textContent}`));
+  const over = () => files.waitForFunction(() => /^(Transfers finished|Finished, \d+ failed)$/.test(document.getElementById('transfers-title').textContent));
+  const asking = () => files.evaluate(() => document.querySelector('dialog[open]')?.id ?? '');
+  const sheet = async id => { await files.locator(id).waitFor({ state: 'visible' }); return [await files.locator(`${id} h2`).textContent(), await files.locator(`${id} .sheet-where`).innerText()].map(text => text.replace(/\s+/g, ' ').trim()); };
+  const mine = (name, text = `from this computer: ${name}`) => { const path = join(local, name); writeFileSync(path, text); return path; };
+  const upload = (...names) => files.locator('#upload-input').setInputFiles(names.map(name => mine(name)));
+  const later = name => { const path = mine(name, 'saved again meanwhile, by an editor'), at = Date.now() / 1000 + 60; utimesSync(path, at, at); };
+  const fresh = async () => {
+    await say('fill');
+    if (await files.locator('#transfers-clear').isVisible()) await files.locator('#transfers-clear').click();
+    if (await files.locator('#crumbs button.crumb-home').count()) await files.locator('#crumbs button.crumb-home').click();
+    await here('Home');
+    await files.locator('#refresh').click(); await row('site').locator('.name-open').click(); await here('site');
+    await row('old').locator('.name-open').click(); await here('old'); await row('short.log').waitFor();
+  };
+  const tick = async (...names) => { for (const name of names) await row(name).locator('input[type=checkbox]').check(); };
+  const gate = async work => { await say('hold'); try { await work(); } finally { await say('free'); } };
+  await files.locator('#crumbs button.crumb-home').click(); await here('Home');
+
+  // Delete: the sheet names the folder, the tray shows how far it is, and the
+  // files of the same names in the folder opened meanwhile stay.
+  await fresh(); await tick('page-1.txt', 'page-2.txt', 'page-3.txt');
+  await gate(async () => {
+    await files.locator('#selection-delete').click();
+    assert.deepEqual(await sheet('#delete-dialog'), ['Delete 3 items?', `In the folder ${old}`]);
+    await files.locator('#delete-confirm').click();
+    await files.waitForFunction(() => document.getElementById('transfers-title').textContent === 'Deleting');
+    await crumb('site').click();
+    await say('step'); await here('site');
+    await files.locator('.transfer-detail').filter({ hasText: /^1 of 3$/ }).waitFor();
+  });
+  await over();
+  assert.deepEqual(await lines(), ['3 items in old [done] Deleted']);
+  let tree = await say('tree');
+  assert.deepEqual(Object.keys(tree).filter(name => name.includes('/site/') && name.includes('/page-')).sort(), [1, 2, 3].map(n => `${site}/page-${n}.txt`), 'a delete reached files that were not chosen');
+  await files.waitForFunction(() => document.getElementById('message').hidden);
+
+  // Stop ends a delete between two files, and says how far it came.
+  await fresh(); await tick('page-1.txt', 'page-2.txt', 'page-3.txt');
+  await gate(async () => {
+    await files.locator('#selection-delete').click(); await files.locator('#delete-confirm').click();
+    await say('step'); await files.locator('.transfer-detail').filter({ hasText: /^1 of 3$/ }).waitFor();
+    await files.getByRole('button', { name: 'Stop deleting' }).click();
+  });
+  await over();
+  assert.deepEqual(await lines(), ['3 items in old [cancelled] Stopped · 2 of 3 deleted']);
+  tree = await say('tree'); assert.deepEqual([1, 2, 3].map(n => `${old}/page-${n}.txt` in tree), [false, false, true]);
+  await row('page-3.txt').waitFor(); assert.equal(await row('page-2.txt').count(), 0, 'a deleted file is still listed');
+
+  // A folder that is not empty stays, by name; a link goes without what it
+  // leads to, and the sheet says so.
+  await tick('full', 'page-3.txt'); await files.locator('#selection-delete').click();
+  assert.match(await files.locator('#delete-hint').textContent(), /A folder is removed only when it is empty\.$/);
+  await files.locator('#delete-confirm').click(); await over();
+  assert.deepEqual((await lines())[0], '2 items in old [failed] 1 not deleted · 1 of 2 deleted');
+  assert.equal(await files.locator('#transfers-title').textContent(), 'Finished, 1 failed');
+  assert.equal(await files.locator('#message').textContent(), 'full: The folder is not empty. Delete what is inside it first.');
+  await row('current').locator('.act-delete').click();
+  assert.deepEqual(await sheet('#delete-dialog'), ['Delete the link current?', `In the folder ${old}`]);
+  assert.equal(await files.locator('#delete-hint').textContent(), 'Only the link is removed, not what it leads to. This cannot be undone.');
+  await files.locator('#delete-confirm').click(); await row('current').waitFor({ state: 'detached' });
+
+  // Download: every file is the one that was chosen.
+  await fresh(); await tick('page-1.txt', 'page-2.txt', 'page-3.txt');
+  const saved = []; const save = download => saved.push(download); files.on('download', save);
+  await gate(async () => {
+    await files.locator('#selection-download').click();
+    assert.equal(await files.locator('#transfers-title').textContent(), '3 left to do');
+    await crumb('site').click(); await say('step'); await here('site');
+  });
+  await over(); for (let i = 0; i < 100 && saved.length < 3; i++) await files.waitForTimeout(50);
+  assert.deepEqual(Object.fromEntries(await Promise.all(saved.map(async file => [file.suggestedFilename(), readFileSync(await file.path(), 'utf8')]))),
+    { 'page-1.txt': 'old page-1.txt', 'page-2.txt': 'old page-2.txt', 'page-3.txt': 'old page-3.txt' }, 'a download took a file of another folder');
+  // One that ends before its size is not handed over.
+  await fresh(); saved.length = 0;
+  await row('short.log').locator('.act-download').click(); await over();
+  assert.deepEqual(await lines(), ['short.log [failed] The file ended early, so nothing was saved. Download it again.']);
+  assert.equal(saved.length, 0, 'half a file was saved'); files.off('download', save);
+
+  // Rename and New folder: a sheet opened in one folder keeps it while the
+  // page behind it moves on.
+  for (const [open, title, name] of [[() => row('page-2.txt').locator('.act-rename').click(), 'Rename', 'renamed.txt'], [() => files.locator('#new-folder').click(), 'New folder', 'made']]) {
+    await fresh();
+    await gate(async () => {
+      await row('page-1.txt').locator('.act-download').click(); await crumb('site').click();
+      await open(); assert.deepEqual(await sheet('#name-dialog'), [title, `In the folder ${old}`]);
+      await say('step'); await here('site');
+    });
+    await files.locator('#name-input').fill(name); await files.locator('#name-input').press('Enter');
+    await files.locator('#name-dialog').waitFor({ state: 'hidden' });
+    for (let i = 0; i < 100 && !(`${old}/${name}` in (tree = await say('tree'))); i++) await files.waitForTimeout(50);
+    assert.deepEqual([`${old}/${name}` in tree, `${site}/${name}` in tree, tree[`${site}/page-2.txt`]], [true, false, 'live page-2.txt'], `${title} reached another folder`);
+  }
+  // Cancel makes nothing, by its button and by Escape.
+  for (const leave of [() => files.locator('#name-cancel').click(), () => files.keyboard.press('Escape')]) {
+    await files.locator('#new-folder').click(); await files.locator('#name-input').fill('never'); await leave(); await files.locator('#name-dialog').waitFor({ state: 'hidden' });
+  }
+
+  // Upload: all lines show from the beginning, each file goes to the folder
+  // it was meant for, and one that is there already asks, by that folder.
+  await fresh();
+  await gate(async () => {
+    await upload('a-new.txt', 'page-1.txt', 'z-new.txt');
+    await files.waitForFunction(() => document.querySelector('.transfer')?.dataset.state === 'running');
+    assert.deepEqual((await lines()).slice(1), ['page-1.txt [waiting] Waiting', 'z-new.txt [waiting] Waiting']);
+    await files.locator('#crumbs button.crumb-home').click(); await say('step'); await here('Home');
+  });
+  assert.deepEqual(await sheet('#replace-dialog'), ['Replace page-1.txt?', `In the folder ${old}`]);
+  await files.locator('#replace-dialog button[value=skip]').click(); await over();
+  assert.deepEqual((await lines()).sort(), ['a-new.txt [done] Uploaded · 29 B', 'page-1.txt [kept] Not uploaded: the file there was kept.', 'z-new.txt [done] Uploaded · 29 B']);
+  tree = await say('tree');
+  assert.deepEqual([tree[`${old}/a-new.txt`], tree[`${old}/page-1.txt`], tree[`${old}/z-new.txt`]], ['from this computer: a-new.txt', 'old page-1.txt', 'from this computer: z-new.txt']);
+  // Two files in one upload and one in the next: each is asked for by itself.
+  await fresh(); await upload('page-1.txt', 'page-2.txt'); await upload('page-3.txt');
+  for (const [n, answer] of [[1, '#replace-confirm'], [2, '#replace-confirm'], [3, '#replace-dialog button[value=skip]']]) {
+    await files.locator('#replace-title').filter({ hasText: `Replace page-${n}.txt?` }).waitFor(); await files.locator(answer).click();
+  }
+  await over();
+  tree = await say('tree'); assert.deepEqual([1, 2, 3].map(n => tree[`${old}/page-${n}.txt`]), ['from this computer: page-1.txt', 'from this computer: page-2.txt', 'old page-3.txt'], 'one answer counted for two files');
+  // A question waits while another sheet is open; one answer for the rest is
+  // asked for once; and a name that came there since asks too.
+  await fresh();
+  await gate(async () => {
+    await upload('first.txt', 'page-1.txt', 'page-3.txt');
+    await row('page-2.txt').locator('.act-delete').click(); await sheet('#delete-dialog');
+  });
+  await files.locator('.transfer-detail').filter({ hasText: 'Waiting for your answer' }).waitFor();
+  assert.equal(await asking(), 'delete-dialog'); assert(await files.locator('#replace-dialog').isHidden(), 'one sheet opened over another');
+  await files.locator('#delete-dialog button[value=cancel]').click(); await sheet('#replace-dialog');
+  await files.locator('#replace-all').check(); await files.locator('#replace-confirm').click(); await over();
+  await upload('first.txt'); await sheet('#replace-dialog'); await files.locator('#replace-dialog button[value=skip]').click(); await over();
+  tree = await say('tree'); assert.deepEqual([1, 2, 3].map(n => tree[`${old}/page-${n}.txt`]), ['from this computer: page-1.txt', 'old page-2.txt', 'from this computer: page-3.txt']);
+  await fresh(); const twice = mine('twice.txt'); for (let i = 0; i < 2; i++) await files.locator('#upload-input').setInputFiles([twice]);
+  assert.equal((await sheet('#replace-dialog'))[0], 'Replace twice.txt?'); await files.locator('#replace-dialog button[value=skip]').click(); await over();
+
+  // A file on this computer that changes before its turn, or while it is
+  // read, is said, and the ones after it go on.
+  await fresh();
+  await gate(async () => {
+    await upload('one.txt', 'edited.txt', 'three.txt');
+    await files.waitForFunction(() => document.querySelector('.transfer')?.dataset.state === 'running'); later('edited.txt');
+  });
+  await over();
+  const unread = 'The file on this computer changed or cannot be read. Choose it again.';
+  assert.deepEqual((await lines()).sort(), [`edited.txt [failed] ${unread}`, 'one.txt [done] Uploaded · 27 B', 'three.txt [done] Uploaded · 29 B']);
+  assert.equal(await files.locator('#message').textContent(), '1 of 3 files not uploaded. Transfers says why.');
+  await fresh();
+  await gate(async () => {
+    await upload('growing.log', 'next.txt');
+    await files.waitForFunction(() => document.querySelector('.transfer')?.dataset.state === 'running'); later('growing.log');
+  });
+  await over();
+  assert.deepEqual((await lines()).sort(), [`growing.log [failed] ${unread}`, 'next.txt [done] Uploaded · 28 B']);
+  tree = await say('tree'); assert.deepEqual([`${old}/edited.txt` in tree, `${old}/growing.log` in tree], [false, false], 'half a file reached the server');
+  // Cancel: one that waits ends at once, one under way when the server let go.
+  await fresh();
+  await gate(async () => {
+    await upload('stop-1.txt', 'stop-2.txt');
+    await files.getByRole('button', { name: 'Cancel stop-2.txt' }).click();
+    await files.locator('.transfer', { hasText: 'stop-2.txt' }).and(files.locator('[data-state=cancelled]')).waitFor();
+    await files.getByRole('button', { name: 'Cancel stop-1.txt' }).click();
+  });
+  await over();
+  assert.deepEqual((await lines()).sort(), ['stop-1.txt [cancelled] Cancelled', 'stop-2.txt [cancelled] Cancelled']);
+  tree = await say('tree'); assert.deepEqual(Object.keys(tree).filter(name => name.includes('/stop-')), []);
+  await files.locator('#transfers-clear').click(); assert(await files.locator('#transfers').isHidden(), 'the cleared tray stays');
+
   stage = 'download only';
   // An end that comes while the folder is scrolled takes the page to its top,
   // where it says why, under the bar that holds the ways on.
@@ -167,8 +346,15 @@ try {
   await files.setViewportSize({ width: size.width, height: 300 });
   await files.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
   assert(await files.evaluate(() => scrollY > 0), 'the folder did not scroll');
+  // Two uploads are under way: one the server has been asked for, one not.
+  await fixture('/__fixture/files/hold');
+  await upload('cut-1.txt', 'cut-2.txt', 'page-3.txt');
+  await files.waitForFunction(() => document.querySelector('.transfer')?.dataset.state === 'running');
   await fixture('/__fixture/download-only');
   await files.locator('#ended').waitFor({ state: 'visible' });
+  assert.deepEqual((await lines()).slice(0, 3), ['page-3.txt [failed] Not started: the session ended.', 'cut-2.txt [failed] Not started: the session ended.', 'cut-1.txt [failed] The session ended before the server answered.']);
+  assert(!await asking(), 'an ended page still asks');
+  await fixture('/__fixture/files/free');
   await files.waitForFunction(() => scrollY === 0, null, { polling: 100, timeout: 5000 });
   await files.setViewportSize(size);
   assert.match(await files.locator('#notice').textContent(), /changed/, 'the page did not say why it ended');
@@ -399,9 +585,9 @@ try {
   assert(folderLines.some(line => /^alice moved .+ into the folder Production$/.test(line)), 'the move is not in the record');
 
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
-  console.log('Files page browser: the Files page, the card, hidden and unreadable names, a quiet folder name, moving around, a refused name, a new folder, upload and download, replace, rename, delete, download only with the server mark, and disconnect passed');
+  console.log('Files page browser: the Files page, the card, hidden and unreadable names, a quiet folder name, moving around, a refused name, a new folder, upload and download, replace, rename, delete, each staying in its folder while another is opened, download only with the server mark, and disconnect passed');
 } catch (error) {
-  console.log('Files browser stage:', stage, error.code === 'ERR_ASSERTION' ? error.message : error.message?.split('\n')[0] ?? error.name);
+  console.log('Files browser stage:', stage, error.stack?.match(/files-browser-test\.mjs:\d+/g)?.at(-1), error.code === 'ERR_ASSERTION' ? error.message : error.message?.split('\n')[0] ?? error.name);
   if (process.env.KEYBASH_FILES_SCREENSHOT) await (files ?? page).screenshot({ path: process.env.KEYBASH_FILES_SCREENSHOT });
   throw new Error('files page browser checks failed');
-} finally { await context.close(); await browser.close(); }
+} finally { await context.close(); await browser.close(); rmSync(local, { recursive: true, force: true }); }

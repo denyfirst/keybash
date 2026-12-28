@@ -366,16 +366,24 @@ server with its picture and colour, the account, and what it allows.
   goes back to it, and the pencil beside it takes a typed path. Enter opens,
   Backspace goes up.
 - **Download:** the arrow on a row, or a selection's **Download**. Each file is
-  saved as it is: Keybash never opens or previews it.
+  saved as it is: Keybash never opens or previews it. If a file ends before
+  the size the server gave for it, the page says so and saves nothing.
 - **Upload:** the **Upload** button, or drop files from your computer onto
-  the folder. A name already there asks before it is replaced. An upload goes
+  the folder. A name already there asks before it is replaced, each file by
+  itself unless you choose the same answer for the rest. An upload goes
   to a hidden name first and takes its real name only when complete, so a
   cancelled one leaves nothing behind. Neither does one cut short by a
   closed tab or a lost network, as long as the server still answers.
 - **New folder**, **Rename** (F2) and **Delete** (only files and empty
-  folders).
-- **Transfers** shows each file's progress, speed and a cancel. One thing moves
-  at a time; opening a folder waits for it.
+  folders; of a link, only the link). Each asks in a sheet that names the
+  folder it is about.
+- What you chose stays in the folder where you chose it. You can open another
+  folder while files move or are deleted; they still go to, come from or
+  leave the first one.
+- **Transfers** shows every file from the moment you chose it: its progress,
+  speed and a cancel, and how it ended. A delete of several files shows there
+  too, and can be stopped between two of them. One thing moves at a time; a
+  folder you open waits only for the file that is moving now.
 - A file is at most 2 GB each way, and a folder shows at most 10,000 names.
 - **Disconnect** at the top ends this Files session, as it does a terminal's.
   If something is still moving, it asks first; then it cancels each transfer,

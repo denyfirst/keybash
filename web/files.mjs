@@ -24,8 +24,11 @@ const state = {
   selected: new Set(),
   active: 0,
   busy: false,
+  stale: false, // the folder changed while a listing was on its way
+  changes: 0, // changes the server has not answered yet
   leaving: false, // Disconnect was pressed: nothing new starts
 };
+const over = () => state.leaving || document.body.dataset.stage === 'ended';
 
 // ── Names, shown for what they are ─────────────────────────────────────────
 function hidden(point) {
@@ -53,6 +56,12 @@ function nameNodes(name) {
   if (run) out.append(run);
   return out;
 }
+// The same as plain text, for a title or a label that holds no marks.
+function plain(name) {
+  let out = '';
+  for (const char of name) { const point = char.codePointAt(0); out += hidden(point) ? `[U+${point.toString(16).toUpperCase().padStart(4, '0')}]` : char; }
+  return out;
+}
 // The name a download is saved under: the same, with hidden characters and
 // separators replaced, so it cannot pretend to be another kind of file.
 function saveName(name) {
@@ -74,6 +83,10 @@ function nameProblem(name, taken) {
 const join = (dir, name) => (dir === '/' ? `/${name}` : `${dir}/${name}`);
 const parent = path => (path === '/' ? '/' : path.slice(0, path.lastIndexOf('/')) || '/');
 const base = path => path.slice(path.lastIndexOf('/') + 1);
+// An entry keeps the folder it was listed in and its whole path. What a person
+// chose there is what a change or a transfer reaches, whatever folder the page
+// shows by then: nothing below puts a path together from the folder open now.
+const placed = (dir, entry) => ({ ...entry, dir, path: entry.readable ? join(dir, entry.name) : '' });
 
 // ── Numbers people read ────────────────────────────────────────────────────
 function bytes(size) {
@@ -193,7 +206,7 @@ function row(entry, index) {
   box.type = 'checkbox';
   box.checked = picked;
   box.disabled = !entry.readable;
-  box.setAttribute('aria-label', entry.readable ? `Select ${entry.name}` : 'Select');
+  box.setAttribute('aria-label', entry.readable ? `Select ${plain(entry.name)}` : 'Select');
   box.addEventListener('change', () => { toggle(entry, box.checked); });
   pick.append(box);
 
@@ -217,13 +230,13 @@ function row(entry, index) {
     line.className = 'name-open link-button';
     line.tabIndex = -1;
     line.append(nameNodes(entry.name));
-    line.addEventListener('click', () => go(join(state.path, entry.name)));
+    line.addEventListener('click', () => go(entry.path));
   } else {
     line = document.createElement('span');
     line.className = 'name-line';
     line.append(nameNodes(entry.name));
   }
-  if (entry.readable) line.title = entry.name;
+  if (entry.readable) line.title = plain(entry.name);
   if (entry.kind === 'link') {
     const mark = document.createElement('span');
     mark.className = 'link-mark';
@@ -301,8 +314,9 @@ function paintSelection() {
   const readable = state.entries.filter(entry => entry.readable).length;
   all.checked = readable > 0 && count === readable;
   all.indeterminate = count > 0 && count < readable;
+  const rows = visible();
   for (const tr of $('rows').children) {
-    const entry = visible()[Number(tr.dataset.index)];
+    const entry = rows[Number(tr.dataset.index)];
     const picked = state.selected.has(entry?.name);
     tr.setAttribute('aria-selected', String(picked));
     const box = tr.querySelector('input[type=checkbox]');
@@ -328,36 +342,47 @@ function focusRow(index) {
 // ── Messages ───────────────────────────────────────────────────────────────
 const reasons = {
   exists: 'Something with that name is already there.',
-  missing: 'It is no longer there. The folder was refreshed.',
+  missing: 'It is no longer there.',
   denied: 'The server account may not do that here.',
   'not-empty': 'The folder is not empty. Delete what is inside it first.',
   'too-large': 'Files of up to 2 GB can be moved here.',
   'not-allowed': 'This server does not allow that.',
   failed: 'The server could not do that.',
+  ended: 'The session ended before the server answered.',
+  unsent: 'Not started: the session ended.',
+  unreadable: 'The file on this computer changed or cannot be read. Choose it again.',
+  short: 'The file ended early, so nothing was saved. Download it again.',
 };
 // The line under the toolbar: what the last operation did, or the latest word
 // on when access ends (ADR 0016). Moving around, or an operation with nothing
-// to say, leaves such a word in place; any other word replaces it.
+// to say, leaves such a word in place; any other word replaces it. A list
+// holds a name's own marks between its words.
 function say(text, ends = false) {
   const line = $('message');
   if (!text && !ends && 'ends' in line.dataset) return;
-  line.textContent = text;
+  line.replaceChildren(...(Array.isArray(text) ? text : [text]));
   line.hidden = !text;
   if (ends && text) line.dataset.ends = ''; else delete line.dataset.ends;
 }
 const reasonText = error => reasons[error?.reason] ?? reasons.failed;
+const sayWhy = (name, error) => say([nameNodes(name), `: ${reasonText(error)}`]);
 
 // ── Moving around ──────────────────────────────────────────────────────────
 async function go(path, keep = false) {
-  if (state.busy) return;
+  if (state.busy) { if (keep && path === state.path) state.stale = true; return; }
+  const from = state.path;
   state.busy = true;
   document.body.dataset.busy = '';
   try {
     const listing = await state.session.list(path);
-    if (state.home === null) state.home = listing.path;
+    if (state.home === null) {
+      // Until a folder is known there is none to put anything in.
+      state.home = listing.path;
+      for (const id of ['new-folder', 'upload']) $(id).disabled = false;
+    }
     const same = listing.path === state.path;
     state.path = listing.path;
-    state.entries = listing.entries;
+    state.entries = listing.entries.map(entry => placed(listing.path, entry));
     if (!same || !keep) { state.selected.clear(); state.active = 0; }
     else for (const name of [...state.selected]) if (!listing.entries.some(entry => entry.name === name)) state.selected.delete(name);
     if (!same) { state.filter = ''; $('filter').value = ''; say(''); }
@@ -366,56 +391,87 @@ async function go(path, keep = false) {
     paintCrumbs();
     paint();
   } catch (error) {
+    if (over()) return;
     say(error?.reason === 'missing' ? 'That folder is not there.' : error?.reason === 'too-large' ? 'That folder holds more than 10,000 names, more than this page lists.' : reasonText(error));
     paintCrumbs();
   } finally {
     state.busy = false;
     delete document.body.dataset.busy;
+    if (state.stale) { state.stale = false; if (state.path === from && !over()) refresh(); }
   }
 }
-const refresh = () => go(state.path, true);
+// Until the first folder is there, that is the account's home.
+const refresh = () => go(state.home === null ? '' : state.path, true);
+// A folder that changed is read again when it is the one open.
+const changed = dir => { if (state.path === dir && !over()) return refresh(); };
 
 function openEntry(entry) {
   if (!entry.readable) return;
-  if (isFolder(entry)) go(join(state.path, entry.name));
+  if (isFolder(entry)) go(entry.path);
   else if (isFile(entry)) downloadAll([entry]);
 }
 
 // ── Transfers ──────────────────────────────────────────────────────────────
+// The tray holds everything that takes a while: each file on its way up or
+// down, and a delete of several things. A line is there from the moment it was
+// asked for until it is cleared, and always says how it ended.
 const tray = { items: [] };
-function transferItem(direction, name, total) {
+const ways = {
+  up: 'M12 19V5M6.5 10.5 12 5l5.5 5.5',
+  down: 'M12 5v14M6.5 13.5 12 19l5.5-5.5',
+  delete: 'M4.5 7h15M10 11v6M14 11v6M6.5 7l1 12a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l1-12M9.5 7V4.5h5V7',
+};
+const unfinished = item => item.li.dataset.state === 'waiting' || item.li.dataset.state === 'running';
+function transferItem(kind, name, total, path) {
   const li = document.createElement('li');
   li.className = 'transfer';
-  li.dataset.state = 'running';
+  li.dataset.kind = kind;
+  li.dataset.state = 'waiting';
   const way = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   way.setAttribute('viewBox', '0 0 24 24');
   way.setAttribute('class', 'row-glyph');
   way.setAttribute('aria-hidden', 'true');
   const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  arrow.setAttribute('d', direction === 'up' ? 'M12 19V5M6.5 10.5 12 5l5.5 5.5' : 'M12 5v14M6.5 13.5 12 19l5.5-5.5');
+  arrow.setAttribute('d', ways[kind]);
   way.append(arrow);
   const label = document.createElement('p');
   label.className = 'transfer-name';
   label.append(nameNodes(name));
-  label.title = name;
+  label.title = plain(path);
   const detail = document.createElement('p');
   detail.className = 'transfer-detail';
+  detail.textContent = 'Waiting';
   const cancel = document.createElement('button');
   cancel.type = 'button';
   cancel.className = 'ghost icon-button';
-  cancel.setAttribute('aria-label', `Cancel ${name}`);
-  cancel.title = 'Cancel';
+  cancel.setAttribute('aria-label', kind === 'delete' ? 'Stop deleting' : `Cancel ${plain(name)}`);
+  cancel.title = kind === 'delete' ? 'Stop' : 'Cancel';
   cancel.append(icon('cancel'));
   const bar = document.createElement('progress');
   bar.max = Math.max(total, 1);
   bar.value = 0;
   li.append(way, label, cancel, detail, bar);
-  $('transfer-list').prepend(li);
-  const item = { li, detail, bar, cancel, total, started: performance.now(), controller: new AbortController(), direction };
+  const item = { li, detail, bar, cancel, total, started: 0, controller: new AbortController(), kind };
   cancel.addEventListener('click', () => item.controller.abort());
+  // One whose turn has not come ends at once; a running one when the server
+  // has let go of it.
+  item.controller.signal.addEventListener('abort', () => { if (li.dataset.state === 'waiting') finish(item, 'cancelled', 'Cancelled'); }, { once: true });
+  place(li);
   tray.items.push(item);
   paintTray();
   return item;
+}
+// What moves is on top, then what waits in its order, then what has ended.
+function place(li) {
+  const list = $('transfer-list');
+  list.insertBefore(li, [...list.children].find(other => other !== li && !['waiting', 'running'].includes(other.dataset.state)) ?? null);
+}
+function begin(item) {
+  if (item.li.dataset.state !== 'waiting') return;
+  item.li.dataset.state = 'running';
+  item.started = performance.now();
+  item.detail.textContent = '';
+  if ($('transfer-list').firstElementChild !== item.li) $('transfer-list').prepend(item.li);
 }
 function progress(item, done) {
   item.bar.value = done;
@@ -424,29 +480,40 @@ function progress(item, done) {
   const left = speed > 0 ? Math.ceil((item.total - done) / speed) : 0;
   item.detail.textContent = `${bytes(done)} of ${bytes(item.total)}${speed ? ` · ${bytes(speed)}/s` : ''}${left > 1 ? ` · ${left < 60 ? `${left} s` : `${Math.ceil(left / 60)} min`} left` : ''}`;
 }
+// How a line ended: done, kept (the server's own file stays), cancelled by
+// the person, or failed. The first ending stands.
 function finish(item, outcome, text) {
+  if (!unfinished(item)) return;
   item.li.dataset.state = outcome;
   if (outcome === 'done') item.bar.value = item.bar.max;
   item.detail.textContent = text;
   item.cancel.hidden = true;
+  place(item.li);
   paintTray();
 }
+function failure(item, error) {
+  if (item.controller.signal.aborted) finish(item, 'cancelled', 'Cancelled');
+  else finish(item, 'failed', reasonText(error));
+}
 function paintTray() {
-  const running = tray.items.filter(item => item.li.dataset.state === 'running').length;
+  const left = tray.items.filter(unfinished), failed = tray.items.filter(item => item.li.dataset.state === 'failed').length;
   $('transfers').hidden = tray.items.length === 0;
-  $('transfers-title').textContent = running ? `${running} transfer${running === 1 ? '' : 's'} in progress` : 'Transfers finished';
-  $('transfers-clear').hidden = running > 0;
+  $('transfers-title').textContent = left.length > 1 ? `${left.length} left to do`
+    : left.length ? (left[0].kind === 'delete' ? 'Deleting' : '1 transfer in progress')
+      : failed ? `Finished, ${failed} failed` : 'Transfers finished';
+  $('transfers-clear').hidden = left.length > 0;
 }
 
 async function downloadAll(entries) {
   const files = entries.filter(isFile);
   if (files.length < entries.length) say('Folders are not downloaded. Open one to download what is inside it.');
-  for (const entry of files) {
-    if (state.leaving) break;
-    if ((entry.size ?? 0) > MAX_FILE) { say(`${entry.name} is larger than 2 GB, which is as much as moves here.`); continue; }
-    const item = transferItem('down', entry.name, entry.size ?? 0);
+  const items = files.map(entry => [entry, transferItem('down', entry.name, entry.size ?? 0, entry.path)]);
+  for (const [entry, item] of items) {
+    if (!unfinished(item)) continue;
+    if (over()) { finish(item, 'failed', reasons.unsent); continue; }
+    if ((entry.size ?? 0) > MAX_FILE) { finish(item, 'failed', reasons['too-large']); continue; }
     try {
-      const blob = await state.session.download(join(state.path, entry.name), { signal: item.controller.signal, progress: done => progress(item, done) });
+      const blob = await state.session.download(entry.path, { signal: item.controller.signal, started: () => begin(item), progress: done => progress(item, done) });
       const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
       const link = document.createElement('a');
       link.href = url;
@@ -456,112 +523,180 @@ async function downloadAll(entries) {
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       finish(item, 'done', `Downloaded · ${bytes(blob.size)}`);
     } catch (error) {
-      finish(item, 'failed', item.controller.signal.aborted ? 'Cancelled' : reasonText(error));
+      failure(item, error);
+      if (error?.reason === 'missing') changed(entry.dir);
     }
   }
 }
 
-function ask(dialog) {
-  return new Promise(resolve => {
-    dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
-    dialog.returnValue = '';
-    dialog.showModal();
+// One question at a time. A sheet that is wanted while another is open waits
+// until that one is answered, so an answer never counts for a question that
+// was not on the screen. prepare writes the sheet just before it shows.
+let asked = Promise.resolve();
+function ask(dialog, prepare, shown) {
+  const answer = asked.then(() => {
+    if (over()) return '';
+    prepare();
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
+      dialog.returnValue = '';
+      dialog.showModal();
+      shown?.();
+    });
+  });
+  asked = answer.then(() => {}, () => {});
+  return answer;
+}
+
+// Uploads go one after another, each into the folder that was open when its
+// files were chosen.
+let uploads = Promise.resolve();
+function uploadAll(list) {
+  if (state.session?.mode !== 'both' || state.home === null || over()) return;
+  const dir = state.path, there = new Map(state.entries.map(entry => [entry.name, entry]));
+  const items = list.map(file => ({ file, item: transferItem('up', file.name, file.size, join(dir, file.name)) }));
+  uploads = uploads.then(async () => {
+    const batch = { dir, there, items, every: null };
+    for (const { file, item } of items) {
+      if (!unfinished(item)) continue;
+      try { await upload(batch, file, item); } catch (error) { failure(item, error); }
+    }
+    const failed = items.filter(({ item }) => item.li.dataset.state === 'failed').length;
+    if (failed && !over()) say(`${items.length === 1 ? 'The file was' : `${failed} of ${items.length} files`} not uploaded. Transfers says why.`);
   });
 }
-
-async function uploadAll(list) {
-  if (state.session.mode !== 'both') return;
-  const target = state.path;
-  const names = new Set(state.entries.map(entry => entry.name));
-  let every = null;
-  for (const file of list) {
-    if (state.leaving) break;
-    const problem = nameProblem(file.name, new Set());
-    if (problem) { say(`${file.name}: ${problem}`); continue; }
-    if (file.size > MAX_FILE) { say(`${file.name} is larger than 2 GB, which is as much as moves here.`); continue; }
-    let replace = false;
-    if (names.has(file.name)) {
-      const existing = state.entries.find(entry => entry.name === file.name);
-      if (!isFile(existing)) { say(`${file.name}: a folder already has that name.`); continue; }
-      if (every === null) {
-        $('replace-title').replaceChildren('Replace ', nameNodes(file.name), '?');
-        $('replace-all').checked = false;
-        $('replace-all').parentElement.hidden = list.length < 2;
-        const answer = await ask($('replace-dialog'));
-        if ($('replace-all').checked) every = answer;
-        if (answer !== 'replace') continue;
-      } else if (every !== 'replace') continue;
+async function upload(batch, file, item) {
+  if (over()) { finish(item, 'failed', reasons.unsent); return; }
+  const problem = nameProblem(file.name, new Set());
+  if (problem) { finish(item, 'failed', problem); return; }
+  if (file.size > MAX_FILE) { finish(item, 'failed', reasons['too-large']); return; }
+  // A file that changed or went away while it waited is found out here,
+  // before the server is asked for anything.
+  try { await file.slice(0, 1).arrayBuffer(); } catch { finish(item, 'failed', reasons.unreadable); return; }
+  const path = join(batch.dir, file.name), known = batch.there.get(file.name);
+  if (known && !isFile(known)) { finish(item, 'failed', known.kind === 'other' ? reasons.exists : 'A folder there already has that name.'); return; }
+  let replace = false;
+  for (;;) {
+    if (replace || known) {
+      if (!await mayReplace(batch, file.name, item)) return;
       replace = true;
     }
-    const item = transferItem('up', file.name, file.size);
     try {
-      await state.session.upload(join(target, file.name), file, { replace, signal: item.controller.signal, progress: done => progress(item, done) });
-      finish(item, 'done', `Uploaded · ${bytes(file.size)}`);
-      names.add(file.name);
-      if (state.path === target) refresh();
+      await state.session.upload(path, file, { replace, signal: item.controller.signal, started: () => begin(item), progress: done => progress(item, done) });
+      break;
     } catch (error) {
-      finish(item, 'failed', item.controller.signal.aborted ? 'Cancelled' : reasonText(error));
+      // The server knows better than a list read earlier: a name that came
+      // there since asks too.
+      if (replace || error?.reason !== 'exists') throw error;
+      replace = true;
     }
   }
+  finish(item, 'done', `Uploaded · ${bytes(file.size)}`);
+  changed(batch.dir);
+}
+// Whether the file there may be replaced; a no, or the end of the session,
+// is written on the line.
+async function mayReplace(batch, name, item) {
+  let answer = batch.every;
+  if (answer === null) {
+    item.detail.textContent = 'Waiting for your answer';
+    answer = await ask($('replace-dialog'), () => {
+      $('replace-title').replaceChildren('Replace ', nameNodes(name), '?');
+      $('replace-where').replaceChildren(nameNodes(batch.dir));
+      $('replace-all').checked = false;
+      $('replace-all').parentElement.hidden = batch.items.filter(other => unfinished(other.item)).length < 2;
+    });
+    if (answer && $('replace-all').checked) batch.every = answer;
+  }
+  if (over()) { finish(item, 'failed', reasons.unsent); return false; }
+  if (answer !== 'replace') { finish(item, 'kept', 'Not uploaded: the file there was kept.'); return false; }
+  return true;
 }
 
 // ── Changing things ────────────────────────────────────────────────────────
-async function nameDialog(title, label, action, start = '') {
-  const dialog = $('name-dialog');
-  $('name-title').textContent = title;
-  $('name-save').textContent = action;
-  $('name-hint').textContent = '';
+// Each change takes its folder when its button is pressed, and its sheet says
+// which one it is.
+async function change(work) {
+  state.changes += 1;
+  try { return await work(); } finally { state.changes -= 1; }
+}
+async function nameDialog({ title, dir, action, start = '' }) {
   const field = $('name-input');
-  field.value = start;
   const taken = new Set(state.entries.map(entry => entry.name));
   taken.delete(start);
   const check = event => {
-    if (event.submitter?.value !== 'save') return;
     const problem = nameProblem(field.value, taken);
     if (problem) { event.preventDefault(); $('name-hint').textContent = problem; field.focus(); }
   };
   $('name-form').addEventListener('submit', check);
-  const pending = ask(dialog);
-  field.focus();
-  const dot = start.lastIndexOf('.');
-  field.setSelectionRange(0, dot > 0 ? dot : start.length);
-  const answer = await pending;
+  const answer = await ask($('name-dialog'), () => {
+    $('name-title').textContent = title;
+    $('name-where').replaceChildren(nameNodes(dir));
+    $('name-save').textContent = action;
+    $('name-hint').textContent = '';
+    field.value = start;
+  }, () => {
+    field.focus();
+    const dot = start.lastIndexOf('.');
+    field.setSelectionRange(0, dot > 0 ? dot : start.length);
+  });
   $('name-form').removeEventListener('submit', check);
   return answer === 'save' ? field.value : null;
 }
 
 async function newFolder() {
-  const name = await nameDialog('New folder', 'Name', 'Create');
+  if (state.home === null) return;
+  const dir = state.path;
+  const name = await nameDialog({ title: 'New folder', dir, action: 'Create' });
   if (name === null) return;
-  try { await state.session.mkdir(join(state.path, name)); say(''); await refresh(); } catch (error) { say(reasonText(error)); }
+  try { await change(() => state.session.mkdir(join(dir, name))); say(''); } catch (error) { sayWhy(name, error); }
+  await changed(dir);
 }
 
 async function rename(entry) {
-  const name = await nameDialog('Rename', 'New name', 'Rename', entry.name);
+  const name = await nameDialog({ title: 'Rename', dir: entry.dir, action: 'Rename', start: entry.name });
   if (name === null || name === entry.name) return;
-  try { await state.session.rename(join(state.path, entry.name), join(state.path, name)); say(''); await refresh(); } catch (error) { say(reasonText(error)); }
+  try { await change(() => state.session.rename(entry.path, join(entry.dir, name))); say(''); } catch (error) { sayWhy(entry.name, error); }
+  await changed(entry.dir);
 }
 
 async function remove(entries) {
   if (!entries.length) return;
+  const { dir } = entries[0];
   const one = entries.length === 1 ? entries[0] : null;
-  if (one) $('delete-title').replaceChildren(`Delete ${isFolder(one) ? 'the folder' : ''} `, nameNodes(one.name), '?');
-  else $('delete-title').textContent = `Delete ${entries.length} items?`;
-  $('delete-hint').textContent = entries.some(isFolder)
-    ? 'They are removed from the server, and this cannot be undone. A folder is removed only when it is empty.'
-    : 'They are removed from the server. This cannot be undone.';
-  if (one) $('delete-hint').textContent = isFolder(one) ? 'It is removed from the server only if it is empty. This cannot be undone.' : 'It is removed from the server. This cannot be undone.';
-  if (await ask($('delete-dialog')) !== 'delete') return;
-  let failed = '';
+  const answer = await ask($('delete-dialog'), () => {
+    if (one) $('delete-title').replaceChildren(`Delete ${one.kind === 'link' ? 'the link ' : isFolder(one) ? 'the folder ' : ''}`, nameNodes(one.name), '?');
+    else $('delete-title').textContent = `Delete ${entries.length} items?`;
+    $('delete-where').replaceChildren(nameNodes(dir));
+    const links = entries.some(entry => entry.kind === 'link'), folders = entries.some(entry => entry.kind === 'dir');
+    if (one) $('delete-hint').textContent = `${links ? 'Only the link is removed, not what it leads to.' : folders ? 'It is removed from the server only if it is empty.' : 'It is removed from the server.'} This cannot be undone.`;
+    else $('delete-hint').textContent = `They are removed from the server, and this cannot be undone.${folders ? ' A folder is removed only when it is empty.' : ''}${links ? ' Of a link only the link is removed, not what it leads to.' : ''}`;
+  });
+  if (answer !== 'delete') return;
+  // Several, or one that has to wait for its turn, show as they go on.
+  const item = one && !tray.items.some(unfinished) ? null : transferItem('delete', one ? one.name : `${entries.length} items in ${base(dir) || '/'}`, entries.length, one ? one.path : dir);
+  const failed = [];
+  let gone = 0;
   for (const entry of entries) {
+    if (over() || item?.controller.signal.aborted) break;
     try {
-      const path = join(state.path, entry.name);
-      if (isFolder(entry) && entry.kind === 'dir') await state.session.rmdir(path); else await state.session.remove(path);
-      state.selected.delete(entry.name);
-    } catch (error) { failed = `${entry.name}: ${reasonText(error)}`; }
+      const options = { started: () => { if (item) begin(item); } };
+      await change(() => (entry.kind === 'dir' ? state.session.rmdir(entry.path, options) : state.session.remove(entry.path, options)));
+      gone += 1;
+      if (state.path === dir) state.selected.delete(entry.name);
+    } catch (error) { failed.push([entry, error]); }
+    if (item) { item.bar.value = gone + failed.length; if (!one) item.detail.textContent = `${gone + failed.length} of ${entries.length}`; }
   }
-  say(failed);
-  await refresh();
+  if (item) {
+    const said = one ? '' : ` · ${gone} of ${entries.length} deleted`;
+    if (failed.length) finish(item, 'failed', one ? reasonText(failed[0][1]) : `${failed.length} not deleted${said}`);
+    else if (gone < entries.length) finish(item, over() && !item.controller.signal.aborted ? 'failed' : 'cancelled', `Stopped${said}`);
+    else finish(item, 'done', 'Deleted');
+  }
+  if (failed.length === 1) sayWhy(failed[0][0].name, failed[0][1]);
+  else if (failed.length) say([`${failed.length} of ${entries.length} were not deleted. `, nameNodes(failed[0][0].name), `: ${reasonText(failed[0][1])}`]);
+  else say('');
+  await changed(dir);
 }
 
 // ── The keyboard ───────────────────────────────────────────────────────────
@@ -624,19 +759,22 @@ function drops() {
 // an unfinished upload is removed from the server; then it closes the
 // session. Nothing new starts once it is pressed.
 async function disconnect() {
-  const running = () => tray.items.filter(item => item.li.dataset.state === 'running');
-  const moving = running().length;
-  if (moving) {
-    $('leave-hint').textContent = `${moving === 1 ? 'A transfer is' : `${moving} transfers are`} still moving. Disconnecting cancels ${moving === 1 ? 'it' : 'them'}, and an unfinished upload is removed. Finished files stay as they are.`;
-    if (await ask($('leave-dialog')) !== 'leave') return;
+  const left = () => tray.items.filter(unfinished);
+  const moving = left().filter(item => item.kind !== 'delete').length, deleting = left().length - moving;
+  if (moving + deleting) {
+    const said = [];
+    if (moving) said.push(`${moving === 1 ? 'A transfer is' : `${moving} transfers are`} not finished. Disconnecting cancels ${moving === 1 ? 'it' : 'them'}, and an unfinished upload is removed. Finished files stay as they are.`);
+    if (deleting) said.push('A delete is still going on. Disconnecting stops it; what is deleted already stays deleted.');
+    if (await ask($('leave-dialog'), () => { $('leave-title').textContent = moving ? 'Stop the transfers and disconnect?' : 'Stop deleting and disconnect?'; $('leave-hint').textContent = said.join(' '); }) !== 'leave') return;
   }
   state.leaving = true;
   $('disconnect').disabled = true;
   $('status').textContent = 'Disconnecting…';
-  for (const item of running()) item.controller.abort();
-  // Each cancel is answered once the server has let go of the file.
+  for (const item of left()) item.controller.abort();
+  // Each cancel is answered once the server has let go of the file, and a
+  // change on its way is given the time to be answered.
   const until = performance.now() + 3000;
-  while (running().length && performance.now() < until) await new Promise(resolve => setTimeout(resolve, 50));
+  while ((left().length || state.changes) && performance.now() < until) await new Promise(resolve => setTimeout(resolve, 50));
   state.session.close();
 }
 
@@ -697,6 +835,7 @@ async function start() {
   $('filter').addEventListener('input', () => { state.filter = $('filter').value; paint(); });
   $('refresh').addEventListener('click', refresh);
   $('new-folder').addEventListener('click', newFolder);
+  $('name-cancel').addEventListener('click', () => $('name-dialog').close('cancel'));
   $('upload').addEventListener('click', () => $('upload-input').click());
   $('upload-input').addEventListener('change', () => { const files = [...$('upload-input').files]; $('upload-input').value = ''; uploadAll(files); });
   $('pick-all').addEventListener('change', () => {
