@@ -173,7 +173,9 @@ try {
   const here = label => files.waitForFunction(label => document.querySelector('#crumbs .crumb-here')?.textContent === label && document.body.dataset.busy === undefined, label);
   const crumb = label => files.locator('#crumbs button').filter({ hasText: new RegExp(`^${label}$`) });
   const lines = () => files.locator('.transfer').evaluateAll(all => all.map(li => `${li.querySelector('.transfer-name').textContent} [${li.dataset.state}] ${li.querySelector('.transfer-detail').textContent}`));
-  const over = () => files.waitForFunction(() => /^(Transfers finished|Finished, \d+ failed)$/.test(document.getElementById('transfers-title').textContent));
+  // over waits until all is done; after another round before it, by the name
+  // of a line of this one, which the tray may not show yet.
+  const over = async name => { if (name) await files.locator('.transfer', { hasText: name }).waitFor(); await files.waitForFunction(() => /^(Transfers finished|Finished, \d+ failed)$/.test(document.getElementById('transfers-title').textContent)); };
   const asking = () => files.evaluate(() => document.querySelector('dialog[open]')?.id ?? '');
   const sheet = async id => { await files.locator(id).waitFor({ state: 'visible' }); return [await files.locator(`${id} h2`).textContent(), await files.locator(`${id} .sheet-where`).innerText()].map(text => text.replace(/\s+/g, ' ').trim()); };
   const mine = (name, text = `from this computer: ${name}`) => { const path = join(local, name); writeFileSync(path, text); return path; };
@@ -225,7 +227,7 @@ try {
   // leads to, and the sheet says so.
   await tick('full', 'page-3.txt'); await files.locator('#selection-delete').click();
   assert.match(await files.locator('#delete-hint').textContent(), /A folder is removed only when it is empty\.$/);
-  await files.locator('#delete-confirm').click(); await over();
+  await files.locator('#delete-confirm').click(); await over('2 items in old');
   assert.deepEqual((await lines())[0], '2 items in old [failed] 1 not deleted · 1 of 2 deleted');
   assert.equal(await files.locator('#transfers-title').textContent(), 'Finished, 1 failed');
   assert.equal(await files.locator('#message').textContent(), 'full: The folder is not empty. Delete what is inside it first.');
@@ -247,7 +249,7 @@ try {
     { 'page-1.txt': 'old page-1.txt', 'page-2.txt': 'old page-2.txt', 'page-3.txt': 'old page-3.txt' }, 'a download took a file of another folder');
   // One that ends before its size is not handed over.
   await fresh(); saved.length = 0;
-  await row('short.log').locator('.act-download').click(); await over();
+  await row('short.log').locator('.act-download').click(); await over('short.log');
   assert.deepEqual(await lines(), ['short.log [failed] The file ended early, so nothing was saved. Download it again.']);
   assert.equal(saved.length, 0, 'half a file was saved'); files.off('download', save);
 
