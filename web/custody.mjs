@@ -2966,12 +2966,16 @@ function sentence(e, oneServer = false) {
     case 'command': {
       const above = Number(d.above) || 0;
       return [who, ' typed ', { code: d.line ?? '', lines: true }, ' on ', ...at,
-        above ? ` (${above === 1 ? 'a pasted line' : `${above} pasted lines`} above it had left the screen)` : '',
+        d.late ? ' (read once the shell had taken it)' : '',
+        d.unsure ? ' (perhaps not whole: the screen had not shown it all yet)' : '',
+        above ? ` (${above === 1 ? 'one more line of it was' : `${above} more lines of it were`} not on the screen)` : '',
         d.cut ? ' (shortened: too long to keep whole)' : ''];
     }
     case 'commands-not-shown': {
-      const n = Number(d.count) || 0;
-      if (d.why === 'full-screen') return [who, ` pressed Enter ${n === 1 ? 'once' : `${n} times`} in a full-screen program on `, ...at, ': those lines are not recorded'];
+      const n = Number(d.count) || 0, times = n === 1 ? 'once' : `${n} times`;
+      if (d.why === 'full-screen') return [who, ` pressed Enter ${times} in a full-screen program on `, ...at, ': those lines are not recorded'];
+      if (d.why === 'not-on-screen') return [who, ` pressed Enter ${times} on `, ...at, ' where the screen showed nothing'];
+      if (d.why === 'no-enter') return [who, ` pasted ${n === 1 ? 'a line' : `${n} lines`} on `, ...at, ' and pressed no Enter after'];
       return [who, ` typed ${n === 1 ? 'one more line' : `${n} more lines`} on `, ...at, ': past their share of this record, lines are counted, not listed'];
     }
     case 'files-not-listed': {

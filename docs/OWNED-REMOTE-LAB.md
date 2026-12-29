@@ -140,8 +140,8 @@ There is no unguarded RDP socket or probe-then-trust path.
 `terminalweb.Relay` reuses bounded framing, output credit/quotas and control
 validation after authorization; no second lab bootstrap cookie is minted.
 The socket reader now remains available for output ACKs while remote input
-writes wait: ordered input/resize uses a 32-frame queue (at most 1 MiB), with
-overflow refusal. A synchronous duplex pipe exposed the previous shared-reader
+writes wait: ordered input/resize uses a queue of two seconds of the most a
+browser may send (1024 frames, 512 KiB), with overflow refusal. A synchronous duplex pipe exposed the previous shared-reader
 deadlock. This queue is bounded independently of the existing per-second
 frame/byte limit; repeated invalid/overflow traffic closes the connection.
 

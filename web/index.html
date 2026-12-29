@@ -39,7 +39,7 @@
       </div>
     </section>
   </main>
-  <dialog id="paste-review"><form method="dialog"><p class="eyebrow">Paste review</p><h2>Check the text before it is sent.</h2><p class="hint">It may contain commands and control characters.</p><textarea id="paste-preview" readonly aria-label="Paste preview"></textarea><div class="dialog-actions"><button value="cancel" id="cancel-paste" class="secondary">Cancel</button><button type="button" id="confirm-paste" class="primary">Send to terminal</button></div></form></dialog>
+  <dialog id="paste-review"><form method="dialog"><p class="eyebrow">Paste review</p><h2>Check the text before it is sent.</h2><p class="hint">It may contain commands. On some servers each line runs as soon as it arrives.</p><p id="paste-removed" class="notice" hidden></p><textarea id="paste-preview" readonly aria-label="Paste preview"></textarea><div class="dialog-actions"><button value="cancel" id="cancel-paste" class="secondary">Cancel</button><button type="button" id="confirm-paste" class="primary">Send to terminal</button></div></form></dialog>
   <dialog id="clipboard-panel"><form method="dialog"><h2>Clipboard</h2><p id="clipboard-help" class="hint"></p><textarea id="clipboard-text" aria-label="Clipboard text" maxlength="32768"></textarea><div class="dialog-actions"><button value="close" class="secondary">Close</button><button type="button" id="panel-paste">Review paste</button></div></form></dialog>
 </body>
 </html>

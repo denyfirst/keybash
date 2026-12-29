@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -48,7 +49,9 @@ func parseControl(data []byte) (control, bool) {
 	case "ack":
 		return command, command.Sequence != 0 && command.Columns == 0 && command.Rows == 0
 	case "resize":
-		return command, command.Sequence == 0 && command.Columns > 0 && command.Columns <= 500 && command.Rows > 0 && command.Rows <= 200
+		// The page opens no smaller terminal: on one of a few cells the screen
+		// would never show the line that is typed (ADR 0012).
+		return command, command.Sequence == 0 && command.Columns >= 20 && command.Columns <= 500 && command.Rows >= 5 && command.Rows <= 200
 	}
 	return control{}, false
 }
@@ -113,12 +116,15 @@ func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, str
 	// Never block the socket reader on remote input writes: output credits
 	// share that socket, so a backpressured duplex stream could deadlock its
 	// own ACK behind queued keyboard input. Preserve ordered input in a bounded
-	// 32-frame queue (at most 1 MiB); overflow closes rather than accumulating.
+	// queue; overflow closes rather than accumulating. It holds two seconds of
+	// the most a browser may send: an Enter may wait one for the server's echo
+	// while keys go on coming, and a link that stood still brings many at once.
 	type inputFrame struct {
 		data          []byte
 		columns, rows uint32
 	}
-	input := make(chan inputFrame, 32)
+	input := make(chan inputFrame, 2*inputFramesPerSecond)
+	var waiting atomic.Int64 // bytes in input
 	workers.Go(func() { socket.keep(ctx, func() { cancel(ReasonLost) }) })
 	workers.Go(func() {
 		defer cancel(nil)
@@ -128,6 +134,7 @@ func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, str
 				return
 			case frame := <-input:
 				if frame.data != nil {
+					waiting.Add(-int64(len(frame.data)))
 					n, e := stream.Write(frame.data)
 					if e != nil || n != len(frame.data) {
 						return
@@ -250,6 +257,9 @@ func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, str
 				continue
 			}
 			next = inputFrame{data: data}
+			if waiting.Add(int64(len(data))) > 2*inputBytesPerSecond {
+				return
+			}
 		}
 		select {
 		case input <- next:

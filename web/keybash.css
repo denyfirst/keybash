@@ -364,6 +364,7 @@ dialog {
   box-shadow: 0 24px 80px var(--edge);
 }
 dialog::backdrop { background: rgba(10, 11, 13, 0.55); }
+#paste-removed { margin-bottom: 1rem; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; }
 .dialog-actions button { margin-top: 1rem; }
 

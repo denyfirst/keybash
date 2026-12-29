@@ -853,6 +853,10 @@ No forwarding handlers, local process or raw SSH client is exposed to callers.
   is locked in `web/pnpm-lock.yaml`; JS/CSS/license are served locally and their
   SHA-256 inventory is in `web/vendor/manifest.json`. `vendor.mjs` reconstructs
   them from the locked package; CI refuses differences. No CDN or attach addon.
+  The gateway's own model of the screen follows this version (ADR 0012): with
+  another, `web/terminal-screens.test.mjs` fails when anything it shows has
+  changed. Then run `node web/terminal-screens.mjs --write`, and
+  `TestScreenShowsWhatThePageShows` names each case the model must learn.
 - `@xterm/addon-webgl 0.19.0`: MIT, released with xterm 6.0.0, no dependencies
   or peer dependencies. Its registry integrity is locked beside xterm's (and
   matched the downloaded tarball); `vendor.mjs` copies `lib/addon-webgl.js` and

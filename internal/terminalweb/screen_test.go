@@ -15,8 +15,7 @@ func screenAfter(cols, rows int, output ...string) *screen {
 }
 
 func lineOf(s *screen) string {
-	line, _ := s.commandLine(0)
-	return line
+	return s.text(s.logical(s.main.y))
 }
 
 // What shells and line editors send to show and edit a line reads back as
@@ -52,8 +51,8 @@ func TestScreenReadsTheLineUnderTheCursor(t *testing.T) {
 		{"cleared screen", 80, []string{"junk\r\n$ old", "\x1b[H\x1b[2J$ new"}, "$ new"},
 		{"device strings skipped", 80, []string{"\x1bP1$r0m\x1b\\", "$ ok"}, "$ ok"},
 		{"split character", 80, []string{"$ é"[:3], "$ é"[3:], "!"}, "$ é!"},
-		{"invalid bytes", 80, []string{"$ a\xffb"}, "$ a\ufffdb"},
-		{"unknown and malformed controls", 80, []string{"$ a", "\x1b[999999999999;5;5;5;5;5;5;5;5;5;5;5;5;5;5;5;5;5;5Z", "\x1b[?5;5 q", "\x1b(0", "b"}, "$ ab"},
+		{"invalid bytes take no cell", 80, []string{"$ a\xffb"}, "$ ab"},
+		{"unknown and malformed controls", 80, []string{"$ a", "\x1b[999999999999;5;5;5;5;5;5;5;5;5;5;5;5;5;5;5;5;5;5y", "\x1b[?5;5 q", "\x1b(0", "b"}, "$ ab"},
 	} {
 		if got := lineOf(screenAfter(c.cols, 24, c.output...)); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
@@ -85,16 +84,98 @@ func TestScreenKeepsTheShellApartFromFullScreenPrograms(t *testing.T) {
 	}
 }
 
-// A bracketed paste's lines above the cursor come with it, and the ones no
-// longer on the screen are counted.
-func TestScreenReadsPastedLinesAbove(t *testing.T) {
-	s := screenAfter(20, 5, "$ echo one\r\necho two\r\necho three")
-	if line, hidden := s.commandLine(2); line != "$ echo one\necho two\necho three" || hidden != 0 {
-		t.Fatalf("pasted lines read %q, %d hidden", line, hidden)
+// The rows of the line being typed are read from where it began, wherever the
+// cursor stands and also after they left the screen; the ones no longer kept
+// are counted.
+func TestScreenReadsEveryLineTyped(t *testing.T) {
+	typed := func(cols, rows int, prompt string, output ...string) (*screen, string, int, bool) {
+		s := screenAfter(cols, rows, prompt)
+		s.in.start(s.main.y)
+		for _, o := range output {
+			s.write([]byte(o))
+		}
+		line, hidden, apart := s.typed(true, s.main.y)
+		return s, line, hidden, apart
 	}
-	s = screenAfter(20, 3, "$ a\r\nb\r\nc\r\nd\r\ne")
-	if line, hidden := s.commandLine(4); line != "c\nd\ne" || hidden != 2 {
+	if _, line, hidden, _ := typed(20, 5, "out\r\n$ ", "echo one\r\necho two\r\necho three"); line != "$ echo one\necho two\necho three" || hidden != 0 {
+		t.Fatalf("lines read %q, %d hidden", line, hidden)
+	}
+	if _, line, _, _ := typed(20, 5, "out\r\n$ ", "a\r\nb\r\nc", "\x1b[2A\r"); line != "$ a\nb\nc" {
+		t.Fatalf("with the cursor on the first line: %q", line)
+	}
+	if _, line, hidden, _ := typed(20, 3, "$ ", "a\r\nb\r\nc\r\nd\r\ne"); line != "$ a\nb\nc\nd\ne" || hidden != 0 {
 		t.Fatalf("lines past the top read %q, %d hidden", line, hidden)
+	}
+	if _, line, hidden, _ := typed(20, 3, "$ ", strings.Repeat("x\r\n", 300)+"end"); hidden != 300+1-3-historyRows || strings.Count(line, "x") != historyRows+2 || !strings.HasSuffix(line, "\nend") {
+		t.Fatalf("lines past what is kept: %d hidden, %d bytes", hidden, len(line))
+	}
+	// The screen cleared and drawn again: the line is where it is drawn.
+	if _, line, _, _ := typed(20, 5, "a\r\nb\r\n$ ", "ls", "\x1b[H\x1b[2J$ ls", "\r\nmore"); line != "$ ls\nmore" {
+		t.Fatalf("after a clear: %q", line)
+	}
+	// Output in between: where the line began, and where it goes on.
+	s, _, _, _ := typed(40, 9, "$ ", "rm x; ", "\r\njob done\r\n", "ls")
+	if line, _, apart := s.typed(false, s.main.y); line != "$ rm x;\nls" || !apart {
+		t.Fatalf("with output between: %q, apart %v", line, apart)
+	}
+	// A new prompt on a row of the last line, or right below it: the editor may
+	// go back above it, and what it writes there is of the line again.
+	s, _, _, _ = typed(20, 9, "out\r\n$ ", "a\r\nb")
+	s.in.start(s.main.y)
+	s.write([]byte("\x1b[A\r$ a\r\nb c"))
+	if line, _, _ := s.typed(true, s.main.y); line != "$ a\nb c" {
+		t.Fatalf("drawn again above: %q", line)
+	}
+	// Below output it does not reach that far: a clock at the top is none of it.
+	s, _, _, _ = typed(20, 9, "$ ", "a")
+	s.in.set = false
+	s.write([]byte("\r\nout\r\n$ "))
+	s.in.start(s.main.y)
+	s.write([]byte("b\x1b7\x1b[H12:30\x1b8"))
+	if line, _, _ := s.typed(true, s.main.y); line != "$ b" {
+		t.Fatalf("with a clock above: %q", line)
+	}
+	// The same line drawn again below a list of what a word may become.
+	s, _, _, _ = typed(40, 9, "$ ", "ls /sr", "\r\nsrv sru\r\n$ ls /srv")
+	if line, _, apart := s.typed(false, s.main.y); line != "$ ls /srv" || apart {
+		t.Fatalf("after a list: %q, apart %v", line, apart)
+	}
+}
+
+// What was typed is known to be on the screen only where it began, or right
+// before the cursor, and whole.
+func TestScreenSaysWhetherTheTextIsShown(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		cols         int
+		output, text string
+		from, at     bool // from where it began, and before the cursor
+	}{
+		{"whole", 20, "ls -la", "ls -la", true, true},
+		{"not yet", 20, "ls -", "ls -la", false, false},
+		{"its end only", 20, "xx -la", " -la", false, true},
+		{"more than it", 20, "ls -la", "ls -l", false, false},
+		{"wrapped", 10, "abcdefghijklmnopqrstu", "abcdefghijklmnopqrstu", true, true},
+		{"to the last column", 10, "abcdefgh", "abcdefgh", true, true},
+		{"wide characters that do not fit", 5, "a你好呀b", "a你好呀b", true, true},
+		{"spaces the cursor moved over", 20, "a\x1b[3Cb", "a   b", true, true},
+		{"nothing", 20, "", "", true, true},
+		{"written over", 20, "evil\r$ ls  \b\b", "evil", false, false},
+	} {
+		s := screenAfter(c.cols, 6, "$ ")
+		s.in.start(s.main.y)
+		s.write([]byte(c.output))
+		if from, at := s.follows(2, []rune(c.text)), s.follows(-1, []rune(c.text)); from != c.from || at != c.at {
+			t.Errorf("%s: from where it began %v, before the cursor %v", c.name, from, at)
+		}
+	}
+}
+
+// A character that takes a cell and shows nothing in it is written as one that
+// says so.
+func TestScreenMarksCharactersThatShowNothing(t *testing.T) {
+	if s := screenAfter(20, 5, "$ a\u2066b\u2028c"); s.text(s.main.y, s.main.y) != "$ a\ufffdb\ufffdc" {
+		t.Fatalf("%q", s.text(s.main.y, s.main.y))
 	}
 }
 
@@ -125,28 +206,35 @@ func FuzzScreen(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte, cols, rows uint8) {
 		s := newScreen(int(cols%120)+1, int(rows%60)+1)
 		half := len(data) / 2
-		s.write(data[:half])
+		s.write(data[:half/2])
+		s.in.start(s.main.y)
+		s.write(data[half/2 : half])
 		s.resize(int(rows%50)+1, int(cols%40)+1)
 		s.write(data[half:])
-		if s.x < 0 || s.x >= s.cols || s.y < 0 || s.y >= s.rows || s.top < 0 || s.bot >= s.rows || s.top > s.bot {
-			t.Fatalf("cursor %d,%d region %d-%d on %dx%d", s.x, s.y, s.top, s.bot, s.cols, s.rows)
-		}
 		for _, g := range []*grid{s.main, s.alt} {
 			if g == nil {
 				continue
 			}
-			if len(g.cells) != s.rows || len(g.cont) != s.rows {
-				t.Fatal("rows changed size")
+			if g.x < 0 || g.x > s.cols+1 || g.y < 0 || g.y >= s.rows || g.top < 0 || g.bot >= s.rows || g.top > g.bot {
+				t.Fatalf("cursor %d,%d region %d-%d on %dx%d", g.x, g.y, g.top, g.bot, s.cols, s.rows)
 			}
-			for _, row := range g.cells {
-				if len(row) != s.cols {
-					t.Fatal("a row changed size")
+			if g.hist < 0 || g.hist > historyRows || g.base < 0 || g.base > scrollback || len(g.rows) != g.hist+s.rows {
+				t.Fatalf("%d rows, %d of them above, %d counted above", len(g.rows), g.hist, g.base)
+			}
+			seen := map[*row]bool{}
+			for _, r := range g.rows {
+				if len(r.cells) != s.cols || r.used < 0 || r.used > s.cols || seen[r] {
+					t.Fatalf("a row of %d cells, %d used, twice there %v", len(r.cells), r.used, seen[r])
 				}
+				seen[r] = true
 			}
 		}
-		line, hidden := s.commandLine(s.rows + 5)
-		if !utf8.ValidString(line) || hidden < 0 || len(line) > (s.cols+1)*s.rows*utf8.UTFMax {
-			t.Fatalf("the line read back as %d bytes, %d hidden", len(line), hidden)
+		for _, several := range []bool{true, false} {
+			line, hidden, _ := s.typed(several, s.main.y)
+			if !utf8.ValidString(line) || hidden < 0 || len(line) > (s.cols+1)*(s.rows+historyRows)*utf8.UTFMax {
+				t.Fatalf("the line read back as %d bytes, %d hidden", len(line), hidden)
+			}
 		}
+		s.follows(-1, []rune(s.before()))
 	})
 }

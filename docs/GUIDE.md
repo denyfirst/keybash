@@ -95,6 +95,13 @@ programs have their own zoom. Both are kept with your account, so your next
 terminal or desktop opens with them. A paste of up to 32 KiB goes in whole; a
 longer one is refused, never cut short.
 
+**Ctrl+V** pastes in a terminal (**⌘V** on a Mac), as **Ctrl+Shift+V** and
+**Paste** do. A text of several lines is shown first, and sent when you say so.
+Control characters in it, which the server would take for keys, are taken out,
+and the page says how many. Where a program wants Ctrl+V for itself, as vim
+does to mark a block, press **Ctrl+Q**: it does the same there. (Firefox on
+Linux closes itself on Ctrl+Q.)
+
 The page follows changes by itself: every 30 seconds while it is shown, when
 you come back to its tab, and right after an end. Looking at it is not use: a
 page left open keeps nobody signed in.
@@ -551,11 +558,16 @@ output.
 
 How command lines are recorded:
 - Keybash keeps a picture of the terminal's screen. When Enter is pressed, it
-  records the line under the cursor (the prompt and what was typed) before
-  the Enter reaches the server.
+  waits until the screen shows what was typed, a second at most, and records
+  the line (the prompt and what was typed) before the Enter reaches the server.
 - What the screen hides is never recorded: a password typed at a prompt
   leaves only the prompt.
-- Lines pasted together with bracketed paste are recorded together.
+- Lines pasted together are recorded together when the shell holds them until
+  Enter, as bash does; otherwise one by one.
+- An entry says so when a line is **perhaps not whole** (the server's answer
+  took too long), when lines of it **were not on the screen** (a paste taller
+  than the terminal), and when it was **read once the shell had taken it**: it
+  ran by another key than Enter, or as another line than was recorded.
 - In a full-screen program such as an editor, a pager or top, the lines are
   not recorded, because they may be a file's contents. The record says how
   many times Enter was pressed there.
@@ -566,8 +578,9 @@ How command lines are recorded:
 - If Keybash cannot write a line, the Enter is not sent and the terminal ends.
 
 It is a record of what was typed at a prompt, not of everything that ran. A
-person with a shell can run what it does not show: a script, a key bound to
-run a line, a program that reads its own input. Desktops have no command
+person with a shell can run what it does not show: a script, a program that
+reads its own input, an editor opened from the prompt, or a key they changed
+themselves in a shell other than bash and zsh. Desktops have no command
 lines; their sessions are recorded with who, where and how long.
 
 **Tabs** at the top choose what it shows: **Everything**, **Sign-ins**

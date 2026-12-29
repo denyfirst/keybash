@@ -182,10 +182,12 @@ var activityKinds = map[string][]string{
 	// person: how many, the downloads and uploads among them, how many
 	// failed, and the bytes that moved.
 	"files-not-listed": {"count", "downloads", "uploads", "failed", "size"},
-	// Terminal command lines, as the screen showed them at Enter, and the
-	// lines only counted: in a full-screen program, or past what the record
-	// lists of one person.
-	"command":            {"line", "above", "cut"},
+	// Terminal command lines, as the screen showed them at Enter ("above":
+	// how many lines of it were not on the screen; "unsure": it may not be
+	// whole; "late": read when the shell took it), and the lines only counted:
+	// in a full-screen program, where the screen showed nothing, pasted and not
+	// run, or past what the record lists of one person.
+	"command":            {"line", "above", "cut", "unsure", "late"},
 	"commands-not-shown": {"count", "why"},
 	// The server's console, and the record itself.
 	"console-account-added":     nil,

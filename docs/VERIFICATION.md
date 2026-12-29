@@ -549,7 +549,7 @@ leases as it reenters enrollment, including output-only sessions; the old
 account factor remains intact until replacement confirmation. The portable
 duplex pipe exposed an
 existing relay deadlock: input writes blocked the same reader that needed to
-consume output ACKs. A bounded ordered 32-frame input/resize worker keeps ACK
+consume output ACKs. A bounded ordered input/resize worker keeps ACK
 reads available, closes on overflow and joins on cancellation. The portable
 browser regression now passes; existing terminal/RDP gates are repeated.
 RDP idle accounting also distinguishes successfully validated key/mouse input
