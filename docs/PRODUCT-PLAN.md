@@ -218,8 +218,8 @@ trust boundary.
   class. Registered connections work within the hosts, ports and networks the
   administrator allowed.
 - Cloud metadata, loopback, link-local and Keybash's own control services are
-  refused by default. The DNS answer and the address actually dialled pass the
-  same policy, including IPv4/IPv6 and rebinding.
+  refused by default. Only a server's approved addresses are dialled, IPv4 or
+  IPv6, each through the same policy; its name is never looked up.
 - Workers never open a local shell on the host and never give users a host
   terminal. SSH uses a remote PTY.
 - The RDP worker's port is never published; it is reachable only from the
@@ -359,7 +359,7 @@ Stages are not dates. Security and UX are designed in parallel.
   dump, a backup, logs, URLs or persistent browser storage. Secret canaries
   are used only in the lab.
 - A worker cannot reach the database, a control endpoint or a container
-  socket; DNS rebinding and actual-destination checks pass.
+  socket; actual-destination checks pass.
 - On every supported browser, SSH and RDP text copy and paste, a refused
   permission and isolation between sessions are tested.
 - vim, nano, tmux, htop, resize, Unicode and long output work in a real Linux
@@ -368,8 +368,8 @@ Stages are not dates. Security and UX are designed in parallel.
   separate recovery key connects with a restored credential; a wrong key
   fails.
 - During a runtime egress capture there is no contact with a vendor, CDN or
-  analytics address; necessary queries to the customer's DNS and TLS
-  infrastructure are listed.
+  analytics address. The gateway asks no name server; what the update checker
+  and the alert sender ask, once an administrator turns them on, is listed.
 - Parallel-session load, backpressure and worker-failure tests produce a
   published table of real resources and limits.
 - No known exploitable critical or high issue remains in authentication, the

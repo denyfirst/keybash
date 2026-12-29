@@ -66,9 +66,10 @@ func Activated() (net.Listener, error) {
 
 // Serve answers one waiting request and returns; systemd starts the sender
 // again for the next. A request that fails its checks is answered Invalid
-// and never sent.
-func Serve(ctx context.Context, l net.Listener) error {
-	return serve(ctx, l, &sender{dial: dialPublic})
+// and never sent. origin is this copy of Keybash's address, as root gave it
+// (Origin): what a message is named by and links to.
+func Serve(ctx context.Context, l net.Listener, origin string) error {
+	return serve(ctx, l, &sender{origin: origin, dial: dialPublic})
 }
 
 func serve(ctx context.Context, l net.Listener, s *sender) error {
@@ -102,6 +103,7 @@ func serve(ctx context.Context, l net.Listener, s *sender) error {
 // tests, inside this package only: production always dials public addresses
 // with the system's authorities.
 type sender struct {
+	origin string
 	// dial connects to host:port, judging every address the name resolves
 	// to before connecting.
 	dial func(ctx context.Context, host string, port int) (net.Conn, error)
@@ -110,14 +112,18 @@ type sender struct {
 }
 
 func (s *sender) deliver(ctx context.Context, r Request) Status {
-	if r.Check() != nil {
+	if r.Check() != nil || !Origin(s.origin) {
+		return Invalid
+	}
+	subject, words := r.Message.Words(s.origin)
+	if !text(subject, MaxSubject, false) || !text(words, MaxText, true) {
 		return Invalid
 	}
 	switch r.Channel {
 	case Telegram:
-		return s.telegram(ctx, r)
+		return s.telegram(ctx, r, words)
 	case Mail:
-		return s.mail(ctx, r)
+		return s.mail(ctx, r, subject, words)
 	}
 	return Invalid
 }

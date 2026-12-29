@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -184,23 +183,6 @@ func (l *Lab) alertTestWaitLocked() time.Duration {
 		wait = max(wait, 24*time.Hour-now.Sub(l.alert.tests[n-alertTestsADay]))
 	}
 	return max(0, wait)
-}
-
-// alertName is how a message names this copy: the host of its address, as
-// --server-name or the address gave it, without the port.
-func (l *Lab) alertName() string {
-	u, e := url.Parse(l.origin)
-	if e != nil {
-		return "Keybash"
-	}
-	return u.Hostname()
-}
-
-// testAlert is the test message's subject and text: fixed sentences, this
-// copy's name and the link to the Alerts page.
-func (l *Lab) testAlert() (string, string) {
-	head := l.alertHead()
-	return alertSubject(head, "a test message"), head + ": a test message from the Alerts page. Alerts will come here.\nOpen: " + l.origin + "/alerts"
 }
 
 // lowerDomain lowers the part of a mail address after its @, as the sender
@@ -489,8 +471,7 @@ func (l *Lab) startAlertTest(w http.ResponseWriter, id [32]byte, s *session, wor
 		}
 		return
 	}
-	subject, text := l.testAlert()
-	request := c.request(channel, subject, text)
+	request := c.request(channel, alerts.Message{About: alerts.AboutTest, At: l.now().Unix()})
 	go func() {
 		defer l.background.Done()
 		status, e := l.hand(send, request)

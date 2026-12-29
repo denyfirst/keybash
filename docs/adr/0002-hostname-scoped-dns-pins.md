@@ -1,6 +1,8 @@
 # ADR 0002: Bind names to independently approved destination pins
 
 Date: 2026-10-13. Status: accepted for the protocol lab library boundary.
+Changed on 2026-12-29: no name is looked up any more, only the pins are dialed
+(below). The rest stands.
 
 ## Problem
 
@@ -15,6 +17,17 @@ Keep the existing immutable IP/port policy. Add an immutable `NamedTarget`
 holding a canonical logical hostname, port, and a copied set of at most sixteen
 independently approved IP pins. Construction checks every pin against the
 installation policy, including metadata and deployment control exclusions.
+
+**Since 2026-12-29 nothing is resolved.** The lookup approved nothing: every
+address it could give had to be a pin already. What it did was keep the
+gateway in need of a name server, and a name asked of one can carry data out of
+a gateway somebody took over (ADR 0005). Now the pins are dialed as they are, in
+the order they were given, each as a literal through the existing guard, within
+the same five seconds together. One that does not answer leaves its part of
+that time to the next; one the policy refuses ends the attempt. What answers
+still has to prove the server's pinned identity, so a wrong address connects
+nobody. The name stays for that identity and for people. What follows is how it
+was until then.
 
 Resolve once per attempt using `net.Resolver.LookupNetIP`, `PreferGo` and
 `StrictErrors`, with a rooted name and a five-second resolution/dial budget.

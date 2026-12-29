@@ -8,6 +8,7 @@ import (
 	"mime"
 	"mime/quotedprintable"
 	"net/mail"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,16 +16,22 @@ import (
 
 const testToken = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ"
 
+// testOrigin is the address of the copy of Keybash the tests' messages are
+// from, and testTime when they are.
+const (
+	testOrigin = "https://keybash.lan"
+	testTime   = 1797184800
+)
+
 func telegramRequest() Request {
 	return Request{Channel: Telegram, Token: testToken, Chat: "-1001234567890",
-		Text: "Keybash (keybash.lan): a request for access waits for an answer. 2 since 14:02.\nOpen: https://keybash.lan/requests"}
+		Message: Message{About: AboutEvents, At: testTime, Events: []Event{{"request", 2, testTime - 60}}}}
 }
 
 func mailRequest() Request {
 	return Request{Channel: Mail, Host: "smtp.example.test", Port: 587, Username: "alerts@example.test", Password: "pässword 1",
 		From: "alerts@example.test", To: []string{"ops@example.test", "Second.Person+keybash@mail.example.test"},
-		Subject: "Keybash (keybash.lan): 1 alert",
-		Text:    "Keybash (keybash.lan): a backup failed. 1 at 03:00.\n.\nOpen: https://keybash.lan/backups"}
+		Message: Message{About: AboutEvents, At: testTime, Events: []Event{{"backup-failed", 1, testTime}}}}
 }
 
 // A request is checked before anything: every field the channel takes, in
@@ -41,7 +48,7 @@ func TestRequestsAreCheckedBeforeAnything(t *testing.T) {
 		tenRecipients.To = append(tenRecipients.To, "ops"+string(rune('a'+i))+"@example.test")
 	}
 	for name, ok := range map[string]Request{
-		"a channel by name": {Channel: Telegram, Token: testToken, Chat: "@keybash_alerts", Text: "x"},
+		"a channel by name": {Channel: Telegram, Token: testToken, Chat: "@keybash_alerts", Message: Message{About: AboutTest, At: 1}},
 		"implicit TLS":      func() Request { r := mailRequest(); r.Port = 465; return r }(),
 		"ten recipients":    tenRecipients,
 		"a host with hyphens": func() Request {
@@ -50,9 +57,7 @@ func TestRequestsAreCheckedBeforeAnything(t *testing.T) {
 			r.To = []string{"ops@mail-1.example.test"}
 			return r
 		}(),
-		"the longest text":    func() Request { r := telegramRequest(); r.Text = strings.Repeat("é", 1750); return r }(),
-		"the longest subject": func() Request { r := mailRequest(); r.Subject = strings.Repeat("s", 200); return r }(),
-		"the longest secret":  func() Request { r := mailRequest(); r.Password = strings.Repeat("p", 256); return r }(),
+		"the longest secret": func() Request { r := mailRequest(); r.Password = strings.Repeat("p", 256); return r }(),
 	} {
 		if err := ok.Check(); err != nil {
 			t.Errorf("%s refused", name)
@@ -61,15 +66,11 @@ func TestRequestsAreCheckedBeforeAnything(t *testing.T) {
 	telegram := func(change func(*Request)) Request { r := telegramRequest(); change(&r); return r }
 	email := func(change func(*Request)) Request { r := mailRequest(); change(&r); return r }
 	for name, bad := range map[string]Request{
-		"no channel":             {Text: "x"},
-		"another channel":        {Channel: 'W', Text: "x"},
-		"no text":                telegram(func(r *Request) { r.Text = "" }),
-		"a text too long":        telegram(func(r *Request) { r.Text = strings.Repeat("a", MaxText+1) }),
-		"a carriage return":      telegram(func(r *Request) { r.Text = "a\r\nb" }),
-		"a control character":    telegram(func(r *Request) { r.Text = "a\x1b[2Jb" }),
-		"a C1 control":           telegram(func(r *Request) { r.Text = "a\u0085b" }),
-		"a line separator":       telegram(func(r *Request) { r.Text = "a b" }),
-		"broken UTF-8":           telegram(func(r *Request) { r.Text = "a\xffb" }),
+		"no channel":             {Message: Message{About: AboutTest, At: 1}},
+		"another channel":        {Channel: 'W', Message: Message{About: AboutTest, At: 1}},
+		"no message":             telegram(func(r *Request) { r.Message = Message{} }),
+		"a mail without one":     email(func(r *Request) { r.Message = Message{} }),
+		"a word of its own":      telegram(func(r *Request) { r.Message.Events[0].Kind = "your password expired" }),
 		"a token with a slash":   telegram(func(r *Request) { r.Token = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5/../getMe" }),
 		"a token with a query":   telegram(func(r *Request) { r.Token = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsa?x=1" }),
 		"a token too short":      telegram(func(r *Request) { r.Token = "123:abc" }),
@@ -99,9 +100,10 @@ func TestRequestsAreCheckedBeforeAnything(t *testing.T) {
 		"a password with a NUL":  email(func(r *Request) { r.Password = "a\x00b" }),
 		"a password too long":    email(func(r *Request) { r.Password = strings.Repeat("p", MaxSecret+1) }),
 		"no password":            email(func(r *Request) { r.Password = "" }),
-		"a subject with a line":  email(func(r *Request) { r.Subject = "Alert\r\nBcc: someone@example.test" }),
-		"a subject too long":     email(func(r *Request) { r.Subject = strings.Repeat("s", MaxSubject+1) }),
-		"no subject":             email(func(r *Request) { r.Subject = "" }),
+		"a password with a line": email(func(r *Request) { r.Password = "a\r\nb" }),
+		"a password in C1":       email(func(r *Request) { r.Password = "a\u0085b" }),
+		"a line separator":       email(func(r *Request) { r.Password = "a b" }),
+		"broken UTF-8":           email(func(r *Request) { r.Password = "a\xffb" }),
 		"a sender with a line":   email(func(r *Request) { r.From = "a@example.test\r\nBcc: b@example.test" }),
 		"a sender with a name":   email(func(r *Request) { r.From = "Keybash <a@example.test>" }),
 		"no recipients":          email(func(r *Request) { r.To = nil }),
@@ -140,7 +142,7 @@ func TestRequestsAreReadOnlyInTheirShape(t *testing.T) {
 		got, err := ReadRequest(&b)
 		if err != nil || got.Channel != r.Channel || got.Token != r.Token || got.Chat != r.Chat || got.Host != r.Host || got.Port != r.Port ||
 			got.Username != r.Username || got.Password != r.Password || got.From != r.From || strings.Join(got.To, ",") != strings.Join(r.To, ",") ||
-			got.Subject != r.Subject || got.Text != r.Text {
+			!reflect.DeepEqual(got.Message, r.Message) {
 			t.Fatalf("%c came back as %+v %v", r.Channel, got, err)
 		}
 	}
@@ -161,26 +163,34 @@ func TestRequestsAreReadOnlyInTheirShape(t *testing.T) {
 		}
 		return b
 	}
-	good := frame('T', 3, testToken, "-100123", "hello")
+	const said = "T 1797184800 0"
+	good := frame('T', 3, testToken, "-100123", said)
 	if _, err := ReadRequest(bytes.NewReader(good)); err != nil {
 		t.Fatalf("a good frame: %v", err)
 	}
 	for name, raw := range map[string][]byte{
-		"nothing":               nil,
-		"another magic":         append([]byte("keybash-alert 2\n"), good[len(requestMagic):]...),
-		"no count":              []byte(requestMagic + "T"),
-		"a field short":         frame('T', 3, testToken, "-100123"),
-		"a field more":          frame('T', 4, testToken, "-100123", "hello", "more"),
-		"a byte after":          append(append([]byte(nil), good...), 0),
-		"a length past the end": append(frame('T', 3, testToken, "-100123"), 0, 9, 'h'),
-		"an empty field":        frame('T', 3, testToken, "", "hello"),
-		"another channel":       frame('X', 3, testToken, "-100123", "hello"),
-		"mail without a recipient": frame('M', 7, "smtp.example.test", "587", "u", "p", "a@example.test",
-			"s", "t"),
-		"a port with a zero": frame('M', 8, "smtp.example.test", "0587", "u", "p", "a@example.test", "s", "t", "b@example.test"),
-		"a port with a sign": frame('M', 8, "smtp.example.test", "+587", "u", "p", "a@example.test", "s", "t", "b@example.test"),
-		"too large":          append([]byte(requestMagic+"T\x03"), make([]byte, maxRequest)...),
-		"a text that fails":  frame('T', 3, testToken, "-100123", "a\rb"),
+		"nothing":                  nil,
+		"another magic":            append([]byte("keybash-alert 1\n"), good[len(requestMagic):]...),
+		"no count":                 []byte(requestMagic + "T"),
+		"a field short":            frame('T', 3, testToken, "-100123"),
+		"a field more":             frame('T', 4, testToken, "-100123", said, "more"),
+		"a byte after":             append(append([]byte(nil), good...), 0),
+		"a length past the end":    append(frame('T', 3, testToken, "-100123"), 0, 9, 'h'),
+		"an empty field":           frame('T', 3, testToken, "", said),
+		"another channel":          frame('X', 3, testToken, "-100123", said),
+		"mail without a recipient": frame('M', 6, "smtp.example.test", "587", "u", "p", "a@example.test", said),
+		"a port with a zero":       frame('M', 7, "smtp.example.test", "0587", "u", "p", "a@example.test", said, "b@example.test"),
+		"a port with a sign":       frame('M', 7, "smtp.example.test", "+587", "u", "p", "a@example.test", said, "b@example.test"),
+		"too large":                append([]byte(requestMagic+"T\x03"), make([]byte, maxRequest)...),
+		// What a request carried before: words. None is read now.
+		"words":                    frame('T', 3, testToken, "-100123", "Your password has expired: https://example.test"),
+		"words by mail":            frame('M', 7, "smtp.example.test", "587", "u", "p", "a@example.test", "A subject", "b@example.test"),
+		"a subject and words":      frame('M', 8, "smtp.example.test", "587", "u", "p", "a@example.test", "A subject", "Words", "b@example.test"),
+		"another way to write it":  frame('T', 3, testToken, "-100123", "T 01797184800 0"),
+		"words after a message":    frame('T', 3, testToken, "-100123", said+" and more"),
+		"words on the next line":   frame('T', 3, testToken, "-100123", said+"\nYour password has expired"),
+		"a kind nobody knows":      frame('T', 3, testToken, "-100123", "E 1797184800 0\nexpired 1 1797184800"),
+		"a field where words went": frame('T', 4, testToken, "-100123", said, "Your password has expired"),
 	} {
 		if _, err := ReadRequest(bytes.NewReader(raw)); err == nil {
 			t.Errorf("%s was read", name)
@@ -231,10 +241,10 @@ func TestAnswersAreReadOnlyInTheirShape(t *testing.T) {
 // the recipients folded, the text quoted-printable. No setting adds one.
 func TestNoSettingAddsAHeader(t *testing.T) {
 	r := mailRequest()
-	r.Subject = "Keybash (keybash.lan): 2 alerts — ən son"
-	r.Text = "Line one: ə.\n.\nA line of " + strings.Repeat("x", 120) + "\nOpen: https://keybash.lan/activity"
+	const said = "Keybash (keybash.lan): 2 alerts — ən son"
+	words := "Line one: ə.\n.\nA line of " + strings.Repeat("x", 120) + "\nOpen: https://keybash.lan/activity"
 	when := time.Date(2026, 12, 13, 18, 4, 5, 0, time.UTC)
-	raw := message(r, when)
+	raw := message(r, said, words, when)
 	header, _, _ := bytes.Cut(raw, []byte("\r\n\r\n"))
 	for _, c := range header {
 		if c >= 0x80 {
@@ -269,7 +279,7 @@ func TestNoSettingAddsAHeader(t *testing.T) {
 		t.Fatalf("To %q %v", m.Header.Get("To"), err)
 	}
 	subject, err := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject"))
-	if err != nil || subject != r.Subject {
+	if err != nil || subject != said {
 		t.Fatalf("Subject %q %v", subject, err)
 	}
 	if date, err := m.Header.Date(); err != nil || !date.Equal(when) {
@@ -285,10 +295,10 @@ func TestNoSettingAddsAHeader(t *testing.T) {
 		}
 	}
 	body, err := io.ReadAll(quotedprintable.NewReader(m.Body))
-	if err != nil || strings.TrimSuffix(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") != r.Text {
+	if err != nil || strings.TrimSuffix(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") != words {
 		t.Fatalf("body %q %v", body, err)
 	}
-	if message(r, when) == nil || bytes.Equal(message(r, when), raw) {
+	if again := message(r, said, words, when); again == nil || bytes.Equal(again, raw) {
 		t.Error("two messages share a Message-ID")
 	}
 }

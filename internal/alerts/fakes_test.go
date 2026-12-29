@@ -75,6 +75,12 @@ func (a *authority) issue(t *testing.T, names ...string) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
+// wordsOf is the text the sender writes for r.
+func wordsOf(r Request) string {
+	_, text := r.Message.Words(testOrigin)
+	return text
+}
+
 // routed is the test-only seam: a sender whose dial takes host:port to a
 // fake on loopback, and records every host:port it was asked for. Anything
 // not routed is refused like a private address.
@@ -85,7 +91,7 @@ type routed struct {
 }
 
 func (r *routed) sender(roots *x509.CertPool) *sender {
-	return &sender{roots: roots, dial: func(ctx context.Context, host string, port int) (net.Conn, error) {
+	return &sender{origin: testOrigin, roots: roots, dial: func(ctx context.Context, host string, port int) (net.Conn, error) {
 		address := net.JoinHostPort(host, strconv.Itoa(port))
 		r.mu.Lock()
 		r.asked = append(r.asked, address)

@@ -92,9 +92,20 @@ func cursorOf(t *testing.T, s *Store) int64 {
 func texts(sender *fakeSender, from int) []string {
 	var out []string
 	for _, r := range sender.sent()[from:] {
-		out = append(out, r.Text)
+		out = append(out, textOf(r))
 	}
 	return out
+}
+
+// textOf and subjectOf are the words the sender writes for r.
+func textOf(r alerts.Request) string {
+	_, text := r.Message.Words(origin)
+	return text
+}
+
+func subjectOf(r alerts.Request) string {
+	subject, _ := r.Message.Words(origin)
+	return subject
 }
 
 // clock is how a message sent at sent says when at was: the time alone on
@@ -190,14 +201,14 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 			}
 		}
 	}
-	// Every kind has its sentence and page, and is reached; and its group, but
+	// Every kind the sender has a sentence for is in a group the page has, but
 	// for the one nobody can turn off.
 	words := map[string]bool{}
-	for _, kind := range alertKinds {
-		if slices.Contains(alertGroups, kind.group) == (kind.word == "alerts-changed") || kind.sentence == "" || !slices.Contains([]string{"/activity", "/servers", "/requests", "/backups", "/installation"}, kind.page) || words[kind.word] {
-			t.Errorf("kind %+v", kind)
+	for _, kind := range alerts.Kinds() {
+		if slices.Contains(alertGroups, alerts.Group(kind)) == (kind == "alerts-changed") || words[kind] {
+			t.Errorf("kind %q in %q", kind, alerts.Group(kind))
 		}
-		words[kind.word] = true
+		words[kind] = true
 	}
 	if len(words) != 23 {
 		t.Fatalf("%d kinds", len(words))
@@ -227,7 +238,7 @@ func TestAlertsAreGatheredAndNameNothing(t *testing.T) {
 	f.deliver(alertGather)
 
 	sent := sender.sent()
-	if len(sent) != 2 || sent[0].Channel != alerts.Telegram || sent[1].Channel != alerts.Mail || sent[0].Text != sent[1].Text {
+	if len(sent) != 2 || sent[0].Channel != alerts.Telegram || sent[1].Channel != alerts.Mail || textOf(sent[0]) != textOf(sent[1]) {
 		t.Fatalf("sent %d: %+v", len(sent), sent)
 	}
 	want := "Keybash (127.0.0.1): 4 kinds of alert.\n\n" +
@@ -238,11 +249,11 @@ func TestAlertsAreGatheredAndNameNothing(t *testing.T) {
 		"Open: " + origin + "/requests\n\n" +
 		"A backup failed. At " + clock(at.Add(30*time.Second), f.now) + ".\n" +
 		"Open: " + origin + "/backups"
-	if sent[0].Text != want || sent[1].Subject != "Keybash (127.0.0.1): 4 kinds of alert" {
-		t.Fatalf("the message:\n%s\nsubject %q\nwant:\n%s", sent[0].Text, sent[1].Subject, want)
+	if textOf(sent[0]) != want || subjectOf(sent[1]) != "Keybash (127.0.0.1): 4 kinds of alert" {
+		t.Fatalf("the message:\n%s\nsubject %q\nwant:\n%s", textOf(sent[0]), subjectOf(sent[1]), want)
 	}
 	for _, name := range []string{"mallory", "alice", "prod-db-7", "root-account", "203.0.113.9", "secret reason", "another reason", "space", "shadow", testChat, "example.com"} {
-		if strings.Contains(sent[0].Text, name) || strings.Contains(sent[1].Subject, name) {
+		if strings.Contains(textOf(sent[0]), name) || strings.Contains(subjectOf(sent[1]), name) {
 			t.Errorf("the message names %q", name)
 		}
 	}
@@ -261,9 +272,9 @@ func TestAlertsAreGatheredAndNameNothing(t *testing.T) {
 	f.happened("access-requested", map[string]string{"reason": "x"})
 	f.deliver(alertGather)
 	sent = sender.sent()
-	if len(sent) != 4 || sent[2].Text != "Keybash (127.0.0.1): a request for access waits for an answer. At "+clock(f.now.Add(-alertGather), f.now)+".\nOpen: "+origin+"/requests" ||
-		sent[3].Subject != "Keybash (127.0.0.1): a request for access waits for an answer" {
-		t.Fatalf("one kind: %q / %q", sent[2].Text, sent[3].Subject)
+	if len(sent) != 4 || textOf(sent[2]) != "Keybash (127.0.0.1): a request for access waits for an answer. At "+clock(f.now.Add(-alertGather), f.now)+".\nOpen: "+origin+"/requests" ||
+		subjectOf(sent[3]) != "Keybash (127.0.0.1): a request for access waits for an answer" {
+		t.Fatalf("one kind: %q / %q", textOf(sent[2]), subjectOf(sent[3]))
 	}
 
 	// Both channels off, then one set up again: what was recorded between
@@ -553,48 +564,31 @@ func TestLateEntriesAndGroupsTurnedOffMakeNoAlert(t *testing.T) {
 	}
 }
 
-// A message is never longer than the sender takes, whatever the copy's
-// name: every kind at once, with the longest name a host can have.
-func TestTheLongestMessageFits(t *testing.T) {
-	label := strings.Repeat("a", 63)
-	host := label + "." + label + "." + label + "." + strings.Repeat("b", 61)
-	l := &Lab{origin: "https://" + host + ":65535"}
+// Every message the gateway makes is one the sender takes: every kind at once,
+// more of one than a message can say, and entries from before the host's clock
+// was set back.
+func TestEveryMessageIsOneTheSenderTakes(t *testing.T) {
+	now := time.Now()
 	pending, paces := map[string]alertCount{}, alertPaces{}
-	long := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
-	for _, kind := range alertKinds {
-		pending[kind.word] = alertCount{count: 999999999, first: long.Unix(), last: long.Unix()}
+	for i, kind := range alerts.Kinds() {
+		first := now.Add(-time.Hour)
+		if i%2 == 1 {
+			first = now.Add(time.Hour)
+		}
+		pending[kind] = alertCount{count: alerts.MaxCount - 1 + i, first: first.Unix(), last: first.Unix()}
 		for range alertsAtOnce {
-			paces.told(kind.word, time.Now())
+			paces.told(kind, now)
 		}
 	}
-	subject, text := l.alertMessage(pending, paces, time.Now())
-	if strings.Count(text, "Open: ") != 5 || strings.Count(text, "\n\nMore of some of these may wait until ") != 1 {
-		t.Fatalf("the longest message: %q", text)
+	m := alertMessage(pending, paces, now)
+	if (alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Message: m}).Check() != nil || len(m.Events) != 23 || m.Until <= now.Unix() {
+		t.Fatalf("refused: %+v", m)
 	}
-	telegram := alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Text: text}
-	mail := alerts.Request{Channel: alerts.Mail, Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", From: "a@example.com", To: []string{"b@example.com"}, Subject: subject, Text: text}
-	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 23 kinds of alert" {
-		t.Fatalf("the longest message (%d bytes, subject %q) is refused", len(text), subject)
+	if first := m.Events[0]; first.Count != alerts.MaxCount-1 || first.Since != now.Add(-time.Hour).Unix() {
+		t.Fatalf("the first: %+v", first)
 	}
-	for _, off := range []bool{false, true} {
-		subject, text = l.lastWordText(off, time.Now())
-		mail.Subject, mail.Text = subject, text
-		if mail.Check() != nil {
-			t.Fatal("a last word is refused")
-		}
-	}
-	subject, text = l.testAlert()
-	mail.Subject, mail.Text = subject, text
-	if mail.Check() != nil {
-		t.Fatal("the test message is refused")
-	}
-	// In the host's zone, whatever it is: an hour later the same day, a minute
-	// later past midnight, two days later, the same day a year later.
-	midday, late := time.Date(2026, 1, 2, 12, 4, 0, 0, time.Local), time.Date(2026, 1, 2, 23, 59, 0, 0, time.Local)
-	zone := midday.Format("MST")
-	if alertTime(midday, midday.Add(time.Hour)) != "12:04 "+zone || alertTime(late, late.Add(2*time.Minute)) != "2026-01-02 23:59 "+late.Format("MST") ||
-		alertTime(midday, midday.Add(48*time.Hour)) != "2026-01-02 12:04 "+zone || alertTime(midday, midday.AddDate(1, 0, 0)) != "2026-01-02 12:04 "+zone {
-		t.Fatal("the date is not shown on another day only")
+	if third := m.Events[3]; third.Count != alerts.MaxCount || third.Since != now.Unix() {
+		t.Fatalf("too many of one, from before the clock was set back: %+v", third)
 	}
 }
 

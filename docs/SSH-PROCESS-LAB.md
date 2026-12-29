@@ -47,9 +47,9 @@ image descriptor is mounted, reducing path replacement exposure. System bwrap,
 setpriv and the fixed runtime library paths must also be root controlled.
 The image digest is trusted operator configuration, never browser approval.
 
-Only then does `NamedTarget.DialContext` resolve once, validate the entire DNS
-answer against its target pins and installation policy, and dial one literal
-approved endpoint. The manager hands that already-connected TCP descriptor to
+Only then does `NamedTarget.DialContext` dial the target's own approved
+addresses, each a literal through the installation policy, and take the first
+that answers. The manager hands that already-connected TCP descriptor to
 the child. The child cannot select a new host, IP, URL, port or broker address.
 It performs the existing SSH exchange on **that same connection**, using its
 copied Ed25519 host pin, supported algorithms and its credential-after-

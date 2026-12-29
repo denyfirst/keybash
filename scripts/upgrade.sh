@@ -545,9 +545,11 @@ swap
 settled
 systemctl daemon-reload
 added_sockets="${add_sockets}"
+# The gateway takes the folders of the sockets it asks as it starts, so a
+# socket that is new here starts before it.
 for socket in ${added_sockets}; do
   systemctl enable "${socket}" 2>/dev/null
-  enabled="${enabled} ${socket}"
+  enabled="${socket} ${enabled}"
 done
 phase=started
 # shellcheck disable=SC2086

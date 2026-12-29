@@ -82,7 +82,13 @@ start)
   '# version bad') echo 'written by bad' >> "$R/var/lib/keybash/custody.db"; test -z "${AT_START-}" || eval "$AT_START"; /usr/bin/rm "$R/half"; exit 0 ;;
   *) echo "a mixture: $versions" >&2; exit 1 ;;
   esac
-  for unit; do test -e "$R/etc/systemd/system/$unit" || { echo "no unit $unit" >&2; exit 5; }; : > "$R/active/$unit"; done
+  # The gateway takes the folders of the sockets it asks as it starts.
+  gateway=
+  for unit; do
+    test -e "$R/etc/systemd/system/$unit" || { echo "no unit $unit" >&2; exit 5; }
+    case "$gateway$unit" in keybash-gateway.service) gateway=first- ;; first-*.socket) echo "the gateway before $unit" >&2; exit 5 ;; esac
+    : > "$R/active/$unit"
+  done
   /usr/bin/rm "$R/half" ;;
 esac`,
 }

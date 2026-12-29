@@ -35,7 +35,7 @@ func TestTelegramSendsOneMessageToTheChat(t *testing.T) {
 	}
 	for _, body := range bodies {
 		preview, _ := body["link_preview_options"].(map[string]any)
-		if body["text"] != telegramRequest().Text || preview["is_disabled"] != true || len(body) != 3 {
+		if body["text"] != wordsOf(telegramRequest()) || preview["is_disabled"] != true || len(body) != 3 {
 			t.Errorf("body %v", body)
 		}
 	}

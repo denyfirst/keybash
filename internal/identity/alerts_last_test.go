@@ -129,8 +129,8 @@ func TestASilencedChannelHearsOfIt(t *testing.T) {
 		if r.Channel == alerts.Mail {
 			got, with = strings.Join(r.To, " "), r.Password
 		}
-		if r.Channel != channel || got != to || with != secret || !strings.HasPrefix(r.Text, "Keybash (127.0.0.1)"+words) || !strings.HasSuffix(r.Text, "\nOpen: "+origin+"/activity") {
-			t.Fatalf("to %q: %q, want %q to %q", got, r.Text, words, to)
+		if r.Channel != channel || got != to || with != secret || !strings.HasPrefix(textOf(r), "Keybash (127.0.0.1)"+words) || !strings.HasSuffix(textOf(r), "\nOpen: "+origin+"/activity") {
+			t.Fatalf("to %q: %q, want %q to %q", got, textOf(r), words, to)
 		}
 	}
 	const changed = ": where alerts go, or which are sent, was changed. At "
@@ -152,8 +152,8 @@ func TestASilencedChannelHearsOfIt(t *testing.T) {
 	is(sent[1], alerts.Telegram, "@somewhereelse", testToken, changed)
 	want := "Keybash (127.0.0.1): where alerts go was changed. At " + clock(at, at) +
 		". This is the last message with the settings as they were: what was not sent yet is only in Activity.\nOpen: " + origin + "/activity"
-	if sent[0].Text != want {
-		t.Fatalf("the last word:\n%s\nwant\n%s", sent[0].Text, want)
+	if textOf(sent[0]) != want {
+		t.Fatalf("the last word:\n%s\nwant\n%s", textOf(sent[0]), want)
 	}
 	// Another bot: the old one still says it.
 	f.setAlert("/api/alerts/telegram", telegramBody("@somewhereelse", testToken2))
@@ -179,13 +179,13 @@ func TestASilencedChannelHearsOfIt(t *testing.T) {
 	is(sent[0], alerts.Telegram, "@somewhereelse", testToken2, changed)
 	f.setAlert("/api/alerts/mail", mailBody("smtp.example.com", "587", "alerts", "", "alerts@example.com", "other@example.com"))
 	sent = next()
-	i := slices.IndexFunc(sent, func(r alerts.Request) bool { return strings.Contains(r.Text, movedAway) })
+	i := slices.IndexFunc(sent, func(r alerts.Request) bool { return strings.Contains(textOf(r), movedAway) })
 	if len(sent) != 3 || i < 0 {
 		t.Fatalf("another recipient: %+v", sent)
 	}
 	is(sent[i], alerts.Mail, "ops@example.com", testPassword, movedAway)
-	if sent[i].Subject != "Keybash (127.0.0.1): where alerts go was changed" {
-		t.Fatalf("the subject %q", sent[i].Subject)
+	if subjectOf(sent[i]) != "Keybash (127.0.0.1): where alerts go was changed" {
+		t.Fatalf("the subject %q", subjectOf(sent[i]))
 	}
 
 	// Off, and it cannot be reached at first: the page lists nothing of it and
@@ -235,7 +235,7 @@ func TestALastWordIsTriedAgainThenForgotten(t *testing.T) {
 			before := len(sender.sent())
 			f.deliver(0)
 			for _, r := range sender.sent()[before:] {
-				if strings.Contains(r.Text, turnedOff) {
+				if strings.Contains(textOf(r), turnedOff) {
 					at = append(at, minute)
 				}
 			}
@@ -285,7 +285,7 @@ func TestALastWordIsTriedAgainThenForgotten(t *testing.T) {
 		before := len(sender.sent())
 		f.deliver(time.Second)
 		for _, r := range sender.sent()[before:] {
-			if strings.Contains(r.Text, movedAway) || strings.Contains(r.Text, turnedOff) {
+			if strings.Contains(textOf(r), movedAway) || strings.Contains(textOf(r), turnedOff) {
 				heard = append(heard, string(rune('0'+second/10))+r.Chat+r.Host)
 			}
 		}

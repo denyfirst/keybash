@@ -2,6 +2,7 @@ package targetguard
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -11,22 +12,25 @@ import (
 
 const maxTargetAddresses = 16
 
-// NamedTarget is an immutable hostname/port/pin snapshot. DNS is not an
-// approval authority: pins must come from independently trusted configuration.
-// A nil or zero target denies access. Recreate the target when approvals change.
+// dialTime bounds one attempt, over every address.
+const dialTime = 5 * time.Second
+
+// NamedTarget is an immutable hostname/port/pin snapshot. The name is for the
+// server's identity and for people: it is never looked up (ADR 0002). Pins must
+// come from independently trusted configuration. A nil or zero target denies
+// access. Recreate the target when approvals change.
 type NamedTarget struct {
-	policy  *Policy
-	host    string
-	port    uint16
-	pins    map[netip.Addr]struct{}
-	lookup  func(context.Context, string, string) ([]netip.Addr, error)
-	literal netip.AddrPort // set only by NewAddressTarget; then there is no DNS
+	policy *Policy
+	host   string
+	port   uint16
+	// pins are its approved addresses, each once, in the order they were given.
+	pins    []netip.Addr
+	literal bool // set only by NewAddressTarget: the host is the address
 }
 
 // NewAddressTarget approves one literal address and port for a server that has
-// no DNS name, which is common on a small office network. Nothing is ever
-// resolved, so there is no name to rebind or poison; the policy still decides
-// at the dial. Hostname returns the canonical address, a label only: the
+// no DNS name, which is common on a small office network. The policy still
+// decides at the dial. Hostname returns the canonical address, a label only: the
 // connection's identity remains its approved host key or exact certificate.
 func NewAddressTarget(policy *Policy, address netip.Addr, port uint16) (*NamedTarget, error) {
 	if port == 0 || !address.IsValid() || address.Zone() != "" {
@@ -37,12 +41,12 @@ func NewAddressTarget(policy *Policy, address netip.Addr, port uint16) (*NamedTa
 		return nil, ErrInvalidPolicy
 	}
 	return &NamedTarget{policy: policy, host: endpoint.Addr().String(), port: port,
-		pins: map[netip.Addr]struct{}{endpoint.Addr(): {}}, literal: endpoint}, nil
+		pins: []netip.Addr{endpoint.Addr()}, literal: true}, nil
 }
 
 // Literal reports whether the target is a bare address with no DNS name, so no
 // identity check may rely on a name.
-func (t *NamedTarget) Literal() bool { return t != nil && t.literal.IsValid() }
+func (t *NamedTarget) Literal() bool { return t != nil && t.literal }
 
 // NewNamedTarget validates every pin against the installation policy and copies
 // the pin set. host is an ASCII DNS name (IDNA A-labels may be supplied), not a
@@ -52,16 +56,16 @@ func NewNamedTarget(policy *Policy, host string, port uint16, pins []netip.Addr)
 	if !ok || port == 0 || len(pins) == 0 || len(pins) > maxTargetAddresses {
 		return nil, ErrInvalidPolicy
 	}
-	target := &NamedTarget{policy: policy, host: host, port: port, pins: make(map[netip.Addr]struct{}, len(pins))}
+	target := &NamedTarget{policy: policy, host: host, port: port}
 	for _, addr := range pins {
 		endpoint, allowed := policy.permitted(netip.AddrPortFrom(addr, port))
 		if !allowed {
 			return nil, ErrInvalidPolicy
 		}
-		target.pins[endpoint.Addr()] = struct{}{}
+		if !slices.Contains(target.pins, endpoint.Addr()) {
+			target.pins = append(target.pins, endpoint.Addr())
+		}
 	}
-	resolver := &net.Resolver{PreferGo: true, StrictErrors: true}
-	target.lookup = resolver.LookupNetIP
 	return target, nil
 }
 
@@ -87,18 +91,19 @@ func (t *NamedTarget) Snapshot() Snapshot {
 		return Snapshot{}
 	}
 	result := Snapshot{Hostname: t.host, Port: t.port, Addresses: make([]string, 0, len(t.pins))}
-	for address := range t.pins {
+	for _, address := range t.pins {
 		result.Addresses = append(result.Addresses, address.String())
 	}
 	slices.Sort(result.Addresses)
 	return result
 }
 
-// DialContext resolves exactly once per attempt and validates the whole answer
-// before opening TCP. Even another address approved by the installation policy
-// is denied if it is not pinned to this target. The selected address is passed
-// to Policy.DialContext as a literal IP; there is no second hostname lookup.
-// The first returned address is used, without fallback or automatic reapproval.
+// DialContext connects to the first of the target's own addresses that
+// answers, in the order they were approved, each as a literal through the
+// policy. Nothing is looked up, so no name server decides where a session goes,
+// and the gateway needs none: what answers must still prove the server's
+// identity. All of them share dialTime; one that does not answer leaves its
+// part of it to the next.
 func (t *NamedTarget) DialContext(ctx context.Context) (net.Conn, error) {
 	if t == nil || t.policy == nil || len(t.pins) == 0 || ctx == nil {
 		return nil, ErrDenied
@@ -106,40 +111,22 @@ func (t *NamedTarget) DialContext(ctx context.Context) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, dialTime)
 	defer cancel()
-	if t.literal.IsValid() {
-		// The approved literal itself; the policy rechecks it at the dial.
-		return t.policy.DialContext(ctx, t.literal)
-	}
-	if t.lookup == nil {
-		return nil, ErrDenied
-	}
-	// A root dot prevents OS search domains from changing the configured name.
-	addresses, err := t.lookup(ctx, "ip", t.host+".")
-	if cancelErr := ctx.Err(); cancelErr != nil {
-		return nil, cancelErr
-	}
-	if err != nil || len(addresses) == 0 {
-		return nil, ErrUnavailable
-	}
-	if len(addresses) > maxTargetAddresses {
-		return nil, ErrDenied
-	}
-	var selected netip.AddrPort
-	for _, addr := range addresses {
-		endpoint, allowed := t.policy.permitted(netip.AddrPortFrom(addr, t.port))
-		if !allowed {
-			return nil, ErrDenied
-		}
-		if _, pinned := t.pins[endpoint.Addr()]; !pinned {
-			return nil, ErrDenied
-		}
-		if !selected.IsValid() {
-			selected = endpoint
+	var conn net.Conn
+	var err error
+	for i, addr := range t.pins {
+		until, _ := ctx.Deadline()
+		one, stop := context.WithTimeout(ctx, time.Until(until)/time.Duration(len(t.pins)-i))
+		conn, err = t.policy.DialContext(one, netip.AddrPortFrom(addr, t.port))
+		stop()
+		// Only silence and a refusal by the server are left behind: an address
+		// the policy refuses is a mistake, not a server that is away.
+		if err == nil || errors.Is(err, ErrDenied) {
+			break
 		}
 	}
-	return t.policy.DialContext(ctx, selected)
+	return conn, err
 }
 
 func canonicalHostname(host string) (string, bool) {

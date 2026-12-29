@@ -42,15 +42,25 @@ the same power, so their reach needs a limit the gateway cannot lift.
   and the kernel's.
 - `keybash-service-plan` renders, on the gateway unit:
   - `IPAddressDeny=0.0.0.0/0 ::/0`, every address;
-  - `IPAddressAllow=` for loopback (`127.0.0.0/8 ::1/128`: clients through a
-    tunnel, and the local DNS stub), the `--allow-from` networks when exposed,
-    and the target networks.
+  - `IPAddressAllow=` for two addresses of loopback (`127.0.0.1/32 ::1/128`:
+    clients through a tunnel), the `--allow-from` networks when exposed, and
+    the target networks. Until 29 December it was all of `127.0.0.0/8`, the
+    system's DNS stub included.
   - The prefixes are written out rather than as systemd's `any` and
     `localhost`, which `systemd-run` does not read, so a test probe runs with
     the unit's very lines.
 - systemd enforces this in the kernel (cgroup BPF), for incoming and outgoing
-  traffic alike. Even a compromised gateway cannot reach outside those
-  networks.
+  traffic alike. Even a compromised gateway cannot send to, or hear from, an
+  address outside those networks. What it can still ask others to do is under
+  "What a compromised gateway can still do".
+- **Nor the host's own services** (29 December). A system service that answers
+  on a socket under `/run` can look up a name, reach the internet or change the
+  host for whoever asks: D-Bus, systemd-resolved, snapd. The gateway's unit has
+  an empty `/run` of its own (`TemporaryFileSystem=/run:ro`), and in it only the
+  folders of what it asks: the managers, the update checker and the alert
+  sender (`BindReadOnlyPaths=`); systemd adds one of its own, empty and closed
+  to the gateway. It takes them as it starts, so it starts after them. Without the checker or the sender it runs without that one, and
+  one added later is seen when the gateway starts again.
 - An allowed network cannot have a hole in it, so a target network may touch
   no protected network, loopback, link-local, multicast, translation range or
   metadata endpoint.
@@ -59,9 +69,23 @@ the same power, so their reach needs a limit the gateway cannot lift.
 - An install that names none gets one host network per catalog address. It
   reaches what it reached before and nothing new, until the operator names
   networks with `upgrade.sh --target-networks=…`.
-- Name resolution goes to the system resolver. On Ubuntu that is the loopback
-  stub, so it stays allowed. A resolver elsewhere must be inside an allowed
-  network; the install check says so.
+- The gateway looks up no name (since 29 December, ADR 0002): it dials the
+  addresses a server was approved with. So it needs no resolver, and a name
+  that is really data for whoever answers for its domain does not leave.
+
+#### What a compromised gateway can still do
+
+- **Everything inside the networks root named,** on any port. A router there
+  that looks up names, or a proxy or mail server there, does so for whoever
+  asks it. Name the servers' own network, or the servers alone, and not one
+  with such a machine in it.
+- **A service of the host's on 127.0.0.1 or ::1,** such as a mail server or a
+  resolver installed there, and one on an abstract socket, which is no file.
+- **Its own database,** and what the managers do for it.
+- **An alert channel** (ADR 0024): it chooses the mail server or the chat, so
+  through the fields of a channel a little data can still leave, a few
+  kilobytes a message and twenty messages a minute. Only the words are not its
+  own.
 
 ### B. Servers in the encrypted store, managed by administrators
 
@@ -182,7 +206,7 @@ the same power, so their reach needs a limit the gateway cannot lift.
 
 - Kernel enforcement adds a boundary that does not exist today. A
   compromised gateway can no longer reach metadata services, other subnets
-  or the internet.
+  or the internet itself; what it can still ask for is listed under A.
 - A compromised administrator account can add servers inside the target
   networks and connect to them with credentials it holds. The fresh phone
   code, the kernel boundary and Activity (ADR 0012) limit and record that. It still cannot read other people's secrets.

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -22,11 +24,7 @@ func namedFixture(t *testing.T, port uint16) (*NamedTarget, *Policy) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No fixture may fall through to a real DNS query or TCP dial.
-	target.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-		t.Error("unexpected DNS lookup")
-		return nil, errors.New("synthetic failure")
-	}
+	// No fixture may fall through to a real TCP dial.
 	p.dial = func(context.Context, string, string) (net.Conn, error) {
 		t.Error("unexpected TCP dial")
 		return nil, errors.New("synthetic failure")
@@ -34,9 +32,9 @@ func namedFixture(t *testing.T, port uint16) (*NamedTarget, *Policy) {
 	return target, p
 }
 
-// A server without a DNS name is approved by address alone: nothing is ever
-// resolved, and only the approved literal is dialed, through the policy.
-func TestAddressTargetDialsTheApprovedLiteralWithoutDNS(t *testing.T) {
+// A server without a DNS name is approved by address alone: only the approved
+// literal is dialed, through the policy.
+func TestAddressTargetDialsTheApprovedLiteral(t *testing.T) {
 	for _, given := range []string{"10.20.30.40", "::ffff:10.20.30.40", "fd42::5"} {
 		_, p := namedFixture(t, 22)
 		target, err := NewAddressTarget(p, netip.MustParseAddr(given), 22)
@@ -49,10 +47,6 @@ func TestAddressTargetDialsTheApprovedLiteralWithoutDNS(t *testing.T) {
 		}
 		if snap := target.Snapshot(); snap.Hostname != want.String() || snap.Port != 22 || len(snap.Addresses) != 1 || snap.Addresses[0] != want.String() {
 			t.Fatal("address target snapshot differs from its approval")
-		}
-		target.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-			t.Fatal("an address target resolved a name")
-			return nil, nil
 		}
 		client, server := net.Pipe()
 		dials := 0
@@ -92,111 +86,97 @@ func TestAddressTargetDialsTheApprovedLiteralWithoutDNS(t *testing.T) {
 	}
 }
 
-func TestNamedTargetResolvesOnceAndDialsPinnedLiteral(t *testing.T) {
+// The first of a named target's own addresses that answers is the one a
+// session uses, in the order they were approved, each dialed as a literal: the
+// name goes to no name server, and to nothing else on the host.
+func TestNamedTargetDialsItsPinnedLiteralsInOrder(t *testing.T) {
 	for _, port := range []uint16{22, 3389} {
-		for _, address := range []string{"10.20.30.40", "fd42::5", "::ffff:10.20.30.40"} {
-			target, p := namedFixture(t, port)
-			lookups, dials := 0, 0
-			target.lookup = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
-				lookups++
-				if network != "ip" || host != "server.example." || target.Hostname() != "server.example" {
-					t.Fatal("lookup changed the exact logical hostname")
-				}
-				deadline, ok := ctx.Deadline()
-				if !ok || time.Until(deadline) > 5*time.Second {
-					t.Fatal("lookup has no bounded deadline")
-				}
-				return []netip.Addr{netip.MustParseAddr(address)}, nil
+		target, p := namedFixture(t, port)
+		first, second := netip.AddrPortFrom(netip.MustParseAddr("10.20.30.40"), port).String(), netip.AddrPortFrom(netip.MustParseAddr("fd42::5"), port).String()
+		var dialed []string
+		away := map[string]bool{}
+		client, server := net.Pipe()
+		p.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dialed = append(dialed, addr)
+			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > dialTime || network != "tcp" || ctx.Err() != nil {
+				t.Fatal("a dial has no bounded deadline")
 			}
-			client, server := net.Pipe()
-			p.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				dials++
-				want := netip.AddrPortFrom(netip.MustParseAddr(address).Unmap(), port).String()
-				if addr != want || network != "tcp" || ctx.Err() != nil {
-					t.Fatal("dial re-resolved the name or changed the selected endpoint")
-				}
-				return client, nil
+			if away[addr] {
+				return nil, errors.New("server.example synthetic private diagnostic")
 			}
-			conn, err := target.DialContext(context.Background())
-			if conn != client || err != nil || lookups != 1 || dials != 1 {
-				t.Fatalf("pinned private connection failed: %v", err)
-			}
-			_ = client.Close()
-			_ = server.Close()
+			return client, nil
 		}
+		if conn, err := target.DialContext(context.Background()); conn != client || err != nil || !slices.Equal(dialed, []string{first}) {
+			t.Fatalf("the first address: %v %v", dialed, err)
+		}
+		dialed, away[first] = nil, true
+		if conn, err := target.DialContext(context.Background()); conn != client || err != nil || !slices.Equal(dialed, []string{first, second}) {
+			t.Fatalf("the first is away: %v %v", dialed, err)
+		}
+		dialed, away[second] = nil, true
+		if conn, err := target.DialContext(context.Background()); conn != nil || err != ErrUnavailable || !slices.Equal(dialed, []string{first, second}) {
+			t.Fatalf("both are away: %v %v", dialed, err)
+		}
+		_ = client.Close()
+		_ = server.Close()
 	}
 }
 
-func TestNamedTargetRejectsWholeAnswerBeforeAnyTCP(t *testing.T) {
-	for _, bad := range []string{
-		"10.20.30.41", // Approved globally, but belongs to another target.
-		"10.99.0.1", "127.0.0.1", "::1", "169.254.169.254",
-		"100.100.100.200", "168.63.129.16", "fd00:ec2::254", "fd20:ce::254",
-		"fd00:c1::a9fe:a9fe", "fd00:a9fe:a9fe::1", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1",
-		"fd42::5%eth0", "0.0.0.0", "ff02::1", "240.0.0.1",
-	} {
-		t.Run(bad, func(t *testing.T) {
-			for _, mixed := range []bool{false, true} {
-				target, _ := namedFixture(t, 22)
-				target.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-					answers := []netip.Addr{netip.MustParseAddr(bad)}
-					if mixed {
-						answers = append([]netip.Addr{netip.MustParseAddr("10.20.30.40")}, answers...)
-					}
-					return answers, nil
-				}
-				if conn, err := target.DialContext(context.Background()); conn != nil || !errors.Is(err, ErrDenied) {
-					t.Fatal("unsafe DNS answer was not refused before TCP")
-				}
-			}
-		})
-	}
-	target, _ := namedFixture(t, 22)
-	for _, answers := range [][]netip.Addr{{{}}, make([]netip.Addr, maxTargetAddresses+1)} {
-		target.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return answers, nil }
-		if conn, err := target.DialContext(context.Background()); conn != nil || !errors.Is(err, ErrDenied) {
-			t.Fatal("invalid or oversized answer was accepted")
-		}
-	}
-}
-
-func TestNamedTargetRebindingDoesNotApproveAnotherServer(t *testing.T) {
+// Only a target's own addresses are dialed: another the installation approved
+// for another server, or one the policy came to refuse, is not, and a refusal
+// is not passed over as a server that is away.
+func TestNamedTargetLeavesItsAddressesForNoOther(t *testing.T) {
 	target, p := namedFixture(t, 22)
-	lookups, dials := 0, 0
-	target.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-		lookups++
-		if lookups == 1 {
-			return []netip.Addr{netip.MustParseAddr("10.20.30.40")}, nil
-		}
-		return []netip.Addr{netip.MustParseAddr("10.20.30.41")}, nil
+	delete(p.approved, netip.MustParseAddrPort("10.20.30.40:22"))
+	if conn, err := target.DialContext(context.Background()); conn != nil || !errors.Is(err, ErrDenied) {
+		t.Fatalf("an address no longer approved: %v", err)
 	}
-	p.dial = func(context.Context, string, string) (net.Conn, error) {
-		dials++
-		return nil, errors.New("synthetic failure")
-	}
-	if _, err := target.DialContext(context.Background()); !errors.Is(err, ErrUnavailable) {
-		t.Fatal("approved address did not reach TCP")
-	}
-	if _, err := target.DialContext(context.Background()); !errors.Is(err, ErrDenied) || lookups != 2 || dials != 1 {
-		t.Fatal("rebinding gained access to another approved server")
-	}
-}
-
-func TestNamedTargetUsesFirstPinnedAnswerWithoutFallback(t *testing.T) {
-	target, p := namedFixture(t, 22)
-	target.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("fd42::5"), netip.MustParseAddr("10.20.30.40")}, nil
-	}
+	target, p = namedFixture(t, 22)
+	p.protected = append(p.protected, netip.MustParsePrefix("fd42::/16"))
 	dials := 0
 	p.dial = func(_ context.Context, _, address string) (net.Conn, error) {
-		dials++
-		if address != "[fd42::5]:22" {
-			t.Fatal("selected address changed after validation")
+		if dials++; address != "10.20.30.40:22" {
+			t.Fatalf("dialed %s", address)
 		}
 		return nil, errors.New("synthetic failure")
 	}
-	if conn, err := target.DialContext(context.Background()); conn != nil || err != ErrUnavailable || dials != 1 {
-		t.Fatal("failed first address triggered fallback or changed the result")
+	if conn, err := target.DialContext(context.Background()); conn != nil || !errors.Is(err, ErrDenied) || dials != 1 {
+		t.Fatalf("a second address now protected: %v after %d dials", err, dials)
+	}
+}
+
+// One address that swallows everything does not take the time of the next: each
+// has its part of what is left, and all of them end within dialTime.
+func TestNamedTargetLeavesTimeForEveryAddress(t *testing.T) {
+	target, p := namedFixture(t, 22)
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	p.dial = func(ctx context.Context, _, address string) (net.Conn, error) {
+		if address == "10.20.30.40:22" {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if deadline, _ := ctx.Deadline(); time.Until(deadline) < 50*time.Millisecond {
+			t.Error("the second address was left no time")
+		}
+		return client, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if conn, err := target.DialContext(ctx); conn != client || err != nil || time.Since(start) < 150*time.Millisecond {
+		t.Fatalf("the second address was not reached: %v after %s", err, time.Since(start))
+	}
+	// Both silent: the caller's time is all there is.
+	p.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	if conn, err := target.DialContext(ctx); conn != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("both silent: %v", err)
 	}
 }
 
@@ -241,8 +221,8 @@ func TestNamedTargetConfigurationFailsClosed(t *testing.T) {
 	}
 }
 
-func TestNamedTargetDNSFailureAndCancellationPerformNoTCP(t *testing.T) {
-	target, _ := namedFixture(t, 22)
+func TestNamedTargetCancellationPerformsNoTCP(t *testing.T) {
+	target, p := namedFixture(t, 22)
 	//lint:ignore SA1012 deliberately test malformed caller context.
 	if _, err := target.DialContext(nil); !errors.Is(err, ErrDenied) {
 		t.Fatal("nil context accepted")
@@ -250,52 +230,37 @@ func TestNamedTargetDNSFailureAndCancellationPerformNoTCP(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := target.DialContext(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatal("canceled request reached DNS")
+		t.Fatal("canceled request reached TCP")
 	}
-	for _, answers := range [][]netip.Addr{nil, {netip.MustParseAddr("10.20.30.40")}} {
-		target.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-			return answers, errors.New("server.example synthetic private resolver diagnostic")
-		}
-		if conn, err := target.DialContext(context.Background()); conn != nil || err != ErrUnavailable {
-			t.Fatal("DNS failure leaked diagnostics or used a partial answer")
-		}
-	}
-	target.lookup = func(context.Context, string, string) ([]netip.Addr, error) { return nil, nil }
-	if _, err := target.DialContext(context.Background()); err != ErrUnavailable {
-		t.Fatal("empty DNS result accepted")
-	}
+	// Canceled while the first is dialed: the second is not.
 	ctx, cancel = context.WithCancel(context.Background())
 	defer cancel()
-	target.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+	dials := 0
+	p.dial = func(context.Context, string, string) (net.Conn, error) {
+		dials++
 		cancel()
-		return []netip.Addr{netip.MustParseAddr("10.20.30.40")}, nil
+		return nil, errors.New("synthetic failure")
 	}
-	if _, err := target.DialContext(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatal("cancellation during resolution was ignored")
-	}
-	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	target.lookup = func(ctx context.Context, _, _ string) ([]netip.Addr, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	if _, err := target.DialContext(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("resolver did not respect the caller's shorter deadline")
+	if _, err := target.DialContext(ctx); !errors.Is(err, context.Canceled) || dials != 1 {
+		t.Fatalf("cancellation during a dial was ignored: %v after %d dials", err, dials)
 	}
 }
 
 func TestNamedTargetCopiesPinsAndSupportsConcurrentReads(t *testing.T) {
 	_, p := namedFixture(t, 22)
-	pins := []netip.Addr{netip.MustParseAddr("::ffff:10.20.30.40")}
+	pins := []netip.Addr{netip.MustParseAddr("::ffff:10.20.30.40"), netip.MustParseAddr("10.20.30.40")}
 	target, err := NewNamedTarget(p, "server.example", 22, pins)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pins[0] = netip.MustParseAddr("10.20.30.41")
-	target.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("10.20.30.40"), netip.MustParseAddr("::ffff:10.20.30.40")}, nil
+	var dials atomic.Int32
+	p.dial = func(_ context.Context, _, address string) (net.Conn, error) {
+		if dials.Add(1); address != "10.20.30.40:22" {
+			t.Errorf("dialed %s", address)
+		}
+		return nil, errors.New("synthetic failure")
 	}
-	p.dial = func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("synthetic failure") }
 	var group sync.WaitGroup
 	for i := 0; i < 32; i++ {
 		group.Go(func() {
@@ -305,6 +270,9 @@ func TestNamedTargetCopiesPinsAndSupportsConcurrentReads(t *testing.T) {
 		})
 	}
 	group.Wait()
+	if dials.Load() != 32 {
+		t.Errorf("%d dials for 32 attempts at one address given twice", dials.Load())
+	}
 }
 
 func FuzzCanonicalHostname(f *testing.F) {

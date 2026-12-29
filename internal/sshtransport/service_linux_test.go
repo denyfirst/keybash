@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	"net"
 	"net/http"
@@ -245,15 +246,44 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	for _, unit := range units[:2] {
 		run("/usr/bin/systemctl", "is-active", "--quiet", unit)
 	}
-	// The gateway reaches only loopback and its target networks: the kernel
-	// refuses every other address to its unit. A probe given the unit's own
-	// two lines is refused an address outside them at once and still reaches
-	// the gateway on loopback; the same probe without them is not refused, so
-	// the lines are what refuse it.
-	var boundary []string
+	// What the running gateway itself has of /run, through its own mounts: a
+	// folder for each thing it asks that there is, and one systemd gives every
+	// unit with mounts of its own, empty and closed to it. Neither the checker
+	// nor the sender was started, and it runs without them.
+	seen := func() string {
+		t.Helper()
+		pid := strings.TrimSpace(string(run("/usr/bin/systemctl", "show", "-p", "MainPID", "--value", "keybash-gateway.service")))
+		root := "/proc/" + pid + "/root/run"
+		var names []string
+		if e := filepath.WalkDir(root, func(path string, d fs.DirEntry, e error) error {
+			if e != nil || path == root {
+				return e
+			}
+			names = append(names, strings.TrimPrefix(path, root+"/"))
+			if d.IsDir() && strings.HasPrefix(d.Name(), "keybash-") {
+				return fs.SkipDir
+			}
+			return nil
+		}); e != nil {
+			t.Fatal(e)
+		}
+		return strings.Join(names, " ")
+	}
+	if got := seen(); got != "keybash-manager systemd systemd/incoming" {
+		t.Fatalf("the gateway has in /run: %s", got)
+	}
+	// The gateway reaches only two addresses of loopback and its target
+	// networks: the kernel refuses every other address to its unit. A probe
+	// given the unit's own two lines is refused an address outside them and the
+	// host's resolver at once, and still reaches the gateway on loopback; the
+	// same probe without them is not refused, so the lines are what refuse it.
+	var boundary, sight []string
 	for _, line := range strings.Split(files["keybash-gateway.service"], "\n") {
-		if strings.HasPrefix(line, "IPAddressDeny=") || strings.HasPrefix(line, "IPAddressAllow=") {
+		switch key, _, _ := strings.Cut(line, "="); key {
+		case "IPAddressDeny", "IPAddressAllow":
 			boundary = append(boundary, "--property="+line)
+		case "ProtectSystem", "ProtectHome", "TemporaryFileSystem", "BindReadOnlyPaths":
+			sight = append(sight, "--property="+line)
 		}
 	}
 	if shown, e := command("/usr/bin/systemctl", "show", "--property=IPAddressDeny", "--property=IPAddressAllow", "keybash-gateway.service"); len(boundary) != 2 || e != nil || !bytes.Contains(shown, []byte("10.44.0.0/24")) {
@@ -269,6 +299,26 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	}
 	if raw, e := networkProbe("open"); e != nil || !bytes.Contains(raw, []byte("network-open")) {
 		t.Fatalf("network probe control failed: %s", raw)
+	}
+	// With the gateway's lines about files, the same account finds no socket of
+	// the host's but the gateway's own; without them it finds the system bus,
+	// through which every account may ask the host's services.
+	socketProbe := func(properties ...string) string {
+		args := append([]string{"--quiet", "--wait", "--pipe", "--collect", "--unit=keybash-socket-probe", "--property=User=65533", "--property=Group=65533",
+			"--setenv=KEYBASH_SERVICE_PROBE=sockets"}, properties...)
+		raw, e := command("/usr/bin/systemd-run", append(args, os.Args[0], "-test.run=^TestKeybashServiceResourceProbeChild$", "-test.timeout=12s")...)
+		if e != nil {
+			t.Fatalf("socket probe failed: %s", raw)
+		}
+		_, found, _ := strings.Cut(string(raw), "sockets: ")
+		found, _, _ = strings.Cut(found, "\n")
+		return found
+	}
+	if got := socketProbe(sight...); len(sight) != 4 || got != "/run/keybash-manager/control.sock" {
+		t.Fatalf("with the lines %q the gateway's account finds %q", sight, got)
+	}
+	if got := socketProbe(); !strings.Contains(got, "/run/dbus/system_bus_socket") {
+		t.Fatalf("socket probe control failed: %q", got)
 	}
 	// The update checker (ADR 0013). Its socket admits root and the gateway's
 	// group only; a connection starts the checker, which asks GitHub over the
@@ -459,7 +509,15 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		run("/usr/bin/systemctl", "set-property", "--runtime", "keybash.slice", "TasksMax=512", "MemoryMax=1024M", "CPUQuota=200%", "MemorySwapMax=0")
 		run("/usr/bin/systemctl", "reset-failed", "keybash-ssh-manager.service")
 	}
+	// Now that both sockets are there, the gateway has them too, and still
+	// nothing else.
 	run("/usr/bin/systemctl", "start", "keybash-gateway.service")
+	if got := seen(); got != "keybash-alerts keybash-manager keybash-updates systemd systemd/incoming" {
+		t.Fatalf("the gateway has in /run: %s", got)
+	}
+	if got := socketProbe(sight...); got != "/run/keybash-alerts/send.sock /run/keybash-manager/control.sock /run/keybash-updates/check.sock" {
+		t.Fatalf("the gateway's account finds %q", got)
+	}
 	serviceSSH() // Restored policy actually admits SSH and clean restart again.
 	// Kernel probes inherit the SAME parent slice. No individual child limits.
 	readCounter := func(file, key string) uint64 {
@@ -574,7 +632,7 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
 		defer cancel()
 		request := alerts.Request{Channel: alerts.Telegram,
-			Token: "1:" + strings.Repeat("A", 35), Chat: "-1001", Text: "Keybash service lab: a token Telegram never issued."}
+			Token: "1:" + strings.Repeat("A", 35), Chat: "-1001", Message: alerts.Message{About: alerts.AboutTest, At: time.Now().Unix()}}
 		status, err := alerts.Send(ctx, alerts.Socket, request)
 		// Telegram, or a runner's way to it, is away now and then. The
 		// gateway sends such an alert again (ADR 0024); so does this, sooner.
@@ -652,6 +710,18 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 			_ = conn.Close()
 		}
 		outside, denied := err, errors.Is(err, syscall.EPERM)
+		// The host's resolver, which would carry any name out: 127.0.0.53, and
+		// 127.0.0.54, where it asks others itself.
+		for _, resolver := range []string{"127.0.0.53:53", "127.0.0.54:53"} {
+			conn, err := net.Dial("udp", resolver)
+			if err == nil {
+				_, err = conn.Write([]byte{0})
+				_ = conn.Close()
+			}
+			if errors.Is(err, syscall.EPERM) != denied {
+				t.Fatalf("%s: %v, and an address outside: %v", resolver, err, outside)
+			}
+		}
 		local, err := net.DialTimeout("tcp", "127.0.0.1:8443", 2*time.Second)
 		if err != nil {
 			t.Fatal("loopback gateway unreachable from the probe")
@@ -665,6 +735,18 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 		} else {
 			fmt.Println("network-open")
 		}
+	case "sockets":
+		var found []string
+		_ = filepath.WalkDir("/run", func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil // a folder this account may not read
+			}
+			if d.Type()&fs.ModeSocket != 0 {
+				found = append(found, path)
+			}
+			return nil
+		})
+		fmt.Println("sockets: " + strings.Join(found, " "))
 	case "cpu":
 		start := time.Now()
 		var count uint64

@@ -231,7 +231,7 @@ func TestServicePlanDeniesEveryAddressOutsideTheTargetNetworks(t *testing.T) {
 	c.TargetNetworks = "10.44.0.0/24,fd00:1::/64"
 	files, e = Render(c)
 	gateway := files["keybash-gateway.service"]
-	if e != nil || !strings.Contains(gateway, "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nIPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=127.0.0.0/8 ::1/128 10.44.0.0/24 fd00:1::/64\nMemoryDenyWriteExecute=yes\n") ||
+	if e != nil || !strings.Contains(gateway, "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nIPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=127.0.0.1/32 ::1/128 10.44.0.0/24 fd00:1::/64\nMemoryDenyWriteExecute=yes\n") ||
 		!strings.Contains(gateway, "--ssh-manager=/run/keybash-manager/control.sock --target-networks=10.44.0.0/24,fd00:1::/64\n") {
 		t.Fatal("loopback gateway unit lacks its network boundary")
 	}
@@ -242,7 +242,7 @@ func TestServicePlanDeniesEveryAddressOutsideTheTargetNetworks(t *testing.T) {
 	c.RDPWorkerDigest, c.RDPRuntimeDigest = strings.Repeat("b", 64), strings.Repeat("c", 64)
 	files, e = Render(c)
 	gateway = files["keybash-gateway.service"]
-	if e != nil || !strings.Contains(gateway, "\nIPAddressAllow=127.0.0.0/8 ::1/128 192.168.1.0/24 10.8.0.0/16 10.44.0.0/24 fd00:1::/64\n") ||
+	if e != nil || !strings.Contains(gateway, "\nIPAddressAllow=127.0.0.1/32 ::1/128 192.168.1.0/24 10.8.0.0/16 10.44.0.0/24 fd00:1::/64\n") ||
 		!strings.Contains(gateway, "--rdp-manager=/run/keybash-rdp-manager/control.sock --allow-from=192.168.1.0/24,10.8.0.0/16 --server-name=keybash.lan --target-networks=10.44.0.0/24,fd00:1::/64\n") ||
 		strings.Contains(files["keybash-rdp-manager.service"], "IPAddress") {
 		t.Fatal("exposed RDP gateway unit lacks its network boundary")
@@ -297,10 +297,43 @@ func TestTheCheckerIsBoundedLikeAStranger(t *testing.T) {
 			}
 		}
 	}
-	// The gateway's own unit is untouched: an upgrade that adds the checker
-	// rewrites nothing it already had.
-	if strings.Contains(files["keybash-gateway.service"], "keybash-updates") {
-		t.Error("the gateway unit names the checker")
+}
+
+// Of /run the gateway sees the sockets it asks and nothing else: a manager's,
+// the update checker's and the alert sender's. It starts after what makes them,
+// and without the last two it still runs.
+func TestTheGatewaySeesOnlyItsOwnSockets(t *testing.T) {
+	c := fixtureConfig()
+	for _, rdp := range []bool{false, true} {
+		managers, after := "/run/keybash-manager", "keybash-ssh-manager.service"
+		if rdp {
+			c.RDPWorkerDigest, c.RDPRuntimeDigest = strings.Repeat("b", 64), strings.Repeat("c", 64)
+			managers, after = managers+" /run/keybash-rdp-manager", after+" keybash-rdp-manager.service"
+		}
+		files, err := Render(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gateway := files["keybash-gateway.service"]
+		for _, required := range []string{
+			"\nBindsTo=" + after + "\nAfter=" + after + " keybash-updates.socket keybash-alerts.socket\nPartOf=" + after + "\n",
+			"\nProtectSystem=strict\n", "\nTemporaryFileSystem=/run:ro\nBindReadOnlyPaths=" + managers + " -/run/keybash-updates -/run/keybash-alerts\n",
+		} {
+			if strings.Count(gateway, required) != 1 {
+				t.Errorf("with RDP %v the gateway unit lacks %q", rdp, required)
+			}
+		}
+		for key, times := range map[string]int{"\nBindPaths=": 0, "\nBindReadOnlyPaths=": 1, "\nTemporaryFileSystem=": 1, "\nReadWritePaths=": 1} {
+			if strings.Count(gateway, key) != times {
+				t.Errorf("with RDP %v the gateway unit has %d of %q", rdp, strings.Count(gateway, key), key)
+			}
+		}
+		// Neither manager waits for the two that only the gateway asks.
+		for _, unit := range []string{"keybash-ssh-manager.service", "keybash-rdp-manager.service"} {
+			if strings.Contains(files[unit], "keybash-updates") || strings.Contains(files[unit], "keybash-alerts") {
+				t.Errorf("%s names the checker or the sender", unit)
+			}
+		}
 	}
 }
 
@@ -346,7 +379,7 @@ func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
 		"Description": "Description=Keybash alert sender: sends one alert by e-mail or Telegram for the gateway",
 		"Requires":    "Requires=keybash-alerts.socket",
 		"After":       "After=keybash-alerts.socket",
-		"ExecStart":   "ExecStart=/usr/local/libexec/keybash/keybash send-alert",
+		"ExecStart":   "ExecStart=/usr/local/libexec/keybash/keybash send-alert --origin=https://127.0.0.1:8443",
 		"TasksMax":    "TasksMax=16",
 		"MemoryMax":   "MemoryMax=64M",
 	})
@@ -360,8 +393,14 @@ func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
 			t.Errorf("the sender's service lacks %q", required)
 		}
 	}
-	if strings.Contains(files["keybash-gateway.service"], "keybash-alerts") || strings.Contains(files["keybash-updates.service"], "keybash-alerts") {
+	if strings.Contains(files["keybash-gateway.service"], "keybash-alerts.service") || strings.Contains(files["keybash-updates.service"], "keybash-alerts") {
 		t.Error("another unit names the sender")
+	}
+	// The address in its messages is the one people open, as root set it.
+	c := fixtureConfig()
+	c.Listen, c.AllowFrom, c.ServerName, c.BrowserPort = "192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "443"
+	if files, err = Render(c); err != nil || !strings.Contains(files["keybash-alerts.service"], "\nExecStart=/usr/local/libexec/keybash/keybash send-alert --origin=https://keybash.lan\n") {
+		t.Errorf("the sender of an exposed copy has another address: %v", err)
 	}
 }
 

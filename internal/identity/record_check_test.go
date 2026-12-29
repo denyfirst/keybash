@@ -7,9 +7,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/alerts"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -101,7 +103,7 @@ func TestARecordThatIsNotWholeIsTold(t *testing.T) {
 				if len(notes) != 1 || notes[0].Detail["from"] != strconv.FormatUint(at, 10) || notes[0].Detail["of"] != c.of {
 					t.Fatalf("start %d: %+v, broken from %d on", start, notes, at)
 				}
-				if word, _ := alertOf(notes[0]); word != "record-broken" || alertGroupOf[word] != "security" {
+				if word, _ := alertOf(notes[0]); word != "record-broken" || alerts.Group(word) != "security" {
 					t.Fatal("no alert")
 				}
 				if said := journal.all(); strings.Count(said, "\n") != 1 || !strings.Contains(said, "the activity record is not whole from entry "+strconv.FormatUint(at, 10)+" on") {
@@ -367,28 +369,47 @@ func TestTheCheckHoldsUpNobody(t *testing.T) {
 	f := adminFixture(t)
 	fillPart(t, f.store, recordWork, recordStep+4, f.now)
 	f.l.checkRecord(t.Context(), true)
-	// Closing waits for reads to end, and lets none begin: the check stands.
-	f.store.mu.Lock()
-	ended := make(chan struct{})
-	go func() { defer close(ended); f.l.checkRecord(context.Background(), true) }()
-	for until := time.Now().Add(10 * time.Second); len(f.l.record.turn) == 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(until) {
-			f.store.mu.Unlock()
-			t.Fatal("no check began")
+	// Closing waits for reads to end, and lets none begin: the check stands. The
+	// gateway's lock is free meanwhile, and a page has the last answer. What
+	// Keybash does every second reads too, and then stands with the lock in its
+	// hands: that attempt says nothing, and the next one a second later does.
+	type answer struct {
+		found activityCheck
+		e     error
+	}
+	stands := func() (a answer, free bool) {
+		f.store.mu.Lock()
+		open, ended := sync.OnceFunc(f.store.mu.Unlock), make(chan struct{})
+		go func() { defer close(ended); f.l.checkRecord(context.Background(), true) }()
+		defer func() { open(); <-ended }()
+		for until := time.Now().Add(10 * time.Second); len(f.l.record.turn) == 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(until) {
+				t.Error("no check began")
+				return a, false
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		if !f.l.mu.TryLock() {
+			return a, false
+		}
+		f.now = f.now.Add(10 * time.Minute)
+		f.l.mu.Unlock()
+		told := make(chan answer, 1)
+		go func() { found, e := f.l.recordChecked(t.Context()); told <- answer{found, e} }()
+		select {
+		case a = <-told:
+			return a, true
+		case <-time.After(2 * time.Second):
+			open()
+			return <-told, false
 		}
 	}
-	time.Sleep(20 * time.Millisecond)
-	free := f.l.mu.TryLock()
-	if free {
-		f.l.mu.Unlock()
+	a, free := stands()
+	for n := 1; !free && n < 5; n++ {
+		a, free = stands()
 	}
-	// A page has the last answer meanwhile.
-	f.advance(10 * time.Minute)
-	found, e := f.l.recordChecked(t.Context())
-	f.store.mu.Unlock()
-	<-ended
-	if !free || e != nil || found.Broken || found.Entries == 0 {
-		t.Fatalf("the lock was free: %v; the page was told %+v, %v", free, found, e)
+	if !free || a.e != nil || a.found.Broken || a.found.Entries == 0 {
+		t.Fatalf("the lock was free: %v; the page was told %+v, %v", free, a.found, a.e)
 	}
 	// Before the first answer there is none, and nobody is told that all is well.
 	f.l.mu.Lock()

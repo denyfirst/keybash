@@ -126,13 +126,15 @@ func TestTheCheckerRunsOnlyFromItsSocket(t *testing.T) {
 		"two sockets":       {[]string{"fetch-release-list"}, strconv.Itoa(os.Getpid()), "2"},
 		"no socket":         {[]string{"fetch-release-list"}, strconv.Itoa(os.Getpid()), "0"},
 		// The alert sender (ADR 0024) the same way.
-		"the sender by hand":            {[]string{"send-alert"}, "", ""},
+		"the sender by hand":            {[]string{"send-alert", "--origin=https://keybash.lan"}, "", ""},
 		"the sender with an option":     {[]string{"send-alert", "--data=/var/lib/keybash"}, "", ""},
 		"the sender with a setting":     {[]string{"send-alert", "smtp.example.com"}, strconv.Itoa(os.Getpid()), "1"},
-		"another process's sender":      {[]string{"send-alert"}, "1", "1"},
-		"the sender with two sockets":   {[]string{"send-alert"}, strconv.Itoa(os.Getpid()), "2"},
-		"the sender with no socket":     {[]string{"send-alert"}, strconv.Itoa(os.Getpid()), "0"},
-		"the sender under another name": {[]string{"send-alerts"}, strconv.Itoa(os.Getpid()), "1"},
+		"the sender with no address":    {[]string{"send-alert"}, strconv.Itoa(os.Getpid()), "1"},
+		"the sender with two":           {[]string{"send-alert", "--origin=https://keybash.lan", "--origin=https://keybash.lan"}, strconv.Itoa(os.Getpid()), "1"},
+		"another process's sender":      {[]string{"send-alert", "--origin=https://keybash.lan"}, "1", "1"},
+		"the sender with two sockets":   {[]string{"send-alert", "--origin=https://keybash.lan"}, strconv.Itoa(os.Getpid()), "2"},
+		"the sender with no socket":     {[]string{"send-alert", "--origin=https://keybash.lan"}, strconv.Itoa(os.Getpid()), "0"},
+		"the sender under another name": {[]string{"send-alerts", "--origin=https://keybash.lan"}, strconv.Itoa(os.Getpid()), "1"},
 	} {
 		t.Setenv("LISTEN_PID", c.pid)
 		t.Setenv("LISTEN_FDS", c.fds)

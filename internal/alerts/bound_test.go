@@ -30,7 +30,7 @@ func (c counted) Read(p []byte) (int, error) {
 // connections and the bytes read.
 func countedSender(roots *x509.CertPool, address string) (s *sender, dials, read *atomic.Int64) {
 	dials, read = new(atomic.Int64), new(atomic.Int64)
-	return &sender{roots: roots, dial: func(ctx context.Context, _ string, _ int) (net.Conn, error) {
+	return &sender{origin: testOrigin, roots: roots, dial: func(ctx context.Context, _ string, _ int) (net.Conn, error) {
 		dials.Add(1)
 		var d net.Dialer
 		conn, err := d.DialContext(ctx, "tcp", address)
