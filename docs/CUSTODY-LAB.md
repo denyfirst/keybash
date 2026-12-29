@@ -70,8 +70,9 @@ guaranteed erased by clearing local buffers or hiding a field.
 
 An operator prints a random single-use 15-minute bootstrap code once. Its
 digest is stored; there is no default account or public registration. The
-first successful account transaction consumes setup permanently. Offline
-renewal works only while uninitialized and replaces the previous code.
+first successful account transaction consumes setup permanently, and makes the
+code that account's own setup code (below). Offline renewal works only while
+uninitialized and replaces the previous code.
 Accounts have immutable random 128-bit IDs, case-sensitive restricted names,
 encrypted fixed-version Argon2id hashes (64 MiB, three passes, four lanes).
 Password creation/change also rejects the bundled 10k common-password list,
@@ -133,7 +134,8 @@ A password alone cannot enroll a first factor either. `account-add`, and any
 inside the encrypted account record. The enrollment seed is shown only after
 that account's own unexpired code is proved; wrong codes keep nobody waiting,
 enrollment spends the code, and the next recovery replaces it. The bootstrap
-account needs none: its bootstrap code already proved the operator. Hand the
+account's setup code is its bootstrap code: the page that created the account
+has proved it, and a sign-in after an interruption asks for it again. Hand the
 code to the person separately from the password.
 
 ## Roles and invites
@@ -161,10 +163,10 @@ secret, and counts against a per-administrator budget:
   and a 72-hour setup code, shown once to the administrator. Its holder posts
   username, code and a password they choose to `/api/invite`. That sets the
   password once, and continues at phone setup with the code already proved;
-  it is the setup code until enrollment spends it. Every claim costs an
-  Argon2id derivation before the code is checked, so a wrong name, a wrong
-  code, a spent code and an expired code look alike. Claims count per name
-  and per source. An invited account cannot sign in with any password.
+  it is the setup code until enrollment spends it. A password the rules
+  refuse is refused first, whatever else is right. Every other claim costs an
+  Argon2id derivation, so a wrong name, a wrong code, a spent code and an
+  expired code look alike. Wrong claims count per name and per source. An invited account cannot sign in with any password.
 - **Change role, block, unblock, reset access, delete:** each bumps the
   account's revision, which ends its sessions and terminals at once.
   - "Reset access" asks what the person lost:

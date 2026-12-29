@@ -654,9 +654,9 @@ func (s *Store) bootstrapValid(code string, now time.Time) bool {
 	}) == nil
 }
 
-// newAccount says what createAccount makes: the role, whether a one-time setup
-// code is issued (not when the caller already proved operator authority with
-// the bootstrap code), and whether the holder still chooses the password.
+// newAccount says what createAccount makes: the role, whether a new one-time
+// setup code is issued (the first account goes on with the bootstrap code), and
+// whether the holder still chooses the password.
 type newAccount struct {
 	role           string
 	setup, invited bool
@@ -716,6 +716,12 @@ func (s *Store) bootstrap(code, name string, hash PasswordHash, now time.Time, n
 		// administers it.
 		admin, _, e := s.createAccount(tx, name, hash, now, newAccount{role: roleAdmin})
 		if e != nil {
+			return e
+		}
+		// Nobody else could give them a setup code, should they be interrupted
+		// before their phone is set up: the one they have stays theirs until then.
+		admin.Enrollment, admin.EnrollmentEnd = digest[:], now.Add(enrollmentLife).Unix()
+		if e = s.saveAccount(tx, admin); e != nil {
 			return e
 		}
 		m, e = s.meta(tx)

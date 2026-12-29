@@ -44,8 +44,12 @@ type window struct {
 	count int
 }
 
+func (w *window) over(now time.Time) bool {
+	return w.start.IsZero() || now.Sub(w.start) >= time.Minute
+}
+
 func (w *window) allow(now time.Time, limit int) bool {
-	if w.start.IsZero() || now.Sub(w.start) >= time.Minute {
+	if w.over(now) {
 		w.start, w.count = now, 0
 	}
 	if w.count >= limit {
@@ -89,6 +93,7 @@ type Lab struct {
 	sessions     map[[32]byte]*session
 	csrfKey      [32]byte
 	attempts     map[string]*window           // purpose:account keys; see attemptLocked
+	strangers    map[string]*window           // keys that people who have not signed in choose; see tryLocked
 	proofs       map[string]*window           // wrong passwords typed per server account, by its ID; see proofLeftLocked
 	asks         map[string]*window           // requests for access sent per person, by their ID; see asksLeftLocked
 	refusals     map[refusalKey]*refusalCount // refused sign-ins waiting to be recorded
@@ -102,6 +107,7 @@ type Lab struct {
 	activity        activityCheck
 	activityChecked time.Time
 	derive          chan struct{}
+	queue           chan struct{} // strangers who wait for derive; see strangerSlot
 	now             func() time.Time
 	closed          bool
 	stop, done      chan struct{}
@@ -198,8 +204,8 @@ func originHost(origin string, exposed bool) (string, bool) {
 }
 
 func NewLab(origin string, accounts []Account, options ...Option) (*Lab, error) {
-	l := &Lab{origin: origin, accounts: make(map[string]*account), sessions: make(map[[32]byte]*session), attempts: make(map[string]*window), refusals: make(map[refusalKey]*refusalCount), passkeySignIns: make(map[[32]byte]passkeyWaiting),
-		derive: make(chan struct{}, 2), now: time.Now, stop: make(chan struct{}), done: make(chan struct{})}
+	l := &Lab{origin: origin, accounts: make(map[string]*account), sessions: make(map[[32]byte]*session), attempts: make(map[string]*window), strangers: make(map[string]*window), refusals: make(map[refusalKey]*refusalCount), passkeySignIns: make(map[[32]byte]passkeyWaiting),
+		derive: make(chan struct{}, 2), queue: make(chan struct{}, maxStrangersWaiting), now: time.Now, stop: make(chan struct{}), done: make(chan struct{})}
 	for _, option := range options {
 		if option == nil || option(l) != nil {
 			return nil, errRefused
@@ -319,9 +325,11 @@ func (l *Lab) sweepLocked() {
 			l.endLocked(id, cause)
 		}
 	}
-	for key, w := range l.attempts {
-		if now.Sub(w.start) >= time.Minute {
-			delete(l.attempts, key)
+	for _, counts := range []map[string]*window{l.attempts, l.strangers} {
+		for key, w := range counts {
+			if w.over(now) {
+				delete(counts, key)
+			}
 		}
 	}
 	l.sweepPasskeysLocked(now)
@@ -369,12 +377,18 @@ const (
 	// every name it tries; loopback labs have one shared source and skip it.
 	// Invite and reset codes have a count of their own of this size.
 	sourceAttempts = 30
-	// Only login and invite claims create attacker-chosen keys, and only after
-	// taking a derive slot, so creation is bounded by KDF throughput far below
-	// this ceiling. Only complete sign-ins make known browsers.
+	// Of people who are signed in, a few for each account, and of known browsers,
+	// which only complete sign-ins make.
 	maxAttemptKeys = 8192
+	// Names and addresses, which whoever has not signed in chooses. A key is
+	// made only for a request that then derives a password (or comes with a
+	// passkey challenge of its own address), so two slots do not fill this in a
+	// minute. Were it full, those signed in and known browsers would not notice.
+	maxStrangerKeys = 16384
 )
 
+// attemptLocked counts one attempt of somebody signed in, or of a known
+// browser.
 func (l *Lab) attemptLocked(key string, limit int) bool {
 	now := l.now()
 	w := l.attempts[key]
@@ -388,11 +402,71 @@ func (l *Lab) attemptLocked(key string, limit int) bool {
 	return w.allow(now, limit)
 }
 
+// try is one count that a request of somebody who has not signed in goes to.
+type try struct {
+	key   string
+	limit int
+}
+
+// leftLocked reports whether each of tries has one left, and room to count it.
+func (l *Lab) leftLocked(tries []try) bool {
+	now, made := l.now(), 0
+	for _, t := range tries {
+		if w := l.strangers[t.key]; w == nil {
+			made++
+		} else if !w.over(now) && w.count >= t.limit {
+			return false
+		}
+	}
+	return len(l.strangers)+made <= maxStrangerKeys // refuse rather than evict another's counter
+}
+
+// tryLocked counts one attempt under each of tries, or under none: a request
+// that is refused leaves nothing behind.
+func (l *Lab) tryLocked(tries []try) bool {
+	if !l.leftLocked(tries) {
+		return false
+	}
+	for _, t := range tries {
+		w := l.strangers[t.key]
+		if w == nil {
+			w = &window{}
+			l.strangers[t.key] = w
+		}
+		w.allow(l.now(), t.limit)
+	}
+	return true
+}
+
+// addressTries counts attempts to sign in against the address they come from.
+// A loopback lab has one address for everybody and counts none.
+func addressTries(source string) []try {
+	if source == "" {
+		return nil
+	}
+	return []try{{"source:" + source, sourceAttempts}}
+}
+
+// nameTries counts attempts to sign in as name: from this address, and across
+// all of them.
+func nameTries(source, name string) []try {
+	if source == "" {
+		return []try{{"login:" + name, loginAttempts}}
+	}
+	return []try{{"login:" + name + "@" + source, loginAttempts}, {"login:" + name, loginNameAttempts}}
+}
+
 // slotWait is how long a request waits for one of the two derivation slots.
 // Two Argon2id or bcrypt derivations at a time bound memory and CPU; a third
 // person signing in or connecting at the same moment waits a fraction of a
 // second for one to end instead of being refused.
 const slotWait = 5 * time.Second
+
+// maxStrangersWaiting is how many requests of people who have not signed in
+// wait for a slot at once; one more is told to come back. A known browser, or
+// somebody signed in, then waits behind these at most, about two seconds,
+// however many others ask.
+const maxStrangersWaiting = 32
 
 // slot takes one of the two derivation slots, waiting at most slotWait, and
 // never while ctx is done. Callers never hold l.mu.
@@ -417,43 +491,44 @@ func (l *Lab) slot(ctx context.Context) bool {
 	}
 }
 
-// addressAllowedLocked counts one attempt to sign in against the address it
-// comes from. A loopback lab has one address for everybody and counts none.
-func (l *Lab) addressAllowedLocked(source string) bool {
-	return source == "" || l.attemptLocked("source:"+source, sourceAttempts)
-}
-
-// nameAllowedLocked counts one attempt to sign in as name: from this address,
-// and then across all of them.
-func (l *Lab) nameAllowedLocked(source, name string) bool {
-	if source == "" {
-		return l.attemptLocked("login:"+name, loginAttempts)
+// strangerSlot is slot for somebody who has not signed in, in a browser nobody
+// knows.
+func (l *Lab) strangerSlot(ctx context.Context) bool {
+	select {
+	case l.queue <- struct{}{}:
+	default:
+		return false
 	}
-	return l.attemptLocked("login:"+name+"@"+source, loginAttempts) && l.attemptLocked("login:"+name, loginNameAttempts)
+	defer func() { <-l.queue }()
+	return l.slot(ctx)
 }
 
 // loginFrom checks a password that came from an address (source) and a
 // browser: its page key, and its browserCookie, if any.
 func (l *Lab) loginFrom(ctx context.Context, source string, page pageKey, browser, username, password, previous string) (string, error) {
-	// Take a derive slot before recording the attempt: refused-for-capacity
-	// requests then create no per-name state, so attacker-chosen names can
-	// only be added at Argon2id speed.
-	if !l.slot(ctx) {
+	// Unknown and registered names share the same policy. Separate unknown-user
+	// buckets would expose account existence through different 429 responses.
+	// A browser this person signed in with before counts on its own (ADR
+	// 0028). Any other counts against its address and the name.
+	tries, known := append(addressTries(source), nameTries(source, username)...), ""
+	l.mu.Lock()
+	if own := l.knownBrowserLocked(browser, page); own.key != "" && own.name == username {
+		known = own.key
+	}
+	left := known != "" || l.leftLocked(tries)
+	l.mu.Unlock()
+	// An attempt that would be refused takes no slot, and one that gets no slot
+	// is not counted: names somebody makes up are added only at Argon2id speed.
+	if !left || known != "" && !l.slot(ctx) || known == "" && !l.strangerSlot(ctx) {
 		return "", errLimited
 	}
 	defer func() { <-l.derive }()
 	l.mu.Lock()
-	// Unknown and registered names share the same policy. Separate unknown-user
-	// buckets would expose account existence through different 429 responses.
-	// A browser this person signed in with before counts on its own (ADR
-	// 0028). Any other counts against its address first, so a refused address
-	// creates no per-name counter, and then against the name.
-	allowed, known := !l.closed, ""
-	if own := l.knownBrowserLocked(browser, page); allowed && own.key != "" && own.name == username {
-		known = own.key
+	allowed := !l.closed
+	if allowed && known != "" {
 		allowed = l.attemptLocked(known, loginAttempts)
 	} else if allowed {
-		allowed = l.addressAllowedLocked(source) && l.nameAllowedLocked(source, username)
+		allowed = l.tryLocked(tries)
 	}
 	if !allowed {
 		l.mu.Unlock()
@@ -536,8 +611,21 @@ func (s *session) vouched() bool { return s.browser != "" || s.setupProved }
 
 // roomLocked reports whether username may have one more complete session, with
 // old, if any, gone. No other browser's session ends to make room for it.
+// Whatever a sign-in changes or uses up on its way waits for this answer.
 func (l *Lab) roomLocked(username string, old *session) bool {
-	own, all := 0, 0
+	own, all := l.placesLocked(username, old)
+	return all < maxSessions && own < maxOwnSessions
+}
+
+// roomAfterLocked is roomLocked for a change that ends every session username
+// has.
+func (l *Lab) roomAfterLocked(username string, old *session) bool {
+	own, all := l.placesLocked(username, old)
+	return all-own < maxSessions
+}
+
+// placesLocked counts the complete sessions of username, and of everybody.
+func (l *Lab) placesLocked(username string, old *session) (own, all int) {
 	for _, s := range l.sessions {
 		if s == old || l.owes(s) {
 			continue
@@ -547,7 +635,7 @@ func (l *Lab) roomLocked(username string, old *session) bool {
 			own++
 		}
 	}
-	return all < maxSessions && own < maxOwnSessions
+	return own, all
 }
 
 // makeRoomLocked ends the oldest of username's sign-ins that owe a code when
@@ -585,7 +673,7 @@ func (l *Lab) issueLocked(n newSession) (string, error) {
 	}
 	oldID, old := l.previousLocked(n.previous, n.page)
 	if !l.roomLocked(n.username, old) {
-		return "", errLimited // no silent eviction of another browser's session
+		return "", errPlaces // no silent eviction of another browser's session
 	}
 	raw, err := token()
 	if err != nil {

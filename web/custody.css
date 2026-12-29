@@ -319,6 +319,8 @@ dialog.sheet .hint { margin-bottom: 0; }
 .qr-start #setup-proof { width: 100%; text-align: left; }
 .qr-start input { background: var(--card); }
 .qr-start #setup-proof label { margin-top: 0.6rem; }
+.qr-start #setup-proof .hint { margin-top: 0.5rem; }
+.enroll-head .setting-icon { flex: none; }
 .qr-start button { margin-top: 0.9rem; }
 
 /* A scanner reads dark modules on white with a quiet margin, so the code is

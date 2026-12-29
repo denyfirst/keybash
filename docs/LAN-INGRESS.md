@@ -66,8 +66,8 @@ there (ADR 0038).
   one name. A name is also limited to 30 per minute across all sources. One
   source therefore cannot keep a person from signing in from another, and
   many sources together still guess slowly; behind the password, every
-  session also needs the second factor. The source is checked first, so a
-  refused source creates no per-name counter. A loopback lab has one shared
+  session also needs the second factor. An attempt that is refused is counted
+  nowhere and derives nothing. A loopback lab has one shared
   source and keeps five attempts per name per minute. Wrong invite and reset
   codes have a count of their own, 30 a minute from one source; a right one
   waits for nobody.
@@ -79,7 +79,8 @@ there (ADR 0038).
 - **A browser you signed in with counts on its own** (ADR 0028). For 30 days
   after a complete sign-in, that browser has its own five attempts a minute for
   that person, and spends neither the source's nor the name's. So nobody at the
-  same address, and nobody trying their name, keeps them out of it.
+  same address, nobody trying their name, and no number of other names and
+  addresses keeps them out of it.
 
 ## Behind a gate
 

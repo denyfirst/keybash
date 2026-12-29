@@ -248,7 +248,7 @@ function errorMessage(error) {
   if (error.status === 'ended') return 'Too many wrong codes: this session was closed. Sign in again.';
   // Someone who has the password, and not the phone, makes the codes wait (ADR 0033).
   if (error.status === 'code-wait') return `Too many wrong codes were entered for your account, so the next one waits ${waitWords(error.wait)}. A recovery code works now. If the wrong codes were not yours, someone knows your password: change it once you are in, or ask an administrator to reset it.`;
-  if (error.status === 'places') return 'You are signed in in eight browsers already, the most Keybash keeps for one person. Sign out in one of them, then enter a new code.';
+  if (error.status === 'places') return 'There is no room for one more sign-in: Keybash keeps eight browsers for one person, and 128 in all. Nothing was used up. Sign out in another browser, or try again later.';
   if (error.status === 'passkey-unused') return 'No passkey was used, so nothing changed.';
   if (error.status === 'passkey-name') return 'This browser does not allow passkeys for this name. Use your password and authentication code.';
   if (error.status === 'passkey-here') return 'This device already has a passkey for your account. Use it, or remove it on the device first.';
@@ -266,7 +266,7 @@ function errorMessage(error) {
   if (error.status === 'passkey-old') return 'This browser cannot hand over the passkey in the form Keybash reads. Update it and try again.';
   if (error.status === 'passkey-none') return 'No passkey was used. Try again, or sign in with your password.';
   if (error.status === 'code-shape') return 'That code is incomplete: it has 43 letters, digits, - and _. Paste the whole code again.';
-  if (error.status === 'setup') return 'The setup code was not accepted. Use the newest one-time code from your administrator: a new code replaces the old one, and a code expires after 72 hours.';
+  if (error.status === 'setup') return `The setup code was not accepted. Use the newest one-time code from your administrator: a new code replaces the old one, and a code expires after 72 hours.${role === 'admin' ? ' If you installed this Keybash, it is the bootstrap code from its terminal; once that expired, recover your account on the server (INSTALL.md, “Adding people”).' : ''}`;
   if (error.status === 'reset') return withClock('That did not match. Check your username, the newest code from your administrator and your current authentication code (or a recovery code). A code from your administrator works once, for 72 hours, and no more after five wrong authentication codes.', error);
   if (error.status === 'no-phone') return 'They have no authenticator to confirm a new password with, or they are blocked. Choose “Their authenticator” or “Both: start over”, or unblock them first.';
   if (error.status === 'invite') return 'The username or code was not accepted. Check both, and use the newest code: a new code replaces the old one, a code works once and expires after 72 hours. If you already chose your password with it, sign in instead.';
@@ -4327,7 +4327,7 @@ async function loadAccount() {
   document.body.dataset.stage = asking ? 'choose' : data.stage;
   document.querySelectorAll('.avatar').forEach(avatar => { avatar.textContent = data.username[0]; });
   remoteEnabled = data.remote === true;
-  setupRequired = data.stage === 'enroll' && data.setup === true; $('setup-proof').hidden = !setupRequired;
+  setupRequired = data.stage === 'enroll' && data.setup === true; $('setup-proof').hidden = !setupRequired; $('setup-first').hidden = role !== 'admin';
   sections.forEach(id => { $(id).hidden = true; });
   $('heading').textContent = data.stage === 'enroll' ? 'Set up your authenticator' : 'Confirm it’s you';
   showPage(ready);
@@ -4374,10 +4374,12 @@ click('choose-done', async () => {
   await loadAccount();
 });
 
+// A sign-in that finds no place left has changed nothing.
+const noPlace = error => error.status === 409 ? Object.assign(error, { status: 'places' }) : error;
 bind('signin', async () => {
   const username = $('username').value, password = $('password').value; clearInputs();
   try { await request('/api/session', 'POST', { username, password }); }
-  catch (error) { throw error.status === 401 ? Object.assign(new Error('refused'), { status: 'signin' }) : error; }
+  catch (error) { throw error.status === 401 ? Object.assign(new Error('refused'), { status: 'signin' }) : noPlace(error); }
   location.replace('/');
 });
 bind('bootstrap', async () => {
@@ -4389,7 +4391,7 @@ bind('claim', async () => {
   const code = pastedCode('claim-code'), username = $('claim-user').value.trim(), password = $('claim-password').value, confirm = $('claim-confirm').value; clearInputs();
   if (password !== confirm) { notice('The passwords don’t match.'); return; }
   try { await request('/api/invite', 'POST', { username, code, password }); }
-  catch (error) { throw error.status === 401 ? Object.assign(new Error('invite'), { status: 'invite' }) : error; }
+  catch (error) { throw error.status === 401 ? Object.assign(new Error('invite'), { status: 'invite' }) : noPlace(error); }
   location.replace('/');
 });
 // Someone who forgot their password sets a new one with their administrator's
@@ -4398,7 +4400,7 @@ bind('recover', async () => {
   const code = pastedCode('recover-code'), factor = $('recover-phone-code').value.replace(/\s/g, ''), username = $('recover-user').value.trim(), password = $('recover-password').value, confirm = $('recover-confirm').value; clearInputs();
   if (password !== confirm) { notice('The passwords don’t match.'); return; }
   try { await request('/api/password-reset', 'POST', { username, code, factor, password }); }
-  catch (error) { throw error.status === 401 ? Object.assign(new Error('reset'), { status: 'reset', clock: sixDigits(factor) }) : error; }
+  catch (error) { throw error.status === 401 ? Object.assign(new Error('reset'), { status: 'reset', clock: sixDigits(factor) }) : noPlace(error); }
   location.replace('/');
 });
 // The sign-in page shows one form at a time: sign in, accept an invite, or
@@ -4544,13 +4546,13 @@ click('begin-enroll', async () => {
 });
 bind('enrollment', async () => {
   const code = $('enrollment-code').value; clearInputs(); let codes;
-  try { codes = await request('/api/mfa/confirm', 'POST', { code }); } catch (error) { throw codeRefused(error, code); }
+  try { codes = await request('/api/mfa/confirm', 'POST', { code }); } catch (error) { throw codeRefused(noPlace(error), code); }
   showCodes(codes);
 });
 bind('factor', async () => {
   const code = $('factor-code').value.trim(); clearInputs();
   try { await request('/api/mfa/verify', 'POST', { code }); }
-  catch (error) { throw error.status === 429 ? Object.assign(error, { status: 'code-wait' }) : error.status === 409 ? Object.assign(error, { status: 'places' }) : codeRefused(error, code); }
+  catch (error) { throw error.status === 429 ? Object.assign(error, { status: 'code-wait' }) : codeRefused(noPlace(error), code); }
   await loadAccount();
 });
 $('change-password')?.addEventListener('click', () => { if (busy) return; clearInputs(); dialogNotice(''); $('password-dialog').showModal(); $('current-password').focus(); });
@@ -4691,7 +4693,7 @@ function stopFieldWait() {
 }
 async function passkeySignIn(fields) {
   try { await request('/api/passkey/sign-in', 'POST', fields); }
-  catch (error) { throw error.status === 401 ? Object.assign(new Error('refused'), { status: 'passkey-signin' }) : error; }
+  catch (error) { throw error.status === 401 ? Object.assign(new Error('refused'), { status: 'passkey-signin' }) : noPlace(error); }
   location.replace('/');
 }
 function waitInField() {

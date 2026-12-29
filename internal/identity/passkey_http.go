@@ -27,7 +27,7 @@ const (
 	passkeyCookie      = "__Host-keybash-passkey"
 	passkeySignInLife  = 2 * time.Minute // a sign-in challenge
 	passkeySessionLife = 5 * time.Minute // adding one, or confirming, in a session
-	maxPasskeySignIns  = 256             // waiting sign-in challenges in all
+	maxPasskeySignIns  = 256             // waiting sign-in challenges of known browsers, and as many of all others
 	maxSourceSignIns   = 8               // waiting sign-in challenges from one address
 	passkeyAttempts    = 20              // additions and removals per person and minute
 	passkeyBodyLimit   = 20 * 1024
@@ -179,16 +179,23 @@ func (l *Lab) passkeySignInOptionsHTTP(w http.ResponseWriter, r *http.Request) {
 	// A known browser (ADR 0028) has one challenge of its own, whoever else at
 	// its address keeps the others waiting.
 	own := l.knownBrowserLocked(cookieValue(r, browserCookie), page)
-	from := 0
+	from, strangers := 0, 0
 	for old, waiting := range l.passkeySignIns {
 		switch {
 		case own.key != "" && waiting.browser == own.key:
 			delete(l.passkeySignIns, old)
-		case waiting.browser == "" && waiting.source == source:
-			from++
+		case waiting.browser == "":
+			strangers++
+			if waiting.source == source {
+				from++
+			}
 		}
 	}
-	if l.closed || len(l.passkeySignIns) >= maxPasskeySignIns || own.key == "" && from >= maxSourceSignIns {
+	full := strangers >= maxPasskeySignIns || from >= maxSourceSignIns
+	if own.key != "" {
+		full = len(l.passkeySignIns)-strangers >= maxPasskeySignIns
+	}
+	if l.closed || full {
 		l.mu.Unlock()
 		identityError(w, errLimited)
 		return
@@ -239,7 +246,7 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	// The address first, so a refused address makes no count for a person. A
 	// known browser counts on its own instead (ADR 0028).
 	own := l.knownBrowserLocked(cookieValue(r, browserCookie), page)
-	allowed := own.key != "" && l.attemptLocked(own.key, loginAttempts) || own.key == "" && l.addressAllowedLocked(source)
+	allowed := own.key != "" && l.attemptLocked(own.key, loginAttempts) || own.key == "" && l.tryLocked(addressTries(source))
 	if !allowed {
 		l.mu.Unlock()
 		identityError(w, errLimited)
@@ -256,9 +263,15 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	name := owner.Username
 	// Known for someone else, the browser counts here like any other.
-	if own.owner != owner.ID && (own.key != "" && !l.addressAllowedLocked(source) || !l.nameAllowedLocked(source, name)) {
-		identityError(w, errLimited)
-		return
+	if own.owner != owner.ID {
+		tries := nameTries(source, name)
+		if own.key != "" {
+			tries = append(tries, addressTries(source)...)
+		}
+		if !l.tryLocked(tries) {
+			identityError(w, errLimited)
+			return
+		}
 	}
 	// A record holds passkeys only after the phone and never on an invite
 	// (validPasskeys), and usePasskey refuses a blocked person as the use
@@ -272,6 +285,10 @@ func (l *Lab) passkeySignInHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p, now := owner.Passkeys[i], l.now()
 	count, e := checkAssertion(l.origin, challenge, owner.Handle, p, a)
+	if _, old := l.previousLocked(requestToken(r), page); e == nil && !l.roomLocked(name, old) {
+		identityError(w, errPlaces) // nobody signed in, and the record says nothing else
+		return
+	}
 	if e == nil || errors.Is(e, errPasskeyCounter) {
 		used := activityEntry{Time: now.Unix(), Kind: "signed-in", Actor: owner.ID, Source: source, Detail: map[string]string{"factor": "passkey"}}
 		back := activityEntry{Time: now.Unix(), Kind: "passkey-counter", Actor: owner.ID, Source: source}

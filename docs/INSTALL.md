@@ -139,7 +139,7 @@ add new ones.
 At the end the terminal shows two codes, **once**:
 
 - **The bootstrap code** creates the first account and is valid for 15
-  minutes.
+  minutes. Keep it until that account's phone is set up.
 - **The instance key's recovery code** (`KB1-…`). Write it on paper or into a
   password manager, and keep it **apart** from the server and the backups.
   Without it no backup can be restored.
@@ -163,7 +163,12 @@ use this Keybash: **Just me** or **A team**. Just me leaves People, Requests
 and Sessions out of the menu; Installation shows them again whenever you need
 them (`GUIDE.md`, "Who uses it").
 
-If the bootstrap code has expired:
+If you are interrupted before the phone is set up, sign in with the name and
+the password you chose. The page then asks for a one-time code: it is the
+bootstrap code once more, for 72 hours. After that, recover the account on the
+server ("Adding people", at its end).
+
+If the bootstrap code has expired before there is an account:
 
 ```sh
 sudo systemctl stop keybash-gateway

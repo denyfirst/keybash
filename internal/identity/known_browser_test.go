@@ -47,12 +47,12 @@ func (f *passkeyLab) spendSignIns() {
 	defer f.l.mu.Unlock()
 	source, _, _ := strings.Cut(gateAddress, ":")
 	for range loginAttempts {
-		_ = f.l.nameAllowedLocked(source, "alice")
+		_ = f.l.tryLocked(nameTries(source, "alice"))
 	}
 	for range sourceAttempts {
-		_ = f.l.addressAllowedLocked(source)
+		_ = f.l.tryLocked(addressTries(source))
 	}
-	if f.l.addressAllowedLocked(source) || f.l.nameAllowedLocked(source, "alice") {
+	if f.l.tryLocked(addressTries(source)) || f.l.tryLocked(nameTries(source, "alice")) {
 		f.t.Fatal("the shared address has sign-ins left")
 	}
 }
@@ -90,7 +90,7 @@ func TestAKnownBrowserIsNotLockedOutByOthers(t *testing.T) {
 	f.advance(time.Minute)
 	f.l.mu.Lock()
 	for i := range loginNameAttempts {
-		if !f.l.nameAllowedLocked(fmt.Sprintf("192.168.1.%d", 20+i/loginAttempts), "alice") {
+		if !f.l.tryLocked(nameTries(fmt.Sprintf("192.168.1.%d", 20+i/loginAttempts), "alice")) {
 			t.Errorf("attempt %d at her name was refused", i)
 		}
 	}
@@ -211,7 +211,7 @@ func TestAKnownBrowserCountsOnItsOwn(t *testing.T) {
 	own.expect("POST", "/api/passkeys", inputJSON(own.made(p, o, "Laptop")), 204)
 	delete(own.cookies, cookieName)
 	f.l.mu.Lock()
-	clear(f.l.attempts) // what the first sign-in counted
+	clear(f.l.strangers) // what the first sign-in counted
 	f.l.mu.Unlock()
 	for i := range loginAttempts {
 		if code := own.password("alice", bobPassword); code != http.StatusUnauthorized {
@@ -225,10 +225,8 @@ func TestAKnownBrowserCountsOnItsOwn(t *testing.T) {
 		t.Fatalf("a passkey passed the known browser's limit: %d", code)
 	}
 	f.l.mu.Lock()
-	for key := range f.l.attempts {
-		if strings.HasPrefix(key, "source:") || strings.HasPrefix(key, "login:") {
-			t.Errorf("a known browser's attempts were counted under %s", key)
-		}
+	if len(f.l.strangers) != 0 {
+		t.Errorf("a known browser's attempts were counted as a stranger's: %d", len(f.l.strangers))
 	}
 	f.l.mu.Unlock()
 	if code := f.client(gateAddress).password("alice", alicePassword); code != http.StatusNoContent {
@@ -256,7 +254,7 @@ func TestAKnownBrowserCountsOnItsOwn(t *testing.T) {
 	bobs.cookies[browserCookie] = &http.Cookie{Name: browserCookie, Value: mark}
 	bobs.from = gateAddress
 	f.l.mu.Lock()
-	for source, _, _ := strings.Cut(gateAddress, ":"); f.l.addressAllowedLocked(source); { // her name is not spent there
+	for source, _, _ := strings.Cut(gateAddress, ":"); f.l.tryLocked(addressTries(source)); { // her name is not spent there
 	}
 	f.l.mu.Unlock()
 	if code := bobs.passkeySignIn(p, handle).Code; code != http.StatusTooManyRequests {
@@ -274,7 +272,7 @@ func TestAKnownBrowserOnALoopbackGateway(t *testing.T) {
 	}
 	f.l.mu.Lock()
 	for range loginAttempts {
-		_ = f.l.nameAllowedLocked("", "alice")
+		_ = f.l.tryLocked(nameTries("", "alice"))
 	}
 	f.l.mu.Unlock()
 	if _, e := f.l.loginFrom(context.Background(), "", testPage, "", "alice", alicePassword, ""); e != errLimited {
@@ -513,7 +511,7 @@ func TestASignInOutlivesTheSessionItReplaces(t *testing.T) {
 			l := f.l
 			for range 20 {
 				l.mu.Lock()
-				clear(l.attempts)
+				clear(l.strangers)
 				l.refreshLocked("alice")
 				previous, e := l.issueLocked(newSession{username: "alice", page: testPage, complete: c.stage == "ready"})
 				if e != nil {
@@ -535,7 +533,7 @@ func TestASignInOutlivesTheSessionItReplaces(t *testing.T) {
 				// session under.
 				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Microsecond) {
 					l.mu.Lock()
-					if l.attempts["login:alice"] != nil {
+					if l.strangers["login:alice"] != nil {
 						break
 					}
 					l.mu.Unlock()

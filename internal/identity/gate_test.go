@@ -135,7 +135,7 @@ func TestANamedGateIsOneOfTheNetworks(t *testing.T) {
 func TestPeopleBehindTheNamedGateCountApart(t *testing.T) {
 	f := newPasskeyLab(t, passkeyOrigin, namedGate(t))
 	f.l.mu.Lock()
-	for f.l.addressAllowedLocked("10.66.0.5") {
+	for f.l.tryLocked(addressTries("10.66.0.5")) {
 	}
 	f.l.mu.Unlock()
 	if code := f.behind("10.66.0.5").password("alice", alicePassword); code != http.StatusTooManyRequests {
@@ -154,7 +154,7 @@ func TestPeopleBehindTheNamedGateCountApart(t *testing.T) {
 	f.advance(time.Minute)
 	f.l.mu.Lock()
 	for i := range loginNameAttempts {
-		if !f.l.nameAllowedLocked(fmt.Sprintf("10.66.1.%d", i/loginAttempts), "alice") {
+		if !f.l.tryLocked(nameTries(fmt.Sprintf("10.66.1.%d", i/loginAttempts), "alice")) {
 			t.Errorf("attempt %d at her name was refused", i)
 		}
 	}

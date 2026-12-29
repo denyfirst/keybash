@@ -422,7 +422,7 @@ func TestSignInsThatOweACodeKeepNobodyOut(t *testing.T) {
 		for i := range count {
 			// Each from an address of its own, past the limits on guessing.
 			f.l.mu.Lock()
-			clear(f.l.attempts)
+			clear(f.l.strangers)
 			f.l.mu.Unlock()
 			f.client(fmt.Sprintf("192.168.1.%d:5000", 100+i)).owing()
 			f.advance(time.Second)
@@ -508,10 +508,10 @@ func TestSignInsThatOweACodeTakeNoPlace(t *testing.T) {
 	for range maxOwnSessions {
 		start(newSession{complete: true})
 	}
-	if _, e := f.l.issueLocked(newSession{username: "alice", page: testPage, complete: true}); e != errLimited {
+	if _, e := f.l.issueLocked(newSession{username: "alice", page: testPage, complete: true}); e != errPlaces {
 		t.Fatalf("a ninth complete session: %v", e)
 	}
-	if _, e := f.l.issueLocked(newSession{username: "alice", page: testPage}); e != errLimited {
+	if _, e := f.l.issueLocked(newSession{username: "alice", page: testPage}); e != errPlaces {
 		t.Fatalf("a sign-in that could not end in a session: %v", e)
 	}
 }

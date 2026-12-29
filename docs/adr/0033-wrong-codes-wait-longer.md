@@ -71,7 +71,8 @@ begins another. So it needs no count that a sign-in would wait for.
 out: past eight, the person's oldest gives way. The ones for which more
 than the password speaks, a known browser or a proved setup code, are counted
 apart and give way only to one another. When every place for a complete session
-is taken, the code is not used up.
+is taken, the code is not used up. The same holds for an invite, a reset code, a
+first phone and a passkey: the place is asked for before anything changes.
 
 **Codes with 256 random bits are read first, and the right one never waits.**
 A wrong invite or reset code still counts for its address and its name, because

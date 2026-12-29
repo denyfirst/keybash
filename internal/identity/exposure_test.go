@@ -238,7 +238,7 @@ func TestExposedLoginCountsPerSource(t *testing.T) {
 	}
 	l.mu.Lock()
 	counted := false
-	for key := range l.attempts {
+	for key := range l.strangers {
 		counted = counted || strings.HasPrefix(key, "login:probe-new")
 	}
 	l.mu.Unlock()

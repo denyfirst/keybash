@@ -397,6 +397,9 @@ printf '%s\n' 'Update check: off. An administrator can check, or turn on a daily
   '  backup can be restored; with a backup, it opens everything.' \
   '---' \
   "Open ${origin}/login and create the first account with the bootstrap code." \
-  'If it expired: systemctl stop keybash-gateway; then as keybash-gateway run' \
+  'Keep the code until its phone is set up: should you be interrupted, sign in' \
+  'and give it again, within 72 hours.' \
+  'If it expired with no account made: systemctl stop keybash-gateway; then as' \
+  'keybash-gateway run' \
   '  keybash bootstrap-renew --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key' \
   '  and start the service again.'

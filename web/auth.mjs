@@ -71,6 +71,7 @@ form.addEventListener('submit', async event => {
     if (document.hidden) throw new Error('unconfirmed');
     if (response.status === 204) { location.assign(login ? '/' : '/login'); return; }
     $('notice').textContent = response.status === 429 ? 'Too many attempts. Try again in a minute.' :
+      response.status === 409 ? 'You are signed in in too many browsers. Sign out in one of them first.' :
       response.status === 401 ? 'The username or password was not accepted.' :
       response.status === 400 ? 'Check the details. The new password needs at least 15 characters.' : 'The request did not complete. Reload the page.';
   } catch { $('notice').textContent = 'Not confirmed. Reload the page before trying again.'; }
