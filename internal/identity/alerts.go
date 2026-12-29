@@ -42,6 +42,8 @@ type alertState struct {
 	sends    []alertSend     // newest first, at most alertSendsKept
 	failing  map[string]bool // channels, by word, whose last send was not delivered
 	delivery alertDelivery   // see alerts_delivery.go
+	mended   uint64          // moves when the setting is saved or a channel takes a message
+	last     lastWords       // see alerts_last.go
 }
 
 // alertSend is one send as the page lists it.
@@ -96,7 +98,8 @@ func alertOutcome(status alerts.Status, e error) string {
 	return "unavailable"
 }
 
-// noteSendLocked keeps how one send ended.
+// noteSendLocked keeps how one send ended. One that was delivered shows that a
+// channel works again, so what waits for its next try goes now.
 func (l *Lab) noteSendLocked(channel string, test bool, status alerts.Status, e error) {
 	l.alert.sends = slices.Insert(l.alert.sends, 0, alertSend{Time: l.now().UTC().Format(time.RFC3339), Channel: channel, Test: test, Outcome: alertOutcome(status, e)})
 	if len(l.alert.sends) > alertSendsKept {
@@ -106,6 +109,9 @@ func (l *Lab) noteSendLocked(channel string, test bool, status alerts.Status, e 
 		l.alert.failing = map[string]bool{}
 	}
 	l.alert.failing[channel] = e != nil || !status.Delivered()
+	if !l.alert.failing[channel] {
+		l.mendedLocked()
+	}
 }
 
 // setUp reports whether a channel, by word, is set up.
@@ -220,8 +226,12 @@ func addressList(typed string) []string {
 // saveAlertsLocked runs one change of the setting for the administrator of
 // session s and answers: 204 when saved or already so, 400 when the sender
 // would not take it, 409 when the saved mail password is not for it, 428
-// without fresh proof, 503 without a sender or when it cannot be saved. It is
-// called with l.mu held and releases it.
+// without fresh proof, 503 without a sender or when it cannot be saved. Once a
+// channel is set up, what changes the setting needs a proof given for it
+// (/api/reauth/alerts), which the change uses up: whoever took a session just
+// signed in cannot silence the alerts that would tell of them. A channel
+// changed or turned off hears of it (alerts_last.go). It is called with l.mu
+// held and releases it.
 func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, note activityEntry, change func(*alertConfig) error) {
 	if l.readyLocked(id, true) != s {
 		l.mu.Unlock()
@@ -233,9 +243,12 @@ func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, n
 		refuse(w, 503)
 		return
 	}
-	saved, e := l.store.setAlerts(s.owner, note, change)
+	was, saved, e := l.store.setAlerts(s.owner, l.now().Before(s.alertProof), note, change)
 	switch {
 	case e == nil:
+		s.alertProof = time.Time{}
+		l.lastWordLocked(note.Detail["channel"], was, note.Kind == "alerts-channel-off")
+		l.mendedLocked()
 		if saved.any() != l.alert.settings.any() {
 			// The cursor was started or forgotten with the change.
 			l.resetDeliveryLocked()
@@ -248,6 +261,10 @@ func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, n
 			}
 		}
 	case errors.Is(e, errUnchanged):
+	case errors.Is(e, errAlertProof):
+		l.mu.Unlock()
+		refuse(w, http.StatusPreconditionRequired)
+		return
 	case errors.Is(e, errAlertsInvalid):
 		l.mu.Unlock()
 		refuse(w, 400)
@@ -285,7 +302,8 @@ func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, n
 //	                           channel is not set up
 //
 // Every change but a test needs a factor proved within freshProof (428 asks
-// the page for a code) and counts against the administrator's limit. Without
+// the page for a code) and counts against the administrator's limit; once a
+// channel is set up, it needs one proved for it alone. Without
 // the sender, nothing is saved or sent (503). It is called with l.mu held and
 // releases it.
 func (l *Lab) alertsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *session) {
@@ -475,16 +493,7 @@ func (l *Lab) startAlertTest(w http.ResponseWriter, id [32]byte, s *session, wor
 	request := c.request(channel, subject, text)
 	go func() {
 		defer l.background.Done()
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go func() {
-			select {
-			case <-l.stop:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		status, e := send(ctx, request)
+		status, e := l.hand(send, request)
 		l.mu.Lock()
 		l.alert.testing = false
 		l.noteSendLocked(word, true, status, e)

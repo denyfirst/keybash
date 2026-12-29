@@ -696,7 +696,8 @@ on once a channel is set up:
   certificate ends in a month, a week or a day, or has ended, or a new one was
   not taken.
 
-Nothing else is sent: not ordinary sign-ins, sessions, commands or files.
+A change of the alerts themselves is always sent, whatever the switches say.
+Nothing else is: not ordinary sign-ins, sessions, commands or files.
 
 **What a message says:** the kind of event, how many, when, and a link to the
 page that shows it, in fixed sentences. For example:
@@ -713,12 +714,14 @@ name, in the link, and that Keybash runs there. Times are the server's.
 
 **When:**
 - What happens within a minute comes in one message, so an alert arrives a
-  minute or two after the event. At most one message a minute, and 30 an
-  hour; past that, one message says more are waiting, and the rest come when
-  the hour ends.
+  minute or two after the event, and at most one message a minute.
+- A kind that goes on is told five times, a minute apart, then every quarter
+  of an hour; the message says until when more may wait. One kind never holds
+  back another.
 - A message counts as sent when one channel took it. When none did, it is
-  tried again after 1, 5, 15 and 60 minutes, then every hour; alerts more than
-  a day old are dropped.
+  tried again after 1, 5, 15 and 60 minutes, then every hour, and at once
+  when you save a channel or a test arrives; alerts more than a day old are
+  dropped.
 - Alerts start when the first channel is set up: nothing that happened before
   is sent. Keybash resumes where it stopped after a restart; only a stop right
   after a send can send that message twice.
@@ -734,15 +737,23 @@ name, in the link, and that Keybash runs there. Times are the server's.
 - **Send a test** sends a test message on that channel as saved, never what
   a form holds unsaved. One goes at a time, at most one every ten seconds and
   twenty in 24 hours, and the page says how it went.
-- **Turn off** stops that channel and forgets its token or password at once.
+- **Turn off** stops that channel and forgets its token or password. One last
+  message there says that alerts were turned off, so whoever reads it does
+  not take the silence for a quiet day. A channel that is changed says so too,
+  where alerts went until then. If it cannot be reached, Keybash tries three
+  times more within 21 minutes, and keeps the old token or password in memory
+  until then.
 - **Last sends** lists the newest 20, tests included, with what went wrong in
   fixed words. Keybash keeps them in memory: a restart forgets them.
 - A channel whose last send was not delivered marks Alerts in the menu until
   a send on it is delivered, or it is turned off.
 
 Saving a channel, turning one off and turning a group on or off ask for your
-phone if you have not confirmed with it in the last ten minutes, so a stolen
-session can neither send alerts elsewhere nor silence them. Activity records
+phone or a passkey each time, however lately you confirmed something else, so
+a stolen session can neither send alerts elsewhere nor silence them. The
+first channel asks only if you have not confirmed in the last ten minutes. An
+authenticator code works once, so a second change right after the first
+waits for the next one, up to half a minute. Activity records
 each change and each test under Alerts, with who made it and which channel or
 group, never a chat, an address or a secret.
 

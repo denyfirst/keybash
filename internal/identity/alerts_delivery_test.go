@@ -14,12 +14,12 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// waitDelivery waits for a pass of delivery to end.
+// waitDelivery waits for a pass of delivery, and for a last word, to end.
 func waitDelivery(t *testing.T, l *Lab) {
 	t.Helper()
 	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(2 * time.Millisecond) {
 		l.mu.Lock()
-		running := l.alert.delivery.running
+		running := l.alert.delivery.running || l.alert.last.sending
 		l.mu.Unlock()
 		if !running {
 			return
@@ -44,6 +44,15 @@ func deliverAfter(t *testing.T, l *Lab, now *time.Time, d time.Duration) {
 }
 
 func (f *adminLab) deliver(d time.Duration) { f.t.Helper(); deliverAfter(f.t, f.l, &f.now, d) }
+
+// toldOfChanges lets the change just saved be told, and forgets what was sent.
+func (f *adminLab) toldOfChanges(sender *fakeSender) {
+	f.t.Helper()
+	f.deliver(alertGather)
+	sender.mu.Lock()
+	sender.requests = nil
+	sender.mu.Unlock()
+}
 
 // happened records an entry as the gateway would, at the clock's time.
 func (f *adminLab) happened(kind string, detail map[string]string) {
@@ -134,6 +143,10 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 		{"console-account-recovered", map[string]string{"what": "password-phone-admin"}, "console", 1},
 		{"restored", nil, "restored", 1},
 		{"access-requested", map[string]string{"reason": "deploy"}, "request", 1},
+		{"alerts-channel-set", map[string]string{"channel": "mail"}, "alerts-changed", 1},
+		{"alerts-channel-off", map[string]string{"channel": "mail"}, "alerts-changed", 1},
+		{"alerts-groups", map[string]string{"security": "off", "requests": "on", "health": "on"}, "alerts-changed", 1},
+		{"alerts-test", map[string]string{"channel": "mail"}, "", 0},
 		{"backup-failed", map[string]string{"why": "space"}, "backup-failed", 1},
 		{"server-certificate-changed", nil, "server-certificate-changed", 1},
 		{"server-certificate-ended", map[string]string{"until": "1"}, "server-certificate-ended", 1},
@@ -162,7 +175,7 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 	alerting := map[string]bool{"sign-in-refused": true, "passkey-counter": true, "session-ended": true, "person-invited": true, "role-changed": true,
 		"console-account-recovered": true, "restored": true, "access-requested": true, "backup-failed": true, "release-unverified": true, "release-newer": true,
 		"web-certificate-ends": true, "web-certificate-ended": true, "web-certificate-refused": true, "server-certificate-changed": true, "server-certificate-ended": true,
-		"record-limit": true, "record-trimmed": true, "record-broken": true}
+		"record-limit": true, "record-trimmed": true, "record-broken": true, "alerts-channel-set": true, "alerts-channel-off": true, "alerts-groups": true}
 	for kind, keys := range activityKinds {
 		if alerting[kind] {
 			continue
@@ -177,15 +190,16 @@ func TestEachKindMakesItsAlertAndNoOtherEntryDoes(t *testing.T) {
 			}
 		}
 	}
-	// Every kind has its group, sentence and page, and is reached.
+	// Every kind has its sentence and page, and is reached; and its group, but
+	// for the one nobody can turn off.
 	words := map[string]bool{}
 	for _, kind := range alertKinds {
-		if !slices.Contains(alertGroups, kind.group) || kind.sentence == "" || !slices.Contains([]string{"/activity", "/servers", "/requests", "/backups", "/installation"}, kind.page) || words[kind.word] {
+		if slices.Contains(alertGroups, kind.group) == (kind.word == "alerts-changed") || kind.sentence == "" || !slices.Contains([]string{"/activity", "/servers", "/requests", "/backups", "/installation"}, kind.page) || words[kind.word] {
 			t.Errorf("kind %+v", kind)
 		}
 		words[kind.word] = true
 	}
-	if len(words) != 22 {
+	if len(words) != 23 {
 		t.Fatalf("%d kinds", len(words))
 	}
 }
@@ -197,8 +211,9 @@ func TestAlertsAreGatheredAndNameNothing(t *testing.T) {
 	f := adminFixture(t)
 	sender := &fakeSender{}
 	withSender(f, sender)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/mail", goodMail)
+	f.toldOfChanges(sender)
 	alice := mustLookup(t, f.store, "alice")
 	at := f.now
 	// Through the page: alice invites an administrator.
@@ -231,7 +246,7 @@ func TestAlertsAreGatheredAndNameNothing(t *testing.T) {
 			t.Errorf("the message names %q", name)
 		}
 	}
-	if v := alertsOf(t, f.alice); len(v.Sends) != 2 || v.Sends[0].Test || v.Sends[0].Outcome != "sent" || v.Failed {
+	if v := alertsOf(t, f.alice); len(v.Sends) != 4 || v.Sends[0].Test || v.Sends[0].Outcome != "sent" || v.Failed {
 		t.Fatalf("the sends listed: %+v", v.Sends)
 	}
 	if cursorOf(t, f.store) != int64(head(t, f.store)) { // #nosec G115 -- a test's few entries
@@ -253,19 +268,19 @@ func TestAlertsAreGatheredAndNameNothing(t *testing.T) {
 
 	// Both channels off, then one set up again: what was recorded between
 	// alerts nobody.
-	f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}), 204)
-	f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "mail"}), 204)
+	f.setAlert("/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}))
+	f.setAlert("/api/alerts/off", inputJSON(map[string]string{"channel": "mail"}))
 	f.happened("backup-failed", map[string]string{"why": "space"})
 	f.deliver(alertGather)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
 	f.deliver(alertGather)
 	f.deliver(alertGather)
-	if len(sender.sent()) != 4 {
-		t.Fatalf("what happened while no channel was set up alerted: %q", texts(sender, 4))
+	if sent := texts(sender, 4); len(sent) != 2 || !strings.Contains(sent[0], turnedOff) || !strings.Contains(sent[1], turnedOff) {
+		t.Fatalf("what happened while no channel was set up alerted: %q", sent)
 	}
 	f.happened("restored", nil)
 	f.deliver(alertGather)
-	if sent := texts(sender, 4); len(sent) != 1 || !strings.HasPrefix(sent[0], "Keybash (127.0.0.1): a backup was restored. At ") {
+	if sent := texts(sender, 6); len(sent) != 1 || !strings.HasPrefix(sent[0], "Keybash (127.0.0.1): a backup was restored. At ") {
 		t.Fatalf("after setting up again: %q", sent)
 	}
 }
@@ -275,7 +290,7 @@ func TestAtMostOneMessageAMinute(t *testing.T) {
 	f := adminFixture(t)
 	sender := &fakeSender{}
 	withSender(f, sender)
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204) // mail alone
+	f.setAlert("/api/alerts/mail", goodMail) // mail alone
 	f.happened("backup-failed", map[string]string{"why": "space"})
 	f.deliver(alertGather)
 	f.happened("backup-failed", map[string]string{"why": "space"})
@@ -290,41 +305,69 @@ func TestAtMostOneMessageAMinute(t *testing.T) {
 	}
 }
 
-// Thirty messages an hour; then one says more came, and nothing goes until
-// the hour ends, when what waited goes as one.
-func TestTheHourIsBounded(t *testing.T) {
+// Each kind has its own pace: five messages a minute apart, then one every
+// quarter of an hour while it goes on, each with the count since the last and
+// until when more may wait. So a flood of one kind, whoever makes it, holds
+// back no other.
+func TestEachKindHasItsOwnPace(t *testing.T) {
 	f := adminFixture(t)
 	sender := &fakeSender{}
 	withSender(f, sender)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	for range alertsAnHour {
-		f.happened("access-requested", map[string]string{"reason": "x"})
-		f.deliver(alertGather)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	var told []int
+	flood := func(from, to int) {
+		t.Helper()
+		for minute := from; minute <= to; minute++ {
+			before := len(sender.sent())
+			f.happened("access-requested", map[string]string{"reason": "x"})
+			f.deliver(alertGather)
+			if len(sender.sent()) != before {
+				told = append(told, minute)
+			}
+		}
 	}
-	if len(sender.sent()) != alertsAnHour {
-		t.Fatalf("%d messages", len(sender.sent()))
+	flood(1, 40)
+	if !slices.Equal(told, []int{1, 2, 3, 4, 5, 16, 31}) {
+		t.Fatalf("a flood of one kind was told at minutes %v", told)
 	}
-	f.happened("access-requested", map[string]string{"reason": "x"})
+	sent := texts(sender, 0)
+	if strings.Contains(sent[3], "may wait") || !strings.Contains(sent[4], ". More of these may wait until "+clock(f.now.Add(-24*time.Minute), f.now)+".\nOpen: ") || !strings.Contains(sent[5], ": a request for access waits for an answer. 11 since ") {
+		t.Fatalf("the flood's messages: %q", sent)
+	}
+	if cursorOf(t, f.store) >= int64(head(t, f.store)) { // #nosec G115 -- a test's few entries
+		t.Fatal("the cursor moved past what waits")
+	}
+	// Another kind in the middle of it is told in the next minute, with what
+	// waits, and takes nothing from the flood's own pace.
+	f.happened("role-changed", map[string]string{"role": roleAdmin})
 	f.deliver(alertGather)
-	more := "Keybash (127.0.0.1): more alerts this hour. Nothing more is sent until the hour ends.\nOpen: " + origin + "/activity"
-	if sent := texts(sender, alertsAnHour); len(sent) != 1 || sent[0] != more {
-		t.Fatalf("past thirty: %q", sent)
-	}
-	// The rest of the hour: nothing, and the cursor waits.
-	for range 29 {
-		f.happened("access-requested", map[string]string{"reason": "x"})
-		f.deliver(alertGather)
-	}
-	if len(sender.sent()) != alertsAnHour+1 || cursorOf(t, f.store) >= int64(head(t, f.store)) { // #nosec G115 -- a test's few entries
-		t.Fatalf("%d messages before the hour ended", len(sender.sent()))
-	}
-	f.deliver(alertGather) // the hour since the first message ends
-	sent := texts(sender, alertsAnHour+1)
-	if len(sent) != 1 || !strings.HasPrefix(sent[0], "Keybash (127.0.0.1): a request for access waits for an answer. 30 since ") {
-		t.Fatalf("after the hour: %q", sent)
+	if sent = texts(sender, len(told)); len(sent) != 1 || !strings.Contains(sent[0], "Someone became an administrator. At ") || !strings.Contains(sent[0], "A request for access waits for an answer. 9 since ") {
+		t.Fatalf("an administrator made during a flood: %q", sent)
 	}
 	if cursorOf(t, f.store) != int64(head(t, f.store)) { // #nosec G115 -- a test's few entries
-		t.Fatal("the cursor did not move once all was delivered")
+		t.Fatal("the cursor did not move once all was told")
+	}
+	told = nil
+	flood(42, 61)
+	if !slices.Equal(told, []int{46, 61}) {
+		t.Fatalf("after the other kind, the flood was told at minutes %v", told)
+	}
+	// Quiet for as long as it takes, the kind starts again.
+	f.deliver(alertsAtOnce * alertPace)
+	told = nil
+	flood(1, 6)
+	if !slices.Equal(told, []int{1, 2, 3, 4, 5}) {
+		t.Fatalf("after a quiet time, told at minutes %v", told)
+	}
+	// What comes less often than the pace is always told at once.
+	f.deliver(alertsAtOnce * alertPace)
+	before := len(sender.sent())
+	for range 20 {
+		f.happened("access-requested", map[string]string{"reason": "x"})
+		f.deliver(alertPace)
+	}
+	if sent := texts(sender, before); len(sent) != 20 || strings.Contains(strings.Join(sent, ""), "may wait") {
+		t.Fatalf("one every quarter of an hour: %d messages, %q", len(sent), sent[len(sent)-1])
 	}
 }
 
@@ -343,8 +386,8 @@ func TestAMessageIsTriedAgainThenDropped(t *testing.T) {
 		return telegram.send(ctx, r)
 	}
 	f.l.mu.Unlock()
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/mail", goodMail)
 	failed := func() bool {
 		f.l.mu.Lock()
 		defer f.l.mu.Unlock()
@@ -403,15 +446,17 @@ func TestARestartCarriesOnFromTheCursor(t *testing.T) {
 	if cursorOf(t, f.store) != -1 {
 		t.Fatal("a cursor without a channel")
 	}
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
-	if cursorOf(t, f.store) != int64(head(t, f.store))-2 { // #nosec G115 -- a test's few entries
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/mail", goodMail)
+	// At the first channel's own entry: only the second's tells of a change.
+	if cursorOf(t, f.store) != int64(head(t, f.store))-1 { // #nosec G115 -- a test's few entries
 		t.Fatalf("the cursor started at %d, the head is %d", cursorOf(t, f.store), head(t, f.store))
 	}
 	f.deliver(alertGather)
-	if len(sender.sent()) != 0 {
-		t.Fatal("an entry from before the channel alerted")
+	if sent := texts(sender, 0); len(sent) != 2 || !strings.HasPrefix(sent[0], "Keybash (127.0.0.1): where alerts go, or which are sent, was changed. At ") {
+		t.Fatalf("an entry from before the channel alerted: %q", sent)
 	}
+	f.toldOfChanges(sender)
 	sender.answer(alerts.Busy, nil)
 	f.happened("access-requested", map[string]string{"reason": "x"})
 	f.deliver(alertGather)
@@ -447,11 +492,11 @@ func TestARestartCarriesOnFromTheCursor(t *testing.T) {
 	}
 
 	// Off forgets the cursor; set up again, it starts at the newest entry.
-	if _, e := f.store.setAlerts(mustLookup(t, f.store, "alice").ID, activityEntry{Time: now.Unix(), Kind: "alerts-channel-off", Detail: map[string]string{"channel": "telegram"}},
+	if _, _, e := f.store.setAlerts(mustLookup(t, f.store, "alice").ID, true, activityEntry{Time: now.Unix(), Kind: "alerts-channel-off", Detail: map[string]string{"channel": "telegram"}},
 		func(c *alertConfig) error { c.settings.Telegram, c.secrets.Token = nil, ""; return nil }); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := f.store.setAlerts(mustLookup(t, f.store, "alice").ID, activityEntry{Time: now.Unix(), Kind: "alerts-channel-off", Detail: map[string]string{"channel": "mail"}},
+	if _, _, e := f.store.setAlerts(mustLookup(t, f.store, "alice").ID, true, activityEntry{Time: now.Unix(), Kind: "alerts-channel-off", Detail: map[string]string{"channel": "mail"}},
 		func(c *alertConfig) error { c.settings.Mail, c.secrets.Password = nil, ""; return nil }); e != nil {
 		t.Fatal(e)
 	}
@@ -459,14 +504,14 @@ func TestARestartCarriesOnFromTheCursor(t *testing.T) {
 		t.Fatal("a cursor outlived the last channel, or delivery made one")
 	}
 	f.happenedAt(now, activityEntry{Kind: "backup-failed", Detail: map[string]string{"why": "space"}})
-	if _, e := f.store.setAlerts(mustLookup(t, f.store, "alice").ID, activityEntry{Time: now.Unix(), Kind: "alerts-channel-set", Detail: map[string]string{"channel": "telegram"}},
+	if _, _, e := f.store.setAlerts(mustLookup(t, f.store, "alice").ID, true, activityEntry{Time: now.Unix(), Kind: "alerts-channel-set", Detail: map[string]string{"channel": "telegram"}},
 		func(c *alertConfig) error {
 			c.settings.Telegram, c.secrets.Token = &telegramChannel{Chat: testChat}, testToken
 			return nil
 		}); e != nil {
 		t.Fatal(e)
 	}
-	if cursorOf(t, f.store) != int64(head(t, f.store))-1 { // #nosec G115 -- a test's few entries
+	if cursorOf(t, f.store) != int64(head(t, f.store)) { // #nosec G115 -- a test's few entries
 		t.Fatal("the cursor did not start at the newest entry")
 	}
 }
@@ -478,13 +523,14 @@ func TestLateEntriesAndGroupsTurnedOffMakeNoAlert(t *testing.T) {
 	f := adminFixture(t)
 	sender := &fakeSender{}
 	withSender(f, sender)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
 	f.happenedAt(f.now.Add(-alertLate-time.Minute), activityEntry{Kind: "backup-failed", Detail: map[string]string{"why": "space"}})
 	f.deliver(alertGather)
 	if len(sender.sent()) != 0 || cursorOf(t, f.store) != int64(head(t, f.store)) { // #nosec G115 -- a test's few entries
 		t.Fatal("a day-old entry alerted, or was not passed over")
 	}
-	f.alice.expect("POST", "/api/alerts/groups", groupsBody("on", "off", "on"), 204)
+	f.setAlert("/api/alerts/groups", groupsBody("on", "off", "on"))
+	f.toldOfChanges(sender)
 	f.happened("access-requested", map[string]string{"reason": "x"})
 	f.happenedAt(f.now.Add(-alertLate-time.Minute), activityEntry{Kind: "restored"}) // late, beside a fresh one: not counted
 	f.happened("restored", nil)
@@ -496,13 +542,13 @@ func TestLateEntriesAndGroupsTurnedOffMakeNoAlert(t *testing.T) {
 	f.happened("release-unverified", nil)
 	f.deliver(alertGather)
 	f.reprove()
-	f.alice.expect("POST", "/api/alerts/groups", groupsBody("on", "off", "off"), 204)
+	f.setAlert("/api/alerts/groups", groupsBody("on", "off", "off"))
 	sender.answer(alerts.Sent, nil)
 	before := len(sender.sent())
 	for range 10 {
 		f.deliver(alertGather)
 	}
-	if len(sender.sent()) != before || cursorOf(t, f.store) != int64(head(t, f.store)) { // #nosec G115 -- a test's few entries
+	if sent := texts(sender, before); len(sent) != 1 || !strings.HasPrefix(sent[0], "Keybash (127.0.0.1): where alerts go, or which are sent, was changed. At ") || cursorOf(t, f.store) != int64(head(t, f.store)) { // #nosec G115 -- a test's few entries
 		t.Fatal("what waited in a group turned off was still sent")
 	}
 }
@@ -513,24 +559,29 @@ func TestTheLongestMessageFits(t *testing.T) {
 	label := strings.Repeat("a", 63)
 	host := label + "." + label + "." + label + "." + strings.Repeat("b", 61)
 	l := &Lab{origin: "https://" + host + ":65535"}
-	pending := map[string]alertCount{}
+	pending, paces := map[string]alertCount{}, alertPaces{}
 	long := time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)
 	for _, kind := range alertKinds {
 		pending[kind.word] = alertCount{count: 999999999, first: long.Unix(), last: long.Unix()}
+		for range alertsAtOnce {
+			paces.told(kind.word, time.Now())
+		}
 	}
-	subject, text := l.alertMessage(pending, time.Now())
-	if strings.Count(text, "Open: ") != 5 {
-		t.Fatalf("links: %d", strings.Count(text, "Open: "))
+	subject, text := l.alertMessage(pending, paces, time.Now())
+	if strings.Count(text, "Open: ") != 5 || strings.Count(text, "\n\nMore of some of these may wait until ") != 1 {
+		t.Fatalf("the longest message: %q", text)
 	}
 	telegram := alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Text: text}
 	mail := alerts.Request{Channel: alerts.Mail, Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", From: "a@example.com", To: []string{"b@example.com"}, Subject: subject, Text: text}
-	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 22 kinds of alert" {
+	if telegram.Check() != nil || mail.Check() != nil || subject != "Keybash: 23 kinds of alert" {
 		t.Fatalf("the longest message (%d bytes, subject %q) is refused", len(text), subject)
 	}
-	subject, text = l.alertMore()
-	mail.Subject, mail.Text = subject, text
-	if mail.Check() != nil {
-		t.Fatal("the hour's last message is refused")
+	for _, off := range []bool{false, true} {
+		subject, text = l.lastWordText(off, time.Now())
+		mail.Subject, mail.Text = subject, text
+		if mail.Check() != nil {
+			t.Fatal("a last word is refused")
+		}
 	}
 	subject, text = l.testAlert()
 	mail.Subject, mail.Text = subject, text
@@ -553,7 +604,7 @@ func TestTheLongestMessageFits(t *testing.T) {
 func TestTheCursorAndTheReading(t *testing.T) {
 	f := adminFixture(t)
 	withSender(f, &fakeSender{})
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
 	start := head(t, f.store)
 	for i := range 400 {
 		f.happened("command", map[string]string{"line": strings.Repeat("x", 200) + strconv.Itoa(i)})

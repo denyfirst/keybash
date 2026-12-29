@@ -559,7 +559,7 @@ func TestEntriesThatLeftUnreadAlert(t *testing.T) {
 	f := adminFixture(t)
 	sender := &fakeSender{}
 	withSender(f, sender)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
 	lowerBlocks(t, recordMain, 1)
 	fill := func() {
 		line := activityEntry{Kind: "signed-out", Actor: mustLookup(t, f.store, "alice").ID, Time: f.now.Unix(), Detail: map[string]string{"why": "idle"}}

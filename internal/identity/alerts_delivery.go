@@ -24,9 +24,11 @@ const (
 	// alertGather is how often delivery reads Activity: what arrives within
 	// it goes in one message.
 	alertGather = time.Minute
-	// alertsAnHour bounds the messages tried in an hour. Past it, one more
-	// says so, and nothing goes until the hour ends.
-	alertsAnHour = 30
+	// alertsAtOnce and alertPace bound one kind: that many messages for it a
+	// minute apart, then one every alertPace while it goes on. Each kind has
+	// its own bound, so a flood of one never holds back another.
+	alertsAtOnce = 5
+	alertPace    = 15 * time.Minute
 	// alertLate passes over an entry older than it: an alert that late helps
 	// nobody. A message no channel takes is dropped once all it holds is.
 	alertLate = 24 * time.Hour
@@ -45,8 +47,10 @@ var alertRetries = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minut
 type alertKind struct{ word, group, sentence, page string }
 
 // alertKinds are every kind, in the order a message lists them. Kinds that
-// share a page come together, so a message carries each link once.
+// share a page come together, so a message carries each link once. The first is
+// in no group, so nobody turns off hearing that something was turned off.
 var alertKinds = []alertKind{
+	{"alerts-changed", "", "where alerts go, or which are sent, was changed", "/activity"},
 	{"passkeys-only", "security", "the right password of someone who uses passkeys only was refused", "/activity"},
 	{"codes", "security", "five wrong codes or more followed a right password, so someone may know it", "/activity"},
 	{"passkey-copy", "security", "a passkey's counter went back, which suggests a copy", "/activity"},
@@ -124,6 +128,8 @@ func alertOf(e activityEntry) (string, int) {
 		}
 	case "access-requested":
 		return "request", 1
+	case "alerts-channel-set", "alerts-channel-off", "alerts-groups":
+		return "alerts-changed", 1
 	case "server-certificate-changed", "server-certificate-ended", "backup-failed", "release-unverified", "release-newer", "web-certificate-ends", "web-certificate-ended", "web-certificate-refused":
 		return e.Kind, 1
 	}
@@ -150,9 +156,47 @@ type alertDelivery struct {
 	pending    map[string]alertCount
 	retry      time.Time // when a message no channel took may go again
 	failures   int       // how many times in a row it found no channel
-	hour       time.Time // when this hour of messages began
-	tried      int       // messages tried in it
-	more       bool      // the hour's last message, that more came, went
+	paces      alertPaces
+}
+
+// alertPaces holds each kind told lately, with the time its messages are all
+// given back: each one told takes alertPace of it.
+type alertPaces map[string]time.Time
+
+// next is when a message may go for kind word.
+func (p alertPaces) next(word string) time.Time {
+	whole, told := p[word]
+	if !told {
+		return time.Time{}
+	}
+	return whole.Add(-(alertsAtOnce - 1) * alertPace)
+}
+
+// told takes one message for kind word.
+func (p alertPaces) told(word string, now time.Time) {
+	whole := p[word]
+	if whole.Before(now) {
+		whole = now
+	}
+	p[word] = whole.Add(alertPace)
+}
+
+// after is the paces once a message with everything pending is told at now:
+// it goes for the kinds that are due and carries the rest along.
+func (p alertPaces) after(pending map[string]alertCount, now time.Time) (alertPaces, bool) {
+	next, due := alertPaces{}, false
+	for word, whole := range p {
+		if whole.After(now) {
+			next[word] = whole
+		}
+	}
+	for word := range pending {
+		if !now.Before(p.next(word)) {
+			next.told(word, now)
+			due = true
+		}
+	}
+	return next, due
 }
 
 // resetDeliveryLocked forgets where delivery stands, when the first channel
@@ -174,18 +218,26 @@ func (l *Lab) alertsDueLocked() {
 	d.running, d.due = true, l.now().Add(alertGather)
 	pass := *d
 	pass.pending = maps.Clone(d.pending)
-	settings, send, store := l.alert.settings, l.alert.send, l.store
+	settings, send, store, mended := l.alert.settings, l.alert.send, l.store, l.alert.mended
 	l.background.Add(1)
 	go func() {
 		defer l.background.Done()
-		l.deliver(pass, settings, send, store)
+		l.deliver(pass, mended, settings, send, store)
 	}()
 }
 
+// mendedLocked tries what waits again in the next pass, not after its wait: the
+// setting was saved, or a channel took a message.
+func (l *Lab) mendedLocked() {
+	l.alert.mended++
+	l.alert.delivery.retry, l.alert.delivery.failures = time.Time{}, 0
+}
+
 // deliver is one pass: it reads what is new, gathers it, sends when a
-// message is due, and moves the cursor once nothing waits. It is called
-// without l.mu.
-func (l *Lab) deliver(d alertDelivery, settings alertSettings, send func(context.Context, alerts.Request) (alerts.Status, error), store *Store) {
+// message is due, and moves the cursor once nothing waits. mended is l.alert's
+// when it began: a channel mended meanwhile is tried in the next pass. It is
+// called without l.mu.
+func (l *Lab) deliver(d alertDelivery, mended uint64, settings alertSettings, send func(context.Context, alerts.Request) (alerts.Status, error), store *Store) {
 	l.mu.Lock()
 	now := l.now()
 	l.mu.Unlock()
@@ -198,6 +250,9 @@ func (l *Lab) deliver(d alertDelivery, settings alertSettings, send func(context
 			return
 		}
 		d.running, d.due = false, current.due
+		if l.alert.mended != mended {
+			d.retry, d.failures = time.Time{}, 0
+		}
 		*current = d
 	}()
 	if !d.started {
@@ -248,25 +303,13 @@ func (l *Lab) deliver(d alertDelivery, settings alertSettings, send func(context
 			delete(d.pending, word)
 		}
 	}
-	if len(d.pending) > 0 && !now.Before(d.retry) {
-		if now.Sub(d.hour) >= time.Hour {
-			d.hour, d.tried, d.more = now, 0, false
-		}
-		switch {
-		case d.tried < alertsAnHour:
-			d.tried++
-			subject, text := l.alertMessage(d.pending, now)
-			if l.sendAlert(store, send, subject, text) {
-				d.pending, d.failures, d.retry = nil, 0, time.Time{}
-			} else {
-				d.retry = now.Add(alertRetries[min(d.failures, len(alertRetries)-1)])
-				d.failures++
-			}
-		case !d.more:
-			// Once, and never again: what waits goes when the hour ends.
-			d.more = true
-			subject, text := l.alertMore()
-			l.sendAlert(store, send, subject, text)
+	if paces, due := d.paces.after(d.pending, now); due && !now.Before(d.retry) {
+		subject, text := l.alertMessage(d.pending, paces, now)
+		if l.sendAlert(store, send, subject, text) {
+			d.pending, d.paces, d.failures, d.retry = nil, paces, 0, time.Time{}
+		} else {
+			d.retry = now.Add(alertRetries[min(d.failures, len(alertRetries)-1)])
+			d.failures++
 		}
 	}
 	if len(d.pending) == 0 && d.read > d.saved && store.moveAlertCursor(d.read) == nil {
@@ -286,16 +329,7 @@ func (l *Lab) sendAlert(store *Store, send func(context.Context, alerts.Request)
 		if !c.settings.setUp(word) {
 			continue
 		}
-		ctx, cancel := context.WithCancel(context.Background())
-		go func() {
-			select {
-			case <-l.stop:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		status, err := send(ctx, c.request(alertChannels[word], subject, text))
-		cancel()
+		status, err := l.hand(send, c.request(alertChannels[word], subject, text))
 		l.mu.Lock()
 		l.noteSendLocked(word, false, status, err)
 		l.mu.Unlock()
@@ -328,12 +362,14 @@ func alertTime(at, now time.Time) string {
 
 // alertMessage is the subject and text of a message for what was gathered:
 // for each kind, its sentence, how many and since when; for each page, one
-// link. It is never longer than the sender takes: every sentence once and
-// five links fit whatever this copy's name.
-func (l *Lab) alertMessage(pending map[string]alertCount, now time.Time) (string, string) {
+// link; and until when more may wait, as paces has it once this is told. It is
+// never longer than the sender takes: every sentence once and five links fit
+// whatever this copy's name.
+func (l *Lab) alertMessage(pending map[string]alertCount, paces alertPaces, now time.Time) (string, string) {
 	head := l.alertHead()
 	var gathered []alertKind
 	var whens []string
+	var until time.Time
 	for _, kind := range alertKinds {
 		c, ok := pending[kind.word]
 		if !ok {
@@ -343,11 +379,21 @@ func (l *Lab) alertMessage(pending map[string]alertCount, now time.Time) (string
 		if c.count > 1 {
 			when = strconv.Itoa(c.count) + " since " + alertTime(time.Unix(c.first, 0), now)
 		}
+		if next := paces.next(kind.word); next.After(until) {
+			until = next
+		}
 		gathered, whens = append(gathered, kind), append(whens, when)
+	}
+	wait := ""
+	if until.Sub(now) > alertGather {
+		wait = " may wait until " + alertTime(until, now) + "."
 	}
 	if len(gathered) == 1 {
 		kind := gathered[0]
-		return alertSubject(head, kind.sentence), head + ": " + kind.sentence + ". " + whens[0] + ".\nOpen: " + l.origin + kind.page
+		if wait != "" {
+			wait = " More of these" + wait
+		}
+		return alertSubject(head, kind.sentence), head + ": " + kind.sentence + ". " + whens[0] + "." + wait + "\nOpen: " + l.origin + kind.page
 	}
 	about := strconv.Itoa(len(gathered)) + " kinds of alert"
 	var b strings.Builder
@@ -361,12 +407,8 @@ func (l *Lab) alertMessage(pending map[string]alertCount, now time.Time) (string
 			b.WriteString("\nOpen: " + l.origin + kind.page)
 		}
 	}
+	if wait != "" {
+		b.WriteString("\n\nMore of some of these" + wait)
+	}
 	return alertSubject(head, about), b.String()
-}
-
-// alertMore is the hour's last message: more came, and Activity holds it.
-func (l *Lab) alertMore() (string, string) {
-	head := l.alertHead()
-	return alertSubject(head, "more alerts this hour"),
-		head + ": more alerts this hour. Nothing more is sent until the hour ends.\nOpen: " + l.origin + "/activity"
 }

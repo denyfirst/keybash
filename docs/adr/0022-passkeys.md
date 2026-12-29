@@ -262,7 +262,7 @@ copy reached by its address refuses every one of them, and `/api/setup` and
 | `POST /api/passkey/sign-in/options` | nothing: a challenge in a cookie of its own |
 | `POST /api/passkey/sign-in` | that challenge |
 | `GET /api/passkeys` | a ready session |
-| `POST /api/reauth/passkey/options`, `POST /api/reauth/passkey` | a ready session |
+| `POST /api/reauth/passkey/options`, `POST /api/reauth/passkey`, and since 29 December `POST /api/reauth/passkey/alerts` for a change of the alerts (ADR 0024) | a ready session |
 | `POST /api/passkeys/options`, `POST /api/passkeys`, `POST /api/passkeys/remove` | a factor proved within ten minutes |
 
 Choices made while building them:

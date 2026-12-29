@@ -45,9 +45,9 @@ const (
 // The bounds of a request. Each is checked by the gateway before it sends
 // and by the sender before it connects.
 const (
-	// MaxText is under Telegram's 4096 characters, so a message is never
-	// cut there.
-	MaxText       = 4000
+	// MaxText is, in bytes, the characters Telegram takes in one message, so
+	// none is cut there.
+	MaxText       = 4096
 	MaxSubject    = 200
 	MaxRecipients = 10
 	MaxSecret     = 256 // a mail username or password

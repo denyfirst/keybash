@@ -750,14 +750,14 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		l.remoteHTTP(w, r, id, s)
 		return
 	}
-	if r.URL.Path == "/api/reauth" && r.Method == "POST" {
+	if (r.URL.Path == "/api/reauth" || r.URL.Path == "/api/reauth/alerts") && r.Method == "POST" {
 		l.mu.Unlock()
 		fields, ok := readFields(w, r, 1024, "code")
 		if !ok {
 			refuse(w, 400)
 			return
 		}
-		e := l.stepUp(r.Context(), id, fields["code"])
+		e := l.stepUp(r.Context(), id, fields["code"], r.URL.Path == "/api/reauth/alerts")
 		clear(fields)
 		if e != nil {
 			identityError(w, e)
