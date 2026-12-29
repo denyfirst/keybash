@@ -1077,7 +1077,7 @@ fi
 fresh_mutant
 mutate 'test ! -e "${path}" && test ! -L "${path}" ||' 'true ||'
 mutate 'test ! -e "/etc/systemd/system/${unit}" ||' 'true ||'
-mutate 'if printf' 'if false && printf'
+mutate 'if printf '\''%s\n'\'' "${inventory}"' 'if false && printf '\''%s\n'\'' "${inventory}"'
 mutate 'if getent passwd "${account}" >/dev/null || getent group "${account}" >/dev/null; then' 'if false; then'
 install_ok scripts/install.sh
 if ! on_terminal "${work}/again.out" "${work}/again.err" sudo -n sh "${work}/mutant.sh" ${base} && grep -q '^install refused: .* already exists' "${work}/again.err"; then
