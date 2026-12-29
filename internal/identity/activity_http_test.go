@@ -221,6 +221,7 @@ func TestActivityGoesOnPastADamagedBlock(t *testing.T) {
 	if c := check(t, f.store); !c.Broken {
 		t.Fatal("a damaged block went unnoticed")
 	}
+	f.l.checkRecord(t.Context(), true)
 	if page := readActivityPage(t, f.alice, ""); !page.Broken {
 		t.Fatal("the page does not say the record broke")
 	}

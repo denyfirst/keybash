@@ -109,10 +109,22 @@ keystrokes, the clipboard, names typed that are not an account.
   store's metadata, which is itself authenticated. A removed, reordered or
   changed entry or block breaks its part's chain, and so does one moved from
   another part.
-- **Checked.** The chains are checked whole at every start and in every backup.
-  A break does not stop Keybash, which would let damage to the file stop it:
-  the Activity page says so in red, with where it broke, and the record goes
-  on from its head.
+- **Checked.** The chains are followed whole at every start, once a day while
+  Keybash runs, and in every backup. The Activity page goes on from where the
+  last check came to, at most every ten minutes. A break does not stop
+  Keybash, which would let damage to the file stop it: the Activity page says
+  so in red, with where it broke, and the record goes on from its head.
+- **Told, not only shown** (since 29 December 2026). A page helps only whoever
+  opens it. So whatever finds a break writes an entry, `record-broken`, which
+  alerts administrators, and a line in the gateway's journal. A break stays
+  until the entries around it leave, so it is told once, also over restarts;
+  what is taken out later is told again. The commands `keybash backup` and
+  `keybash restore` say it too, when no damage to the file explains it.
+- **Nobody waits for the check.** A full record takes a second or two to
+  follow, more on a slow disk. It is followed 16 blocks at a time, each time
+  in a short read of its own, and never with the gateway's lock held: keys,
+  clicks and changes go on. After a start the Activity page waits up to 8 seconds for the
+  first answer, and says that it cannot be shown yet rather than that all is well.
 - **Fail closed.** An entry is written in the same transaction as the change
   it records, so there is no change without its entry. A sign-in or a session
   whose entry cannot be written does not happen.
@@ -141,6 +153,22 @@ keystrokes, the clipboard, names typed that are not an account.
   Refused sign-ins are grouped, and have a part of their own: someone who
   cannot sign in, from however many addresses, pushes nothing out but older
   refusals.
+- **A wrong clock erases nothing much** (since 29 December 2026). The server's
+  clock says what is older than a year, and a clock can be wrong: a machine
+  that starts without the time, or one told a wrong time. So what is too old
+  leaves a little at a time.
+  - Once a day, by the clock and by how long Keybash has run: at most one block
+    in 64 of what the part may hold. That is still more than comes in a day to
+    a record that keeps a year.
+  - After the clock went a week further than Keybash ran, in either direction,
+    nothing leaves for its age until Keybash has run for a day more. A start
+    compares the clock with the newest entry.
+  - What a wrong clock wrote keeps the wrong time.
+- **Refused sign-ins cost few writes** (since 29 December 2026). The first
+  refusal of an address and account is written at once, up to eight in a
+  second. The others, and every ten minutes' count, wait for the next second
+  and go in together, 32 to a write. What the store does not take is kept and
+  tried again after a minute, and all of it is written at a stop.
 - **Leaving too soon.** When entries less than 30 days old leave to make room,
   the entry says that, at most once a week, and alerts administrators (ADR
   0024). Older refusals leaving are no alert. So do entries that left before
@@ -279,7 +307,11 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - a Files operation in the record whatever becomes of the page, the link, the
   worker or Keybash itself while the server works on it;
 - the chain refusing a changed, removed, reordered or replayed entry or block,
-  and a moved head;
+  and a moved head; each told once, wherever it is found, and a whole record
+  told of nowhere; the check in steps finding what the check at once finds,
+  and holding up nobody;
+- a clock a year ahead for a second, a day and from a start on, small steps of
+  it, and many restarts, none of which empties the record;
 - refused sign-ins grouped, unknown names never written;
 - the limits: block size, count, age, and the entry that says what left;
 - one person doing as much as they can, and strangers from many addresses,
@@ -301,7 +333,10 @@ Following `ENGINEERING.md`, with sabotage both ways:
   its head consistently. The record makes a change outside Keybash visible;
   it cannot make one impossible.
 - **Rolling the whole file back** to an earlier copy is not detected (KB-05).
-- **The server's clock** dates every entry.
+- **The server's clock** dates every entry. One that stays wrong is believed
+  after a day, a little each day.
+- **A machine that never runs for a day** at a time, and is off for more than
+  a week each time, keeps entries longer than a year.
 - **Addresses** are as Keybash sees them: an IPv4 address or an IPv6 /64,
   and none on a gateway that serves only itself.
 - **Grouped refusals** count attempts; they do not list each one.

@@ -115,6 +115,9 @@ func TestADamagedPageStopsOnlyWhatNeedsIt(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &page) != nil || !page.Broken || page.More != "" || len(page.Entries) != 2 || page.Entries[0].Kind != "backup-failed" || page.Entries[0].Detail["why"] != "store-file" {
 		t.Fatalf("recorded %s", w.Body)
 	}
+	if notes := brokenNotes(t, f.store); len(notes) != 1 || notes[0].Detail["of"] != "work" {
+		t.Fatalf("told: %+v", notes)
+	}
 	// What meets the page is refused, and only that; a write takes itself back.
 	if f.store.update(func(tx *bolt.Tx) error {
 		return tx.Bucket(recordWork.bucket).ForEach(func(_, _ []byte) error { return nil })
@@ -161,7 +164,7 @@ func TestADamagedPageStopsOnlyWhatNeedsIt(t *testing.T) {
 	if now := partBlocks(t, f.store, recordWork); now <= before+2 {
 		t.Fatalf("%d blocks of the part, %d before", now, before)
 	}
-	if said := journal.all(); strings.Count(said, "the database file is damaged (") != 1 || strings.Count(said, "\n") != 1 || !strings.Contains(said, "BACKUP-RESTORE.md") {
+	if said := journal.all(); strings.Count(said, "the database file is damaged (") != 1 || strings.Count(said, "the activity record is not whole from entry ") != 1 || strings.Count(said, "\n") != 2 || !strings.Contains(said, "BACKUP-RESTORE.md") {
 		t.Fatalf("the journal says %q", said)
 	}
 }

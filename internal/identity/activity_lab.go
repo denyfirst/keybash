@@ -19,13 +19,29 @@ import (
 const (
 	refusalWindow  = 10 * time.Minute
 	maxRefusalKeys = 4096
+	// Every write holds l.mu, which everybody's keys and clicks need. So at
+	// most refusalsAtOnce first refusals are each written at once in a second,
+	// and the others together within the next ones, refusalsTogether in one
+	// write.
+	refusalsAtOnce   = 8
+	refusalsTogether = 32
+	refusalsRetry    = time.Minute // after a write the store did not take
 )
 
 type refusalKey struct{ owner, source, step string }
 
 type refusalCount struct {
 	since time.Time
-	count int // refusals since the first, not yet written
+	count int  // refusals not yet written
+	first bool // the first is one of them
+}
+
+// refusalPace is how many first refusals were written in the current second,
+// and when the store is asked again after it took none.
+type refusalPace struct {
+	second time.Time
+	wrote  int
+	retry  time.Time
 }
 
 // refusedLocked counts one refused sign-in. owner is the account's ID, or
@@ -49,8 +65,14 @@ func (l *Lab) refusedLocked(owner, source, step string) {
 		}
 	}
 	now := l.now()
+	if now.Sub(l.refused.second).Abs() >= time.Second {
+		l.refused.second, l.refused.wrote = now, 0
+	}
+	if l.refused.wrote++; l.refused.wrote > refusalsAtOnce || l.store.record(now, refusalEntry(key, 1, now)) != nil {
+		l.refusals[key] = &refusalCount{since: now, count: 1, first: true}
+		return
+	}
 	l.refusals[key] = &refusalCount{since: now}
-	_ = l.store.record(now, refusalEntry(key, 1, now))
 }
 
 func refusalEntry(key refusalKey, count int, now time.Time) activityEntry {
@@ -58,21 +80,48 @@ func refusalEntry(key refusalKey, count int, now time.Time) activityEntry {
 		Detail: map[string]string{"count": strconv.Itoa(count), "step": key.step}}
 }
 
-// flushRefusalsLocked writes every group whose ten minutes are over, or every
-// group at all when the gateway stops.
+// flushRefusalsLocked writes groups whose ten minutes are over and first
+// refusals that wait, some of them, or every group when the gateway stops. What
+// the store does not take stays, and it is asked again.
 func (l *Lab) flushRefusalsLocked(all bool) {
 	if l.store == nil {
 		return
 	}
 	now := l.now()
-	for key, c := range l.refusals {
-		if !all && now.Sub(c.since) < refusalWindow {
-			continue
+	if wait := l.refused.retry.Sub(now); !all && wait > 0 && wait <= refusalsRetry {
+		return
+	}
+	for {
+		var keys []refusalKey
+		var entries []activityEntry
+		for key, c := range l.refusals {
+			over := all || now.Sub(c.since).Abs() >= refusalWindow
+			if over && c.count == 0 {
+				delete(l.refusals, key)
+			} else if over || c.first {
+				keys, entries = append(keys, key), append(entries, refusalEntry(key, c.count, now))
+			}
+			if len(keys) == refusalsTogether {
+				break
+			}
 		}
-		if c.count > 0 {
-			_ = l.store.record(now, refusalEntry(key, c.count, now))
+		if len(keys) == 0 {
+			return
 		}
-		delete(l.refusals, key)
+		if l.store.record(now, entries...) != nil {
+			l.refused.retry = now.Add(refusalsRetry)
+			return
+		}
+		for _, key := range keys {
+			if c := l.refusals[key]; all || now.Sub(c.since).Abs() >= refusalWindow {
+				delete(l.refusals, key)
+			} else {
+				c.count, c.first = 0, false
+			}
+		}
+		if !all {
+			return
+		}
 	}
 }
 

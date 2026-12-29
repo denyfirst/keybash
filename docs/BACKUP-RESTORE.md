@@ -152,6 +152,9 @@ sudo journalctl -u keybash-gateway --since=-7d | grep 'keybash: '
 ```
 
 - **the database file is damaged:** a page of it does not read.
+- **the activity record is not whole:** entries were taken out or changed
+  outside Keybash, or a page of the file does not read, which the first line
+  then says too. When it does not, find out who could write the file.
 - **the disk does not take the database's last state:** nothing can be changed
   until it does. Nothing is lost yet: look at the disk first, and at the room
   left on it. Keybash goes on by itself once the disk takes a write.
@@ -236,6 +239,11 @@ and a year of copies that never came would cost far more:
 
 Each copy's entry in Activity, the Backups page and the command say how many
 there were.
+
+The command also says when the activity record is not whole from some entry on,
+and nothing that does not read explains it: entries were then taken out or
+changed outside Keybash. The copy is made or restored all the same, and
+whoever administers the server should find out what happened.
 
 A backup taken by an earlier version still restores. Its personal keys,
 passwords and connections and its shared credentials are read past and

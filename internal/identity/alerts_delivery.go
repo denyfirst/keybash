@@ -56,6 +56,7 @@ var alertKinds = []alertKind{
 	{"console", "security", "an account was recovered on the server's console", "/activity"},
 	{"restored", "security", "a backup was restored", "/activity"},
 	{"record-limit", "security", "one person did more than Activity keeps of one person: the rest is only counted, or refused", "/activity"},
+	{"record-broken", "security", "Activity is not whole: entries were taken out or changed outside Keybash, or a page of its file does not read", "/activity"},
 	{"record-young", "security", "Activity is full: entries less than 30 days old are leaving it", "/activity"},
 	{"record-missed", "security", "entries left Activity before they were read for alerts", "/activity"},
 	{"not-started", "health", "a session did not start because of a fault in Keybash itself", "/activity"},
@@ -115,7 +116,7 @@ func alertOf(e activityEntry) (string, int) {
 		}
 	case "console-account-recovered":
 		return "console", 1
-	case "restored", "record-limit":
+	case "restored", "record-limit", "record-broken":
 		return e.Kind, 1
 	case "record-trimmed":
 		if e.Detail["young"] != "" {

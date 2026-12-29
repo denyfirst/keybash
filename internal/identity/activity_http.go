@@ -5,9 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
-
-	bolt "go.etcd.io/bbolt"
 )
 
 // activityGroups are what the Activity page filters by: plain groups of the
@@ -26,7 +23,7 @@ var activityGroups = map[string][]string{
 	"sessions":    {"session-started", "session-ended", "session-stopped"},
 	"commands":    {"command", "commands-not-shown"},
 	"files":       {"file-downloaded", "file-uploaded", "file-replaced", "folder-made", "renamed", "file-deleted", "folder-deleted", "files-not-listed"},
-	"console":     {"console-account-added", "console-account-recovered", "console-setup-code", "console-two-admins-off", "restored", "record-trimmed", "record-limit"},
+	"console":     {"console-account-added", "console-account-recovered", "console-setup-code", "console-two-admins-off", "restored", "record-trimmed", "record-limit", "record-broken"},
 	"updates":     {"updates-daily", "release-unverified", "release-newer"},
 	"certificate": {"web-certificate-taken", "web-certificate-refused", "web-certificate-ends", "web-certificate-ended", "web-certificate-undone", "web-certificate-asked", "web-certificate-dropped", "web-certificate-replaced"},
 	"backups":     {"backup-made", "backup-failed", "backup-downloaded", "backups-changed"},
@@ -42,10 +39,6 @@ var activityTabs = map[string][]string{
 	"keybash":     {"console", "certificate", "updates", "backups", "alerts"},
 }
 
-// The whole chain is checked when Keybash starts and, when the Activity page
-// asks, at most this often: walking it reads every block.
-const activityRecheck = 10 * time.Minute
-
 type activityName struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -58,19 +51,6 @@ type activityPage struct {
 	At      string          `json:"at,omitempty"` // where the chain stopped following, when broken
 	People  []activityName  `json:"people"`
 	Servers []activityName  `json:"servers"`
-}
-
-// checkedActivityLocked is the chain's state, walked again when the last
-// walk is older than activityRecheck.
-func (l *Lab) checkedActivityLocked() activityCheck {
-	if l.activityChecked.IsZero() || l.now().Sub(l.activityChecked) >= activityRecheck {
-		var check activityCheck
-		if l.store.view(func(tx *bolt.Tx) error { check = l.store.checkActivity(tx); return nil }) != nil {
-			check = activityCheck{Broken: true}
-		}
-		l.activity, l.activityChecked = check, l.now()
-	}
-	return l.activity
 }
 
 // activityHTTP answers POST /api/activity: a page of the record, newest
@@ -87,7 +67,6 @@ func (l *Lab) activityHTTP(w http.ResponseWriter, r *http.Request, s *session) {
 		identityError(w, errLimited)
 		return
 	}
-	check := l.checkedActivityLocked()
 	l.mu.Unlock()
 	fields, ok := readFields(w, r, 1024, "before", "person", "server", "what", "from", "to")
 	if !ok {
@@ -125,6 +104,11 @@ func (l *Lab) activityHTTP(w http.ResponseWriter, r *http.Request, s *session) {
 				filter.Kinds[kind] = true
 			}
 		}
+	}
+	check, e := l.recordChecked(r.Context())
+	if e != nil {
+		refuse(w, 503)
+		return
 	}
 	entries, more, e := l.store.readActivity(before, 50, filter)
 	if e != nil {

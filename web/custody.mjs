@@ -310,6 +310,11 @@ function errorMessage(error) {
   if (error.status === 400) return 'That input was not accepted. Check the name and the password.';
   return 'That did not go through. Check your connection and reload the page.';
 }
+// A page asked for while another still loads, or while something is being
+// done, shows as soon as that has ended: the last one asked for. Other clicks
+// do not wait.
+let nextPage = null;
+function move(action) { if (busy) nextPage = action; else void run(action); }
 async function run(action) {
   if (busy) return;
   busy = true; notice('');
@@ -318,6 +323,8 @@ async function run(action) {
   document.body.dataset.busy = '';
   try { await action(); } catch (error) { notice(errorMessage(error)); }
   finally { busy = false; delete document.body.dataset.busy; buttons.forEach(el => { el.disabled = false; }); }
+  const next = nextPage; nextPage = null;
+  if (next && document.body.dataset.stage === 'ready') void run(next);
 }
 function bind(id, action) {
   $(id)?.addEventListener('submit', event => { event.preventDefault(); void run(action); });
@@ -2813,7 +2820,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed', 'server-certificate-changed', 'server-certificate-ended',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
-  'file-deleted', 'folder-deleted', 'files-not-listed', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed', 'record-limit',
+  'file-deleted', 'folder-deleted', 'files-not-listed', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed', 'record-limit', 'record-broken',
   'updates-daily', 'release-unverified', 'release-newer', 'web-certificate-taken', 'web-certificate-refused', 'web-certificate-ends', 'web-certificate-ended', 'web-certificate-undone', 'web-certificate-asked', 'web-certificate-dropped', 'web-certificate-replaced', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
@@ -3000,6 +3007,7 @@ function sentence(e, oneServer = false) {
     }
     case 'record-limit': return d.of === 'work' ? [who, ' filled their share of this record: what they do on servers is counted, not listed, until there is room again'] :
       [who, ' filled their share of this record: their changes and new sessions are refused until there is room again'];
+    case 'record-broken': return [`Keybash found that this record is not whole: what was written ${{ work: 'about files and command lines ', refused: 'about refused sign-ins ' }[d.of] ?? ''}from number ${d.from ?? '?'} on does not follow what came before. Entries were taken out or changed outside Keybash, or a page of its file does not read`];
     case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
     case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
     case 'release-newer': return ['The daily update check found a newer signed release, ', { code: d.release ?? '' }];
@@ -4310,9 +4318,9 @@ document.addEventListener('click', event => {
   const url = new URL(link.href, location.href);
   if (url.origin !== location.origin || document.body.dataset.stage !== 'ready') return;
   event.preventDefault(); setMenu(false);
-  void run(() => go(url.pathname));
+  move(() => go(url.pathname));
 });
-window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { showPage(true); inUse(); void run(loadPage); } });
+window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { showPage(true); inUse(); move(loadPage); } });
 // The person opened a page, which starts the fifteen minutes again. Pages say
 // so themselves: a page load needs the cookie alone, so it counts for nothing
 // (ADR 0032), and neither do the questions pages ask on their own. A session

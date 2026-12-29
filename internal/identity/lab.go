@@ -97,23 +97,22 @@ type Lab struct {
 	proofs       map[string]*window           // wrong passwords typed per server account, by its ID; see proofLeftLocked
 	asks         map[string]*window           // requests for access sent per person, by their ID; see asksLeftLocked
 	refusals     map[refusalKey]*refusalCount // refused sign-ins waiting to be recorded
+	refused      refusalPace
 	// Files operations whose entry the store did not take yet, and when it is
 	// asked again; see filesLog.
 	filesOwed  []owedFile
 	filesRetry time.Time
 	// Passkey sign-in challenges waiting, by their cookie's ID (ADR 0022).
 	passkeySignIns map[[32]byte]passkeyWaiting
-	// The activity record's chain as last walked, and when (activityHTTP).
-	activity        activityCheck
-	activityChecked time.Time
-	derive          chan struct{}
-	queue           chan struct{} // strangers who wait for derive; see strangerSlot
-	now             func() time.Time
-	closed          bool
-	stop, done      chan struct{}
-	store           *Store
-	remote          *remoteConfig
-	sources         []netip.Prefix // nil: loopback clients only
+	record         recordState // whether the activity record's chains hold
+	derive         chan struct{}
+	queue          chan struct{} // strangers who wait for derive; see strangerSlot
+	now            func() time.Time
+	closed         bool
+	stop, done     chan struct{}
+	store          *Store
+	remote         *remoteConfig
+	sources        []netip.Prefix // nil: loopback clients only
 	// The gate that says who each request is from, and what each of them has
 	// open; see BehindGate. The zero address and nil: none.
 	gate   netip.Addr
@@ -205,7 +204,7 @@ func originHost(origin string, exposed bool) (string, bool) {
 
 func NewLab(origin string, accounts []Account, options ...Option) (*Lab, error) {
 	l := &Lab{origin: origin, accounts: make(map[string]*account), sessions: make(map[[32]byte]*session), attempts: make(map[string]*window), strangers: make(map[string]*window), refusals: make(map[refusalKey]*refusalCount), passkeySignIns: make(map[[32]byte]passkeyWaiting),
-		derive: make(chan struct{}, 2), queue: make(chan struct{}, maxStrangersWaiting), now: time.Now, stop: make(chan struct{}), done: make(chan struct{})}
+		record: recordState{turn: make(chan struct{}, 1)}, derive: make(chan struct{}, 2), queue: make(chan struct{}, maxStrangersWaiting), now: time.Now, stop: make(chan struct{}), done: make(chan struct{})}
 	for _, option := range options {
 		if option == nil || option(l) != nil {
 			return nil, errRefused
@@ -269,6 +268,7 @@ func (l *Lab) everySecondLocked() {
 	// Requests nobody answered in time expire (ADR 0019).
 	l.requestsDueLocked()
 	l.scheduledBackupLocked()
+	l.recordDueLocked()
 	// Keybash's own certificate: a new one is taken, an old one told of (ADR 0037).
 	l.certificateDueLocked()
 	// Alerts from what Activity recorded (ADR 0024).

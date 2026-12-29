@@ -1,7 +1,9 @@
 package identity
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"runtime/debug"
@@ -123,6 +125,11 @@ func (l *Lab) startBackupLocked(by *session) bool {
 			// Its memory goes back at once, not when the gateway next needs some.
 			debug.FreeOSMemory()
 		}
+		var why backupWhy
+		if made.broken || errors.As(e, &why) && strings.HasPrefix(string(why), string(whyStore)) {
+			// Told now, not at the next daily check.
+			l.checkRecord(context.Background(), true)
+		}
 		l.finishBackup(made, e)
 	}()
 	return true
@@ -136,6 +143,7 @@ const largeCopy = 8 << 20
 type madeCopy struct {
 	backupCopy
 	blocks, looks int
+	broken        bool // a chain of the record does not hold
 }
 
 // backupOnce makes a checked copy under a temporary name, records it, gives
@@ -150,7 +158,7 @@ func (s *Store) backupOnce(now time.Time, keep int, note activityEntry) (madeCop
 	var made madeCopy
 	var old []string
 	if e == nil {
-		made = madeCopy{pending.copy, pending.blocks, pending.looks}
+		made = madeCopy{pending.copy, pending.blocks, pending.looks, pending.broken}
 		copies, le := s.listCopies(now)
 		switch {
 		case le != nil:

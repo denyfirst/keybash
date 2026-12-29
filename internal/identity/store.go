@@ -49,7 +49,11 @@ type storeMeta struct {
 	ActivityWork    *activityHead `json:",omitempty"`
 	ActivityRefused *activityHead `json:",omitempty"`
 	ActivityYoung   int64         `json:",omitempty"`
-	MAC             []byte
+	// ActivityAged is when a block last left for its age (mayAge), and
+	// ActivityBreaks what was said of each part's chain (tellBreaks).
+	ActivityAged   int64          `json:",omitempty"`
+	ActivityBreaks []recordBreaks `json:",omitempty"`
+	MAC            []byte
 }
 
 // Store uses an exclusive, fsynced bbolt file. Only authenticated encrypted
@@ -85,6 +89,7 @@ type Store struct {
 	rooms      map[roomKey]*personRoom
 	trimmedAll time.Time
 	limited    *activityEntry
+	recordClock
 	// Tests only (ADR 0015): the free space a copy sees, a change to a copy
 	// between writing it and reading it back (nil: the disk's own), a look
 	// at the folder just before a copy's entry is written, and a gateway
@@ -408,7 +413,8 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 		_ = r.Close()
 		return nil, errRefused
 	}
-	s := &Store{root: r}
+	began := time.Now()
+	s := &Store{root: r, recordClock: recordClock{running: func() time.Duration { return time.Since(began) }}}
 	var opened *os.File
 	ok := false
 	defer func() {

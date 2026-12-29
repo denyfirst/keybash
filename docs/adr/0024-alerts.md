@@ -519,6 +519,7 @@ on every channel set up.
   | one person did more than Activity keeps of one person (since 29 December, ADR 0012) | Security | `record-limit` | Activity |
   | Activity is full, and entries less than 30 days old are leaving it (since 29 December, ADR 0012) | Security | `record-trimmed` with `young` | Activity |
   | entries left Activity before they were read for alerts (since 29 December) | Security | none: seen from the first entry's number | Activity |
+  | Activity is not whole: entries were taken out or changed outside Keybash, or do not read (since 29 December, ADR 0012) | Security | `record-broken` | Activity |
   | a request for access waits for an answer | Requests | `access-requested` | Requests |
   | a backup failed | Health | `backup-failed` | Backups |
   | a release list did not verify with the release key | Health | `release-unverified` | Installation |

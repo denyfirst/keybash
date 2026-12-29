@@ -3,7 +3,6 @@ package identity
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -196,9 +195,11 @@ var activityKinds = map[string][]string{
 	"restored":                  nil,
 	// Old entries left a part of the record ("of": work or refused, else the
 	// main one), "young" when that was too soon; and a person whose entries
-	// took all the room one person has ("of": work or changes).
+	// took all the room one person has ("of": work or changes). And a part whose
+	// chain does not hold ("of" as for the first), "from" which number on.
 	"record-trimmed": {"count", "until", "of", "young"},
 	"record-limit":   {"of"},
+	"record-broken":  {"from", "of"},
 	// The update check (ADR 0013): the daily check turned on or off, a
 	// release list that did not verify with the release key, and a newer
 	// signed release the daily check found (ADR 0024), by its name.
@@ -342,18 +343,38 @@ func (s *Store) appendEntries(tx *bolt.Tx, now time.Time, paid bool, entries []a
 	if len(entries) == 0 {
 		return nil
 	}
-	// A part nothing is written to still loses what is too old, once an hour.
+	s.clockSeen(tx, now)
+	// What is too old is looked for once an hour, in every part, also in one
+	// nothing is written to.
 	all := now.Sub(s.trimmedAll).Abs() >= time.Hour
+	age, any := false, false
+	if all {
+		var e error
+		if age, e = s.mayAge(tx, now); e != nil {
+			return e
+		}
+	}
 	for _, part := range activityParts {
 		if !all && !slices.ContainsFunc(entries, func(e activityEntry) bool { return partOf(e) == part }) {
 			continue
 		}
-		if e := s.trimActivity(tx, part, now); e != nil {
+		old := 0
+		if age {
+			old = max(1, int(part.blocks/ageShare)) // #nosec G115 -- a few hundred at most
+		}
+		aged, e := s.trimActivity(tx, part, now, old)
+		if e != nil {
 			return e
 		}
+		any = any || aged
 	}
 	if all {
 		s.trimmedAll = now
+	}
+	if any {
+		if e := s.agedNow(tx, now); e != nil {
+			return e
+		}
 	}
 	for _, entry := range entries {
 		if e := s.chainEntry(tx, partOf(entry), s.named(tx, entry, now), now, paid); e != nil {
@@ -488,8 +509,12 @@ func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry,
 	// new one starts after it: the check then shows the break, and Keybash
 	// stays usable instead of refusing every change, sign-ins included.
 	n, revision, block := uint64(1), uint64(1), activityBlock{First: entry.Seq}
-	if last, _ := b.Cursor().Last(); last != nil {
-		n = binary.BigEndian.Uint64(last)
+	last, e := s.edge(b, true)
+	if e != nil {
+		return e
+	}
+	if last != 0 {
+		n = last
 		current, r, err := s.readBlock(b, part, n)
 		if used, _ := json.Marshal(current); err == nil && len(used)+len(size)+1 <= activityBlockBytes {
 			block, revision = current, r+1
@@ -516,139 +541,90 @@ func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry,
 }
 
 // trimActivity removes the oldest whole blocks of part while it is over its
-// size or holds entries older than the record keeps, and records what left.
-// While a page of the part does not read, nothing leaves it: taking a block
-// out can need the pages beside it, and the write this is part of, perhaps a
-// sign-in, would be refused with it.
-func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time) error {
+// size, and at most old of them that hold only entries older than the record
+// keeps; it records what left, and reports whether any left for its age. While
+// a page of the part does not read, nothing leaves it: taking a block out can
+// need the pages beside it, and the write this is part of, perhaps a sign-in,
+// would be refused with it.
+func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time, old int) (aged bool, e error) {
 	b := tx.Bucket(part.bucket)
 	if b == nil {
-		return nil
+		return false, nil
 	}
-	removed, until, forRoom, reads := 0, int64(0), false, false
+	removed, until, forRoom := 0, int64(0), false
+	blocks, before := uint64(0), uint64(0) // how many there are, once counted, and the first one taken out
 	for {
 		first, e := s.edge(b, false)
 		last, le := s.edge(b, true)
 		// The last block always stays: it holds the head.
-		if e != nil || le != nil || first == last {
+		if e != nil || le != nil || first == last || blocks != 0 && first == before {
 			break
 		}
-		// Blocks are numbered one after another, so the first and last say how many.
-		blocks := last - first + 1
 		block, _, e := s.readBlock(b, part, first)
 		var newest activityEntry
 		if e == nil {
 			newest = block.Entries[len(block.Entries)-1]
 		}
+		tooOld := e == nil && old > 0 && now.Sub(time.Unix(newest.Time, 0)) > activityKeep
+		// Blocks are numbered one after another, so the first and the last say
+		// how many there are at most. One wrong bit in a number would make that
+		// far too many, so they are counted before any leaves.
+		if blocks == 0 {
+			if last > first && last-first < part.blocks && !tooOld {
+				break
+			}
+			if s.guard(func() error { return b.ForEach(func(_, _ []byte) error { blocks++; return nil }) }) != nil {
+				break
+			}
+		}
 		// An oldest block that does not read stays while the part has room,
 		// and leaves when it is over its size, so the part never grows past
 		// it; the check shows the break either way.
-		if blocks <= part.blocks && (e != nil || now.Sub(time.Unix(newest.Time, 0)) <= activityKeep) {
+		over := blocks > part.blocks
+		if !over && !tooOld {
 			break
 		}
-		if !reads && s.guard(func() error { return b.ForEach(func(_, _ []byte) error { return nil }) }) != nil {
-			break
-		}
-		reads = true
 		if e == nil {
 			m, e := s.meta(tx)
 			if e != nil {
-				return e
+				return false, e
 			}
 			h := m.head(part)
 			h.First, h.Anchor = newest.Seq+1, newest.MAC
 			m.setHead(part, h)
 			if e = s.putMeta(tx, m); e != nil {
-				return e
+				return false, e
 			}
-			removed, until, forRoom = removed+len(block.Entries), newest.Time, forRoom || blocks > part.blocks
+			removed, until, forRoom = removed+len(block.Entries), newest.Time, forRoom || over
+		}
+		if !over {
+			old, aged = old-1, true
 		}
 		if b.Delete(blockKey(first)) != nil {
-			return errRefused
+			return false, errRefused
 		}
+		blocks, before = blocks-1, first
 	}
 	if removed == 0 {
-		return nil
+		return aged, nil
 	}
 	m, e := s.meta(tx)
 	if e != nil {
-		return e
+		return false, e
 	}
 	// The entry stays in the part it is about: a flood there writes nothing
 	// into another.
 	note := trimmed(&m, part, removed, until, forRoom, now)
 	if e = s.putMeta(tx, m); e != nil {
-		return e
+		return false, e
 	}
-	return s.chainEntry(tx, part, note, now, true)
+	return aged, s.chainEntry(tx, part, note, now, true)
 }
 
 // record writes entries in their own transaction: for what changes nothing
 // else in the store (a sign-out, a session's start and end, a file moved).
 func (s *Store) record(now time.Time, entries ...activityEntry) error {
 	return s.updateWhy(func(tx *bolt.Tx) error { return s.appendActivity(tx, now, entries...) })
-}
-
-// activityCheck is the result of walking the whole chain.
-type activityCheck struct {
-	Entries uint64
-	Broken  bool
-	At      uint64 // the first entry that does not follow, when broken
-}
-
-// checkActivity walks each part of the record from where it starts to its
-// head: every entry must follow the one before it, every block its
-// predecessor, and the last entry must be the head the metadata names.
-func (s *Store) checkActivity(tx *bolt.Tx) activityCheck {
-	m, e := s.meta(tx)
-	if e != nil {
-		return activityCheck{Broken: true}
-	}
-	var all activityCheck
-	for _, part := range activityParts {
-		check := s.checkPart(tx, part, m.head(part), m.ActivityNext)
-		all.Entries += check.Entries
-		if check.Broken && (!all.Broken || check.At < all.At) {
-			all.Broken, all.At = true, check.At
-		}
-	}
-	return all
-}
-
-func (s *Store) checkPart(tx *bolt.Tx, part *activityPart, h activityHead, end uint64) activityCheck {
-	// next is the lowest number the next entry can have: the parts are
-	// numbered together, so each skips what the others hold.
-	next, previous := max(h.First, 1), h.Anchor
-	check := activityCheck{}
-	broken := func() activityCheck { check.Broken, check.At = true, next; return check }
-	b := tx.Bucket(part.bucket)
-	if b == nil {
-		if h.MAC != nil {
-			return broken()
-		}
-		return check
-	}
-	c := b.Cursor()
-	for k, _ := c.First(); k != nil; k, _ = c.Next() {
-		if len(k) != 8 {
-			return broken()
-		}
-		block, _, err := s.readBlock(b, part, binary.BigEndian.Uint64(k))
-		if err != nil || block.First != block.Entries[0].Seq {
-			return broken()
-		}
-		for _, entry := range block.Entries {
-			if entry.Seq < next || entry.Seq >= end || !entry.valid() || subtle.ConstantTimeCompare(entry.MAC, s.chain(part, previous, entry)) != 1 {
-				return broken()
-			}
-			previous, next = entry.MAC, entry.Seq+1
-			check.Entries++
-		}
-	}
-	if !hmac.Equal(previous, h.MAC) {
-		return broken()
-	}
-	return check
 }
 
 // activityFilter narrows a page of the record.

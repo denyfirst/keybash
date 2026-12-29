@@ -49,11 +49,16 @@ func told(messages io.Writer, e, refused error) error {
 	return errTold
 }
 
-// passed says what did not read in a copy that was made or restored all the
-// same.
+// passed says what did not read, or does not hold, in a copy that was made or
+// restored all the same.
 func passed(output io.Writer, summary identity.BackupSummary) error {
 	if summary.DamagedBlocks > 0 {
 		if _, e := fmt.Fprintf(output, "Blocks of the activity record that do not read, and were copied as they are: %d. Check this server's disk.\n", summary.DamagedBlocks); e != nil {
+			return e
+		}
+	}
+	if summary.ActivityTaken > 0 {
+		if _, e := fmt.Fprintf(output, "The activity record is not whole from entry %d on: entries were taken out or changed outside Keybash. Whoever administers this server should find out what happened.\n", summary.ActivityFrom); e != nil {
 			return e
 		}
 	}

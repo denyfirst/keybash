@@ -283,6 +283,7 @@ type pendingCopy struct {
 	// How many blocks of the activity record went into it as they are, and
 	// how many looks were left out, because they do not read.
 	blocks, looks int
+	broken        bool // a chain of the record does not hold
 }
 
 // prepareCopy writes one copy, made now, under a temporary name, and reads
@@ -340,7 +341,7 @@ func (s *Store) prepareCopy(now time.Time) (*pendingCopy, error) {
 		return nil, whyCheck
 	}
 	return &pendingCopy{r: r, temp: temp, created: created, copy: backupCopy{Name: copyName(now), Made: now.UTC().Truncate(time.Second), Size: size},
-		blocks: summary.DamagedBlocks, looks: summary.DamagedLooks}, nil
+		blocks: summary.DamagedBlocks, looks: summary.DamagedLooks, broken: summary.ActivityBroken}, nil
 }
 
 // keep gives a checked copy its own name. A link never replaces a copy that
