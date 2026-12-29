@@ -252,6 +252,148 @@ func TestATriedPairIsKeptOrUndone(t *testing.T) {
 	}
 }
 
+// The way back from a pair that only the browser of whoever gave it takes: the
+// server's own files, right all along, are written again as they are.
+func TestTheServersOwnFilesWrittenAgainAreNewer(t *testing.T) {
+	cert, key := issue(t, p256(t), nil)
+	other, otherKey := issue(t, p256(t), func(c *x509.Certificate) { c.DNSNames = []string{"vault.lan"} })
+	for name, way := range map[string]func(f files){
+		"both copied over themselves": func(f files) { f.again(noon.Add(time.Hour)) },
+		"one of them touched": func(f files) {
+			if os.Chtimes(f.cert, noon, noon) != nil {
+				t.Fatal("not touched")
+			}
+		},
+		"the other one touched": func(f files) {
+			if os.Chtimes(f.key, noon, noon) != nil {
+				t.Fatal("not touched")
+			}
+		},
+		"an older time than before": func(f files) { f.again(noon.Add(-1000 * day)) },
+	} {
+		f, c, journal := put(t, cert, key), &clock{noon}, &bytes.Buffer{}
+		f.again(noon.Add(-time.Hour))
+		k := open(t, f, c, journal)
+		page := newPair(t, noon.Add(100*day))
+		kept := &Kept{Pair: page, Files: k.Files()}
+		if _, ok := k.Try(page); !ok {
+			t.Fatal("not tried")
+		}
+		k.Keep(kept.Files)
+		for range 3 {
+			if k.Look() != (Change{}) || shownBy(t, k) != page.Certificate {
+				t.Fatalf("%s: files nobody wrote took the pair's place", name)
+			}
+		}
+		// The same at a start, before and after.
+		start := func(want string) {
+			t.Helper()
+			again, problem := Open(f.cert, f.key, "keybash.lan", kept, c.read, journal)
+			if problem != None {
+				t.Fatal(problem)
+			}
+			if again.Look() != (Change{}) || shownBy(t, again) != want {
+				t.Fatalf("%s: a start shows another one", name)
+			}
+		}
+		start(page.Certificate)
+		way(f)
+		start(cert)
+		if k.Look() != (Change{Taken: true}) || shownBy(t, k) != cert {
+			t.Fatalf("%s: they were not taken", name)
+		}
+		if state, _ := k.State(); state.Page || k.Look() != (Change{}) {
+			t.Fatalf("%s: the pair from the page is not over", name)
+		}
+	}
+
+	// Wrong files written again are told of once each time, and not taken.
+	f, c := put(t, cert, key), &clock{noon}
+	k := open(t, f, c, &bytes.Buffer{})
+	f.write(f.cert, other)
+	f.write(f.key, otherKey)
+	f.again(noon)
+	page := newPair(t, noon.Add(100*day))
+	files := k.Files()
+	if _, ok := k.Try(page); !ok {
+		t.Fatal("not tried")
+	}
+	k.Keep(files)
+	for range 2 {
+		if k.Look() != (Change{}) {
+			t.Fatal("files from before the pair were told of")
+		}
+	}
+	f.again(noon.Add(time.Hour))
+	if k.Look() != (Change{}) || k.Look() != (Change{Refused: OtherName}) || k.Look() != (Change{}) || shownBy(t, k) != page.Certificate {
+		t.Fatal("wrong files written again were not told of once, or taken")
+	}
+	// Files that hold something else are newer whatever their time says, and
+	// one that cannot be read is not the same as one that was not there.
+	f.write(f.cert, cert)
+	f.write(f.key, key)
+	f.again(noon)
+	if k.Look() != (Change{Taken: true}) || shownBy(t, k) != cert {
+		t.Fatal("other files of the same time were not taken")
+	}
+	if os.Remove(f.key) != nil {
+		t.Fatal("not removed")
+	}
+	files = k.Files()
+	if _, ok := k.Try(page); !ok {
+		t.Fatal("not tried")
+	}
+	k.Keep(files)
+	f.write(f.cert, strings.Repeat("a", maxFile+1))
+	if k.Look() != (Change{}) || k.Look() != (Change{Refused: Garbled}) || shownBy(t, k) != page.Certificate {
+		t.Fatal("a file that came later and does not read was not told of")
+	}
+}
+
+// Once a pair from a page has ended, right files beside it are what browsers
+// take, whenever they were put there. Before that they wait.
+func TestAnEndedPairFromAPageGivesWayToTheFiles(t *testing.T) {
+	cert, key := issue(t, p256(t), func(c *x509.Certificate) { c.NotAfter = noon.Add(60 * day) })
+	f, c := put(t, cert, key), &clock{noon}
+	k := open(t, f, c, &bytes.Buffer{})
+	page := newPair(t, noon.Add(30*day))
+	files := k.Files()
+	if _, ok := k.Try(page); !ok {
+		t.Fatal("not tried")
+	}
+	k.Keep(files)
+	c.now = noon.Add(30*day - time.Second)
+	if k.Look() != (Change{}) || shownBy(t, k) != page.Certificate {
+		t.Fatal("the files took its place before its end")
+	}
+	c.now = noon.Add(30 * day)
+	if k.Look() != (Change{Taken: true}) || shownBy(t, k) != cert {
+		t.Fatal("the files did not take its place at its end")
+	}
+
+	// Files that have ended too, or are gone, are no way out.
+	page = newPair(t, noon.Add(40*day))
+	files = k.Files()
+	if _, ok := k.Try(page); !ok {
+		t.Fatal("not tried")
+	}
+	k.Keep(files)
+	c.now = noon.Add(61 * day)
+	quiet := func(what string) {
+		t.Helper()
+		for range 2 {
+			if k.Look() != (Change{}) || shownBy(t, k) != page.Certificate {
+				t.Fatal(what + " took its place, or were told of")
+			}
+		}
+	}
+	quiet("files that have ended")
+	if os.Remove(f.key) != nil {
+		t.Fatal("not removed")
+	}
+	quiet("missing files")
+}
+
 // Of the files and a pair kept from a page, the one put there last is shown,
 // unless it is not right and the other is.
 func TestWhatKeybashStartsWithBesideAKeptPair(t *testing.T) {

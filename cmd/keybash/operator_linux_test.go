@@ -301,6 +301,11 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 	stop(child, wait, "took the new certificate an administrator gave on the page\n")
 
 	// Files that are wrong, or gone, stop neither an upgrade nor a start now.
+	ownCertificate, certificateRead := os.ReadFile(certPath)
+	ownKey, keyRead := os.ReadFile(tlsKey)
+	if certificateRead != nil || keyRead != nil {
+		t.Fatal("fixture TLS files unreadable")
+	}
 	if os.WriteFile(certPath, []byte("?"), 0644) != nil || os.Remove(tlsKey) != nil { // #nosec G306 -- public fixture certificate.
 		t.Fatal("fixture TLS files failed")
 	}
@@ -329,6 +334,37 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 		}
 	}
 	stop(again, waitAgain, "")
+
+	// The server's own files written again are the way back from it (INSTALL.md).
+	if os.WriteFile(certPath, ownCertificate, 0644) != nil || os.WriteFile(tlsKey, ownKey, 0600) != nil || os.Chown(tlsKey, 65533, 65533) != nil { // #nosec G306 -- public fixture certificate.
+		t.Fatal("fixture TLS files failed")
+	}
+	diagnostics = &lockedBuffer{}
+	back := command(args...)
+	back.Stdout, back.Stderr = diagnostics, diagnostics
+	if back.Start() != nil {
+		t.Fatal("fixture CLI start failed")
+	}
+	waitBack := make(chan error, 1)
+	go func() { waitBack <- back.Wait() }()
+	defer func() { _ = back.Process.Kill() }()
+	for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		dialer := &tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}}
+		if connection, err := dialer.DialContext(ctx, "tcp", address); err == nil {
+			_ = connection.Close()
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("the server's own files did not come back")
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		if _, err := os.Lstat(beside); os.IsNotExist(err) {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("the certificate from the page still stands beside the database")
+		}
+	}
+	stop(back, waitBack, "")
 }
 
 // certifyReplacement asks for a certificate on the page, answers as an

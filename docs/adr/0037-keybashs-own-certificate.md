@@ -88,8 +88,10 @@ less than a second.
 
 **The last one put there is used,** on the page or in the files. Keybash keeps
 the pair from the page in its database, with a digest of what the files held
-at that moment. Files that hold something else later are newer: they are
-taken, and the pair from the page is forgotten with its key. At a start, one
+at that moment and of when each was last written. Files that hold something
+else later, or were written again as they are, are newer: they are taken, and
+the pair from the page is forgotten with its key. So are files that are right
+once the pair from the page has ended. At a start, one
 that is right goes before one that is not, so files that are wrong or gone do
 not stop a Keybash that has a pair from the page. Nor do they stop its
 upgrade: the certificate, without its key, stands beside the database, where
@@ -112,8 +114,9 @@ which way, and that one did not stay.
   browsers take could do that without giving it to Keybash.
 - An administrator whose own browser knows an authority that other devices do
   not can still put a certificate in place that those refuse. The page says to
-  look from another device. Root undoes it by copying the right files: they
-  are newer, and are taken within two minutes.
+  look from another device. Root undoes it by copying the right files, or with
+  `touch` when they are there already: they are newer, and are taken within
+  two minutes.
 - Only the sign-in that gave the certificate can keep it, and only over a
   connection that was shown it. Another administrator's page cannot, nor can a
   connection from before.
@@ -158,6 +161,10 @@ nothing inside a terminal, a desktop or a file transfer changes.
   `TestTheCertificateIsForAdministrators`,
   `TestThePageKnowsEveryReasonACertificateIsRefused`; in a browser,
   `TestBrowserOwnCertificate`.
+- The way back from a certificate that locks others out, and what is shown once
+  the page's has ended: `TestTheServersOwnFilesWrittenAgainAreNewer`,
+  `TestAnEndedPairFromAPageGivesWayToTheFiles`,
+  `TestTheServersOwnFilesAreTheWayBack`.
 - A request and its answer, a pair in any order, a trial kept and undone, and
   what Keybash starts with beside every state of the files:
   `TestARequestIsForWhatPeopleOpen`, `TestWhatAPersonGivesBecomesAPair`,
@@ -179,13 +186,18 @@ nothing inside a terminal, a desktop or a file transfer changes.
   answer given with it.
 - `TestOperatorCatalogCLIUnprivilegedTLS` does it with the installed program
   under its own account, then breaks both files: the upgrade's check and the
-  next start go by the certificate from the page.
+  next start go by the certificate from the page. It writes both again as they
+  were, and the start after shows the server's own.
 - On an installed host, `scripts/install-lab.sh` puts files there that the
   gateway's account may not read, then lets it: the first are refused in
   words, the second are served by the same process.
 
 ## Considered
 
+- **A command that forgets the pair from the page:** one more thing to know in
+  the hour when nobody gets in. Writing the files again is what people try.
+- **Going by when the files' place was last changed, not their contents:** some
+  backup programs change that every night, and would take the page's pair away.
 - **Reading the files for each new connection:** a file half copied, or gone,
   would be what a visitor meets.
 - **A signal, or `systemctl reload`:** one more step to forget, and it says

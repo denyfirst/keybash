@@ -447,6 +447,31 @@ func TestNewerFilesTakeThePagesPlace(t *testing.T) {
 	}
 }
 
+// An administrator locked everybody else out with a certificate that only
+// their own browser takes. Root writes the server's files again, as they are.
+func TestTheServersOwnFilesAreTheWayBack(t *testing.T) {
+	f := certificateFixture(t, 90*aDay, 60*aDay)
+	f.after(0)
+	own := f.shown()
+	certificate, key := ownPair(t, f.now.Add(-time.Hour), f.now.Add(200*aDay))
+	f.give(certificate, key)
+	now, _ := f.connect()
+	f.keep(now, 200)
+	if f.after(time.Minute); f.shown() != certificate || f.record().Pair == nil {
+		t.Fatal("the pair from the page did not stay")
+	}
+	touched := time.Now().Add(-aDay)
+	if os.Chtimes(f.files.cert, touched, touched) != nil {
+		t.Fatal("not touched")
+	}
+	if f.after(time.Minute); f.shown() != own || f.card().Page || f.record() != (webCertificateRecord{}) || f.beside() != "" {
+		t.Fatal("the server's own files were not taken")
+	}
+	if got := f.said(); got != "replaced 4800h own by alice, taken 1440h" {
+		t.Fatalf("Activity says %q", got)
+	}
+}
+
 // What waited to be written of an older pair takes no newer one with it.
 func TestAnOlderPairsEndTakesNoNewerOne(t *testing.T) {
 	f := certificateFixture(t, 90*aDay, 60*aDay)

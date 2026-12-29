@@ -128,43 +128,51 @@ type held struct {
 	leaf    *x509.Certificate
 	problem Problem  // why there is no pair
 	print   [32]byte // of the contents, or of why they could not be read
+	put     [32]byte // of that and of when the files were written
 }
 
-func readFile(name string) ([]byte, Problem) {
+// readFile is what a file holds and when it was last written.
+func readFile(name string) ([]byte, time.Time, Problem) {
 	f, e := os.Open(name) // #nosec G304 -- the two paths the server's administrator gave Keybash.
 	switch {
 	case errors.Is(e, fs.ErrPermission):
-		return nil, Closed
+		return nil, time.Time{}, Closed
 	case e != nil:
-		return nil, Missing
+		return nil, time.Time{}, Missing
 	}
 	defer func() { _ = f.Close() }()
-	if info, e := f.Stat(); e != nil || !info.Mode().IsRegular() {
-		return nil, Garbled
+	info, e := f.Stat()
+	if e != nil || !info.Mode().IsRegular() {
+		return nil, time.Time{}, Garbled
 	}
 	b, e := io.ReadAll(io.LimitReader(f, maxFile+1))
 	if e != nil || len(b) > maxFile {
 		clear(b)
-		return nil, Garbled
+		return nil, time.Time{}, Garbled
 	}
-	return b, None
+	return b, info.ModTime(), None
 }
 
 func readPair(certFile, keyFile string) held {
-	cert, problem := readFile(certFile)
-	if problem != None {
-		return held{problem: problem, print: sha256.Sum256([]byte("certificate " + problem))}
+	none := func(which string, problem Problem) held {
+		print := sha256.Sum256([]byte(which + string(problem)))
+		return held{problem: problem, print: print, put: print}
 	}
-	key, problem := readFile(keyFile)
+	cert, certAt, problem := readFile(certFile)
+	if problem != None {
+		return none("certificate ", problem)
+	}
+	key, keyAt, problem := readFile(keyFile)
 	defer clear(key)
 	if problem != None {
-		return held{problem: problem, print: sha256.Sum256([]byte("key " + problem))}
+		return none("key ", problem)
 	}
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "pair %d ", len(cert))
 	_, _ = h.Write(cert)
 	_, _ = h.Write(key)
 	out := held{print: [32]byte(h.Sum(nil))}
+	out.put = sha256.Sum256(fmt.Appendf(nil, "%x %d %d", out.print, certAt.UnixNano(), keyAt.UnixNano()))
 	out.pair, out.leaf, out.problem = parsePair(cert, key)
 	return out
 }
@@ -266,7 +274,7 @@ func Check(certFile, keyFile, host string, now time.Time) Problem {
 // CheckPage says the same of the certificate alone that an administrator gave
 // on a page, as the gateway leaves it beside its database: its key is in there.
 func CheckPage(certFile, host string, now time.Time) Problem {
-	text, problem := readFile(certFile)
+	text, _, problem := readFile(certFile)
 	if problem != None {
 		return problem
 	}
@@ -312,7 +320,8 @@ type Keeper struct {
 	shown                   atomic.Pointer[shown]
 
 	mu      sync.Mutex // one look at a time; it guards what follows
-	used    [32]byte   // what the files held when the pair in use was taken
+	used    [32]byte   // what the files held when their pair was taken into use
+	beside  [32]byte   // what they held, written when, as a page's pair was kept
 	doubt   [32]byte   // what they held at the last look, when that was not taken
 	told    [32]byte   // what they held when a refusal was last told
 	refused Problem    // why what they hold now is not taken
@@ -327,7 +336,7 @@ func Open(certFile, keyFile, host string, kept *Kept, now func() time.Time, jour
 	if !h.problem.Serves() {
 		return nil, h.problem
 	}
-	k := &Keeper{certFile: certFile, keyFile: keyFile, host: host, now: now, journal: journal, used: h.print}
+	k := &Keeper{certFile: certFile, keyFile: keyFile, host: host, now: now, journal: journal, used: h.print, beside: h.put}
 	first := show(h, host)
 	first.state.Page = page
 	k.shown.Store(first)
@@ -385,16 +394,19 @@ func (k *Keeper) take(h held) Change {
 	if k.before != nil {
 		return Change{} // one is being tried: the files wait
 	}
-	if k.shown.Load().state.Page && h.problem == Missing {
-		// Nobody needs the files while a pair from a page is in use.
-		h.print = k.used
-	}
-	if h.print == k.used {
-		k.doubt, k.told, k.refused = [32]byte{}, [32]byte{}, None
-		return Change{}
-	}
 	if h.problem == None {
 		h.problem = check(h.leaf, k.host, k.now())
+	}
+	same := h.print == k.used
+	if now := k.shown.Load().state; now.Page {
+		// Files written again are newer than a page's pair, whatever they hold.
+		// Nobody needs them while it is in use, and once it has ended they are
+		// what is left.
+		same = h.problem == Missing || h.put == k.beside && (h.problem != None || k.now().Before(now.NotAfter))
+	}
+	if same {
+		k.doubt, k.told, k.refused = [32]byte{}, [32]byte{}, None
+		return Change{}
 	}
 	if h.problem == None {
 		k.shown.Store(show(h, k.host))

@@ -304,6 +304,15 @@ browsers judge it. With one an administrator gave it on Installation it starts w
 If the certificate has ended already, the same steps bring Keybash back: they
 need only the server's console or SSH.
 
+**When a certificate given on Installation keeps people out,** go back to the
+one on the server. If its files are still right, mark them as written now:
+
+```sh
+sudo touch /etc/keybash/tls/cert.pem /etc/keybash/tls/key.pem
+```
+
+Within two minutes Keybash uses them again and forgets the other one.
+
 ### When something renews it for you
 
 Have it copy the new files the same way. With certbot, for the name

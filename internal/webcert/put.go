@@ -58,7 +58,8 @@ func (p Pair) Until() time.Time {
 }
 
 // Kept is a pair put in place on a page, with what the server's files held at
-// that moment (Keeper.Files): files that hold something else are newer.
+// that moment and when they were written (Keeper.Files): files that hold
+// something else, or were written again since, are newer.
 type Kept struct {
 	Pair  Pair   `json:"pair"`
 	Files string `json:"files"`
@@ -264,10 +265,11 @@ func (k *Keeper) Fresh(ctx context.Context) bool {
 	return ok && at.Load() != nil && at.Load() == k.shown.Load()
 }
 
-// Files is a word for what the server's files hold now.
+// Files is a word for what the server's files hold now, and when they were
+// written.
 func (k *Keeper) Files() string {
 	h := readPair(k.certFile, k.keyFile)
-	return hex.EncodeToString(h.print[:])
+	return hex.EncodeToString(h.put[:])
 }
 
 // Try shows browsers a pair from now on, until Keep or Undo. It refuses while
@@ -285,18 +287,18 @@ func (k *Keeper) Try(p Pair) (State, bool) {
 	return next.state, true
 }
 
-// Keep ends a trial with the pair that was tried in use. files is what the
-// server's files held when it was put in place.
+// Keep ends a trial with the pair that was tried in use. files is what Files
+// said when it was put in place.
 func (k *Keeper) Keep(files string) {
 	k.mu.Lock()
 	kept := k.before != nil
 	if kept {
-		k.before, k.used = nil, filesWord(files)
+		k.before, k.beside = nil, filesWord(files)
 		k.doubt, k.told, k.refused = [32]byte{}, [32]byte{}, None
 	}
 	k.mu.Unlock()
 	if kept {
-		k.say("took the new certificate an administrator gave on the page; it ends on %s. Open sessions stay.", k.shown.Load().state.NotAfter.UTC().Format("2006-01-02 15:04 MST"))
+		k.say("took the new certificate an administrator gave on the page; it ends on %s. Open sessions stay. To go back to the server's own files, write them again (touch).", k.shown.Load().state.NotAfter.UTC().Format("2006-01-02 15:04 MST"))
 	}
 }
 
@@ -338,9 +340,9 @@ func start(files held, kept *Kept, host string, now time.Time) (chosen held, pag
 		return files, false
 	}
 	given := grade(loadPair(kept.Pair))
-	given.print = filesWord(kept.Files)
+	given.put = filesWord(kept.Files)
 	newest, other, pageFirst := given, files, true
-	if files.print != given.print {
+	if files.put != given.put {
 		newest, other, pageFirst = files, given, false
 	}
 	switch {
