@@ -240,17 +240,26 @@ func TestStrangersLeaveAKnownBrowserItsPasskeyChallenge(t *testing.T) {
 	f.client("192.168.1.99:5000").signInOptions()
 }
 
-// takePlaces takes every place for a complete sign-in, as other people's, and
-// returns what gives one back.
+// takePlaces takes every place for a complete sign-in, as somebody else's, and
+// returns what gives one back. The gateway ends the sessions of an account that
+// is not there once a second, so there is one.
 func takePlaces(t *testing.T, l *Lab) (free func()) {
 	t.Helper()
+	if _, e := l.store.lookup("filler"); e != nil {
+		if _, e := l.store.CreateAccount("filler", bobPassword); e != nil {
+			t.Fatal("fixture account failed")
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now, first := l.now(), [32]byte{0xAB}
 	for i := 0; l.roomAfterLocked("", nil); i++ {
 		id := [32]byte{0xAB, byte(i)}
 		c, cancel := context.WithCancelCause(context.Background())
-		l.sessions[id] = &session{username: fmt.Sprint("filler-", i/maxOwnSessions), stage: "ready", created: now, last: now, ctx: c, cancel: cancel}
+		l.sessions[id] = &session{username: "filler", stage: "ready", created: now, last: now, ctx: c, cancel: cancel}
+	}
+	if !l.refreshLocked("filler") || l.roomAfterLocked("", nil) {
+		t.Fatal("the places were given back at once")
 	}
 	return func() {
 		l.mu.Lock()
