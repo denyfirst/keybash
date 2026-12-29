@@ -75,6 +75,8 @@ var proxyRefusals = map[byte]string{
 	62: "proxy internal",
 	63: "dynamic channel message too large",
 	64: "fast-path update too large",
+	65: "logon information",
+	66: "redirection to another server",
 }
 
 // refusedSetup is the proxy's answer to a setup frame it cannot read: Keybash's

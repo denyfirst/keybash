@@ -34,3 +34,6 @@ ironrdp-dvc = { git = "https://github.com/Devolutions/IronRDP.git", rev = "de18d
 ironrdp-displaycontrol = { git = "https://github.com/Devolutions/IronRDP.git", rev = "de18d6d59a6f13f2d0f56f8ddd92bf0f4a6fc680" }
 ironrdp-graphics = { git = "https://github.com/Devolutions/IronRDP.git", rev = "de18d6d59a6f13f2d0f56f8ddd92bf0f4a6fc680" }
 ironrdp-cliprdr = { git = "https://github.com/Devolutions/IronRDP.git", rev = "de18d6d59a6f13f2d0f56f8ddd92bf0f4a6fc680" }
+# Makes the keys of the test servers in src/pin.rs, each time anew: the same
+# ring rustls has already.
+ring = "0.17"

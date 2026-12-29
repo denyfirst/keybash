@@ -100,6 +100,26 @@ The proxy relays both ways and checks what it passes on
   browser asked for. Only the I/O and user channels, `drdynvc` and, when the
   account allows the clipboard, `cliprdr` carry data; the browser may join no
   other.
+- Every channel has a number of its own. A message meets the rules of the
+  channel whose number it has, so Windows may give no number twice, and names
+  the user channel once: not the I/O channel's, nor one of the browser's
+  channels', nor another one later.
+- What Windows says on the I/O and user channels passes as it came, but for
+  three things (`rdp-proxy/src/share.rs`). Windows may put several PDUs in one
+  message; each is read.
+  - The desktop it says it opens (Demand Active) is at most 3840 by 2160, full
+    HD at 200%. The page takes memory for that size at once, and it need not be
+    the size the browser asked for.
+  - The auto-reconnect cookie in its logon information (Save Session Info)
+    lets whoever has it back into the session without a password. The page
+    never uses it, so its secret is blanked. Logon information that is
+    compressed or cut, so that it cannot be read, ends the session.
+  - A redirection to another server can carry the account's name and password.
+    Keybash opens a desktop on the server the person chose, with that server's
+    pinned certificate, so a redirection ends the session as "refused". One that
+    says it is only for information is left out, and the session goes on.
+  - So a Windows server that is part of a farm with a connection broker opens
+    no desktop when the broker sends the person to another member.
 - The browser's Client Info, its first message on the I/O channel, is written
   again before it reaches Windows:
   - it names the account the proxy signed in with, with no password and no
@@ -110,7 +130,10 @@ The proxy relays both ways and checks what it passes on
   - a program to run instead of the desktop, a working folder or RemoteApp
     ends the session as "refused". The guacd path never asked for them.
 - `drdynvc` chunks must come in order, uncompressed, and a message is at most
-  16 MiB.
+  65,535 bytes; the protocol's own are at most 1,600 (MS-RDPEDYC). While a
+  desktop starts, the page's IronRDP reads a message as one of the I/O
+  channel's, whichever channel it came on. The bound keeps a `drdynvc` message
+  from passing for one.
 - Neither side may have the other gather more than 64 MiB of a message that
   comes in parts (`MAX_GATHERED`, since 19 December), or a hostile Windows
   server could fill the page's memory by never finishing one. The largest
@@ -248,6 +271,8 @@ Examples:
 | `side=windows reason="NLA not selected"` | Windows answered without NLA: it selected TLS alone or standard RDP security, or refused the negotiation |
 | `side=browser reason="display layout outside the bounds"` | the page asked for a layout beyond the desktop bounds |
 | `side=windows reason="handshake too slow"` | Windows did not finish its part of the handshake within 30 seconds |
+| `side=windows reason="desktop size outside the bounds"` | Windows opened a desktop larger than any Keybash asks for |
+| `side=windows reason="redirection to another server"` | a connection broker sent the person to another server of its farm |
 
 ## Order of pull requests
 

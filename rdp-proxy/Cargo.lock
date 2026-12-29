@@ -1358,6 +1358,7 @@ dependencies = [
  "ironrdp-rdcleanpath",
  "ironrdp-session",
  "ironrdp-tokio",
+ "ring",
  "tokio",
  "tokio-rustls",
  "x509-cert",

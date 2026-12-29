@@ -16,6 +16,10 @@ pub const MAX_CONNECT_INITIAL: usize = 16 * 1024;
 /// Windows' scales Keybash opens desktops at: `identity.desktopDPIs` as percent.
 const SCALES: [u32; 5] = [100, 125, 150, 175, 200];
 
+/// The width and height no desktop of Keybash's passes: full HD at the largest
+/// scale. Windows is held to it when it says what it opens (crate::share).
+pub const LARGEST_DESKTOP: (u16, u16) = (3840, 2160);
+
 /// The desktops Keybash opens, at one of Windows' scales: even, at least 200 by
 /// 200, at most full HD times the scale. The desktop page asks for no more
 /// (web/remote-desktop-gfx.mjs holds the same largest size).
@@ -245,6 +249,17 @@ pub(crate) mod tests {
             (1920, 1080, 300, false),
         ] {
             assert_eq!(desktop_allowed(w, h, scale), ok, "{w}x{h} at {scale}%");
+        }
+    }
+
+    /// The largest of them all is allowed, and nothing past it at any scale.
+    #[test]
+    fn the_largest_desktop_is_the_largest_allowed() {
+        let (w, h) = LARGEST_DESKTOP;
+        assert!(SCALES.iter().any(|&scale| desktop_allowed(w, h, scale)));
+        for scale in SCALES {
+            assert!(!desktop_allowed(w + 2, h, scale), "wider at {scale}%");
+            assert!(!desktop_allowed(w, h + 2, scale), "higher at {scale}%");
         }
     }
 

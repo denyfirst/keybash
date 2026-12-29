@@ -249,8 +249,115 @@ HCs9vEgJ+TZgPvE1wx0wgA8tyf7Fs51m50IWpwQNf/B4Vo9ppxNLwAqwoKkK3eyO
             !check(&verifier(&der, 2_000_000_001, after), &der),
             "a pin before its dates passed"
         );
-        // The handshake signature is still checked with the certificate's key.
         assert!(!v.supported_verify_schemes().is_empty());
+    }
+
+    /// DER: a tag, a length and what it holds.
+    fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+        let body = parts.concat();
+        let length = u16::try_from(body.len()).expect("short").to_be_bytes();
+        let length = match length {
+            [0, small @ 0..=0x7F] => vec![small],
+            [0, small] => vec![0x81, small],
+            [high, low] => vec![0x82, high, low],
+        };
+        [&[tag][..], &length, &body].concat()
+    }
+
+    /// A certificate for this ECDSA P-256 key, valid from 2026 to 2049. Nobody
+    /// signed it: the pin is its bytes, so its own signature says nothing.
+    fn certificate_of(key: &ring::signature::EcdsaKeyPair) -> Vec<u8> {
+        use ring::signature::KeyPair as _;
+        const SEQUENCE: u8 = 0x30;
+        const OID: u8 = 0x06;
+        const BITS: u8 = 0x03;
+        let signed_with = der(SEQUENCE, &[&der(OID, &[&[0x2A, 0x86, 0x48, 0xCE, 0x3D, 4, 3, 2]])]);
+        let nobody = der(SEQUENCE, &[]);
+        let dates = der(
+            SEQUENCE,
+            &[&der(0x17, &[b"260101000000Z"]), &der(0x17, &[b"490101000000Z"])],
+        );
+        let curve = der(
+            SEQUENCE,
+            &[
+                &der(OID, &[&[0x2A, 0x86, 0x48, 0xCE, 0x3D, 2, 1]]),
+                &der(OID, &[&[0x2A, 0x86, 0x48, 0xCE, 0x3D, 3, 1, 7]]),
+            ],
+        );
+        let public = der(SEQUENCE, &[&curve, &der(BITS, &[&[0], key.public_key().as_ref()])]);
+        let version = der(0xA0, &[&der(0x02, &[&[2]])]);
+        let body = [
+            &version[..],
+            &der(0x02, &[&[1]]),
+            &signed_with,
+            &nobody,
+            &dates,
+            &nobody,
+            &public,
+        ];
+        der(SEQUENCE, &[&der(SEQUENCE, &body), &signed_with, &der(BITS, &[&[0; 9]])])
+    }
+
+    /// One handshake with a server that shows `shown` and signs with `signs`,
+    /// at this version of TLS only.
+    fn handshake(
+        shown: &[u8],
+        signs: &ring::pkcs8::Document,
+        version: &'static rustls::SupportedProtocolVersion,
+    ) -> std::io::Result<Option<rustls::ProtocolVersion>> {
+        use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+        use tokio_rustls::rustls::sign::{CertifiedKey, SingleCertAndKey};
+        let provider = Arc::new(ring_provider());
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(signs.as_ref().to_vec()));
+        let key = provider.key_provider.load_private_key(key).expect("key");
+        let shows = CertifiedKey::new(vec![CertificateDer::from(shown.to_vec())], key);
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[version])
+            .expect("version")
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(SingleCertAndKey::from(shows)));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_io()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("listen");
+            let to = listener.local_addr().expect("address");
+            let server = async {
+                let (tcp, _) = listener.accept().await.expect("accept");
+                // Held until the other side is done with it.
+                tokio_rustls::TlsAcceptor::from(Arc::new(config)).accept(tcp).await
+            };
+            let proxy = async { connect(TcpStream::connect(to).await?, shown, &Name::ExactLeaf).await };
+            let (_server, tls) = tokio::join!(server, proxy);
+            Ok(tls?.get_ref().1.protocol_version())
+        })
+    }
+
+    /// The certificate is public: anyone who has met the server has it. What
+    /// makes it the server's is the key, and the handshake is signed with it.
+    #[test]
+    fn a_server_with_the_certificate_but_not_its_key_is_refused() {
+        use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
+        let random = ring::rand::SystemRandom::new();
+        let new = || EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random).expect("a key");
+        let (own, other) = (new(), new());
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, own.as_ref(), &random).expect("a pair");
+        let shown = certificate_of(&pair);
+        for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
+            let met = handshake(&shown, &own, version).expect("the server itself");
+            assert_eq!(met, Some(version.version));
+            let refused = handshake(&shown, &other, version).expect_err("a server without the key passed");
+            let why = refused.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>());
+            assert_eq!(
+                why,
+                Some(&rustls::Error::InvalidCertificate(
+                    rustls::CertificateError::BadSignature
+                )),
+                "{:?}",
+                version.version
+            );
+        }
     }
 
     #[test]

@@ -18,6 +18,7 @@ mod policy;
 mod refusal;
 mod session;
 mod setup;
+mod share;
 
 use std::process::ExitCode;
 use std::time::Duration;

@@ -16,6 +16,8 @@ use ironrdp_pdu::{Action, mcs, nego};
 
 use crate::channels::{Channels, MAX_GATHERED, MAX_PDU, Pass, Splitter};
 use crate::clipboard::{Clipboard, MAX_TEXT};
+use crate::policy::LARGEST_DESKTOP;
+use crate::share;
 
 /// xorshift64*: small, fixed seeds, the same run every time.
 struct Rng(u64);
@@ -233,6 +235,11 @@ fn corpus() -> Vec<(bool, u16, Vec<u8>)> {
     create_other.extend_from_slice(b"rdpdr_dvc\0");
     vec![
         (false, IO, client_info_seed()),
+        (true, IO, share::tests::demand_active(1600, 900)),
+        (true, IO, share::tests::demand_active(3840, 2160)),
+        (true, IO, share::tests::logon_info(true, false)),
+        (true, IO, share::tests::logon_info(false, true)),
+        (true, IO, share::tests::redirection(true)),
         (true, DRDYNVC, vec![0x50, 0x00, 0x03, 0x00]),
         (false, DRDYNVC, vec![0x50, 0x00, 0x03, 0x00]),
         (true, DRDYNVC, create_graphics),
@@ -273,11 +280,15 @@ fn check_instead(pdus: &[Vec<u8>]) {
     for pdu in pdus {
         assert!(pdu.len() <= MAX_PDU, "a PDU over the limit passed");
         let X224(message) = decode::<X224<mcs::McsMessage<'_>>>(pdu).expect("what passes decodes");
-        let (channel, data) = match message {
-            mcs::McsMessage::SendDataIndication(d) => (d.channel_id, d.user_data),
-            mcs::McsMessage::SendDataRequest(d) => (d.channel_id, d.user_data),
+        let (from_server, channel, data) = match message {
+            mcs::McsMessage::SendDataIndication(d) => (true, d.channel_id, d.user_data),
+            mcs::McsMessage::SendDataRequest(d) => (false, d.channel_id, d.user_data),
             _ => panic!("only channel data is written again"),
         };
+        if from_server && matches!(channel, IO | USER) {
+            check_said(pdu);
+            continue;
+        }
         if channel == IO {
             // The Client Info, written again for the account, with no password.
             let info = decode::<ironrdp_pdu::rdp::ClientInfoPdu>(&data).expect("a Client Info");
@@ -292,6 +303,38 @@ fn check_instead(pdus: &[Vec<u8>]) {
             usize::try_from(total).expect("small") <= 8 + 2 * MAX_TEXT + 2,
             "a message over the limit"
         );
+    }
+}
+
+/// Whatever passed from Windows, on any channel, read by IronRDP as the
+/// browser reads it while a desktop starts: no desktop past the bounds, no
+/// cookie with its secret, no redirection.
+fn check_said(pdu: &[u8]) {
+    use ironrdp_pdu::rdp::capability_sets::CapabilitySet;
+    use ironrdp_pdu::rdp::headers::{ShareControlPdu, ShareDataPdu, decode_share_control};
+    use ironrdp_pdu::rdp::session_info::InfoData;
+    let Ok(said) = mcs::decode_send_data_indication(pdu).and_then(decode_share_control) else {
+        return;
+    };
+    match said.pdu {
+        ShareControlPdu::ServerDemandActive(desktop) => {
+            for set in &desktop.pdu.capability_sets {
+                if let CapabilitySet::Bitmap(b) = set {
+                    let (width, height) = LARGEST_DESKTOP;
+                    assert!(b.desktop_width <= width && b.desktop_height <= height, "{b:?} passed");
+                }
+            }
+        }
+        ShareControlPdu::Data(data) => {
+            if let ShareDataPdu::SaveSessionInfo(info) = data.share_data_pdu
+                && let InfoData::LogonExtended(info) = info.info_data
+                && let Some(cookie) = info.auto_reconnect
+            {
+                assert_eq!(cookie.random_bits, [0; 16], "a cookie's secret passed");
+            }
+        }
+        ShareControlPdu::ServerRedirect(_) => panic!("a redirection passed"),
+        _ => {}
     }
 }
 
@@ -369,6 +412,7 @@ fn channel_checks_survive_mutated_desktops() {
                 Ok(Pass::Unchanged) => {
                     if from_server && action == Action::X224 {
                         check_gathered(&pdu);
+                        check_said(&pdu);
                     }
                     passed += 1;
                 }

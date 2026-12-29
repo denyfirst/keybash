@@ -1,8 +1,9 @@
 //! What crosses the proxy after the handshake (docs/BROWSER-RDP-PROXY.md,
 //! 2c): every PDU framed and bounded, the static channels Windows numbered,
 //! on `drdynvc` only the dynamic channels Keybash allows, opened by the
-//! browser itself, and on `cliprdr` only text (crate::clipboard). Anything
-//! else ends the session as "refused".
+//! browser itself, on `cliprdr` only text (crate::clipboard), and on the I/O
+//! channel nothing of Windows' that a page must not have (crate::share).
+//! Anything else ends the session as "refused".
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -15,13 +16,15 @@ use ironrdp_pdu::{Action, find_size, mcs};
 use crate::clipboard::Clipboard;
 use crate::policy::desktop_allowed;
 use crate::refusal::Refusal;
+use crate::share;
 
 /// What goes on in place of a PDU that passed its checks.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Pass {
     Unchanged,
     /// These PDUs instead, possibly none: a clipboard message is gathered
-    /// whole and written again.
+    /// whole and written again, and Windows' logon information without its
+    /// cookie.
     Instead(Vec<Vec<u8>>),
 }
 
@@ -32,8 +35,12 @@ pub const MAX_PDU: usize = 65_535;
 const GRAPHICS: &str = "Microsoft::Windows::RDS::Graphics";
 const DISPLAY: &str = "Microsoft::Windows::RDS::DisplayControl";
 
-/// The largest whole message on `drdynvc`, chunks together.
-const MAX_SVC_MESSAGE: u32 = 16 * 1024 * 1024;
+/// The largest whole message on `drdynvc`, chunks together. Its PDUs are at
+/// most 1,600 bytes (MS-RDPEDYC 2.2). The bound does more than bound: the
+/// page's IronRDP reads what comes while a desktop starts as a Share Control
+/// PDU, whichever channel it comes on, and one this small has a zero where
+/// such a PDU has its type.
+const MAX_SVC_MESSAGE: u32 = 65_535;
 
 /// The most a side may have the other gather for one message that comes in
 /// parts: the whole a dynamic channel message declares in its first part, or
@@ -105,6 +112,8 @@ pub struct Channels {
     clipboard: bool,
     /// The static channels the browser asked for, in order, lower case.
     names: Vec<String>,
+    /// Every number Windows gave a channel in its Connect Response.
+    numbers: Vec<u16>,
     io: Option<u16>,
     user: Option<u16>,
     drdynvc: Option<u16>,
@@ -126,6 +135,7 @@ impl Channels {
         Self {
             clipboard,
             names,
+            numbers: Vec::new(),
             io: None,
             user: None,
             drdynvc: None,
@@ -161,7 +171,12 @@ impl Channels {
             .map_err(|_| Refusal::McsFromWindows)?
             .0
         {
+            // The user channel's number comes last, once, and is no other
+            // channel's: by the number a message meets its channel's rules.
             mcs::McsMessage::AttachUserConfirm(confirm) => {
+                if self.user.is_some() || self.numbers.contains(&confirm.initiator_id) {
+                    return Err(Refusal::ChannelNumbering);
+                }
                 self.user = Some(confirm.initiator_id);
                 Ok(Pass::Unchanged)
             }
@@ -170,7 +185,11 @@ impl Channels {
             }
             mcs::McsMessage::SendDataIndication(data) => {
                 if Some(data.channel_id) == self.io || Some(data.channel_id) == self.user {
-                    Ok(Pass::Unchanged)
+                    said(
+                        data.initiator_id,
+                        data.channel_id,
+                        share::from_windows(&data.user_data)?,
+                    )
                 } else if Some(data.channel_id) == self.drdynvc {
                     self.svc(true, &data.user_data).map(|()| Pass::Unchanged)
                 } else if Some(data.channel_id) == self.cliprdr {
@@ -270,13 +289,22 @@ impl Channels {
     }
 
     /// Windows' MCS Connect Response numbers the channels the browser asked
-    /// for, in the same order.
+    /// for, in the same order. No two channels share a number.
     fn connect_response(&mut self, pdu: &[u8]) -> Result<(), Refusal> {
         let X224(carrier) = decode::<X224<X224Data<'_>>>(pdu).map_err(|_| Refusal::NotX224Data)?;
         let response = decode::<mcs::ConnectResponse>(&carrier.data).map_err(|_| Refusal::NotConnectResponse)?;
-        let network = &response.conference_create_response.gcc_blocks().network;
+        let blocks = response.conference_create_response.gcc_blocks();
+        let network = &blocks.network;
         if network.channel_ids.len() != self.names.len() {
             return Err(Refusal::ChannelNumbering);
+        }
+        let message = blocks.message_channel.as_ref().map(|m| m.mcs_message_channel_id);
+        let numbers = [network.io_channel].into_iter().chain(message);
+        for number in numbers.chain(network.channel_ids.iter().copied()) {
+            if self.numbers.contains(&number) {
+                return Err(Refusal::ChannelNumbering);
+            }
+            self.numbers.push(number);
         }
         for (name, &id) in self.names.iter().zip(&network.channel_ids) {
             match name.as_str() {
@@ -411,6 +439,24 @@ impl Channels {
             _ => Err(Refusal::DynamicChannelCommand),
         }
     }
+}
+
+/// What goes to the browser of a message on the I/O or user channel, as
+/// crate::share left it.
+fn said(initiator: u16, channel: u16, instead: Option<Vec<u8>>) -> Result<Pass, Refusal> {
+    let Some(data) = instead else {
+        return Ok(Pass::Unchanged);
+    };
+    if data.is_empty() {
+        return Ok(Pass::Instead(Vec::new()));
+    }
+    let message = mcs::McsMessage::SendDataIndication(mcs::SendDataIndication {
+        initiator_id: initiator,
+        channel_id: channel,
+        user_data: std::borrow::Cow::Owned(data),
+    });
+    let out = ironrdp_core::encode_vec(&X224(message)).map_err(|_| Refusal::Encode)?;
+    Ok(Pass::Instead(vec![out]))
 }
 
 /// A number at the start of `bytes`, little-endian, of the size the low two
@@ -549,9 +595,14 @@ pub(crate) mod tests {
 
     /// Windows' Connect Response numbering `ids` for the requested channels.
     fn connect_response(ids: Vec<u16>) -> Vec<u8> {
+        connect_response_with(ids, None)
+    }
+
+    /// The same, with a number for a message channel nobody asked for.
+    fn connect_response_with(ids: Vec<u16>, message: Option<u16>) -> Vec<u8> {
         use ironrdp_pdu::gcc::{
             ConferenceCreateResponse, RdpVersion, ServerCoreData, ServerCoreOptionalData, ServerGccBlocks,
-            ServerNetworkData, ServerSecurityData,
+            ServerMessageChannelData, ServerNetworkData, ServerSecurityData,
         };
         let blocks = ServerGccBlocks {
             core: ServerCoreData {
@@ -566,7 +617,9 @@ pub(crate) mod tests {
                 io_channel: 1003,
             },
             security: ServerSecurityData::no_security(),
-            message_channel: None,
+            message_channel: message.map(|id| ServerMessageChannelData {
+                mcs_message_channel_id: id,
+            }),
             multi_transport_channel: None,
         };
         let response = mcs::ConnectResponse {
@@ -636,6 +689,102 @@ pub(crate) mod tests {
         // Anything else first is refused.
         let mut c = Channels::new(vec![], false);
         assert!(c.server_pdu(Action::X224, &send_data(true, 1003, vec![1])).is_err());
+    }
+
+    fn attach(user: u16) -> Vec<u8> {
+        encode_vec(&X224(mcs::McsMessage::AttachUserConfirm(mcs::AttachUserConfirm {
+            result: 0,
+            initiator_id: user,
+        })))
+        .expect("attach")
+    }
+
+    /// A message meets the rules of the channel whose number it has. Two
+    /// channels with one number would have one's messages pass by the other's
+    /// rules, so Windows gives each its own, and the user channel's once.
+    #[test]
+    fn no_two_channels_share_a_number() {
+        let both = || Channels::new(vec!["drdynvc".into(), "cliprdr".into()], true);
+        let refused = Err(Refusal::ChannelNumbering);
+        for (what, ids, message) in [
+            ("drdynvc and cliprdr", vec![1004, 1004], None),
+            ("drdynvc and I/O", vec![1003, 1005], None),
+            ("cliprdr and I/O", vec![1004, 1003], None),
+            ("message and I/O", vec![1004, 1005], Some(1003)),
+            ("message and drdynvc", vec![1004, 1005], Some(1004)),
+            ("message and cliprdr", vec![1004, 1005], Some(1005)),
+        ] {
+            let pdu = connect_response_with(ids, message);
+            assert_eq!(both().server_pdu(Action::X224, &pdu), refused, "{what}");
+        }
+        let numbered = |message| {
+            let mut c = both();
+            c.server_pdu(Action::X224, &connect_response_with(vec![1004, 1005], message))
+                .expect("each its own number");
+            c
+        };
+        for (what, user) in [("I/O", 1003), ("drdynvc", 1004), ("cliprdr", 1005), ("message", 1006)] {
+            let mut c = numbered(Some(1006));
+            assert_eq!(c.server_pdu(Action::X224, &attach(user)), refused, "user and {what}");
+            assert_eq!(c.user, None);
+        }
+        // Its own number, once: not again, and not another one later.
+        for again in [1002, 1005, 1007] {
+            let mut c = numbered(None);
+            assert_eq!(c.server_pdu(Action::X224, &attach(1002)), Ok(Pass::Unchanged));
+            assert_eq!(c.server_pdu(Action::X224, &attach(again)), refused, "{again}");
+            assert_eq!(c.user, Some(1002));
+            // A picture on the clipboard's channel is still no text.
+            let list = [&[2u8, 0, 0, 0, 6, 0, 0, 0][..], &8u32.to_le_bytes(), &[0, 0]].concat();
+            let pass = c.server_pdu(Action::X224, &send_data(true, 1005, chunk(&list)));
+            assert!(!matches!(pass, Ok(Pass::Unchanged)), "{pass:?}");
+        }
+    }
+
+    /// What Windows says on the I/O or the user channel is read before a
+    /// browser has it (crate::share), and goes on whole.
+    #[test]
+    fn what_windows_says_on_the_io_channel_is_read() {
+        use crate::share::tests::{SECRET, demand_active, logon_info, redirection};
+        for id in [1003, 1002] {
+            let say = |data: Vec<u8>| connected().server_pdu(Action::X224, &send_data(true, id, data));
+            assert_eq!(say(demand_active(3840, 2160)), Ok(Pass::Unchanged));
+            assert_eq!(say(demand_active(3842, 2160)), Err(Refusal::DesktopSize));
+            assert_eq!(say(redirection(false)), Err(Refusal::Redirection));
+            assert_eq!(say(redirection(true)), Ok(Pass::Instead(vec![])));
+            assert_eq!(say(logon_info(false, true)), Ok(Pass::Unchanged));
+            let mut blank = logon_info(true, true);
+            let at = blank.windows(16).position(|w| w == SECRET).expect("a cookie");
+            blank[at..at + 16].fill(0);
+            let instead = Ok(Pass::Instead(vec![send_data(true, id, blank)]));
+            assert_eq!(say(logon_info(true, true)), instead);
+        }
+    }
+
+    /// The page's IronRDP takes what comes while a desktop starts for a Share
+    /// Control PDU, whichever channel it comes on. A chunk of `drdynvc` starts
+    /// with its message's length, whose upper half stands where that PDU has
+    /// its type; within the bound it is zero, which is none.
+    #[test]
+    fn no_dynamic_channel_message_reads_as_a_desktop() {
+        use ironrdp_pdu::rdp::headers::{ShareControlHeader, ShareControlPdu};
+        let mut desktop = crate::share::tests::demand_active(16_000, 16_000);
+        desktop[4..8].copy_from_slice(&(CHANNEL_FLAG_FIRST | CHANNEL_FLAG_LAST).to_le_bytes());
+        let read = decode::<ShareControlHeader>(&desktop).expect("the page's IronRDP reads it");
+        assert!(matches!(read.share_control_pdu, ShareControlPdu::ServerDemandActive(_)));
+        let say = |data: &[u8]| connected().server_pdu(Action::X224, &send_data(true, 1004, data.to_vec()));
+        assert_eq!(say(&desktop), Err(Refusal::ChannelChunk));
+        // The largest message, and one byte more, both ways.
+        let capabilities = |total: u32| {
+            let flags = CHANNEL_FLAG_FIRST | CHANNEL_FLAG_LAST;
+            [&total.to_le_bytes()[..], &flags.to_le_bytes(), &[0x50, 0, 3, 0]].concat()
+        };
+        assert!(decode::<ShareControlHeader>(&capabilities(65_535)).is_err());
+        assert_eq!(say(&capabilities(65_535)), Ok(Pass::Unchanged));
+        assert_eq!(say(&capabilities(65_536)), Err(Refusal::ChannelChunk));
+        let answer = |total| connected().browser_pdu(Action::X224, &send_data(false, 1004, capabilities(total)));
+        assert_eq!(answer(65_535), Ok(Pass::Unchanged));
+        assert_eq!(answer(65_536), Err(Refusal::ChannelChunk));
     }
 
     #[test]
