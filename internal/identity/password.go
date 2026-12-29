@@ -33,11 +33,17 @@ func passwordInput(password string) bool {
 	return len(password) > 0 && len(password) <= 1024 && utf8.ValidString(password)
 }
 
+// newPasswordInput is what a password somebody chooses must be. Nothing is
+// derived to refuse one, whoever asks.
+func newPasswordInput(password string) bool {
+	return passwordInput(password) && utf8.RuneCountInString(password) >= 15 && !blockedPassword(password)
+}
+
 // HashPassword is for trusted provisioning only, never an unbounded HTTP path.
 // Argon2id: 64 MiB, three passes, four lanes, random 128-bit salt, 256-bit output.
 // Password bytes are preserved exactly, without trimming or normalization.
 func HashPassword(password string) (PasswordHash, error) {
-	if !passwordInput(password) || utf8.RuneCountInString(password) < 15 || blockedPassword(password) {
+	if !newPasswordInput(password) {
 		return PasswordHash{}, errRefused
 	}
 	h := PasswordHash{version: 1}

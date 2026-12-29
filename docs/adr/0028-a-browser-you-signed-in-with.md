@@ -59,7 +59,14 @@ browser counts like any other. When someone else signs in completely on it, it
 is theirs.
 
 **A known browser has a waiting passkey challenge of its own**, one at a time,
-beside the eight of its address. The 256 in all stay.
+beside the eight of its address. The 256 in all stay, for everybody else's.
+
+**What strangers fill is theirs alone.** Names and addresses that people who
+have not signed in choose are counted in a table of their own, and no more than
+32 of their requests wait for a password to be checked. So however many of them
+come, a known browser waits a few seconds at most, and whoever is signed in
+confirms and changes things as before. (Added on 2026-12-29: until then one full table, and
+one long queue, kept everybody waiting.)
 
 **Codes count apart from sign-ins.** Invites and resets have 30 attempts a
 minute for each address of their own. The codes have 256 random bits, so this

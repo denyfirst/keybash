@@ -96,6 +96,7 @@ func TestTheCookieAloneOpensNothing(t *testing.T) {
 	f.advance(time.Minute) // so that use would show
 	f.l.mu.Lock()
 	clear(f.l.attempts) // what the sign-in counted
+	clear(f.l.strangers)
 	f.l.mu.Unlock()
 	state := func() string {
 		f.l.mu.Lock()
@@ -104,7 +105,7 @@ func TestTheCookieAloneOpensNothing(t *testing.T) {
 		if s == nil {
 			return "gone"
 		}
-		return fmt.Sprint(s.last, s.reauthUntil, s.stage, s.stepFailures, len(f.l.sessions), len(f.l.attempts), len(mustLookup(t, f.s, "alice").Recovery))
+		return fmt.Sprint(s.last, s.reauthUntil, s.stage, s.stepFailures, len(f.l.sessions), len(f.l.attempts)+len(f.l.strangers), len(mustLookup(t, f.s, "alice").Recovery))
 	}
 	before := state()
 	paths := apiPaths(t)
@@ -230,7 +231,7 @@ func TestASignInNeedsAPageKey(t *testing.T) {
 		}
 	}
 	f.l.mu.Lock()
-	attempts, sessions, challenges := len(f.l.attempts), len(f.l.sessions), len(f.l.passkeySignIns)
+	attempts, sessions, challenges := len(f.l.attempts)+len(f.l.strangers), len(f.l.sessions), len(f.l.passkeySignIns)
 	f.l.mu.Unlock()
 	if attempts != 0 || sessions != 0 || challenges != 0 {
 		t.Fatalf("%d counts, %d sessions and %d challenges", attempts, sessions, challenges)

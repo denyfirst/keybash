@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"net/http"
 	"strings"
 )
@@ -212,38 +213,50 @@ func (l *Lab) usersHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s *
 	}
 }
 
-// codeAllowedLocked counts one attempt to use a wrong invite or reset code
-// against the address it comes from, apart from the sign-ins. A right one is
-// counted nowhere, so nobody's wrong ones keep a new person from their invite.
-func (l *Lab) codeAllowedLocked(source string) bool {
-	return source == "" || l.attemptLocked("codes:"+source, sourceAttempts)
+// codeSlot takes a derivation slot for one attempt to use an invite or a reset
+// code, which valid reads, and counts a wrong one against the address it comes
+// from, apart from the sign-ins, and against the name. A right one is counted
+// nowhere, so nobody's wrong ones keep a new person from their invite.
+func (l *Lab) codeSlot(ctx context.Context, source string, name try, valid func() bool) bool {
+	tries := []try{name}
+	if source != "" {
+		tries = append(tries, try{"codes:" + source, sourceAttempts})
+	}
+	l.mu.Lock()
+	right := valid()
+	left := !l.closed && (right || l.leftLocked(tries))
+	l.mu.Unlock()
+	if !left || right && !l.slot(ctx) || !right && !l.strangerSlot(ctx) {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.closed && (valid() || l.tryLocked(tries)) {
+		return true
+	}
+	<-l.derive
+	return false
 }
 
 // inviteHTTP lets an invited holder choose their password with the invite
-// code, then continues as a first sign-in at phone setup. Every attempt costs
-// one Argon2id derivation, whatever is wrong with it, so a wrong name and a
-// wrong code take the same time. Wrong attempts count per source and per name.
+// code, then continues as a first sign-in at phone setup. A password the rules
+// refuse is refused first, for everybody alike. Every other attempt costs one
+// Argon2id derivation, whatever is wrong with it, so a wrong name and a wrong
+// code take the same time. Wrong attempts count per source and per name.
 func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 	fields, ok := readFields(w, r, 16*1024, "username", "code", "password")
-	if !ok || !usernameInput(fields["username"]) || !passwordInput(fields["password"]) {
+	if !ok || !usernameInput(fields["username"]) || !newPasswordInput(fields["password"]) {
 		refuse(w, 400)
 		return
 	}
 	defer clear(fields)
-	if !l.slot(r.Context()) {
+	source := l.source(r)
+	valid := func() bool { return l.store.inviteValid(fields["username"], fields["code"], l.now()) }
+	if !l.codeSlot(r.Context(), source, try{"invite:" + fields["username"], inviteAttempts}, valid) {
 		identityError(w, errLimited)
 		return
 	}
 	defer func() { <-l.derive }()
-	source := l.source(r)
-	l.mu.Lock()
-	allowed := !l.closed && (l.store.inviteValid(fields["username"], fields["code"], l.now()) ||
-		l.codeAllowedLocked(source) && l.attemptLocked("invite:"+fields["username"], inviteAttempts))
-	l.mu.Unlock()
-	if !allowed {
-		identityError(w, errLimited)
-		return
-	}
 	hash, e := HashPassword(fields["password"])
 	if e != nil {
 		refuse(w, 400)
@@ -251,6 +264,12 @@ func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	page, _ := requestPageKey(r)
+	// The code is not used up when no place is left.
+	if _, old := l.previousLocked(requestToken(r), page); valid() && !l.roomLocked(fields["username"], old) {
+		identityError(w, errPlaces)
+		return
+	}
 	taken := activityEntry{Time: l.now().Unix(), Kind: "invite-taken", Source: l.source(r)}
 	if l.closed || r.Context().Err() != nil || l.store.claimInvite(fields["username"], fields["code"], hash, l.now(), taken) != nil {
 		refuse(w, 401)
@@ -260,7 +279,6 @@ func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 503)
 		return
 	}
-	page, _ := requestPageKey(r)
 	// The invite is the administrator's setup code, just proved.
 	raw, e := l.issueLocked(newSession{username: fields["username"], source: source, page: page, previous: requestToken(r), setupProved: true})
 	if e != nil {
@@ -273,32 +291,25 @@ func (l *Lab) inviteHTTP(w http.ResponseWriter, r *http.Request) {
 
 // passwordResetHTTP lets a holder who forgot their password choose a new one
 // with their administrator's reset code and their own factor: the current
-// phone code or a recovery code. Like a claim, every attempt costs one
-// Argon2id derivation, and one with a wrong code counts per source and per
-// name; a wrong factor counts against the right code. Success ends
-// every other session of the account and signs this browser in: the factor
-// was just proved, as at sign-in.
+// phone code or a recovery code. Like a claim, every attempt with a password
+// the rules take costs one Argon2id derivation, and one with a wrong code
+// counts per source and per name; a wrong factor counts against the right code.
+// Success ends every other session of the account and signs this browser in:
+// the factor was just proved, as at sign-in.
 func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
 	fields, ok := readFields(w, r, 16*1024, "username", "code", "factor", "password")
-	if !ok || !usernameInput(fields["username"]) || !passwordInput(fields["password"]) || len(fields["factor"]) > 64 {
+	if !ok || !usernameInput(fields["username"]) || !newPasswordInput(fields["password"]) || len(fields["factor"]) > 64 {
 		refuse(w, 400)
 		return
 	}
 	defer clear(fields)
-	if !l.slot(r.Context()) {
+	source := l.source(r)
+	valid := func() bool { return l.store.resetValid(fields["username"], fields["code"], l.now()) }
+	if !l.codeSlot(r.Context(), source, try{"reset:" + fields["username"], resetAttempts}, valid) {
 		identityError(w, errLimited)
 		return
 	}
 	defer func() { <-l.derive }()
-	source := l.source(r)
-	l.mu.Lock()
-	allowed := !l.closed && (l.store.resetValid(fields["username"], fields["code"], l.now()) ||
-		l.codeAllowedLocked(source) && l.attemptLocked("reset:"+fields["username"], resetAttempts))
-	l.mu.Unlock()
-	if !allowed {
-		identityError(w, errLimited)
-		return
-	}
 	hash, e := HashPassword(fields["password"])
 	if e != nil {
 		refuse(w, 400)
@@ -306,6 +317,12 @@ func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	page, _ := requestPageKey(r)
+	// Neither code is used up when no place is left, and the password stays.
+	if _, old := l.previousLocked(requestToken(r), page); valid() && !l.roomAfterLocked(fields["username"], old) {
+		identityError(w, errPlaces)
+		return
+	}
 	// The reset taken, or the code beside it refused.
 	taken := activityEntry{Time: l.now().Unix(), Kind: "reset-taken", Source: l.source(r)}
 	refused := activityEntry{Time: l.now().Unix(), Kind: "sign-in-refused", Source: l.source(r), Detail: map[string]string{"count": "1", "step": "reset"}}
@@ -317,7 +334,6 @@ func (l *Lab) passwordResetHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 503)
 		return
 	}
-	page, _ := requestPageKey(r)
 	raw, e := l.issueLocked(newSession{username: fields["username"], source: source, page: page, previous: requestToken(r), complete: true, fresh: l.now().Add(freshProof)})
 	if e != nil {
 		identityError(w, e)

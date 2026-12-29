@@ -304,7 +304,7 @@ func TestIdentityRateKDFAndSessionQuotas(t *testing.T) {
 		l2.sessions[id] = &session{username: "alice", created: l2.now(), last: l2.now(), ctx: ctx, cancel: cancel}
 	}
 	l2.mu.Unlock()
-	if _, err := l2.login(context.Background(), "bob", bobPassword, ""); err != errLimited {
+	if _, err := l2.login(context.Background(), "bob", bobPassword, ""); err != errPlaces {
 		t.Fatal("aggregate session quota escaped")
 	}
 }
@@ -316,7 +316,7 @@ func TestIdentityAttemptBucketsAreUniformAndBounded(t *testing.T) {
 	defer l.mu.Unlock()
 	l.now = func() time.Time { return now }
 	for i := range 6 {
-		known, unknown := l.attemptLocked("login:alice", loginAttempts), l.attemptLocked("login:not-registered", loginAttempts)
+		known, unknown := l.tryLocked(nameTries("", "alice")), l.tryLocked(nameTries("", "not-registered"))
 		if known != unknown || known != (i < 5) {
 			t.Fatal("known/unknown attempt limits differ or are bypassed")
 		}
@@ -324,27 +324,46 @@ func TestIdentityAttemptBucketsAreUniformAndBounded(t *testing.T) {
 	// Exhausting many names, or one purpose, spends no other account's or
 	// purpose's budget: there is no shared window to lock everyone out.
 	for i := range 200 {
-		if !l.attemptLocked(fmt.Sprint("login:untrusted-", i), loginAttempts) {
+		if !l.tryLocked(nameTries("", fmt.Sprint("untrusted-", i))) {
 			t.Fatal("one name's attempts spent another name's budget")
 		}
 	}
-	if !l.attemptLocked("login:bob", loginAttempts) || !l.attemptLocked("password:alice", passwordAttempts) || !l.attemptLocked("reauth:alice", reauthAttempts) {
+	if !l.tryLocked(nameTries("", "bob")) || !l.attemptLocked("password:alice", passwordAttempts) || !l.attemptLocked("reauth:alice", reauthAttempts) {
 		t.Fatal("a shared window let one caller lock out other accounts or purposes")
 	}
 	// State stays bounded: a full table refuses new keys instead of evicting
-	// (and so resetting) another account's counter.
+	// (and so resetting) another's counter. A request that needs two and finds
+	// room for one leaves nothing.
+	for i := len(l.strangers); i < maxStrangerKeys-1; i++ {
+		l.strangers[fmt.Sprint("filler-", i)] = &window{start: now}
+	}
+	if l.tryLocked(nameTries("192.168.1.7", "new-name")) || len(l.strangers) != maxStrangerKeys-1 {
+		t.Fatal("a request without room for its counts left one")
+	}
+	if !l.tryLocked(nameTries("", "new-name")) || l.tryLocked(nameTries("", "one-more")) || len(l.strangers) != maxStrangerKeys {
+		t.Fatal("attacker-selected attempt state is not bounded")
+	}
+	if l.tryLocked(nameTries("", "alice")) || !l.tryLocked(nameTries("", "new-name")) {
+		t.Fatal("a full table reset an exhausted counter, or lost one with attempts left")
+	}
+	// Those signed in, and known browsers, have a table of their own.
+	if !l.attemptLocked("reauth:bob", reauthAttempts) || !l.attemptLocked("browser:one", loginAttempts) {
+		t.Fatal("strangers' names filled the counters of people who are signed in")
+	}
 	for i := len(l.attempts); i < maxAttemptKeys; i++ {
 		l.attempts[fmt.Sprint("filler-", i)] = &window{start: now}
 	}
-	if l.attemptLocked("login:new-name", loginAttempts) || len(l.attempts) != maxAttemptKeys {
-		t.Fatal("attacker-selected attempt state is not bounded")
+	if l.attemptLocked("reauth:carol", reauthAttempts) || len(l.attempts) != maxAttemptKeys || l.attemptLocked("reauth:bob", 1) {
+		t.Fatal("the counters of people who are signed in are not bounded")
 	}
-	if l.attemptLocked("login:alice", loginAttempts) {
-		t.Fatal("a full table reset an exhausted counter")
+	// A window that is over opens again, swept or not.
+	now = now.Add(time.Minute)
+	if len(l.strangers) != maxStrangerKeys || !l.tryLocked(nameTries("", "alice")) || !l.attemptLocked("reauth:bob", 1) {
+		t.Fatal("an attempt waited for the sweep of a window that was over")
 	}
 	now = now.Add(time.Minute)
 	l.sweepLocked()
-	if len(l.attempts) != 0 || !l.attemptLocked("login:alice", loginAttempts) {
+	if len(l.attempts) != 0 || len(l.strangers) != 0 || !l.tryLocked(nameTries("", "alice")) {
 		t.Fatal("expired attempt windows were not reclaimed")
 	}
 }
@@ -411,7 +430,7 @@ func TestIdentityCapacityRefusalCreatesNoAttemptState(t *testing.T) {
 	<-l.derive
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.attempts) != 0 {
+	if len(l.strangers) != 0 || len(l.queue) != 0 {
 		t.Fatal("capacity refusals created attacker-chosen attempt state")
 	}
 }
@@ -473,7 +492,7 @@ func TestIdentityActivityRenewalAndOwnerSessionQuota(t *testing.T) {
 	if respond(l, request(l, "GET", "/api/session", "", a)).Code != 200 {
 		t.Fatal("user activity did not renew idle lifetime")
 	}
-	if _, err := l.login(context.Background(), "alice", alicePassword, ""); err != errLimited {
+	if _, err := l.login(context.Background(), "alice", alicePassword, ""); err != errPlaces {
 		t.Fatal("owner session quota escaped")
 	}
 	old := sessionContext(t, l, a)

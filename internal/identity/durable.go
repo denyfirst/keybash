@@ -160,6 +160,11 @@ func (l *Lab) confirmEnrollmentLocked(id [32]byte, code string) (string, recover
 	if s == nil || s.stage != "enroll" || s.pendingSeed == "" || !s.replacing && !s.setupProved || s.replacing && !l.now().Before(s.reauthUntil) {
 		return "", nil, errRefused
 	}
+	// Before anything is saved: the recovery codes are shown only once. A
+	// replaced phone goes on in the place it has.
+	if !s.replacing && !l.roomLocked(s.username, nil) {
+		return "", nil, errPlaces
+	}
 	// A first phone is also the person's first full sign-in; a replaced one
 	// happens inside a sign-in.
 	notes := []activityEntry{l.noteLocked(s, "phone-replaced")}

@@ -492,7 +492,7 @@ func TestAccountRecordsRefuseUnknownRoles(t *testing.T) {
 	for _, bad := range []func(*durableAccount){
 		func(a *durableAccount) { a.Role = "root" },
 		func(a *durableAccount) { a.Role = "Admin" },
-		func(a *durableAccount) { a.Invited = true }, // no code
+		func(a *durableAccount) { a.Invited, a.Enrollment, a.EnrollmentEnd = true, nil, 0 }, // no code
 	} {
 		changed := a
 		bad(&changed)
@@ -532,7 +532,7 @@ func TestAnAccountRecordNobodyCouldReadIsNotWritten(t *testing.T) {
 	}
 	for name, bad := range map[string]func(*durableAccount){
 		"an unknown role":        func(a *durableAccount) { a.Role = "root" },
-		"an invite with no code": func(a *durableAccount) { a.Invited = true },
+		"an invite with no code": func(a *durableAccount) { a.Invited, a.Enrollment, a.EnrollmentEnd = true, nil, 0 },
 		"eleven recovery codes":  func(a *durableAccount) { a.Recovery = make([][32]byte, 11) },
 		"a name nobody may type": func(a *durableAccount) { a.Username = "a b" },
 		"a reset code cut short": func(a *durableAccount) { a.PasswordReset, a.PasswordResetEnd = []byte("short"), 1 },

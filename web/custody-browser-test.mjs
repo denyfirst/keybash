@@ -59,6 +59,12 @@ try {
   const alone = async () => { assert(!(await page.locator('.rail').isVisible()) && !(await page.locator('.topbar').isVisible()), 'the menu shows before the second factor'); assert(await page.locator('#focus-logout').isVisible(), 'no Sign out under the card'); assert.equal(await page.locator('#focus-account').textContent(), await page.locator('#account').textContent()); };
   await alone(); await checkBackdrop(page, 'print', 'the authenticator setup');
   assert.equal((await page.request.get(config.Origin + '/api/access', { headers: await withKey(page) })).status(), 403, 'a password-only session listed servers');
+  // Interrupted here, whoever installed this copy goes on with the printed code.
+  await page.locator('#focus-logout').click(); await page.waitForURL(config.Origin + '/login'); await page.locator('#signin').waitFor({ state: 'visible' });
+  await page.locator('#username').fill(config.Username); await page.locator('#password').fill(config.Password); await page.locator('#signin button[type=submit]').click();
+  await page.waitForURL(config.Origin + '/'); await page.locator('#setup-proof').waitFor({ state: 'visible' }); await settled(); assert(await page.locator('#setup-first').isVisible(), 'the first administrator is not told which code is asked for');
+  await page.locator('#enroll-setup').fill('A'.repeat(43)); await page.locator('#begin-enroll').click(); await page.locator('#notice').filter({ hasText: 'it is the bootstrap code from its terminal' }).waitFor(); await settled();
+  await page.locator('#enroll-setup').fill(' ' + config.Code + ' ');
   await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); seed = await page.locator('#seed').textContent(); assert.match(seed, /^[A-Z2-7]{32}$/); await settled();
   // The QR code is the server's drawing of this seed, module for module, with a
   // four-module quiet margin; a repeated request shows the same seed.
@@ -392,7 +398,7 @@ try {
   await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login');
   await page.locator('#username').fill('invitee'); await page.locator('#password').fill(inviteePassword); await page.locator('#signin button[type=submit]').click();
   await page.waitForURL(config.Origin + '/'); await page.locator('#enroll').waitFor({ state: 'visible' }); await settled();
-  assert(await page.locator('#setup-proof').isVisible(), 'a reset account was not asked for its code');
+  assert(await page.locator('#setup-proof').isVisible(), 'a reset account was not asked for its code'); assert(!(await page.locator('#setup-first').isVisible()), 'a user is told of the bootstrap code');
   await page.locator('#enroll-setup').fill(' ' + resetCode + ' '); await page.locator('#begin-enroll').click(); await page.locator('#seed-panel').waitFor({ state: 'visible' }); await settled();
   resetSeed = await page.locator('#seed').textContent(); assert.match(resetSeed, /^[A-Z2-7]{32}$/); assert.notEqual(resetSeed, inviteSeed);
   await page.locator('#enrollment-code').fill(otp(Math.floor(seconds / 30), resetSeed)); await page.locator('#enrollment button').click(); await page.locator('#recovery').waitFor({ state: 'visible' }); await settled();
