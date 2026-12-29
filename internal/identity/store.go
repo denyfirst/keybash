@@ -363,8 +363,9 @@ func openStore(dir string, key []byte) (*Store, error) {
 	s.unsettled = true
 	s.eraseNow()
 	if s.eraseRetiredOnOpen() != nil {
+		why := s.damage()
 		_ = s.Close()
-		return nil, errRefused
+		return nil, why
 	}
 	return s, nil
 }
@@ -432,7 +433,7 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 		})
 	}
 	if e != nil {
-		return nil, errRefused
+		return nil, damagedState
 	}
 	for _, item := range []struct {
 		name   string
@@ -456,7 +457,7 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 	}
 	if !initial {
 		if e = s.db.View(func(tx *bolt.Tx) error { _, e := s.meta(tx); return e }); e != nil {
-			return nil, errRefused
+			return nil, damagedState
 		}
 	}
 	ok = true
@@ -825,6 +826,7 @@ func (s *Store) RecoverAccount(name, password string, lostFactor, admin bool) (s
 		a.setPassword(next)
 		a.Revision++
 		a.Invited = false // the operator chose the password
+		approver := a.Role == roleApprover
 		if admin {
 			a.Role, a.Disabled = roleAdmin, false
 		}
@@ -838,6 +840,13 @@ func (s *Store) RecoverAccount(name, password string, lostFactor, admin bool) (s
 		}
 		if e = s.saveAccount(tx, a); e != nil {
 			return e
+		}
+		// As any change of role does (changeAccount): approvers are named by
+		// that role alone, and a copy refuses an account that names another.
+		if admin && approver {
+			if e = s.dropApprover(tx, a.ID); e != nil {
+				return e
+			}
 		}
 		what := "password"
 		if lostFactor {

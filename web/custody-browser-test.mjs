@@ -205,11 +205,39 @@ try {
   const savedBytes = readFileSync(await file.path()), listed = (await (await page.request.get(config.Origin + '/api/backups', { headers: await withKey(page) })).json()).copies;
   assert.equal(statSync(await file.path()).size, listed[0].size, 'the download is not the whole copy'); assert(savedBytes.includes('keybash-custody-backup-v1'), 'the download is not a backup file');
   await page.locator('#notice').filter({ hasText: `Downloaded ${copyName}` }).waitFor(); await settled();
+  // What a copy went on past, what stopped one, and copies whose date says
+  // nothing: a failing disk and a wrong clock, as the server tells them.
+  const told = async (change, check) => {
+    await page.route('**/api/backups', async route => { const answer = await route.fetch(), body = await answer.json(); await route.fulfill({ response: answer, json: { ...body, ...change(body) } }); });
+    await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation');
+    await page.locator('.rail-item[data-page=backups]').click(); await page.waitForURL(config.Origin + '/backups');
+    await check(); await page.unroute('**/api/backups');
+  };
+  const pill = (state, words) => page.locator(`#backup-pill[data-state=${state}]`).filter({ hasText: words }).waitFor();
+  await told(() => ({ blocks: 2, looks: 1 }), async () => {
+    await pill('warn', /^Made, damage found$/); assert(await page.locator('#rail-backup').isHidden(), 'a copy that was made is marked as failed');
+    assert.match(await page.locator('#backup-state').textContent(), /^Made .+ key\. Part of the Activity record is damaged: it was copied as it is\. How some people’s pages look was damaged: .+ Check this server’s disk\.$/);
+  });
+  await told(() => ({ outcome: 'store-server' }), async () => {
+    await pill('warn', /^Failed$/); await page.locator('#rail-backup').waitFor({ state: 'visible' });
+    assert.match(await page.locator('#backup-state').textContent(), /^The last copy failed, .+\. Keybash’s database is damaged: a server’s record does not read\. .+restore the newest copy below\.$/);
+  });
+  await told(body => ({ outcome: '', copies: body.copies.map(copy => ({ ...copy, ahead: true })) }), async () => {
+    await pill('unknown', /^Kept$/); assert.match(await page.locator('#backup-state').textContent(), /their age is not known/);
+    assert.match(await copyRow.locator('.record-meta').textContent(), / · dated ahead of this server’s clock, so its age is not known$/);
+  });
   await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await page.locator('#activity-panel').waitFor({ state: 'visible' }); await settled();
   await checkBackdrop(page, 'room', 'Activity');
   await page.locator('#activity-tabs').getByRole('tab', { name: 'Keybash', exact: true }).click(); await settled();
   await page.locator('#activity-subtabs').getByRole('button', { name: 'Backups', exact: true }).click(); await page.locator('.activity-entry').nth(2).waitFor(); await settled();
   assert.deepEqual(await page.locator('.activity-sentence').allTextContents(), [`${config.Username} downloaded the backup ${copyName}`, `${config.Username} set backups to every week, keeping the newest 30`, `${config.Username} made a backup, ${copyName}`]);
+  await page.route('**/api/activity', async route => { const answer = await route.fetch(), body = await answer.json();
+    for (const entry of body.entries) if (entry.kind === 'backup-made') entry.detail = { ...entry.detail, blocks: '2', looks: '1' };
+    await route.fulfill({ response: answer, json: body }); });
+  await page.locator('#activity-subtabs').getByRole('button', { name: 'Updates', exact: true }).click(); await settled();
+  await page.locator('#activity-subtabs').getByRole('button', { name: 'Backups', exact: true }).click(); await page.locator('.activity-entry').nth(2).waitFor(); await settled();
+  assert.equal(await page.locator('.activity-sentence').nth(2).textContent(), `${config.Username} made a backup, ${copyName}; part of the Activity record is damaged and was copied as it is; how some people’s pages look was damaged and left out`);
+  await page.unroute('**/api/activity');
   await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation'); await page.locator('#installation-panel').waitFor({ state: 'visible' }); await settled();
   // A phone: one bar naming the page, the content within the first 120 px, no
   // sideways scroll, and the menu behind one button that the keyboard opens,

@@ -33,6 +33,9 @@ type backupState struct {
 	outcome  string    // how the last copy ended: "" before any, "made", or a backupWhy
 	ended    time.Time
 	copy     string // the last copy made
+	// What did not read in it: blocks of the activity record, copied as they
+	// are, and chosen looks, left out.
+	blocks, looks int
 }
 
 // startBackupsLocked reads the schedule once the store is open and plans the
@@ -51,7 +54,7 @@ func (l *Lab) startBackupsLocked(newest time.Time) {
 // planBackupLocked sets when the schedule makes its next copy: when newest,
 // the newest copy, is as old as the interval, and not sooner than 10 to 20
 // minutes from now if one is already due. A copy named after now (the clock
-// once ran ahead) counts as made now, so it cannot hold the schedule back.
+// once ran ahead) is none (newestCopy): nobody knows how old it is.
 func (l *Lab) planBackupLocked(newest time.Time) {
 	l.backup.next = time.Time{}
 	interval := backupInterval(l.backup.settings.Every)
@@ -59,9 +62,6 @@ func (l *Lab) planBackupLocked(newest time.Time) {
 		return
 	}
 	now := l.now()
-	if newest.After(now) {
-		newest = now
-	}
 	if newest.IsZero() || !now.Before(newest.Add(interval)) {
 		l.backup.next = now.Add(jitter(backupFirstMin, backupFirstMax))
 		return
@@ -70,11 +70,31 @@ func (l *Lab) planBackupLocked(newest time.Time) {
 }
 
 // scheduledBackupLocked starts the schedule's copy when it is due. The
-// expirer calls it every second.
+// expirer calls it every second. A next copy further away than one interval
+// was planned by a clock that has been put right since: it is planned again,
+// soon, since the copy it counted from may be of any age.
 func (l *Lab) scheduledBackupLocked() {
+	if l.backup.next.Sub(l.now()) > backupInterval(l.backup.settings.Every) {
+		l.planBackupLocked(time.Time{})
+	}
 	if !l.backup.next.IsZero() && !l.now().Before(l.backup.next) {
 		l.startBackupLocked(nil)
 	}
+}
+
+// backupNotDue reports whether the schedule's copy need not be made after all,
+// and then plans it again: the newest copy is younger than the interval. The
+// clock was wrong when the copy was planned, as on a machine that starts with
+// no time of its own, and a needless copy would push out an old one.
+func (l *Lab) backupNotDue(newest, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if newest.IsZero() || !now.Before(newest.Add(backupInterval(l.backup.settings.Every))) {
+		return false
+	}
+	l.backup.making = false
+	l.planBackupLocked(newest)
+	return true
 }
 
 // startBackupLocked starts one copy, by an administrator's session or, with
@@ -94,10 +114,20 @@ func (l *Lab) startBackupLocked(by *session) bool {
 	l.background.Add(1)
 	go func() {
 		defer l.background.Done()
+		if by == nil && l.backupNotDue(store.newestCopy(now), now) {
+			return
+		}
 		made, e := store.backupOnce(now, keep, note)
 		l.finishBackup(made, e)
 	}()
 	return true
+}
+
+// madeCopy is a copy just made, with what did not read in it: blocks of the
+// activity record, copied as they are, and chosen looks, left out.
+type madeCopy struct {
+	backupCopy
+	blocks, looks int
 }
 
 // backupOnce makes a checked copy under a temporary name, records it, gives
@@ -107,13 +137,13 @@ func (l *Lab) startBackupLocked(by *session) bool {
 // there; never a copy without its entry. A failure is recorded when it can
 // be. The entry says how many older copies the new one replaces; a removal
 // that fails is tried again at the next copy, which finds them past keep.
-func (s *Store) backupOnce(now time.Time, keep int, note activityEntry) (backupCopy, error) {
+func (s *Store) backupOnce(now time.Time, keep int, note activityEntry) (madeCopy, error) {
 	pending, e := s.prepareCopy(now)
-	var made backupCopy
+	var made madeCopy
 	var old []string
 	if e == nil {
-		made = pending.copy
-		copies, le := s.listCopies()
+		made = madeCopy{pending.copy, pending.blocks, pending.looks}
+		copies, le := s.listCopies(now)
 		switch {
 		case le != nil:
 			pending.drop()
@@ -129,6 +159,12 @@ func (s *Store) backupOnce(now time.Time, keep int, note activityEntry) (backupC
 				}
 			}
 			note.Detail = map[string]string{"copy": made.Name, "replaces": strconv.Itoa(len(old))}
+			if made.blocks > 0 {
+				note.Detail["blocks"] = strconv.Itoa(made.blocks)
+			}
+			if made.looks > 0 {
+				note.Detail["looks"] = strconv.Itoa(made.looks)
+			}
 			if s.backupRecording != nil {
 				s.backupRecording()
 			}
@@ -148,7 +184,7 @@ func (s *Store) backupOnce(now time.Time, keep int, note activityEntry) (backupC
 		failed := note
 		failed.Kind, failed.Detail = "backup-failed", map[string]string{"why": string(why)}
 		_ = s.record(now, failed)
-		return backupCopy{}, why
+		return madeCopy{}, why
 	}
 	for _, name := range old {
 		_ = s.removeCopy(name)
@@ -157,10 +193,11 @@ func (s *Store) backupOnce(now time.Time, keep int, note activityEntry) (backupC
 }
 
 // finishBackup keeps how the copy ended and plans the next.
-func (l *Lab) finishBackup(made backupCopy, e error) {
+func (l *Lab) finishBackup(made madeCopy, e error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.backup.making, l.backup.ended = false, l.now()
+	l.backup.blocks, l.backup.looks = made.blocks, made.looks
 	if e != nil {
 		why, _ := e.(backupWhy)
 		l.backup.outcome = string(why)
@@ -185,6 +222,8 @@ type copyView struct {
 	Name string `json:"name"`
 	Made string `json:"made"` // RFC 3339
 	Size int64  `json:"size"`
+	// Its name says a time that has not come (backupCopy).
+	Ahead bool `json:"ahead"`
 }
 
 // backupsView is what the Backups page is told.
@@ -196,6 +235,8 @@ type backupsView struct {
 	Listed  bool       `json:"listed"` // false: the folder could not be read
 	Making  bool       `json:"making"`
 	Outcome string     `json:"outcome"` // "", "made", or why the last copy failed
+	Blocks  int        `json:"blocks"`  // blocks of the activity record that did not read, in the last copy made as they are
+	Looks   int        `json:"looks"`   // chosen looks that did not read, and are not in it
 	Ended   string     `json:"ended"`   // when the last copy ended, RFC 3339
 	Next    string     `json:"next"`    // when the schedule makes the next, RFC 3339; "" when off or making
 	Wait    int        `json:"wait"`    // seconds until Back up now may run again
@@ -203,7 +244,7 @@ type backupsView struct {
 
 func (l *Lab) backupsLocked() backupsView {
 	v := backupsView{Every: l.backup.settings.Every, Keep: l.backup.settings.Keep, Folder: l.store.backupPath(), Copies: []copyView{},
-		Making: l.backup.making, Outcome: l.backup.outcome}
+		Making: l.backup.making, Outcome: l.backup.outcome, Blocks: l.backup.blocks, Looks: l.backup.looks}
 	if !l.backup.ended.IsZero() {
 		v.Ended = l.backup.ended.UTC().Format(time.RFC3339)
 	}
@@ -220,14 +261,14 @@ func (l *Lab) backupsLocked() backupsView {
 
 // withCopies adds the folder's copies to a view. It reads the disk, so it is
 // called without l.mu.
-func (s *Store) withCopies(v backupsView) backupsView {
-	copies, e := s.listCopies()
+func (s *Store) withCopies(v backupsView, now time.Time) backupsView {
+	copies, e := s.listCopies(now)
 	if e != nil {
 		return v
 	}
 	v.Listed = true
 	for _, c := range copies {
-		v.Copies = append(v.Copies, copyView{Name: c.Name, Made: c.Made.UTC().Format(time.RFC3339), Size: c.Size})
+		v.Copies = append(v.Copies, copyView{Name: c.Name, Made: c.Made.UTC().Format(time.RFC3339), Size: c.Size, Ahead: c.Ahead})
 	}
 	return v
 }
@@ -251,9 +292,9 @@ func (l *Lab) backupsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 	store := l.store
 	switch {
 	case r.URL.Path == "/api/backups" && r.Method == "GET":
-		view := l.backupsLocked()
+		view, now := l.backupsLocked(), l.now()
 		l.mu.Unlock()
-		jsonReply(w, store.withCopies(view))
+		jsonReply(w, store.withCopies(view, now))
 	case r.URL.Path == "/api/backups/now" && r.Method == "POST":
 		// A copy may replace the oldest one, so making one is a change like
 		// any other: pressed again and again it would replace every copy.
@@ -279,16 +320,16 @@ func (l *Lab) backupsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			}
 			l.startBackupLocked(s)
 		}
-		view := l.backupsLocked()
+		view, now := l.backupsLocked(), l.now()
 		l.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusAccepted)
-		_ = json.NewEncoder(w).Encode(store.withCopies(view))
+		_ = json.NewEncoder(w).Encode(store.withCopies(view, now))
 	case r.URL.Path == "/api/backups/schedule" && r.Method == "POST":
 		if !l.freshChangeLocked(w, id, s) {
 			return
 		}
-		note := l.noteLocked(s, "backups-changed")
+		note, now := l.noteLocked(s, "backups-changed"), l.now()
 		l.mu.Unlock()
 		fields, ok := readFields(w, r, 1024, "every", "keep")
 		keep, e := strconv.Atoi(fields["keep"])
@@ -298,7 +339,7 @@ func (l *Lab) backupsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 			return
 		}
 		// The folder is read before l.mu is taken again.
-		newest := store.newestCopy()
+		newest := store.newestCopy(now)
 		l.mu.Lock()
 		if l.readyLocked(id, true) != s {
 			l.mu.Unlock()

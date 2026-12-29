@@ -222,7 +222,7 @@ var activityKinds = map[string][]string{
 	"web-certificate-replaced": {"until", "way"},
 	// Copies on this server (ADR 0015): made by the schedule (no actor) or by
 	// an administrator, failed and why, downloaded, and the schedule changed.
-	"backup-made":       {"copy", "replaces"},
+	"backup-made":       {"copy", "replaces", "blocks", "looks"},
 	"backup-failed":     {"why"},
 	"backup-downloaded": {"copy"},
 	"backups-changed":   {"every", "keep"},

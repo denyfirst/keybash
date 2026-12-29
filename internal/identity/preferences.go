@@ -3,6 +3,7 @@ package identity
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -142,7 +143,6 @@ func (s *Store) preferencesOf(owner string) preferences {
 }
 
 // setPreferences saves an account's choices, resealed at the next revision.
-// A record that cannot be read is refused rather than written over.
 func (s *Store) setPreferences(owner string, p preferences) error {
 	if !p.valid() {
 		return errRefused
@@ -157,10 +157,12 @@ func (s *Store) changePreferences(owner string, change func(*preferences)) error
 		return errRefused
 	}
 	return s.update(func(tx *bolt.Tx) error {
-		p, revision, e := s.preference(tx, owner)
-		if e != nil {
+		if _, e := s.readAccount(tx, owner); e != nil {
 			return errRefused
 		}
+		// One that does not read says nothing any more: the choice starts from
+		// Keybash's own look and takes its place.
+		p, revision, _ := s.preference(tx, owner)
 		change(&p)
 		if !p.valid() {
 			return errRefused
@@ -184,3 +186,12 @@ func (s *Store) changePreferences(owner string, change func(*preferences)) error
 
 // preferenceKey is where an account's look is kept: under its own ID.
 func preferenceKey(owner string) []byte { return []byte(owner + "/" + owner) }
+
+// lookOwner is whose look a key names, or "" when it is no such key.
+func lookOwner(key []byte) string {
+	owner, _, _ := strings.Cut(string(key), "/")
+	if !validID(owner) || string(preferenceKey(owner)) != string(key) {
+		return ""
+	}
+	return owner
+}

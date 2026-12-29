@@ -405,8 +405,8 @@ func TestLookRecordIsSealedOwnedAndGoesWithTheAccount(t *testing.T) {
 			t.Fatal("fixture write failed")
 		}
 	}
-	// Alice's record under Bob's name does not read, is not written over,
-	// and stops a backup; under her name with his ID it stops one too.
+	// Alice's record under Bob's name does not read, and neither does one
+	// under her name with his ID. No backup carries either.
 	var bobs []byte
 	_ = s.view(func(tx *bolt.Tx) error {
 		bobs = bytes.Clone(tx.Bucket(preferenceBucket).Get(lookKey(bob.ID, bob.ID)))
@@ -416,17 +416,18 @@ func TestLookRecordIsSealedOwnedAndGoesWithTheAccount(t *testing.T) {
 	if got := s.preferencesOf(bob.ID); got != (preferences{}) {
 		t.Fatalf("a moved record read as %+v", got)
 	}
-	if s.setPreferences(bob.ID, preferences{Theme: "dark"}) == nil {
-		t.Fatal("an unreadable record was written over")
+	if summary, e := s.Backup(&bytes.Buffer{}, now); e != nil || summary.DamagedLooks != 1 {
+		t.Fatalf("a store with a moved look: %+v, %v", summary, e)
 	}
-	if _, e := s.Backup(&bytes.Buffer{}, now); e == nil {
-		t.Fatal("a store with a moved look backed up")
+	// The next choice takes its place, and keeps nothing of alice's.
+	if s.changePreferences(bob.ID, func(p *preferences) { p.Theme = "dark" }) != nil || s.preferencesOf(bob.ID) != (preferences{Theme: "dark"}) {
+		t.Fatalf("a new choice over it reads %+v", s.preferencesOf(bob.ID))
 	}
 	put(lookKey(bob.ID, bob.ID), bobs)
 	put(lookKey(alice.ID, alice.ID), nil)
 	put(lookKey(alice.ID, bob.ID), raw)
-	if _, e := s.Backup(&bytes.Buffer{}, now); e == nil {
-		t.Fatal("a store with a look under another account's ID backed up")
+	if summary, e := s.Backup(&bytes.Buffer{}, now); e != nil || summary.DamagedLooks != 1 {
+		t.Fatalf("a store with a look under another account's ID: %+v, %v", summary, e)
 	}
 	put(lookKey(alice.ID, bob.ID), nil)
 	put(lookKey(alice.ID, alice.ID), raw)

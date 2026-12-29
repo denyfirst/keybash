@@ -7,6 +7,10 @@
 # before the first change.
 # The bootstrap code and the instance key's recovery code go to this terminal
 # only: without one it refuses. See docs/INSTALL.md.
+#
+# With --restore=FILE it starts on a copy of an earlier Keybash: it asks for
+# that one's recovery code, and shows each person's setup code instead. See
+# docs/BACKUP-RESTORE.md.
 set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -15,7 +19,7 @@ export PATH
 refuse() { printf 'install refused: %s\n' "$1" >&2; exit 1; }
 
 stage='' catalog='' cert='' key='' listen=127.0.0.1:8443 allow='' name='' opened='' gate='' networks=''
-cpu=auto memory=auto tasks=512 gateway_id='' worker_id=''
+cpu=auto memory=auto tasks=512 gateway_id='' worker_id='' copy=''
 for argument in "$@"; do
   case "${argument}" in
     --stage=*) stage="${argument#*=}" ;;
@@ -33,6 +37,7 @@ for argument in "$@"; do
     --tasks=*) tasks="${argument#*=}" ;;
     --gateway-id=*) gateway_id="${argument#*=}" ;;
     --worker-id=*) worker_id="${argument#*=}" ;;
+    --restore=*) copy="${argument#*=}"; test -n "${copy}" || refuse '--restore names the copy to start on' ;;
     *) refuse "unknown option ${argument} (options take the --name=value form)" ;;
   esac
 done
@@ -143,8 +148,10 @@ done
 # --- Configuration, checked with the staged programs -------------------------
 work="$(mktemp -d /run/keybash-install.XXXXXX)"
 changed=no
+echoes=''
 finish() {
   status=$?
+  test -z "${echoes}" || stty "${echoes}"
   rm -rf -- "${work}"
   if test "${status}" != 0 && test "${changed}" = yes; then
     printf '%s\n' 'Install stopped after it had changed this host; nothing was rolled back.' \
@@ -240,6 +247,37 @@ grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/preview/keybash-alerts.service"
 # the recovery code opens every backup (ADR 0036).
 test -t 1 || refuse 'run it on a terminal, with no pipe or file after it: at the end it shows two codes once, and neither may stay in a file or a log'
 
+# A copy is opened, and put back into a database, before the first change too:
+# with a wrong code, or a file that is not whole, nothing has happened here. The
+# database and the key wait in /run, which is memory and root's alone.
+if test -n "${copy}"; then
+  case "${copy}" in /*) ;; *) refuse '--restore must be an absolute path' ;; esac
+  test -f "${copy}" && test ! -L "${copy}" || refuse "${copy} is not a regular file"
+  test -t 0 || refuse 'run it with the keyboard as its input: with --restore it asks for the recovery code'
+  # The database takes up to twice what the copy holds, and grows in steps.
+  size="$(stat -c %s -- "${copy}")" || refuse "the size of ${copy} could not be read"
+  room="$(df --output=avail -B1 -- "${work}" | tail -n 1 | tr -d ' ')" || refuse 'the room in /run could not be read'
+  test "${room}" -gt "$((size * 3 + 33554432))" || refuse "/run has too little room to open this copy: $((room / 1048576)) MiB. Give this host more memory"
+  mkdir -m 0700 "${work}/data" "${work}/keys"
+  attempt=0
+  while :; do
+    printf '%s' 'Recovery code of the Keybash this copy is from (KB1-...). Paste or type it; it is not shown: '
+    echoes="$(stty -g)"
+    stty -echo
+    IFS= read -r code || code=''
+    stty "${echoes}"
+    echoes=''
+    printf '\n'
+    if printf '%s\n' "${code}" | "${stage}/bin/keybash" key-import --data="${work}/data" --key-file="${work}/keys/instance.key" 2>/dev/null; then break; fi
+    attempt=$((attempt + 1))
+    test "${attempt}" -lt 3 || refuse 'that is not a recovery code either. It starts with KB1 and has 73 characters with its dashes; capitals and dashes do not matter'
+    printf '%s\n' 'That is not a whole recovery code: a character is wrong or missing. Try again.'
+  done
+  unset code
+  people="$("${stage}/bin/keybash" restore --data="${work}/data" --key-file="${work}/keys/instance.key" --in="${copy}" 2>/dev/null)" ||
+    refuse 'the copy was not opened: it is from a Keybash with another recovery code, or the file is not whole'
+fi
+
 # --- Install: the first change -------------------------------------------------
 changed=yes
 mkdir -m 0755 -p /usr/local/libexec
@@ -313,8 +351,17 @@ as_gateway "${libexec}/keybash" check-sessions --ssh-manager=/run/keybash-manage
   why="$(why_not "${asked}")"
   refuse "no session can start on this host (keybash check-sessions). ${why:-See journalctl -u keybash-ssh-manager -u keybash-rdp-manager}"
 }
-bootstrap="$(as_gateway "${libexec}/keybash" init --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key)" ||
-  refuse 'database initialization failed'
+if test -n "${copy}"; then
+  # Nothing has run as the gateway in these two folders yet, so root may write
+  # there by name.
+  install -o keybash-gateway -g keybash-gateway -m 0600 "${work}/keys/instance.key" /etc/keybash/keys/instance.key
+  install -o keybash-gateway -g keybash-gateway -m 0600 "${work}/data/custody.db" /var/lib/keybash/custody.db
+  sync -f /etc/keybash/keys /var/lib/keybash
+else
+  bootstrap="$(as_gateway "${libexec}/keybash" init --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key)" ||
+    refuse 'database initialization failed'
+fi
+# It opens the database with the key first, a restored one too.
 recovery="$(as_gateway "${libexec}/keybash" key-export --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key)" ||
   refuse 'instance key recovery code failed'
 # shellcheck disable=SC2086
@@ -329,8 +376,19 @@ done
 for unit in ${enabled}; do systemctl is-active --quiet "${unit}" || refuse "${unit} is not running"; done
 
 printf '%s\n' "Keybash is installed and running at ${origin}" \
-  "Mode: $(test "${rdp}" = yes && echo 'SSH and RDP' || echo 'SSH only'); gateway ID ${gateway_id}, worker ID ${worker_id}." \
-  'Update check: off. An administrator can check, or turn on a daily check, on the Installation page.' \
+  "Mode: $(test "${rdp}" = yes && echo 'SSH and RDP' || echo 'SSH only'); gateway ID ${gateway_id}, worker ID ${worker_id}."
+if test -n "${copy}"; then
+  printf '%s\n' '' \
+    '--- Shown once. Do not paste into chat, logs, tickets or screenshots. ---' \
+    "${people}" \
+    '---' \
+    "Everyone opens ${origin}/login, signs in with their own password, and sets up" \
+    'their phone again with their code, within 72 hours. Passkeys are added again.' \
+    'The recovery code stays the one you gave. Servers outside --target-networks' \
+    'are listed, but not reached.'
+  exit 0
+fi
+printf '%s\n' 'Update check: off. An administrator can check, or turn on a daily check, on the Installation page.' \
   '' \
   '--- Shown once. Do not paste into chat, logs, tickets or screenshots. ---' \
   "Bootstrap code (first account, valid 15 minutes): ${bootstrap}" \

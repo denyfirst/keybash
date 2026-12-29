@@ -223,7 +223,7 @@ func TestOnlyTheNewestCopiesAreKept(t *testing.T) {
 		}
 		made = append(made, c.Name)
 	}
-	copies, e := f.store.listCopies()
+	copies, e := f.store.listCopies(f.now.Add(8 * time.Hour))
 	if e != nil || len(copies) != 7 || copies[0].Name != made[8] || copies[6].Name != made[2] {
 		t.Fatalf("kept %+v", copies)
 	}
@@ -336,7 +336,7 @@ func TestAFailedCopyRemovesNoOlderOne(t *testing.T) {
 	if _, e := s.backupOnce(at, 1, activityEntry{Time: at.Unix(), Kind: "backup-made", Actor: "not-an-id"}); e != whyRecord {
 		t.Fatalf("an unrecorded copy: %v", e)
 	}
-	if copies, e := s.listCopies(); e != nil || len(copies) != 2 || copies[0].Made.Equal(at.UTC().Truncate(time.Second)) {
+	if copies, e := s.listCopies(at); e != nil || len(copies) != 2 || copies[0].Made.Equal(at.UTC().Truncate(time.Second)) {
 		t.Fatalf("after a failed copy: %+v", copies)
 	}
 }
@@ -362,7 +362,7 @@ func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
 		t.Fatal("a quiet fixture planned a copy")
 	}
 	f.l.mu.Lock()
-	f.l.planBackupLocked(f.store.newestCopy())
+	f.l.planBackupLocked(f.store.newestCopy(f.now))
 	f.l.mu.Unlock()
 	first := next().Sub(f.now)
 	if first < backupFirstMin || first >= backupFirstMax {
@@ -375,7 +375,7 @@ func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
 	}
 	f.advance(time.Second)
 	tick()
-	copies, e := f.store.listCopies()
+	copies, e := f.store.listCopies(f.now)
 	if e != nil || len(copies) != 1 || !next().Equal(copies[0].Made.Add(24*time.Hour)) {
 		t.Fatalf("after the first copy: %+v, next %v", copies, next())
 	}
@@ -394,7 +394,7 @@ func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
 		f.l.mu.Lock()
 		outcome := f.l.backup.outcome
 		f.l.mu.Unlock()
-		copies, e := f.store.listCopies()
+		copies, e := f.store.listCopies(f.now)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -414,7 +414,7 @@ func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
 	// nothing while it starts. It runs on the real clock, which the
 	// fixture's has run ahead of, so the newest copy is made two hours ago
 	// by the real one.
-	if copies, e := f.store.listCopies(); e == nil {
+	if copies, e := f.store.listCopies(f.now); e == nil {
 		for _, c := range copies {
 			if f.store.removeCopy(c.Name) != nil {
 				t.Fatal("fixture remove failed")
@@ -437,7 +437,7 @@ func TestTheScheduleMakesACopyWhenOneIsDue(t *testing.T) {
 	}
 	defer again.Close()
 	_ = f.store.view(func(tx *bolt.Tx) error { after = tx.ID(); return nil })
-	newest, _ := f.store.listCopies()
+	newest, _ := f.store.listCopies(time.Now())
 	again.mu.Lock()
 	planned := again.backup.next
 	again.mu.Unlock()
@@ -521,7 +521,7 @@ func TestTheBackupScheduleIsCheckedLikeEveryRecord(t *testing.T) {
 	if verify() == nil || f.store.currentBackups() != defaultBackups {
 		t.Fatal("a changed schedule verified, or did not read as the default")
 	}
-	if _, e := f.store.makeCopy(f.now); e != whyStore {
+	if _, e := f.store.makeCopy(f.now); e != whyStore+"-setting" {
 		t.Fatalf("a store that does not verify was copied: %v", e)
 	}
 }
@@ -621,7 +621,7 @@ func TestABackupFolderThatIsNotPrivateIsRefused(t *testing.T) {
 	if _, e := s.makeCopy(time.Now()); e != whyFolder {
 		t.Fatalf("a shared folder: %v", e)
 	}
-	if _, e := s.listCopies(); e == nil {
+	if _, e := s.listCopies(time.Now()); e == nil {
 		t.Fatal("a shared folder was listed")
 	}
 	if os.Remove(folder) != nil || os.Symlink(t.TempDir(), folder) != nil {
@@ -641,11 +641,11 @@ func TestACopyIsNamedOnlyOnceCheckedAndRecorded(t *testing.T) {
 	var during []backupCopy
 	f.store.backupWritten = func(r *os.Root, name string) {
 		partial = name
-		during, _ = readCopies(r)
+		during, _ = readCopies(r, f.now)
 	}
 	// Just before its entry is written, it has no copy's name yet either.
 	var recording []backupCopy
-	f.store.backupRecording = func() { recording, _ = f.store.listCopies() }
+	f.store.backupRecording = func() { recording, _ = f.store.listCopies(f.now) }
 	backUpNow(t, f, 202)
 	f.store.backupWritten, f.store.backupRecording = nil, nil
 	if !partialPattern.MatchString(partial) || copyPattern.MatchString(partial) || len(during) != 0 || len(recording) != 0 {
@@ -666,7 +666,7 @@ func TestACopyIsNamedOnlyOnceCheckedAndRecorded(t *testing.T) {
 		}
 	}
 	_ = r.Close()
-	if copies, e := f.store.listCopies(); e != nil || len(copies) != 1 {
+	if copies, e := f.store.listCopies(f.now); e != nil || len(copies) != 1 {
 		t.Fatalf("a copy cut short was listed: %+v", copies)
 	}
 	// Keeping one, the next copy replaces the one copy, not the one cut short.
@@ -695,8 +695,8 @@ func TestACopyIsNamedOnlyOnceCheckedAndRecorded(t *testing.T) {
 	}
 }
 
-// A copy named after now (the clock once ran ahead) counts as made now: it
-// cannot hold the schedule back past one interval.
+// A copy named after now (the clock once ran ahead) does not hold the schedule
+// back: the next is due as if it were not there.
 func TestACopyFromTheFutureDoesNotHoldTheScheduleBack(t *testing.T) {
 	f := adminFixture(t)
 	r, e := f.store.backupRoot(true)
@@ -705,10 +705,10 @@ func TestACopyFromTheFutureDoesNotHoldTheScheduleBack(t *testing.T) {
 	}
 	_ = r.Close()
 	f.l.mu.Lock()
-	f.l.planBackupLocked(f.store.newestCopy())
+	f.l.planBackupLocked(f.store.newestCopy(f.now))
 	next := f.l.backup.next
 	f.l.mu.Unlock()
-	if next.IsZero() || next.After(f.now.Add(24*time.Hour)) {
+	if next.Before(f.now.Add(backupFirstMin)) || !next.Before(f.now.Add(backupFirstMax)) {
 		t.Fatalf("the next copy is planned for %v", next)
 	}
 }

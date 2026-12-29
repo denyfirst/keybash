@@ -38,6 +38,33 @@ import (
 // errTold is a refusal whose reason the command has already printed.
 var errTold = errors.New("told")
 
+// told says which kind of record in the database did not read, if that is why
+// e refused, and returns what the command ends with.
+func told(messages io.Writer, e, refused error) error {
+	var damaged identity.DamagedRecord
+	if !errors.As(e, &damaged) {
+		return refused
+	}
+	_, _ = fmt.Fprintf(messages, "keybash: %s. docs/BACKUP-RESTORE.md says how to go back to the newest copy.\n", damaged.Sentence())
+	return errTold
+}
+
+// passed says what did not read in a copy that was made or restored all the
+// same.
+func passed(output io.Writer, summary identity.BackupSummary) error {
+	if summary.DamagedBlocks > 0 {
+		if _, e := fmt.Fprintf(output, "Blocks of the activity record that do not read, and were copied as they are: %d. Check this server's disk.\n", summary.DamagedBlocks); e != nil {
+			return e
+		}
+	}
+	if summary.DamagedLooks > 0 {
+		if _, e := fmt.Fprintf(output, "People's chosen looks that do not read, and were left out: %d. Check this server's disk.\n", summary.DamagedLooks); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func main() {
 	if e := run(os.Args[1:], os.Stdin, os.Stdout); e != nil {
 		if errors.Is(e, errTold) {
@@ -254,11 +281,14 @@ func run(args []string, input io.Reader, output io.Writer) error {
 				_, e = fmt.Fprintf(output, "%s\t%s\n", c.Username, c.Code)
 			}
 		}
-		return e
+		if e != nil {
+			return e
+		}
+		return passed(output, summary)
 	case "key-export":
 		code, e := identity.ExportKeyFiles(*data, *key)
 		if e != nil {
-			return refused
+			return told(os.Stderr, e, refused)
 		}
 		_, e = fmt.Fprintln(output, code)
 		return e
@@ -276,17 +306,20 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	}
 	store, e := identity.OpenFiles(*data, *key)
 	if e != nil {
-		return refused
+		return told(os.Stderr, e, refused)
 	}
 	defer store.Close()
 	switch command {
 	case "backup":
 		summary, e := identity.WriteBackup(store, *out, *key, time.Now())
 		if e != nil {
-			return refused
+			return told(os.Stderr, e, refused)
 		}
 		_, e = fmt.Fprintf(output, "Backup of instance %s written %s: %d accounts, %d servers, %d server accounts. It opens only with the instance key; keep the key's recovery code apart from it.\n",
 			summary.Instance, summary.Created.Format(time.RFC3339), summary.Accounts, summary.Servers, summary.ServerAccounts)
+		if e == nil {
+			e = passed(output, summary)
+		}
 		return e
 	case "bootstrap-renew":
 		code, e := store.RenewBootstrap()
@@ -365,7 +398,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			lab, e = identity.NewPersistent(exposed.Origin, store, options...)
 		}
 		if e != nil {
-			return refused
+			return told(os.Stderr, e, refused)
 		}
 		defer lab.Close()
 		listener, e := listen(reached.Listen, exposed, os.Stderr)

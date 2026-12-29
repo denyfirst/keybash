@@ -72,8 +72,15 @@ copies. A separate disk can be mounted at the folder.
 - **After a start,** if a copy is due, it is made 10 to 20 minutes later.
   Starting writes nothing to the database, so an upgrade that fails and rolls
   back leaves it exactly as it was.
-- **A copy named after now** (the clock once ran ahead) counts as made now:
-  it cannot hold the schedule back past one interval.
+- **A copy named after now** (the clock once ran ahead) counts as none. It
+  holds no copy back, it does not count as the newest, it is the first to go
+  when there are more than are kept, and the page says that its date is ahead.
+  Counting it as made now, as this ADR first had it, moved the next copy one
+  interval further at every start, and kept it while newer ones went.
+- **The clock is asked again.** A next copy that is more than one interval away
+  was planned by a clock that has been put right since, and is planned again as
+  after a start. Just before a scheduled copy the newest one is looked at once
+  more, and a copy that is not due after all is not made.
 - **Back up now,** by an administrator, at most once a minute for everyone.
   A copy may replace the oldest, so it is a change like any other: it needs
   a factor proved within ten minutes and counts against the administrators'
@@ -96,6 +103,29 @@ holds, not the platter.) It must:
 A copy that fails any of these is removed. The page says a copy was checked
 only after this passed.
 
+### What does not read
+
+One record that does not read used to end every backup from then on, with
+"the database could not be read" as the only words. Now (2026-12-29):
+
+- **A block of the activity record** is copied as it is, and counted. The
+  chain shows the break, before and after a restore.
+- **A person's chosen look** is left out, and counted. It is written anew when
+  the person chooses again.
+- **Anything else stops the copy**, since a Keybash restored without it would
+  let somebody in, or keep somebody out, that it should not. Activity, the page
+  and the commands name the kind of record, never whose it is; so does the
+  journal when Keybash cannot start for it.
+
+### Going back
+
+`install.sh --restore=FILE` starts a fresh installation on a copy. It asks for
+the recovery code on the terminal, and opens the copy in memory before it
+changes anything on the server. Everyone's phone is set up again, as after
+`keybash restore`. There is no such button on the page: a restore replaces the
+installation the page runs in, and whoever holds a stolen administrator session
+could then put back people who were removed.
+
 ### Room on the disk
 
 A copy is not made when it would leave less than 512 MiB and twice its own
@@ -114,8 +144,8 @@ Four new kinds of entry in Activity, in a Backups group:
 
 | Kind | Details | Who |
 |---|---|---|
-| `backup-made` | the copy; how many older ones it replaces | the administrator, or none for the schedule |
-| `backup-failed` | why: folder, room, write, check, store or record | the same |
+| `backup-made` | the copy; how many older ones it replaces; how many blocks and looks did not read | the administrator, or none for the schedule |
+| `backup-failed` | why: folder, room, write, check, record, or store with the kind of record that did not read | the same |
 | `backup-downloaded` | the copy | the administrator |
 | `backups-changed` | how often; how many are kept | the administrator |
 

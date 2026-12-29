@@ -99,6 +99,10 @@ type BackupSummary struct {
 	// holds. A broken chain does not stop a backup: the copy shows it too.
 	ActivityEntries uint64
 	ActivityBroken  bool
+	// What one flipped bit no longer costs the whole copy: blocks of the
+	// activity record that do not read, copied as they are, and chosen looks
+	// that do not, left out.
+	DamagedBlocks, DamagedLooks int
 }
 
 // SetupCode is one account's fresh one-time enrollment code after a restore.
@@ -135,7 +139,7 @@ func programVersion() string {
 func (s *Store) Backup(w io.Writer, now time.Time) (BackupSummary, error) {
 	out, _, summary, e := s.sealBackup(now)
 	if e != nil {
-		return BackupSummary{}, errRefused
+		return BackupSummary{}, e
 	}
 	if n, e := w.Write(out); e != nil || n != len(out) {
 		return BackupSummary{}, errRefused
@@ -152,18 +156,20 @@ func (s *Store) sealBackup(now time.Time) ([]byte, [32]byte, BackupSummary, erro
 	var digest [32]byte
 	var summary BackupSummary
 	var entries []byte
+	refused := error(errRefused)
 	e := s.view(func(tx *bolt.Tx) error {
 		var e error
 		if summary, e = s.verifyAll(tx); e != nil {
+			refused = e
 			return e
 		}
 		// Every key and value is copied into entries: none points into the
 		// map once the transaction ends.
-		entries, e = snapshotBuckets(tx)
+		entries, e = snapshotBuckets(tx, s.damagedLooks(tx))
 		return e
 	})
 	if e != nil {
-		return nil, digest, BackupSummary{}, errRefused
+		return nil, digest, BackupSummary{}, refused
 	}
 	salt := make([]byte, 32)
 	if _, e = rand.Read(salt); e != nil {
@@ -209,7 +215,8 @@ func (s *Store) openBackupCopy(data []byte) ([32]byte, error) {
 	return sha256.Sum256(body), nil
 }
 
-func snapshotBuckets(tx *bolt.Tx) ([]byte, error) {
+// snapshotBuckets is every record, but the looks to leave out.
+func snapshotBuckets(tx *bolt.Tx, leave [][]byte) ([]byte, error) {
 	var out []byte
 	for _, bucket := range backupBuckets {
 		b := tx.Bucket(bucket.name)
@@ -217,6 +224,9 @@ func snapshotBuckets(tx *bolt.Tx) ([]byte, error) {
 			continue // verifyAll has already required the mandatory ones, and the retired ones empty
 		}
 		if b.ForEach(func(k, v []byte) error {
+			if bytes.Equal(bucket.name, preferenceBucket) && slices.ContainsFunc(leave, func(bad []byte) bool { return bytes.Equal(bad, k) }) {
+				return nil
+			}
 			out = append(out, ssh.Marshal(&backupEntry{Bucket: bucket.id, Key: k, Value: v})...)
 			if len(out) > maxBackupBody-1024 {
 				return errRefused
@@ -231,10 +241,17 @@ func snapshotBuckets(tx *bolt.Tx) ([]byte, error) {
 
 // verifyAll reads every record as the service would and checks that the
 // namespaces hold nothing else, within the quotas writes enforce. A backup is
-// taken, and a restore commits, only when this passes.
+// taken, and a restore commits, only when this passes. Of what does not read,
+// it lets by only what Keybash itself goes on without: a block of the activity
+// record (ADR 0012), and how somebody's pages look. For the rest it says which
+// kind of record it was (DamagedRecord).
 func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 	var summary BackupSummary
-	if m, e := s.meta(tx); e != nil || !m.Initialized {
+	m, e := s.meta(tx)
+	if e != nil {
+		return summary, damagedState
+	}
+	if !m.Initialized {
 		return summary, errRefused
 	}
 	if tx.ForEach(func(name []byte, b *bolt.Bucket) error {
@@ -252,66 +269,50 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 	}
 	names := tx.Bucket(nameBucket)
 	accounts := map[string]bool{}
-	if tx.Bucket(accountBucket).ForEach(func(k, _ []byte) error {
+	if e := tx.Bucket(accountBucket).ForEach(func(k, _ []byte) error {
 		a, e := s.readAccount(tx, string(k))
+		if e != nil {
+			return damagedPerson
+		}
 		// Each account's own index entry must name it; with the count check
 		// below, the index holds exactly one entry per account and nothing else.
-		if e != nil || !bytes.Equal(names.Get(s.nameIndex(a.Username)), k) || len(accounts) >= 256 {
+		if !bytes.Equal(names.Get(s.nameIndex(a.Username)), k) {
+			return damagedName
+		}
+		if len(accounts) >= 256 {
 			return errRefused
 		}
 		accounts[a.ID] = true
 		return nil
-	}) != nil || len(accounts) == 0 {
+	}); e != nil {
+		return summary, e
+	}
+	if len(accounts) == 0 {
 		return summary, errRefused
 	}
 	indexed := 0
 	if names.ForEach(func(_, _ []byte) error { indexed++; return nil }) != nil || indexed != len(accounts) {
-		return summary, errRefused
+		return summary, damagedName
 	}
 	summary.Accounts = len(accounts)
-	owned := func(bucket []byte, perOwner, total int, read func(owner, id string) error) (int, error) {
-		b := tx.Bucket(bucket)
-		if b == nil {
-			return 0, nil
-		}
-		counts := map[string]int{}
-		n := 0
-		e := b.ForEach(func(k, _ []byte) error {
-			owner, id, ok := strings.Cut(string(k), "/")
-			if !ok || !accounts[owner] || !validID(id) || read(owner, id) != nil {
-				return errRefused
-			}
-			counts[owner]++
-			n++
-			if counts[owner] > perOwner || n > total {
-				return errRefused
-			}
-			return nil
-		})
-		return n, e
+	// At most one look per account, kept under the account's own name: any
+	// other is left out.
+	summary.DamagedLooks = len(s.damagedLooks(tx))
+	// The installation's settings, before the servers, which name its folders.
+	if s.verifyInstallation(tx) != nil {
+		return BackupSummary{}, damagedSetting
 	}
+	// Each server record names itself, within the quota.
+	servers, e := s.servers(tx)
+	if e != nil {
+		return BackupSummary{}, damagedServer
+	}
+	summary.Servers = len(servers)
 	// Nothing is left of the personal path (ADR 0010): eraseRetired ran when
 	// the store opened, or in the restore's own transaction.
 	if left, e := s.retiredLeft(tx); e != nil || left {
 		return BackupSummary{}, errRefused
 	}
-	var e error
-	// At most one look per account, kept under the account's own name.
-	if _, e = owned(preferenceBucket, 1, 256, func(owner, id string) error {
-		if id != owner {
-			return errRefused
-		}
-		_, _, e := s.preference(tx, owner)
-		return e
-	}); e != nil {
-		return BackupSummary{}, errRefused
-	}
-	// Each server record names itself, within the quota.
-	servers, e := s.servers(tx)
-	if e != nil {
-		return BackupSummary{}, errRefused
-	}
-	summary.Servers = len(servers)
 	// Each server account reads, on listed servers, within the quotas, with a
 	// name of its own on each, and lists only people who exist and are not
 	// auditors: deleting a person or making them an auditor takes them off.
@@ -319,26 +320,26 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 	// in the restore's own transaction (retiredLeft above).
 	list, e := s.serverAccounts(tx, "")
 	if e != nil {
-		return BackupSummary{}, errRefused
+		return BackupSummary{}, damagedAccount
 	}
 	here := map[string][]string{}
 	for _, a := range list {
 		for _, person := range a.People {
 			if !accounts[person] || s.mayHoldAccess(tx, person) != nil {
-				return BackupSummary{}, errRefused
+				return BackupSummary{}, damagedAccount
 			}
 		}
 		// The approvers named for its requests are approvers (ADR 0019):
 		// a change of role takes one off.
 		for _, person := range a.Approvers {
 			if p, e := s.readAccount(tx, person); !accounts[person] || e != nil || p.Role != roleApprover {
-				return BackupSummary{}, errRefused
+				return BackupSummary{}, damagedAccount
 			}
 		}
 		name := strings.ToLower(a.Current.Username)
 		for _, link := range a.Links {
 			if slices.Contains(here[link.Server], name) || len(here[link.Server]) >= maxServerAccounts {
-				return BackupSummary{}, errRefused
+				return BackupSummary{}, damagedAccount
 			}
 			here[link.Server] = append(here[link.Server], name)
 		}
@@ -348,11 +349,13 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 	// account or a person removed since: it no longer applies, and leaves
 	// with its time.
 	if _, e := s.requests(tx); e != nil {
-		return BackupSummary{}, errRefused
+		return BackupSummary{}, damagedRequest
 	}
-	// Every block of the activity record's parts reads, within the count of all
-	// of them together: a backup from before the parts has all in the main one.
-	// Whether the chains hold is reported, not required.
+	// The blocks of the activity record's parts, within the count of all of
+	// them together: a backup from before the parts has all in the main one.
+	// Whether each reads, and whether the chains hold, is reported, not
+	// required: Keybash goes on past a block that does not read, and a copy of
+	// everything else is worth most just when the disk has begun to fail.
 	room := uint64(0)
 	for _, part := range activityParts {
 		room += part.blocks + 1
@@ -367,8 +370,10 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 				return errRefused
 			}
 			room--
-			_, _, e := s.readBlock(b, part, binary.BigEndian.Uint64(k))
-			return e
+			if _, _, e := s.readBlock(b, part, binary.BigEndian.Uint64(k)); e != nil {
+				summary.DamagedBlocks++
+			}
+			return nil
 		}) != nil {
 			return BackupSummary{}, errRefused
 		}
@@ -384,12 +389,8 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 			_, e := s.readFileAsked(b, string(k))
 			return e
 		}) != nil {
-			return BackupSummary{}, errRefused
+			return BackupSummary{}, damagedFiles
 		}
-	}
-	// The installation's settings: the update check's one record, readable.
-	if s.verifyInstallation(tx) != nil {
-		return BackupSummary{}, errRefused
 	}
 	check := s.checkActivity(tx)
 	summary.ActivityEntries, summary.ActivityBroken = check.Entries, check.Broken
@@ -525,6 +526,13 @@ func restoreStore(dir string, key, data []byte, now time.Time) (*Store, []SetupC
 		// servers (ADR 0018), before anything is checked.
 		if s.eraseRetired(tx) != nil || s.convertAccounts(tx) != nil {
 			return errRefused
+		}
+		// A copy leaves out looks that do not read; one made before that, or
+		// by hand, brings none back.
+		for _, k := range s.damagedLooks(tx) {
+			if tx.Bucket(preferenceBucket).Delete(k) != nil {
+				return errRefused
+			}
 		}
 		var e error
 		if summary, e = s.verifyAll(tx); e != nil {
