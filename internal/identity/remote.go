@@ -446,7 +446,7 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 	commands := &commandLog{l: l, started: started}
 	lines := terminalweb.RecordCommands(stream, 100, 30, commands.note)
 	why = string(terminalweb.Relay(ctx, socket, &remoteActivity{Stream: lines, l: l, id: id, ctx: ctx}))
-	commands.end(lines.FullScreen())
+	commands.end(lines.Rest())
 }
 
 // Reason passes on why the stream ended by itself, when it can say.

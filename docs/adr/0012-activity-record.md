@@ -178,54 +178,95 @@ keystrokes, the clipboard, names typed that are not an account.
 
 The gateway already carries every byte between the page and the SSH worker.
 It now keeps a model of the terminal's screen, built from the server's output
-alone (`terminalweb.screen`): the xterm controls shells, readline,
-PowerShell through ConPTY and full-screen programs use to place text and move
-the cursor. Colours, titles and every other control are read and dropped. It
-holds at most rows × columns cells (500 × 200), and a scroll moves rows
-rather than copying them.
+alone (`terminalweb.screen`). The model does what the page's own terminal
+does, xterm.js, down to its oddities: read otherwise, a control would have the
+record hold what the person never saw, or miss what they did. A test shows both
+the same output and compares every row. Colours, titles and every other control
+that moves no text are read and dropped. The model holds at most the screen and
+the 200 rows that last left it, 500 columns wide, and no control costs more
+than a look at each row.
 
-When the person presses Enter (`\r` or `\n` outside a bracketed paste),
-`terminalweb.CommandStream`:
+An Enter is every byte that has a shell run a line: `\r`, `\n` and ^O. Only
+those inside a bracketed paste are text, and only when the program asked for
+such pastes, the paste came whole, and no ^V or ^Q before it made its mark a
+character. At an Enter `terminalweb.CommandStream`:
 1. sends what came before the Enter, and holds the Enter;
-2. waits for the screen to show what was typed: the server's echo of the
-   last input, then 15 ms of quiet, at most 300 ms (a password prompt that
-   echoes nothing waits the 300 ms);
-3. reads the line under the cursor, with the rows it wrapped across, and,
-   after a bracketed paste, the lines the paste put above it;
+2. waits until the screen shows what was typed and is quiet for 15 ms. It
+   knows the text when the line was typed from its beginning; otherwise it
+   looks for the last word typed before the cursor and waits as long as this
+   server's echo has been taking. It waits at most 300 ms, or half as long
+   again as the echo takes when that is longer, and never more than a second;
+3. reads the line: its prompt and the text typed; or, when more than one line
+   may have been typed or pasted, every line from where the first one began,
+   wherever the cursor stands and whether or not it left the screen;
 4. has it recorded, and only then sends the Enter. If the line cannot be
    recorded, the Enter is never sent and the terminal ends as
    `unrecorded`.
 
+**Held to what the shell took.** bash and zsh end bracketed paste when they take
+a line. The line on the screen at that moment is compared with what its Enter
+recorded. One that differs (found by a search, completed at the last moment),
+or that no Enter ran (a key bound to run it), is recorded then, marked as read
+once the shell had taken it. This one entry comes after the fact: it can only
+be made from what the server answers. A key may run many lines, but a server
+cannot fill the record with lines nobody typed: past 32 with no key between
+them, no more are taken for the person's.
+
+**An entry says what it does not know.** *Perhaps not whole*: the wait ended
+before the screen showed what was typed, or other output stood in the middle of
+the line. *Lines not on the screen*: a paste taller than the screen, which the
+line editor never drew, or rows older than the 200 kept.
+
 What follows from reading the screen:
 - **Hidden input is never recorded.** A password at a prompt leaves only the
-  prompt, because the screen never showed it.
+  prompt, because the screen never showed it. Where the screen shows nothing at
+  all, the Enter is counted.
 - **Full-screen programs** (the alternate screen: editors, pagers, top) are
   not read, because their lines may be a file's contents. The record says how
   many times Enter was pressed there.
 - **A bare Enter**, with nothing typed since the last one, records nothing.
-- **Bracketed paste markers** count only while the program asked for them;
-  otherwise the program would take the Enter after them, and so does the
-  record.
-- **Characters that take no cell** (combining marks, joiners, direction
-  overrides) are dropped: the record shows the cells the screen showed.
-- **A line is at most 4096 bytes**; a longer one is cut on a whole character
-  and says so, as is one that does not fit an entry once escaped.
+- **Lines pasted with no Enter after them** are counted when the terminal ends.
+- **Characters that take no cell** (combining marks, joiners) are dropped, as
+  on the page; one that does and shows nothing, such as a direction isolate,
+  is written as U+FFFD.
+- **A line is at most 4096 bytes**; a longer one loses its middle, on whole
+  characters, and says so, as does one that does not fit an entry once escaped.
+- **A terminal has at least 20 columns and 5 rows**, the page's own least: on
+  fewer a line would never be on the screen.
+
+**The page's own keys.** Ctrl+V pastes there, through the review of a paste of
+several lines; it once reached the shell as ^V, which took the next paste's mark
+for a character and ran its lines. No control character but tab and line ends
+is sent from a paste, so that a text cannot end its own bracketed paste; the
+review says how many were taken out.
 
 **Flooding.** One person's lines are written one by one while that person has
 room in the record (above). Lines past it are counted, and the count is
 written with their next line that has room, or at the session's end, so a
-flood of lines cannot push out what others did, and still shows. The Enters
-pressed in a full-screen program are written the same way, with the next line
-or at the end.
+flood of lines cannot push out what others did, and still shows. Every other
+count is written the same way, with the next line or at the end.
 
 **What it does not claim.** It records what was typed at a prompt, as shown;
 it is not a record of everything that ran. A person with a shell can run what
-it never shows: a script, a key bound to run a line, a program that reads its
-own input, or a line typed ahead while a command still runs, which may read
-with that command's output. Desktops have no command lines; their sessions are
-recorded with who, where and how long. The terminal's bar says **Commands
-recorded**, the Your servers page says Keybash records command lines, and the
-guide says what this section says.
+it never shows: a script, a program that reads its own input, a prompt or a
+completion that runs something, a shell that shows other than it runs. In
+particular:
+- **Keys the person has changed.** In a shell that does not say when it takes a
+  line, as bash and zsh do, a key bound to run one leaves no entry, and in any
+  shell so does one that runs a command without taking the line (bash's
+  `bind -x`). The command that changed the key is itself in the record.
+- **An editor opened from the prompt** (Ctrl+X Ctrl+E) is a full-screen
+  program: what is written there is not read.
+- **tmux and screen** are full-screen programs, with all that is typed in them.
+- **What the shell makes of a line** is not followed: `!!` is recorded as
+  `!!`, and an alias under its own name.
+- **A line given up with Ctrl+C** and typed on at once may be recorded, with the
+  ^C the screen shows at its end; and a line typed ahead while a command still
+  runs may read with that command's output.
+
+Desktops have no command lines; their sessions are recorded with who, where and
+how long. The terminal's bar says **Commands recorded**, the Your servers page
+says Keybash records command lines, and the guide says what this section says.
 
 ## Tests
 
@@ -244,9 +285,11 @@ Following `ENGINEERING.md`, with sabotage both ways:
   and keeping nobody from their next sign-in or from blocking someone;
 - only administrators and auditors reading it, and no way to change it;
 - backup and restore keeping it, and an earlier backup without it restoring;
-- command lines: the screen model against what shells, line editors, ConPTY
-  and full-screen programs send, and fuzzed; each line recorded before its
-  Enter is sent, also behind a slow link; hidden input never recorded; an
+- command lines: the screen model against the page's own terminal, on named
+  cases and 600 made-up outputs, and fuzzed; every line a real bash runs in the
+  record, with the keys and settings that once kept it out; each line recorded
+  before its Enter is sent, also behind a slow link; every kind of Enter; what
+  the shell took against what was recorded; hidden input never recorded; an
   unrecorded line never sent; pastes, full-screen programs and lines past a
   person's room.
 

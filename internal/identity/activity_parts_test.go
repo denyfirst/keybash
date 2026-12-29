@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -252,7 +253,7 @@ func TestOnePersonCannotPushTheRecordOut(t *testing.T) {
 			t.Fatal("a line ended the terminal")
 		}
 	}
-	commands.end(0)
+	commands.end(terminalweb.CommandNote{})
 	listed := len(entries(t, s, only("command"))) - 1
 	rest := entries(t, s, only("commands-not-shown"))
 	if listed < 200 || listed >= typed || len(rest) != 1 || rest[0].Detail["count"] != strconv.Itoa(typed-listed) || rest[0].Detail["why"] != "too-many" {
@@ -814,8 +815,35 @@ func TestFullScreenCountsAreNoFlood(t *testing.T) {
 	note(terminalweb.CommandNote{FullScreen: 1})
 	note(terminalweb.CommandNote{Line: "pwd"})
 	note(terminalweb.CommandNote{FullScreen: 1})
-	log.end(3)
-	if got := counts(); !slices.Equal(got, []string{"too-many 1", "full-screen 5", "full-screen 80"}) {
+	note(terminalweb.CommandNote{Blank: 2})
+	log.end(terminalweb.CommandNote{FullScreen: 3, Pasted: 4})
+	if got := counts(); !slices.Equal(got, []string{"too-many 1", "no-enter 4", "not-on-screen 2", "full-screen 5", "full-screen 80"}) {
 		t.Fatalf("at the end: %q", got)
+	}
+}
+
+// A line goes into its entry with what is known of it, and what was counted
+// before it is written with it, in entries of its own.
+func TestALineSaysWhatIsKnownOfIt(t *testing.T) {
+	f := filesFixture(t)
+	bob := mustLookup(t, f.store, "bob").ID
+	log := &commandLog{l: f.l, started: sessionRecord{entry: activityEntry{Kind: "session-started", Actor: bob, Server: build}, at: f.now}}
+	for _, n := range []terminalweb.CommandNote{
+		{Line: "$ ls"}, {Line: "$ id", Unsure: true}, {Line: "$ w", Late: true, Cut: true, Hidden: 3}, {Hidden: 2}, {Line: "$ pwd", FullScreen: 1, Blank: 2}, {Line: "$ last"},
+	} {
+		if log.note(n) != nil {
+			t.Fatal("a note ended the terminal")
+		}
+	}
+	var got []string
+	for _, e := range entries(t, f.store, only("command", "commands-not-shown")) {
+		var is []string
+		for _, name := range slices.Sorted(maps.Keys(e.Detail)) {
+			is = append(is, name+"="+e.Detail[name])
+		}
+		got = append(got, strings.Join(is, " "))
+	}
+	if want := []string{"line=$ last", "line=$ pwd", "count=2 why=not-on-screen", "count=1 why=full-screen", "above=2", "above=3 cut=yes late=yes line=$ w", "line=$ id unsure=yes", "line=$ ls"}; !slices.Equal(got, want) {
+		t.Fatalf("recorded\n%q\nwant\n%q", got, want)
 	}
 }

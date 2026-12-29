@@ -6,782 +6,1156 @@ import (
 	"unicode/utf8"
 )
 
-// screen is a model of what a terminal shows, built from the server's output
-// alone, so that the line under the cursor can be read when the person
-// presses Enter (ADR 0012). It follows the xterm controls that shells,
-// readline, PowerShell through ConPTY and full-screen programs use to place
-// text and move the cursor. Colours, titles, the clipboard and every other
-// control are read and dropped. It holds at most rows × columns cells per
-// buffer, and nothing it is sent can make it hold more.
+// screen is a model of what the person's terminal shows, built from the
+// server's output alone, so that the line they typed can be read when they
+// press Enter (ADR 0012). It does what the page's own terminal does, xterm.js
+// 6.0.0, down to its oddities: a model that read a control in another way than
+// the page would record something the person never saw, or miss what they did
+// see. TestScreenShowsWhatThePageShows compares the two.
 //
-// Characters that take no cell of their own (combining marks, joiners, and
-// format characters such as direction overrides) are dropped: the record shows
-// the cells the screen showed.
+// Colours, titles, the clipboard and every other control that moves no text
+// are read and dropped. Line drawing letters stay letters. It holds at most
+// rows + historyRows rows of the width per buffer, whatever it is sent, and no
+// control costs more than a look at each of its rows.
 type screen struct {
 	cols, rows int
-	main, alt  *grid // alt exists only while a full-screen program uses it
+	main, alt  *grid // alt is a full-screen program's, nil until one first comes; no rows are kept above it
 	g          *grid // the buffer on show
 
-	x, y     int
-	wrapNext bool // the last column was written; the next character wraps
-	top, bot int  // the scroll region, inclusive
+	wrap, origin, insert, newline, back bool // the modes ?7, ?6, 4, 20 and ?45
+	kept                                cell // cellKept while new characters are protected (DECSCA)
+	joins                               int  // the width of the character just before, 0 after anything else
 
-	autowrap, origin, insert, newline bool
-	paste                             bool // the program asked for bracketed paste (?2004)
+	paste bool       // the program asked for bracketed paste (?2004)
+	asked func(bool) // told each time it asks or takes that back, outside full-screen programs
 
-	saved, savedMain cursor // ESC 7 / CSI s, and the main buffer's for ?1049
+	in     typedAt
+	parser parser
 
-	last rune // the last character shown, for REP
-
-	state   int
-	params  []int
-	private rune // '?', '>', '<' or '=' before a CSI's parameters
-	inter   rune // an intermediate byte, which makes a CSI one this model ignores
-	tooLong bool // a CSI with more parameters than kept: ignored
-	pending []byte
+	spare []*row // rows out of use, to be used again
+	moved []*row // room for a scroll's rows
+	again []rune // room for a repeated character
 }
 
-type cursor struct {
-	x, y             int
-	wrapNext, origin bool
-	set              bool
+// typedAt is where on the main buffer the line being typed is. Rows count from
+// the screen's first; those that scrolled off it are below zero.
+type typedAt struct {
+	set       bool // there is one
+	begun     bool // a key of it was sent
+	from, low int  // the first row, and the lowest one written since
+	enter     int  // the row the last Enter was pressed on, above from when none was
+	prior     int  // the first row of lines this one may continue: an editor may go back to them
+	above     bool // and did
+	torn      bool // some of it was cut off, or pushed off the screen's end
+	cleared   bool // its first row was erased; what is written next may be higher up
 }
 
-// grid is one buffer: its rows of cells, and for each row whether it
-// continues the row above (the text reached the last column and wrapped).
-type grid struct {
-	cells [][]rune
-	cont  []bool
+// start begins a line on row y: where a prompt comes, and again where the first
+// key finds the cursor. One that comes right below the last, with no output
+// between them, or on a row of it, may be more of the same input.
+func (in *typedAt) start(y int) {
+	next := typedAt{set: true, from: y, low: y, prior: y}
+	if y <= in.low+1 {
+		next.prior = min(in.prior, y)
+	}
+	if in.set && !in.begun && in.above {
+		next.from, next.above = min(in.from, y), true
+	}
+	next.enter = next.from - 1
+	*in = next
 }
+
+func (in *typedAt) marks() [4]*int { return [4]*int{&in.from, &in.low, &in.enter, &in.prior} }
+
+// historyRows is how many rows that scrolled off the main buffer are kept: as
+// many as the tallest screen has, which may show them again when it grows.
+const historyRows = 200
+
+// scrollback is what the page's terminal keeps. Here only the count matters: a
+// saved cursor stays with its row until that many have gone.
+const scrollback = 10000
+
+// cell is one character's place: the character, how wide it is, and whether
+// DECSCA protects it. The zero cell is a blank one.
+type cell uint32
 
 const (
-	blankCell rune = 0
-	wideTail  rune = -1 // the right half of a two-cell character
-
-	maxParams = 16
-	maxParam  = 9999
+	cellRune cell = 1<<21 - 1
+	cellNone cell = 1 << 21 // no width: the right half of a wide character, or a mark with nothing to stand on
+	cellWide cell = 1 << 22
+	cellKept cell = 1 << 23
 )
 
-const (
-	stGround = iota
-	stEscape
-	stEscInter
-	stCSI
-	stString    // OSC, DCS, SOS, PM, APC: skipped up to ST (or BEL)
-	stStringEsc // an ESC inside a string, which may begin ST
-)
+// cellOf is a cell that shows c.
+func cellOf(c rune) cell { return cell(c) & cellRune } // #nosec G115 -- a character has 21 bits, and the mask keeps no more.
 
-func newGrid(cols, rows int) *grid {
-	g := &grid{cells: make([][]rune, rows), cont: make([]bool, rows)}
-	for i := range g.cells {
-		g.cells[i] = make([]rune, cols)
-	}
-	return g
-}
+func (c cell) char() rune { return rune(c & cellRune) }
 
-func newScreen(cols, rows int) *screen {
-	s := &screen{}
-	s.reset(cols, rows)
-	return s
-}
-
-func (s *screen) reset(cols, rows int) {
-	*s = screen{cols: cols, rows: rows, main: newGrid(cols, rows), autowrap: true, bot: rows - 1, params: make([]int, 0, maxParams)}
-	s.g = s.main
-}
-
-// resize keeps what fits, with the cursor's row still on the screen. A
-// shell redraws its line after a resize; this only has to keep the cursor's
-// line until it does.
-func (s *screen) resize(cols, rows int) {
-	if cols == s.cols && rows == s.rows {
-		return
-	}
-	shift := max(0, s.y-(rows-1))
-	keep := func(old *grid) *grid {
-		if old == nil {
-			return nil
-		}
-		g := newGrid(cols, rows)
-		for r := range rows {
-			if from := r + shift; from < len(old.cells) {
-				copy(g.cells[r], old.cells[from])
-				if cols < s.cols && cols > 0 && g.cells[r][cols-1] != wideTail && cols < len(old.cells[from]) && old.cells[from][cols] == wideTail {
-					g.cells[r][cols-1] = blankCell // a wide character cut in half
-				}
-				g.cont[r] = old.cont[from] && r > 0
-			}
-		}
-		return g
-	}
-	main, alt := keep(s.main), keep(s.alt)
-	onAlt := s.g == s.alt && s.alt != nil
-	s.main, s.alt = main, alt
-	s.g = s.main
-	if onAlt {
-		s.g = s.alt
-	}
-	s.cols, s.rows = cols, rows
-	s.x, s.y = min(s.x, cols-1), min(s.y-shift, rows-1)
-	s.wrapNext = false
-	s.top, s.bot = 0, rows-1
-	s.saved.set, s.savedMain.set = false, false
-}
-
-// write takes the server's output, which may end in the middle of a
-// character or a control sequence.
-func (s *screen) write(data []byte) {
-	if len(s.pending) > 0 { // at most three bytes of a character begun earlier
-		data = append(s.pending, data...)
-		s.pending = nil
-	}
-	for len(data) > 0 {
-		b := data[0]
-		if b < utf8.RuneSelf {
-			s.rune(rune(b))
-			data = data[1:]
-			continue
-		}
-		if !utf8.FullRune(data) {
-			s.pending = append([]byte(nil), data...)
-			return
-		}
-		r, size := utf8.DecodeRune(data)
-		s.rune(r)
-		data = data[size:]
-	}
-}
-
-func (s *screen) rune(r rune) {
-	switch s.state {
-	case stString:
-		switch r {
-		case 0x07, 0x9c: // BEL ends an OSC; ST ends any string
-			s.state = stGround
-		case 0x1b:
-			s.state = stStringEsc
-		case 0x18, 0x1a:
-			s.state = stGround
-		}
-		return
-	case stStringEsc:
-		if r == '\\' {
-			s.state = stGround
-			return
-		}
-		s.state = stString
-		if r == 0x1b {
-			s.state = stStringEsc
-		}
-		return
-	}
-	// C0 and C1 controls act in every other state, as xterm's do.
-	if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
-		s.control(r)
-		return
-	}
-	switch s.state {
-	case stEscape:
-		s.escape(r)
-	case stEscInter:
-		s.state = stGround
-		if r == '8' && s.inter == '#' {
-			s.alignment()
-		}
-	case stCSI:
-		s.csiByte(r)
-	default:
-		s.print(r)
-	}
-}
-
-func (s *screen) control(r rune) {
-	switch r {
-	case 0x1b:
-		s.state, s.inter = stEscape, 0
-		return
-	case 0x18, 0x1a: // CAN and SUB end a sequence
-		s.state = stGround
-		return
-	case 0x9b:
-		s.startCSI()
-		return
-	case 0x90, 0x98, 0x9d, 0x9e, 0x9f:
-		s.state = stString
-		return
-	case 0x9c:
-		return
-	}
-	switch r {
-	case 0x08: // BS
-		s.wrapNext = false
-		if s.x > 0 {
-			s.x--
-		}
-	case 0x09: // HT
-		s.wrapNext = false
-		s.x = min(s.cols-1, (s.x/8+1)*8)
-	case 0x0a, 0x0b, 0x0c, 0x84: // LF, VT, FF, IND
-		s.lineFeed()
-		if s.newline && r != 0x84 {
-			s.x = 0
-		}
-	case 0x0d: // CR
-		s.x, s.wrapNext = 0, false
-	case 0x85: // NEL
-		s.lineFeed()
-		s.x = 0
-	case 0x8d: // RI
-		s.reverseIndex()
-	}
-}
-
-func (s *screen) escape(r rune) {
-	s.state = stGround
+func (c cell) width() int {
 	switch {
-	case r >= 0x20 && r <= 0x2f:
-		s.state, s.inter = stEscInter, r
-	case r == '[':
-		s.startCSI()
-	case r == ']' || r == 'P' || r == 'X' || r == '^' || r == '_':
-		s.state = stString
-	case r == '7':
-		s.saved = s.cursorNow()
-	case r == '8':
-		s.restore(s.saved)
-	case r == 'D':
-		s.lineFeed()
-	case r == 'E':
-		s.lineFeed()
-		s.x = 0
-	case r == 'M':
-		s.reverseIndex()
-	case r == 'c':
-		s.reset(s.cols, s.rows)
-	}
-}
-
-func (s *screen) startCSI() {
-	s.state, s.params, s.private, s.inter, s.tooLong = stCSI, s.params[:0], 0, 0, false
-	s.params = append(s.params, -1)
-}
-
-func (s *screen) csiByte(r rune) {
-	last := len(s.params) - 1
-	switch {
-	case r >= '0' && r <= '9':
-		if s.inter != 0 {
-			s.tooLong = true // parameters after an intermediate: malformed
-		}
-		v := max(s.params[last], 0)*10 + int(r-'0')
-		s.params[last] = min(v, maxParam)
-	case r == ';' || r == ':':
-		if len(s.params) == maxParams {
-			s.tooLong = true
-			return
-		}
-		s.params = append(s.params, -1)
-	case r == '?' || r == '>' || r == '<' || r == '=':
-		if last != 0 || s.params[0] != -1 || s.private != 0 {
-			s.tooLong = true
-		}
-		s.private = r
-	case r >= 0x20 && r <= 0x2f:
-		s.inter = r
-	case r >= 0x40 && r <= 0x7e:
-		s.state = stGround
-		if !s.tooLong && s.inter == 0 {
-			s.csi(r)
-		}
-	default:
-		s.tooLong = true
-	}
-}
-
-// param is the i-th parameter, or def when it is missing or zero (as for the
-// counts and positions this model reads).
-func (s *screen) param(i, def int) int {
-	if i >= len(s.params) || s.params[i] <= 0 {
-		return def
-	}
-	return s.params[i]
-}
-
-func (s *screen) csi(final rune) {
-	n := s.param(0, 1)
-	if s.private != 0 {
-		if s.private == '?' && (final == 'h' || final == 'l') {
-			for _, p := range s.params {
-				s.privateMode(p, final == 'h')
-			}
-		}
-		return
-	}
-	switch final {
-	case '@':
-		s.insertBlanks(n)
-	case 'A':
-		s.moveUp(n)
-	case 'B', 'e':
-		s.moveDown(n)
-	case 'C', 'a':
-		s.wrapNext = false
-		s.x = min(s.x+n, s.cols-1)
-	case 'D':
-		s.wrapNext = false
-		s.x = max(s.x-n, 0)
-	case 'E':
-		s.moveDown(n)
-		s.x = 0
-	case 'F':
-		s.moveUp(n)
-		s.x = 0
-	case 'G', '`':
-		s.wrapNext = false
-		s.x = min(n, s.cols) - 1
-	case 'H', 'f':
-		s.place(s.param(0, 1)-1, s.param(1, 1)-1)
-	case 'd':
-		s.place(n-1, s.x)
-	case 'I':
-		s.wrapNext = false
-		for range min(n, s.cols) {
-			s.x = min(s.cols-1, (s.x/8+1)*8)
-		}
-	case 'Z':
-		s.wrapNext = false
-		for range min(n, s.cols) {
-			s.x = max(0, (s.x-1)/8*8)
-		}
-	case 'J':
-		s.eraseDisplay(s.param(0, 0))
-	case 'K':
-		s.eraseLine(s.param(0, 0))
-	case 'L':
-		if s.y >= s.top && s.y <= s.bot {
-			s.scrollDownFrom(s.y, n)
-			s.x, s.wrapNext = 0, false
-		}
-	case 'M':
-		if s.y >= s.top && s.y <= s.bot {
-			s.scrollUpFrom(s.y, n)
-			s.x, s.wrapNext = 0, false
-		}
-	case 'P':
-		s.deleteChars(n)
-	case 'X':
-		s.wrapNext = false
-		s.clear(s.y, s.x, min(s.x+n, s.cols))
-	case 'S':
-		s.scrollUpFrom(s.top, n)
-	case 'T':
-		if len(s.params) <= 1 {
-			s.scrollDownFrom(s.top, n)
-		}
-	case 'b':
-		if s.last != 0 {
-			for range min(n, s.cols*s.rows) {
-				s.print(s.last)
-			}
-		}
-	case 'r':
-		top, bot := s.param(0, 1)-1, s.param(1, s.rows)-1
-		if bot >= s.rows {
-			bot = s.rows - 1
-		}
-		if top < bot {
-			s.top, s.bot = top, bot
-			s.place(0, 0)
-		}
-	case 's':
-		if len(s.params) <= 1 && s.params[0] == -1 {
-			s.saved = s.cursorNow()
-		}
-	case 'u':
-		s.restore(s.saved)
-	case 'h', 'l':
-		for _, p := range s.params {
-			switch p {
-			case 4:
-				s.insert = final == 'h'
-			case 20:
-				s.newline = final == 'h'
-			}
-		}
-	}
-}
-
-func (s *screen) privateMode(p int, on bool) {
-	switch p {
-	case 6:
-		s.origin = on
-		s.place(0, 0)
-	case 7:
-		s.autowrap = on
-		if !on {
-			s.wrapNext = false
-		}
-	case 47, 1047:
-		s.useAlt(on, false)
-	case 1048:
-		if on {
-			s.saved = s.cursorNow()
-		} else {
-			s.restore(s.saved)
-		}
-	case 1049:
-		if on && s.alt == nil {
-			s.savedMain = s.cursorNow()
-			s.useAlt(true, true)
-		} else if !on && s.alt != nil {
-			s.useAlt(false, false)
-			s.restore(s.savedMain)
-		}
-	case 2004:
-		s.paste = on
-	}
-}
-
-// useAlt shows the alternate buffer (a fresh one) or the main buffer again.
-// The alternate buffer is dropped when the main one comes back.
-func (s *screen) useAlt(on, fresh bool) {
-	switch {
-	case on && (s.alt == nil || fresh):
-		s.alt = newGrid(s.cols, s.rows)
-		s.g = s.alt
-	case !on && s.alt != nil:
-		s.alt, s.g = nil, s.main
-	default:
-		return
-	}
-	s.wrapNext = false
-	s.top, s.bot = 0, s.rows-1
-}
-
-func (s *screen) cursorNow() cursor {
-	return cursor{x: s.x, y: s.y, wrapNext: s.wrapNext, origin: s.origin, set: true}
-}
-
-func (s *screen) restore(c cursor) {
-	if !c.set {
-		s.x, s.y, s.wrapNext, s.origin = 0, 0, false, false
-		return
-	}
-	s.x, s.y, s.wrapNext, s.origin = min(c.x, s.cols-1), min(c.y, s.rows-1), c.wrapNext, c.origin
-}
-
-// place moves to a row and column, counted from the scroll region's top in
-// origin mode.
-func (s *screen) place(row, col int) {
-	s.wrapNext = false
-	lo, hi := 0, s.rows-1
-	if s.origin {
-		lo, hi = s.top, s.bot
-		row += s.top
-	}
-	s.y = min(max(row, lo), hi)
-	s.x = min(max(col, 0), s.cols-1)
-}
-
-func (s *screen) moveUp(n int) {
-	s.wrapNext = false
-	lo := 0
-	if s.y >= s.top {
-		lo = s.top
-	}
-	s.y = max(s.y-n, lo)
-}
-
-func (s *screen) moveDown(n int) {
-	s.wrapNext = false
-	hi := s.rows - 1
-	if s.y <= s.bot {
-		hi = s.bot
-	}
-	s.y = min(s.y+n, hi)
-}
-
-func (s *screen) lineFeed() {
-	s.wrapNext = false
-	if s.y == s.bot {
-		s.scrollUpFrom(s.top, 1)
-	} else if s.y < s.rows-1 {
-		s.y++
-	}
-}
-
-func (s *screen) reverseIndex() {
-	s.wrapNext = false
-	if s.y == s.top {
-		s.scrollDownFrom(s.top, 1)
-	} else if s.y > 0 {
-		s.y--
-	}
-}
-
-// scrollUpFrom moves the rows from first to the region's bottom up by n,
-// with blank rows coming in at the bottom. Rows are moved, not copied.
-func (s *screen) scrollUpFrom(first, n int) {
-	if first < s.top || first > s.bot {
-		return
-	}
-	n = min(n, s.bot-first+1)
-	g := s.g
-	gone := append([][]rune(nil), g.cells[first:first+n]...)
-	copy(g.cells[first:], g.cells[first+n:s.bot+1])
-	copy(g.cont[first:], g.cont[first+n:s.bot+1])
-	for i, row := range gone {
-		clear(row)
-		g.cells[s.bot-n+1+i] = row
-		g.cont[s.bot-n+1+i] = false
-	}
-	// The row that moved up to first continued a row that is gone.
-	g.cont[first] = false
-}
-
-// scrollDownFrom moves the rows from first to the region's bottom down by n,
-// with blank rows coming in at first.
-func (s *screen) scrollDownFrom(first, n int) {
-	if first < s.top || first > s.bot {
-		return
-	}
-	n = min(n, s.bot-first+1)
-	g := s.g
-	gone := append([][]rune(nil), g.cells[s.bot-n+1:s.bot+1]...)
-	copy(g.cells[first+n:s.bot+1], g.cells[first:s.bot-n+1])
-	copy(g.cont[first+n:s.bot+1], g.cont[first:s.bot-n+1])
-	for i, row := range gone {
-		clear(row)
-		g.cells[first+i] = row
-		g.cont[first+i] = false
-	}
-	if first+n <= s.bot {
-		g.cont[first+n] = false
-	}
-}
-
-func (s *screen) print(r rune) {
-	w := runeWidth(r)
-	if w == 0 {
-		return
-	}
-	if w == 2 && s.cols < 2 {
-		w, r = 1, utf8.RuneError
-	}
-	g := s.g
-	if s.wrapNext && s.autowrap {
-		s.lineFeed()
-		s.x = 0
-		g.cont[s.y] = true
-	}
-	s.wrapNext = false
-	if w == 2 && s.x == s.cols-1 {
-		if !s.autowrap {
-			return
-		}
-		s.clear(s.y, s.x, s.cols)
-		s.lineFeed()
-		s.x = 0
-		g.cont[s.y] = true
-	}
-	if s.insert {
-		s.insertBlanks(w)
-	}
-	row := g.cells[s.y]
-	if row[s.x] == wideTail && s.x > 0 {
-		row[s.x-1] = blankCell
-	}
-	row[s.x] = r
-	if w == 2 {
-		row[s.x+1] = wideTail
-	}
-	if after := s.x + w; after < s.cols && row[after] == wideTail {
-		row[after] = blankCell
-	}
-	s.last = r
-	if s.x+w >= s.cols {
-		s.x = s.cols - 1
-		s.wrapNext = s.autowrap
-		return
-	}
-	s.x += w
-}
-
-// clear blanks cells [from, to) of a row, and the halves of wide characters
-// cut at either end.
-func (s *screen) clear(y, from, to int) {
-	row := s.g.cells[y]
-	if from >= to {
-		return
-	}
-	if row[from] == wideTail && from > 0 {
-		row[from-1] = blankCell
-	}
-	if to < s.cols && row[to] == wideTail {
-		row[to] = blankCell
-	}
-	clear(row[from:to])
-}
-
-func (s *screen) eraseLine(mode int) {
-	s.wrapNext = false
-	switch mode {
-	case 0:
-		s.clear(s.y, s.x, s.cols)
-		if s.x == 0 {
-			s.g.cont[s.y] = false
-		}
-	case 1:
-		s.clear(s.y, 0, s.x+1)
-	case 2:
-		s.clear(s.y, 0, s.cols)
-		s.g.cont[s.y] = false
-	}
-}
-
-func (s *screen) eraseDisplay(mode int) {
-	s.wrapNext = false
-	switch mode {
-	case 0:
-		s.eraseLine(0)
-		for y := s.y + 1; y < s.rows; y++ {
-			s.clear(y, 0, s.cols)
-			s.g.cont[y] = false
-		}
-	case 1:
-		for y := range s.y {
-			s.clear(y, 0, s.cols)
-			s.g.cont[y] = false
-		}
-		s.clear(s.y, 0, s.x+1)
-		s.g.cont[s.y] = false
-	case 2:
-		for y := range s.rows {
-			s.clear(y, 0, s.cols)
-			s.g.cont[y] = false
-		}
-	}
-}
-
-func (s *screen) insertBlanks(n int) {
-	s.wrapNext = false
-	row := s.g.cells[s.y]
-	n = min(n, s.cols-s.x)
-	if row[s.x] == wideTail && s.x > 0 {
-		row[s.x-1] = blankCell
-		row[s.x] = blankCell
-	}
-	copy(row[s.x+n:], row[s.x:s.cols-n])
-	clear(row[s.x : s.x+n])
-	if row[s.cols-1] != wideTail && s.cols >= 2 && runeWidth(row[s.cols-1]) == 2 {
-		row[s.cols-1] = blankCell // a wide character pushed half off the row
-	}
-}
-
-func (s *screen) deleteChars(n int) {
-	s.wrapNext = false
-	row := s.g.cells[s.y]
-	n = min(n, s.cols-s.x)
-	if row[s.x] == wideTail && s.x > 0 {
-		row[s.x-1] = blankCell
-	}
-	copy(row[s.x:], row[s.x+n:])
-	clear(row[s.cols-n:])
-	if row[s.x] == wideTail {
-		row[s.x] = blankCell
-	}
-}
-
-func (s *screen) alignment() {
-	for y := range s.rows {
-		for x := range s.cols {
-			s.g.cells[y][x] = 'E'
-		}
-		s.g.cont[y] = false
-	}
-	s.top, s.bot = 0, s.rows-1
-	s.x, s.y, s.wrapNext = 0, 0, false
-}
-
-// fullScreen says a full-screen program has the screen: an editor, a pager,
-// a monitor. Its lines are not commands, and may hold a file's contents.
-func (s *screen) fullScreen() bool { return s.alt != nil }
-
-// commandLine reads the line under the cursor, with the rows it wrapped
-// across, and up to above more lines over it (lines a bracketed paste put
-// there). It returns how many of those were no longer on the screen.
-func (s *screen) commandLine(above int) (string, int) {
-	g := s.g
-	start := s.y
-	for start > 0 && g.cont[start] {
-		start--
-	}
-	end := s.y
-	for end+1 < s.rows && g.cont[end+1] {
-		end++
-	}
-	lines := []string{s.text(start, end)}
-	for range min(above, s.rows) {
-		if start == 0 {
-			break
-		}
-		end = start - 1
-		start = end
-		for start > 0 && g.cont[start] {
-			start--
-		}
-		lines = append(lines, s.text(start, end))
-	}
-	missing := above - (len(lines) - 1)
-	var b strings.Builder
-	for i := len(lines) - 1; i >= 0; i-- {
-		b.WriteString(lines[i])
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-	}
-	return b.String(), missing
-}
-
-// text is rows first to last as one line, without the blank cells after it.
-func (s *screen) text(first, last int) string {
-	var b strings.Builder
-	for y := first; y <= last; y++ {
-		for _, r := range s.g.cells[y] {
-			switch r {
-			case wideTail:
-			case blankCell:
-				b.WriteByte(' ')
-			default:
-				b.WriteRune(r)
-			}
-		}
-	}
-	return strings.TrimRight(b.String(), " ")
-}
-
-// runeWidth is how many cells a character takes, as xterm.js counts them for
-// the characters a command line holds: none for marks, joiners and format
-// characters, two for East Asian wide characters and emoji, else one.
-func runeWidth(r rune) int {
-	switch {
-	case r < 0x20 || r >= 0x7f && r < 0xa0:
+	case c&cellNone != 0:
 		return 0
-	case r == 0xad || r >= 0x1160 && r <= 0x11ff || r == 0x200b:
-		return 0
-	case unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf):
-		return 0
-	case wideRune(r):
+	case c&cellWide != 0:
 		return 2
 	}
 	return 1
 }
 
-func wideRune(r rune) bool {
-	return r >= 0x1100 && r <= 0x115f || r == 0x2329 || r == 0x232a ||
-		r >= 0x2e80 && r <= 0xa4cf && r != 0x303f || r >= 0xac00 && r <= 0xd7a3 ||
-		r >= 0xf900 && r <= 0xfaff || r >= 0xfe10 && r <= 0xfe19 || r >= 0xfe30 && r <= 0xfe6f ||
-		r >= 0xff00 && r <= 0xff60 || r >= 0xffe0 && r <= 0xffe6 ||
-		r >= 0x1f300 && r <= 0x1f64f || r >= 0x1f900 && r <= 0x1f9ff ||
-		r >= 0x20000 && r <= 0x2fffd || r >= 0x30000 && r <= 0x3fffd
+func (c cell) withWidth(w int) cell {
+	c &^= cellNone | cellWide
+	switch w {
+	case 0:
+		c |= cellNone
+	case 2:
+		c |= cellWide
+	}
+	return c
+}
+
+// row is one row of cells. Those from used on are all rest, so filling or
+// clearing a row costs nothing.
+type row struct {
+	cells []cell
+	used  int
+	rest  cell
+	cont  bool // continues the row above: the text reached the last column and wrapped
+	kept  bool // may hold protected cells
+	wiped bool // everything that is not protected is blank
+}
+
+func newRow(cols int) *row { return &row{cells: make([]cell, cols)} }
+
+// at is the cell at x; outside the row there is none, which has no width.
+func (r *row) at(x int) cell {
+	if x < 0 || x >= len(r.cells) {
+		return cellNone
+	}
+	if x < r.used {
+		return r.cells[x]
+	}
+	return r.rest
+}
+
+// open writes out the cells up to x, which so far were only the rest.
+func (r *row) open(x int) {
+	for ; r.used < x; r.used++ {
+		r.cells[r.used] = r.rest
+	}
+}
+
+func (r *row) put(x int, c cell) {
+	if x < 0 || x >= len(r.cells) {
+		return
+	}
+	r.open(x + 1)
+	r.cells[x] = c
+	r.kept, r.wiped = r.kept || c&cellKept != 0, false
+}
+
+// fill makes every cell c, or every one that is not protected.
+func (r *row) fill(c cell, protect bool) {
+	if protect && r.kept {
+		if r.wiped && c == 0 {
+			return
+		}
+		r.open(len(r.cells))
+		for x, old := range r.cells {
+			if old&cellKept == 0 {
+				r.cells[x] = c
+			}
+		}
+		r.wiped = c == 0
+		return
+	}
+	r.used, r.rest, r.kept, r.wiped = 0, c, c&cellKept != 0, false
+}
+
+// erase blanks the cells from..to-1, and the halves of wide characters cut at
+// either end.
+func (r *row) erase(from, to int, protect bool) {
+	if protect && r.kept {
+		if r.at(from-1).width() == 2 && r.at(from-1)&cellKept == 0 {
+			r.put(from-1, 0)
+		}
+		if to < len(r.cells) && r.at(to-1).width() == 2 && r.at(to)&cellKept == 0 {
+			r.put(to, 0)
+		}
+		for x := from; x < min(to, len(r.cells)); x++ {
+			if r.at(x) != 0 && r.at(x)&cellKept == 0 {
+				r.put(x, 0)
+			}
+		}
+		return
+	}
+	if r.at(from-1).width() == 2 {
+		r.put(from-1, 0)
+	}
+	if to < len(r.cells) && r.at(to-1).width() == 2 {
+		r.put(to, 0)
+	}
+	to = min(to, len(r.cells))
+	if from >= to {
+		return
+	}
+	if to == len(r.cells) || to >= r.used && r.rest == 0 {
+		if r.rest != 0 {
+			r.open(from)
+		}
+		r.used, r.rest = min(r.used, from), 0
+		return
+	}
+	r.open(to)
+	clear(r.cells[from:to])
+}
+
+// push moves the cells from x on right by n, with c coming in.
+func (r *row) push(x, n int, c cell) {
+	size := len(r.cells)
+	x %= size
+	if r.at(x-1).width() == 2 && x > 0 {
+		r.put(x-1, c)
+	}
+	switch {
+	case n >= size-x:
+		r.open(x)
+		r.used, r.rest = x, c
+	case n > 0 && (x < r.used || c != r.rest):
+		r.open(x)
+		end := min(size, r.used+n)
+		copy(r.cells[x+n:end], r.cells[x:end-n])
+		for i := x; i < x+n; i++ {
+			r.cells[i] = c
+		}
+		r.used = end
+	}
+	r.kept, r.wiped = r.kept || c&cellKept != 0, false
+	if r.at(size-1).width() == 2 {
+		r.put(size-1, c)
+	}
+}
+
+// pull takes n cells out at x, with c coming in at the end.
+func (r *row) pull(x, n int, c cell) {
+	size := len(r.cells)
+	x %= size
+	switch {
+	case n >= size-x:
+		r.open(x)
+		r.used, r.rest = x, c
+	case x < r.used || c != r.rest:
+		if c != r.rest {
+			r.open(size)
+		}
+		r.open(x)
+		kept := copy(r.cells[x:], r.cells[min(x+n, r.used):r.used])
+		r.used = x + kept
+		r.rest = c
+	}
+	r.kept, r.wiped = r.kept || c&cellKept != 0, false
+	if x > 0 && r.at(x-1).width() == 2 {
+		r.put(x-1, c)
+	}
+	if r.at(x).width() == 0 && r.at(x).char() == 0 {
+		r.put(x, c)
+	}
+}
+
+// resize cuts the row or adds blank cells, and says whether text was cut.
+func (r *row) resize(cols int) (cut bool) {
+	old := len(r.cells)
+	switch {
+	case cols < old:
+		for x := cols; x < old && !cut; x++ {
+			cut = r.at(x).char() != 0
+			if x >= r.used {
+				break
+			}
+		}
+		r.cells, r.used = r.cells[:cols:cols], min(r.used, cols)
+	case cols > old:
+		if r.rest != 0 {
+			r.open(old)
+		}
+		cells := make([]cell, cols)
+		copy(cells, r.cells[:r.used])
+		r.cells, r.rest = cells, 0
+	}
+	return cut
+}
+
+// grid is one buffer, with its own cursor, margins and tab stops.
+type grid struct {
+	rows     []*row // the rows that scrolled off, then the screen's
+	hist     int    // how many scrolled off
+	base     int    // how many the page's terminal has above its screen
+	x, y     int    // x is the width itself once the last column is written
+	top, bot int    // the scroll region, inclusive
+
+	savedX, savedY int // savedY counts from the first row above the screen
+	savedKept      cell
+
+	tabs   []bool
+	tabbed bool // the tab stops are not the usual ones
+}
+
+func (g *grid) line(y int) *row { return g.rows[g.hist+y] }
+
+func newScreen(cols, rows int) *screen {
+	cols, rows = max(cols, 2), max(rows, 1)
+	s := &screen{cols: cols, rows: rows, wrap: true}
+	s.main = s.newGrid()
+	s.g = s.main
+	s.parser.start()
+	return s
+}
+
+func (s *screen) newGrid() *grid {
+	g := &grid{rows: make([]*row, s.rows), bot: s.rows - 1, tabbed: true}
+	for i := range g.rows {
+		g.rows[i] = newRow(s.cols)
+	}
+	s.usualTabs(g)
+	return g
+}
+
+func (s *screen) usualTabs(g *grid) {
+	if !g.tabbed && len(g.tabs) > s.cols {
+		return
+	}
+	if len(g.tabs) <= s.cols {
+		g.tabs = make([]bool, s.cols+1)
+	}
+	for x := range g.tabs {
+		g.tabs[x] = x%8 == 0 && x < s.cols
+	}
+	g.tabbed = false
+}
+
+// empty is a buffer as new. Its saved cursor stays when it is only left.
+func (s *screen) empty(g *grid, saved bool) {
+	s.forget(g)
+	for _, r := range g.rows {
+		r.fill(0, false)
+		r.cont = false
+	}
+	g.base, g.x, g.y, g.top, g.bot = 0, 0, 0, 0, s.rows-1
+	if saved {
+		g.savedX, g.savedY, g.savedKept = 0, 0, 0
+	}
+	s.usualTabs(g)
+}
+
+// forget drops the rows that scrolled off.
+func (s *screen) forget(g *grid) {
+	if g.hist > 0 {
+		s.spare = append(s.spare, g.rows[:g.hist]...)
+		g.rows = append(g.rows[:0], g.rows[g.hist:]...)
+		g.hist = 0
+	}
+}
+
+func (s *screen) blankRow() *row {
+	if n := len(s.spare); n > 0 {
+		r := s.spare[n-1]
+		s.spare = s.spare[:n-1]
+		r.fill(0, false)
+		r.cont = false
+		return r
+	}
+	return newRow(s.cols)
+}
+
+// restart is ESC c: everything as at the start, but for line feed mode.
+func (s *screen) restart() {
+	s.wrap, s.origin, s.insert, s.back, s.kept, s.paste = true, false, false, false, 0, false
+	s.g = s.main
+	s.empty(s.main, true)
+	if s.alt != nil {
+		s.empty(s.alt, true)
+	}
+	for _, mark := range s.in.marks() {
+		*mark = 0
+	}
+	s.in.cleared = true
+}
+
+// softReset is CSI ! p.
+func (s *screen) softReset() {
+	s.g.top, s.g.bot = 0, s.rows-1
+	s.wrap, s.origin, s.insert, s.back, s.kept, s.paste = true, false, false, false, 0, false
+	s.g.savedX, s.g.savedY, s.g.savedKept = 0, s.g.base, 0
+}
+
+// useAlt shows the buffer full-screen programs use, or the main one again.
+// The other buffer is always empty when a program comes to it.
+func (s *screen) useAlt(on bool) {
+	switch {
+	case on && s.g == s.main:
+		if s.alt == nil {
+			s.alt = s.newGrid()
+		}
+		s.alt.x, s.alt.y = s.main.x, s.main.y
+		s.g = s.alt
+	case !on && s.g != s.main:
+		s.main.x, s.main.y = s.alt.x, s.alt.y
+		s.g = s.main
+		s.empty(s.alt, false)
+	}
+}
+
+// fullScreen says a full-screen program has the screen: an editor, a pager,
+// a monitor. Its lines are not commands, and may hold a file's contents.
+func (s *screen) fullScreen() bool { return s.g != s.main }
+
+// resize changes the size as the page's terminal does, but leaves wrapped
+// lines above the cursor as they are: a shell redraws its own line after it.
+func (s *screen) resize(cols, rows int) {
+	cols, rows = max(cols, 2), max(rows, 1)
+	if cols == s.cols && rows == s.rows {
+		return
+	}
+	s.spare = nil
+	for _, g := range []*grid{s.main, s.alt} {
+		if g != nil {
+			s.resizeGrid(g, cols, rows)
+		}
+	}
+	s.cols, s.rows = cols, rows
+}
+
+func (s *screen) resizeGrid(g *grid, cols, rows int) {
+	in := &typedAt{} // the line being typed is on the main buffer only
+	if g == s.main {
+		in = &s.in
+	}
+	for i, r := range g.rows {
+		if y := i - g.hist; r.resize(cols) && in.set && y >= in.from && y <= in.low {
+			in.torn = true
+		}
+	}
+	if g == s.g || g == s.main {
+		shift := 0 // how far the text moves down
+		for n := s.rows; n < rows; n++ {
+			// With the cursor on the last row, a row comes back at the top.
+			if g.base == 0 || g.y+shift < n-1 {
+				g.rows = append(g.rows, newRow(cols))
+				continue
+			}
+			g.base--
+			shift++
+			if g.hist > 0 {
+				g.hist--
+			} else {
+				g.rows = append([]*row{newRow(cols)}, g.rows...)
+			}
+		}
+		if less := s.rows - rows; less > 0 {
+			// Rows below the cursor go first, then those at the top.
+			below := min(less, s.rows-1-g.y)
+			for y := s.rows - below; y < s.rows; y++ {
+				if in.set && y <= in.low && g.line(y).length() > 0 {
+					in.torn = true
+				}
+			}
+			g.rows = g.rows[:len(g.rows)-below]
+			shift = below - less
+			g.base = min(g.base-shift, scrollback)
+			g.hist -= shift
+		}
+		most := historyRows
+		if g != s.main {
+			most, g.savedY, g.base = 0, max(g.savedY-g.base, 0), 0
+		}
+		if gone := g.hist - most; gone > 0 {
+			g.rows, g.hist = append(g.rows[:0], g.rows[gone:]...), most
+		}
+		g.x, g.y = min(g.x, cols-1), g.y+shift
+		g.savedX, g.top = min(g.savedX, cols-1), 0
+		for _, mark := range in.marks() {
+			*mark = min(*mark+shift, rows-1)
+		}
+		in.prior = in.from // what is drawn again now is not being typed
+	} else {
+		g.rows = g.rows[:min(len(g.rows), rows)]
+		for len(g.rows) < rows {
+			g.rows = append(g.rows, newRow(cols))
+		}
+	}
+	g.bot = rows - 1
+	s.resizeTabs(g, cols)
+}
+
+// resizeTabs sets the usual stops from the last one that is there on.
+func (s *screen) resizeTabs(g *grid, cols int) {
+	if len(g.tabs) <= cols {
+		g.tabs = append(g.tabs, make([]bool, cols+1-len(g.tabs))...)
+	}
+	x := cols
+	if !g.tabs[x] {
+		for x--; x > 0 && !g.tabs[x]; x-- {
+		}
+	}
+	for ; x < cols; x += 8 {
+		g.tabs[x] = true
+	}
+	g.tabbed = true
+}
+
+// hold keeps the cursor on the screen, or in the scroll region in origin
+// mode, and off the place after the last column unless most allows it.
+func (s *screen) hold(most int) {
+	g := s.g
+	g.x = min(most, max(0, g.x))
+	if s.origin {
+		g.y = min(g.bot, max(g.top, g.y))
+	} else {
+		g.y = min(s.rows-1, max(0, g.y))
+	}
+}
+
+func (s *screen) restrict() { s.hold(s.cols - 1) }
+
+// place moves the cursor; in origin mode the row counts from the region.
+func (s *screen) place(x, y int) {
+	if s.origin {
+		y += s.g.top
+	}
+	s.g.x, s.g.y = x, y
+	s.restrict()
+}
+
+func (s *screen) move(dx, dy int) {
+	s.restrict()
+	s.place(s.g.x+dx, s.g.y+dy)
+}
+
+func (s *screen) moveUp(n int) {
+	if room := s.g.y - s.g.top; room >= 0 {
+		n = min(room, n)
+	}
+	s.move(0, -n)
+}
+
+func (s *screen) moveDown(n int) {
+	if room := s.g.bot - s.g.y; room >= 0 {
+		n = min(room, n)
+	}
+	s.move(0, n)
+}
+
+func (s *screen) save() {
+	g := s.g
+	g.savedX, g.savedY, g.savedKept = g.x, g.base+g.y, s.kept
+}
+
+func (s *screen) restore() {
+	g := s.g
+	g.x, g.y, s.kept = g.savedX, max(g.savedY-g.base, 0), g.savedKept
+	s.restrict()
+}
+
+func (s *screen) lineFeed() {
+	g := s.g
+	if s.newline {
+		g.x = 0
+	}
+	g.y++
+	switch {
+	case g.y == g.bot+1:
+		g.y--
+		s.scroll(1)
+	case g.y >= s.rows:
+		g.y = s.rows - 1
+	default:
+		g.line(g.y).cont = false
+	}
+	if g.x >= s.cols {
+		g.x--
+	}
+}
+
+func (s *screen) index() {
+	s.restrict()
+	g := s.g
+	g.y++
+	if g.y == g.bot+1 {
+		g.y--
+		s.scroll(1)
+	}
+	s.restrict()
+}
+
+func (s *screen) reverseIndex() {
+	s.restrict()
+	if g := s.g; g.y == g.top {
+		s.down(g.top, g.bot, 1)
+	} else {
+		g.y--
+		s.restrict()
+	}
+}
+
+func (s *screen) backspace() {
+	g := s.g
+	if !s.back {
+		s.restrict()
+		if g.x > 0 {
+			g.x--
+		}
+		return
+	}
+	s.hold(s.cols)
+	if g.x > 0 {
+		g.x--
+	} else if g.y > g.top && g.y <= g.bot && g.line(g.y).cont {
+		g.line(g.y).cont = false
+		g.y--
+		g.x = s.cols - 1
+		if c := g.line(g.y).at(g.x); c.width() == 1 && c.char() == 0 {
+			g.x-- // a wide character did not fit there
+		}
+	}
+	s.restrict()
+}
+
+func (s *screen) tab() {
+	g := s.g
+	if g.x >= s.cols {
+		return
+	}
+	for g.x++; g.x < s.cols && !g.tabs[g.x]; g.x++ {
+	}
+	g.x = min(g.x, s.cols-1)
+}
+
+func (s *screen) backTab() {
+	g := s.g
+	for g.x--; g.x > 0 && !g.tabs[g.x]; g.x-- {
+	}
+	g.x = max(g.x, 0)
+}
+
+func (s *screen) setTab(x int, on bool) {
+	if g := s.g; x < len(g.tabs) {
+		g.tabs[x], g.tabbed = on, true
+	}
+}
+
+// scroll moves the scroll region up by n, with blank rows coming in. Rows
+// that leave the top of the main buffer are kept.
+func (s *screen) scroll(n int) {
+	g := s.g
+	if g != s.main || g.top > 0 {
+		s.up(g.top, g.bot, n)
+		return
+	}
+	for _, mark := range s.in.marks() {
+		if *mark <= g.bot || g.bot == s.rows-1 {
+			*mark -= n
+		}
+	}
+	s.in.low = max(s.in.low, s.in.from)
+	g.base = min(g.base+n, scrollback)
+	n = min(n, g.bot+1+historyRows)
+	grow := min(n, historyRows-g.hist)
+	// The rows used again come from the top, the others are new.
+	s.moved = append(s.moved[:0], g.rows[:n-grow]...)
+	for _, r := range s.moved {
+		r.fill(0, false)
+		r.cont = false
+	}
+	for range grow {
+		s.moved = append(s.moved, s.blankRow())
+	}
+	end := g.hist + g.bot + 1
+	for range grow {
+		g.rows = append(g.rows, nil)
+	}
+	copy(g.rows[end+grow:], g.rows[end:len(g.rows)-grow])
+	copy(g.rows, g.rows[n-grow:end])
+	copy(g.rows[end-(n-grow):], s.moved)
+	g.hist += grow
+}
+
+// up moves rows first to last up by n, with blank ones coming in below.
+func (s *screen) up(first, last, n int) {
+	n = min(n, last-first+1)
+	if n <= 0 {
+		return
+	}
+	rows := s.g.rows[s.g.hist+first : s.g.hist+last+1]
+	s.moved = append(s.moved[:0], rows[:n]...)
+	copy(rows, rows[n:])
+	s.settle(rows[len(rows)-n:])
+	s.shift(first, last, -n)
+}
+
+// down moves rows first to last down by n, with blank ones coming in above.
+func (s *screen) down(first, last, n int) {
+	n = min(n, last-first+1)
+	if n <= 0 {
+		return
+	}
+	rows := s.g.rows[s.g.hist+first : s.g.hist+last+1]
+	s.moved = append(s.moved[:0], rows[len(rows)-n:]...)
+	copy(rows[n:], rows)
+	s.settle(rows[:n])
+	s.shift(first, last, n)
+}
+
+func (s *screen) settle(into []*row) {
+	for i, r := range s.moved {
+		r.fill(0, false)
+		r.cont = false
+		into[i] = r
+	}
+}
+
+// shift moves the marks of the line being typed with rows first to last.
+func (s *screen) shift(first, last, by int) {
+	if s.g != s.main {
+		return
+	}
+	for i, mark := range s.in.marks() {
+		if *mark < first || *mark > last {
+			continue
+		}
+		to := *mark + by
+		if i < 2 && (to < first || to > last) {
+			s.in.torn = true
+		}
+		*mark = min(max(to, first), last)
+	}
+}
+
+// erased notes that the rows first to last are blank now.
+func (s *screen) erased(first, last int) {
+	if s.g == s.main && s.in.from >= first && s.in.from <= last {
+		s.in.cleared = true
+	}
+}
+
+// wrote notes that text came to the cursor's row.
+func (s *screen) wrote() {
+	in, y := &s.in, s.g.y
+	if s.g != s.main || !in.set {
+		return
+	}
+	if y < in.from && (in.cleared || y >= in.prior) {
+		in.from, in.above = y, !in.cleared
+	}
+	in.cleared = false
+	in.low = max(in.low, y)
+}
+
+func (s *screen) eraseLine(mode int, protect bool) {
+	s.hold(s.cols)
+	g := s.g
+	r := g.line(g.y)
+	switch mode {
+	case 0:
+		r.erase(g.x, s.cols, protect)
+		if g.x == 0 {
+			r.cont = false
+		}
+	case 1:
+		r.erase(0, g.x+1, protect)
+	case 2:
+		r.erase(0, s.cols, protect)
+		r.cont = false
+	}
+	if mode == 2 || mode == 0 && g.x == 0 {
+		s.erased(g.y, g.y)
+	}
+}
+
+func (s *screen) eraseDisplay(mode int, protect bool) {
+	s.hold(s.cols)
+	g := s.g
+	whole := func(first, last int) {
+		for y := first; y <= last; y++ {
+			g.line(y).fill(0, protect)
+			g.line(y).cont = false
+		}
+		s.erased(first, last)
+	}
+	switch mode {
+	case 0:
+		s.eraseLine(0, protect)
+		whole(g.y+1, s.rows-1)
+	case 1:
+		g.line(g.y).erase(0, g.x+1, protect)
+		g.line(g.y).cont = false
+		// The page's terminal counts this row from the first it keeps.
+		if y := g.y + 1 - g.base; g.x+1 >= s.cols && y >= -g.hist && y < s.rows {
+			g.line(y).cont = false
+		}
+		whole(0, g.y-1)
+	case 2:
+		whole(0, s.rows-1)
+	case 3:
+		s.forget(g)
+		g.base = 0
+	}
+}
+
+func (s *screen) alignment() {
+	s.place(0, 0)
+	g, y := s.g, 0
+	if g == s.main {
+		y = g.y // from the region's first row in origin mode
+	}
+	for ; y < s.rows; y++ {
+		g.line(y).fill('E'|s.kept, false)
+		g.line(y).cont = false
+	}
+	s.place(0, 0)
+}
+
+// inRegion says the cursor is between the margins, where whole rows move.
+func (s *screen) inRegion() bool { return s.g.y >= s.g.top && s.g.y <= s.g.bot }
+
+// print shows text that came in one piece, all of it printable.
+func (s *screen) print(run []rune) {
+	g := s.g
+	r := g.line(g.y)
+	blank := s.kept
+	if g.x > 0 && r.at(g.x-1).width() == 2 {
+		r.put(g.x-1, blank)
+	}
+	s.wrote()
+	for _, c := range run {
+		w, joins := runeWidth(c), s.joins
+		if w == 0 && joins > 0 {
+			// A mark on the character before it. It takes no cell, so the model
+			// leaves it out.
+			x := g.x - 1
+			if r.at(x).width() == 0 {
+				x--
+			}
+			if over := r.at(x); over.char() == 0 {
+				r.put(x, (cellOf(c) | blank).withWidth(joins))
+			} else {
+				r.put(x, over.withWidth(joins))
+			}
+			continue
+		}
+		s.joins = w
+		if g.x+w > s.cols {
+			if !s.wrap {
+				g.x = s.cols - 1
+				if w == 2 {
+					continue
+				}
+			} else {
+				for x := g.x; x < s.cols; x++ {
+					r.put(x, blank)
+				}
+				s.wrapRow(1)
+				r = g.line(g.y)
+			}
+		}
+		if s.insert {
+			r.push(g.x, w, blank)
+			if r.at(s.cols-1).width() == 2 {
+				r.put(s.cols-1, blank)
+			}
+		}
+		r.put(g.x, (cellOf(c) | blank).withWidth(w))
+		g.x++
+		if w == 2 {
+			r.put(g.x, blank|cellNone)
+			g.x++
+		}
+	}
+	if c := r.at(g.x); g.x < s.cols && c.width() == 0 && c.char() == 0 {
+		r.put(g.x, blank)
+	}
+}
+
+// wrapRow goes to the start of the next row, n times over, as text that
+// reached the last column does. The rows it comes to continue the one above.
+func (s *screen) wrapRow(n int) {
+	g := s.g
+	g.x = 0
+	for ; n > 0 && g.y != g.bot && g.y < s.rows-1; n-- {
+		g.y++
+		g.line(g.y).cont = true
+		s.wrote()
+	}
+	if n == 0 {
+		return
+	}
+	if g.y == g.bot {
+		s.scroll(n)
+		for y := max(g.top, g.bot-n+1); y <= g.bot; y++ {
+			g.line(y).cont = true
+		}
+		if g == s.main && g.top == 0 {
+			for y := max(-g.hist, g.bot-n+1); y < 0; y++ {
+				g.line(y).cont = true
+			}
+		}
+	} else {
+		g.line(g.y).cont = true // below the region, the last row again
+	}
+	s.wrote()
+}
+
+// repeat prints the character before the cursor n more times (REP).
+func (s *screen) repeat(n int) {
+	if s.joins == 0 {
+		return
+	}
+	g := s.g
+	c := g.line(g.y).at(g.x - s.joins).char()
+	w := runeWidth(c)
+	if c == 0 {
+		return
+	}
+	if w == 0 {
+		n = min(n, 2) // marks on the same character
+	} else if !s.wrap {
+		n = min(n, 2*s.cols)
+	}
+	if first := (max(s.cols-g.x, 0)) / max(w, 1); w > 0 && n > first {
+		s.copies(c, first)
+		n -= first
+		// Whole rows of it, then the rest.
+		each := s.cols / w
+		if whole := (n - 1) / each; whole > 0 && s.wrap {
+			r, from := g.line(g.y), g.y
+			for x := g.x; x < s.cols; x++ {
+				r.put(x, s.kept)
+			}
+			s.wrapRow(whole)
+			s.rowsOf(c, w, whole, from)
+			g.x = each * w
+			n -= whole * each
+		}
+	}
+	s.copies(c, n)
+}
+
+func (s *screen) copies(c rune, n int) {
+	if n <= 0 {
+		return
+	}
+	s.again = s.again[:0]
+	for range n {
+		s.again = append(s.again, c)
+	}
+	s.print(s.again)
+}
+
+// rowsOf fills the n rows that text wrapped to with one character, as many of
+// them as are left. It came from the row from, as the rows were before it.
+func (s *screen) rowsOf(c rune, w, n, from int) {
+	g := s.g
+	first := g.y - n + 1
+	switch {
+	case from > g.bot: // below the region nothing scrolls
+		first = min(from+1, g.y)
+	case from < g.top:
+		first = from + 1
+	case g == s.main && g.top == 0:
+		first = max(first, -g.hist)
+	default:
+		first = max(first, g.top)
+	}
+	one := (cellOf(c) | s.kept).withWidth(w)
+	var like *row
+	for y := g.y; y >= first; y-- {
+		r := g.line(y)
+		if w == 1 {
+			r.fill(one, false)
+			continue
+		}
+		if like == nil {
+			for x := 0; x+1 < s.cols; x += 2 {
+				r.put(x, one)
+				r.put(x+1, s.kept|cellNone)
+			}
+			if s.cols%2 == 1 {
+				r.put(s.cols-1, s.kept)
+			}
+			like = r
+			continue
+		}
+		copy(r.cells, like.cells)
+		r.used, r.kept, r.wiped = like.used, like.kept, false
+	}
+}
+
+// What is read back.
+
+// logical is the first and the last row of the line that row y is part of.
+func (s *screen) logical(y int) (first, last int) {
+	g := s.main
+	y = min(max(y, -g.hist), s.rows-1)
+	for first = y; first > -g.hist && g.line(first).cont; first-- {
+	}
+	for last = y; last+1 < s.rows && g.line(last+1).cont; last++ {
+	}
+	return first, last
+}
+
+// typed is what the screen shows of the line being typed, which ends on row
+// end: every line of it when it may have several, else the one it ends on, with
+// the one it began on when output came between and they are now apart. hidden
+// counts its rows that are no longer kept.
+func (s *screen) typed(several bool, end int) (text string, hidden int, apart bool) {
+	in := &s.in
+	first, last := s.logical(end)
+	from, to := s.logical(in.from)
+	if several {
+		var lines []string
+		_, low := s.logical(in.low)
+		for y := min(from, first); y <= max(last, low); {
+			_, to := s.logical(y)
+			if line := s.text(y, to); line != "" {
+				lines = append(lines, line)
+			}
+			y = to + 1
+		}
+		return strings.Join(lines, "\n"), max(0, -s.main.hist-in.from), false
+	}
+	line := s.text(first, last)
+	if from == first {
+		return line, 0, false
+	}
+	// A shell that lists what a word may become draws its line again below.
+	if began := s.text(from, to); !strings.HasPrefix(line, began) {
+		return began + "\n" + line, 0, true
+	}
+	in.from = first
+	return line, 0, false
+}
+
+// before is the line under the cursor, up to the cursor.
+func (s *screen) before() string {
+	g := s.main
+	first, _ := s.logical(g.y)
+	var b strings.Builder
+	for y := first; y <= g.y; y++ {
+		s.cellsOf(y, 0, func(c cell) bool { b.WriteRune(shown(c)); return true })
+	}
+	return b.String()
+}
+
+// follows says the cursor stands right after text, which began at column on
+// the line's first row, or anywhere when column is -1.
+func (s *screen) follows(column int, text []rune) bool {
+	g := s.main
+	y, x := s.in.from, column
+	if column < 0 {
+		// Back from the cursor by as many cells as the text takes.
+		y, x = g.y, min(g.x, s.cols)
+		for i := len(text) - 1; i >= 0; i-- {
+			w := runeWidth(text[i])
+			if x == s.cols && w == 1 && text[i] != ' ' && g.line(y).at(x-1).char() == 0 {
+				x-- // a wide character did not fit there
+			}
+			if x -= w; x < 0 {
+				if y--; y < -g.hist {
+					return false
+				}
+				x = s.cols - w
+				if w == 1 && text[i] != ' ' && g.line(y).at(x).char() == 0 {
+					x--
+				}
+			}
+		}
+	}
+	if y < -g.hist || y > g.y {
+		return false
+	}
+	at := 0
+	for ; y <= g.y && at >= 0; y++ {
+		s.cellsOf(y, x, func(c cell) bool {
+			r := c.char()
+			if r == 0 {
+				r = ' '
+			}
+			if at == len(text) || text[at] != r {
+				at = -1
+				return false
+			}
+			at++
+			return true
+		})
+		x = 0
+	}
+	return at == len(text)
+}
+
+// cellsOf goes over the characters of row y from column x on, up to the
+// cursor on the cursor's row. It leaves out the right halves of wide ones, and
+// the last cell of a full row that one did not fit into.
+func (s *screen) cellsOf(y, x int, each func(cell) bool) {
+	g := s.main
+	end := s.cols
+	if y == g.y {
+		end = min(g.x, end)
+	} else if c := g.line(y).at(end - 1); c.char() == 0 && c.width() == 1 && g.line(y+1).at(0).width() == 2 {
+		end--
+	}
+	for ; x < end; x++ {
+		if c := g.line(y).at(x); (c.char() != 0 || c.width() != 0) && !each(c) {
+			return
+		}
+	}
+}
+
+// length is how many cells of the row are up to its last character.
+func (r *row) length() int {
+	if r.rest.char() != 0 {
+		return len(r.cells)
+	}
+	for x := r.used; x > 0; x-- {
+		if c := r.cells[x-1]; c.char() != 0 {
+			return min(x-1+max(c.width(), 1), len(r.cells))
+		}
+	}
+	return 0
+}
+
+// text is the main buffer's rows first to last as one line, up to the last
+// character.
+func (s *screen) text(first, last int) string {
+	var b strings.Builder
+	for y := first; y <= last; y++ {
+		r := s.main.line(y)
+		end := r.length()
+		if y < last {
+			end = len(r.cells)
+		}
+		for x := 0; x < end; {
+			c := r.at(x)
+			b.WriteRune(shown(c))
+			x += max(c.width(), 1)
+		}
+	}
+	return strings.TrimRight(b.String(), " ")
+}
+
+// shown is a cell's character as the record writes it: one that a page would
+// not show as a character of its own, such as a direction isolate, becomes
+// U+FFFD, so that the record shows there was something.
+func shown(c cell) rune {
+	switch r := c.char(); {
+	case r == 0:
+		return ' '
+	case c.width() == 0:
+		return utf8.RuneError
+	default:
+		return plain(r)
+	}
+}
+
+func plain(r rune) rune {
+	if unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+		return utf8.RuneError
+	}
+	return r
 }

@@ -183,8 +183,10 @@ func (l *Lab) sessionEnded(ctx context.Context, started sessionRecord, why strin
 type commandLog struct {
 	l       *Lab
 	started sessionRecord
-	many    int // lines the person had no room for, not yet counted in the record
-	full    int // the same of Enters in full-screen programs
+	// Not yet counted in the record: lines the person had no room for, Enters
+	// in full-screen programs and where the screen showed nothing, and lines
+	// pasted that no Enter followed.
+	many, full, blank, pasted int
 }
 
 // note records one Enter's line before the Enter reaches the server; an
@@ -195,11 +197,10 @@ func (c *commandLog) note(n terminalweb.CommandNote) error {
 		return errRefused
 	}
 	now := l.now()
-	// The Enters of a full-screen program are written with the next line, or
-	// at the end: their count takes no room, so by itself it could fill the
-	// record.
-	c.full += n.FullScreen
-	if n.FullScreen > 0 {
+	// What is only counted is written with the next line, or at the end: a
+	// count takes no room, so by itself it could fill the record.
+	c.count(n)
+	if n.Line == "" && n.Hidden == 0 {
 		return nil
 	}
 	entries := c.uncounted(now)
@@ -211,8 +212,10 @@ func (c *commandLog) note(n terminalweb.CommandNote) error {
 	if n.Hidden > 0 {
 		e.Detail["above"] = strconv.Itoa(n.Hidden)
 	}
-	if n.Cut {
-		e.Detail["cut"] = "yes"
+	for name, on := range map[string]bool{"cut": n.Cut, "unsure": n.Unsure, "late": n.Late} {
+		if on {
+			e.Detail[name] = "yes"
+		}
 	}
 	switch err := l.store.record(now, append(entries, e)...); {
 	case errors.Is(err, errRecordLimit):
@@ -220,34 +223,36 @@ func (c *commandLog) note(n terminalweb.CommandNote) error {
 	case err != nil:
 		return err
 	default:
-		c.many, c.full = 0, 0
+		c.many, c.full, c.blank, c.pasted = 0, 0, 0, 0
 	}
 	return nil
 }
 
+func (c *commandLog) count(n terminalweb.CommandNote) {
+	c.full, c.blank, c.pasted = c.full+n.FullScreen, c.blank+n.Blank, c.pasted+n.Pasted
+}
+
 // uncounted is an entry for each kind of line no entry has counted yet.
 func (c *commandLog) uncounted(now time.Time) (entries []activityEntry) {
-	if c.full > 0 {
-		entries = append(entries, c.counted(now, c.full, "full-screen"))
-	}
-	if c.many > 0 {
-		entries = append(entries, c.counted(now, c.many, "too-many"))
+	for _, kind := range []struct {
+		count int
+		why   string
+	}{{c.full, "full-screen"}, {c.blank, "not-on-screen"}, {c.pasted, "no-enter"}, {c.many, "too-many"}} {
+		if kind.count > 0 {
+			e := c.started.entry
+			e.Time, e.Kind, e.Detail = now.Unix(), "commands-not-shown", map[string]string{"count": strconv.Itoa(kind.count), "why": kind.why}
+			entries = append(entries, e)
+		}
 	}
 	return entries
 }
 
-func (c *commandLog) counted(now time.Time, count int, why string) activityEntry {
-	e := c.started.entry
-	e.Time, e.Kind, e.Detail = now.Unix(), "commands-not-shown", map[string]string{"count": strconv.Itoa(count), "why": why}
-	return e
-}
-
 // end records, when the session ends, the lines no entry has counted yet.
-func (c *commandLog) end(fullScreen int) {
+func (c *commandLog) end(rest terminalweb.CommandNote) {
 	if c.l.store == nil {
 		return
 	}
-	c.full += fullScreen
+	c.count(rest)
 	now := c.l.now()
 	if entries := c.uncounted(now); len(entries) > 0 {
 		_ = c.l.store.record(now, entries...)

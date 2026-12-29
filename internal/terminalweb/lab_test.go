@@ -333,7 +333,7 @@ func TestLabInputResizeOutputCreditAndLogoutRevocation(t *testing.T) {
 }
 
 func TestLabMalformedOversizedAndUnexpectedAckCloseStream(t *testing.T) {
-	for _, data := range [][]byte{[]byte(`{"type":"ack","sequence":1}`), []byte(`{"type":"resize","columns":501,"rows":1}`), []byte(`{"type":"resize","columns":1,"rows":1,"target":"other"}`), []byte(`{} {}`), bytes.Repeat([]byte("x"), 32769)} {
+	for _, data := range [][]byte{[]byte(`{"type":"ack","sequence":1}`), []byte(`{"type":"resize","columns":501,"rows":5}`), []byte(`{"type":"resize","columns":20,"rows":5,"target":"other"}`), []byte(`{} {}`), bytes.Repeat([]byte("x"), 32769)} {
 		f := newLab(t)
 		f.grant(t)
 		conn, _, err := f.dial(t, f.server.URL, f.cookie)
@@ -356,13 +356,98 @@ func TestLabMalformedOversizedAndUnexpectedAckCloseStream(t *testing.T) {
 	}
 }
 
+// While one input waits for the server, as an Enter does for its echo (up to a
+// second), what comes after it is kept in order; past two seconds of the most a
+// browser may send, in frames or in bytes, the terminal closes.
+func TestLabKeepsKeysWhileInputWaits(t *testing.T) {
+	const keys, piece = inputFramesPerSecond - 1, 8192
+	open := func(t *testing.T) (*fixture, func(data []byte) error) {
+		t.Parallel()
+		f := newLab(t)
+		f.grant(t)
+		conn, _, err := f.dial(t, f.server.URL, f.cookie)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		t.Cleanup(func() { cancel(); _ = conn.CloseNow() })
+		return f, func(data []byte) error { return conn.Write(ctx, websocket.MessageBinary, data) }
+	}
+	t.Run("in order", func(t *testing.T) {
+		f, send := open(t)
+		for i := range keys {
+			if send([]byte{byte('0' + i%10)}) != nil {
+				t.Fatal("a key was not taken")
+			}
+		}
+		for i := range keys {
+			select {
+			case got := <-f.stream.input:
+				if string(got) != string(rune('0'+i%10)) {
+					t.Fatalf("key %d came as %q", i, got)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("key %d was lost", i)
+			}
+		}
+	})
+	// More than the queue holds goes through while the server takes it.
+	t.Run("taken", func(t *testing.T) {
+		f, send := open(t)
+		const each = inputBytesPerSecond/piece - 1
+		for range 3 {
+			for range each {
+				if send(make([]byte, piece)) != nil {
+					t.Fatal("input was not taken")
+				}
+				select {
+				case <-f.stream.input:
+				case <-time.After(10 * time.Second):
+					t.Fatal("input was lost")
+				}
+			}
+			time.Sleep(1100 * time.Millisecond)
+		}
+	})
+	// Each second less than a browser may send in one, and nothing takes it.
+	for name, each := range map[string]struct {
+		frames int
+		data   []byte
+	}{"frames": {keys, []byte("x")}, "bytes": {inputBytesPerSecond/piece - 1, make([]byte, piece)}} {
+		t.Run(name, func(t *testing.T) {
+			f, send := open(t)
+			for second := 0; ; second++ {
+				for range each.frames {
+					_ = send(each.data)
+				}
+				select {
+				case <-f.stream.done:
+					if second < 2 {
+						t.Fatalf("closed in second %d", second+1)
+					}
+					return
+				case <-time.After(1100 * time.Millisecond):
+				}
+				if second > 4 {
+					t.Fatal("the queue holds without end")
+				}
+			}
+		})
+	}
+}
+
 func TestLabInvalidConfigurationAndControlBounds(t *testing.T) {
+	for _, size := range []string{`20,"rows":5`, `500,"rows":200`} {
+		if _, ok := parseControl([]byte(`{"type":"resize","columns":` + size + `}`)); !ok {
+			t.Errorf("a size the page may choose was refused: %s", size)
+		}
+	}
 	for _, origin := range []string{"http://127.0.0.1:1234", "https://evil.example:1234", "https://127.0.0.1:0", "https://127.0.0.1:1234/", "https://user@127.0.0.1:1234", "https://127.0.0.1:1234?x=y"} {
 		if lab, _, err := New(origin, func(context.Context) (Stream, error) { return nil, errors.New("synthetic") }); lab != nil || err != ErrInvalidLab {
 			t.Fatal("unsafe lab origin accepted")
 		}
 	}
-	for _, data := range []string{"", `null`, `{"type":"input"}`, `{"type":"ack","sequence":0}`, `{"type":"ack","sequence":1,"sequence":2}`, `{"type":"ack","sequence":1,"rows":2}`, `{"type":"resize","columns":-1,"rows":1}`, strings.Repeat(" ", 1025)} {
+	for _, data := range []string{"", `null`, `{"type":"input"}`, `{"type":"ack","sequence":0}`, `{"type":"ack","sequence":1,"sequence":2}`, `{"type":"ack","sequence":1,"rows":2}`, `{"type":"resize","columns":-1,"rows":5}`, `{"type":"resize","columns":19,"rows":5}`, `{"type":"resize","columns":20,"rows":4}`, `{"type":"resize","columns":20,"rows":201}`, strings.Repeat(" ", 1025)} {
 		if _, ok := parseControl([]byte(data)); ok {
 			t.Fatal("invalid control accepted")
 		}
@@ -638,7 +723,7 @@ func FuzzTerminalControl(f *testing.F) {
 			if command.Sequence == 0 || command.Columns != 0 || command.Rows != 0 {
 				t.Fatal("invalid ack")
 			}
-		} else if command.Type != "resize" || command.Sequence != 0 || command.Columns == 0 || command.Columns > 500 || command.Rows == 0 || command.Rows > 200 {
+		} else if command.Type != "resize" || command.Sequence != 0 || command.Columns < 20 || command.Columns > 500 || command.Rows < 5 || command.Rows > 200 {
 			t.Fatal("invalid resize")
 		}
 	})

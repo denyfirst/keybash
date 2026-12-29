@@ -385,6 +385,10 @@ func TestBrowserFilesPage(t *testing.T) {
 					{Kind: "files-not-listed", Detail: map[string]string{"count": "12", "downloads": "1", "uploads": "7", "failed": "2", "size": "1536"}},
 					{Kind: "files-not-listed", Detail: map[string]string{"count": "1"}},
 					{Kind: "commands-not-shown", Detail: map[string]string{"count": "40", "why": "too-many"}},
+					{Kind: "commands-not-shown", Detail: map[string]string{"count": "1", "why": "not-on-screen"}},
+					{Kind: "commands-not-shown", Detail: map[string]string{"count": "3", "why": "no-enter"}},
+					{Kind: "command", Detail: map[string]string{"line": "$ one\ntwo", "above": "1", "late": "yes", "unsure": "yes"}},
+					{Kind: "command", Detail: map[string]string{"line": "$ three", "above": "4", "cut": "yes"}},
 					{Kind: "record-limit", Detail: map[string]string{"of": "work"}},
 					{Kind: "record-limit", Detail: map[string]string{"of": "changes"}},
 					{Kind: "record-trimmed", Detail: map[string]string{"count": "90", "until": "1767225600", "of": "refused"}},
@@ -393,7 +397,7 @@ func TestBrowserFilesPage(t *testing.T) {
 					if e.Kind != "record-trimmed" {
 						e.Actor = alice.ID
 					}
-					if strings.HasPrefix(e.Kind, "file") || strings.HasPrefix(e.Kind, "commands") {
+					if strings.HasPrefix(e.Kind, "file") || strings.HasPrefix(e.Kind, "command") {
 						e.Server, e.Account = catalog.ID, account
 					}
 					if store.record(time.Now(), e) != nil {
