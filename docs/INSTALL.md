@@ -404,10 +404,12 @@ what the person lost, and gives a one-time code to hand over:
   Passkeys only: their password signs nothing in, and they change it on Your
   account.
 - **Both:** their password and phone stop at once, and they accept a new
-  invite. Their passkeys are removed. The servers they sign in to stay.
+  invite. Their passkeys are removed. They come back as a user on no server;
+  Keybash shows once what they had, and you give them what they need again.
 
-Neither code alone opens the account, so the administrator who holds it cannot
-become that person.
+The first two codes alone open nothing, so the administrator who holds one cannot
+become that person. The third does open the account, and that is why the account
+has nothing then.
 Each change asks for the phone and signs that person out at once. An
 administrator cannot change their own account there, so one always remains.
 

@@ -470,10 +470,12 @@ func (s *Store) resetPassword(name, code, factor string, hash PasswordHash, now 
 
 // startOverAccount sends an account back to an invite when its holder lost
 // both password and phone, and deletes how its pages look in the same
-// transaction. Its ID, username and role stay, and so do the server accounts
-// it is on: they belong to the servers, and an administrator manages them
-// anyway. A blocked account stays blocked. hash is of a random secret nobody
-// keeps.
+// transaction. The code that opens it again goes to the administrator who
+// asked, so it opens an account that has nothing: it is off every server
+// account and approves for none, and its role is User. Whatever it had before
+// is given again, each under the name of the administrator who gives it. Its ID
+// and username stay, and a blocked account stays blocked. hash is of a random
+// secret nobody keeps.
 func (s *Store) startOverAccount(actor, target string, hash PasswordHash, now time.Time, notes ...activityEntry) (string, error) {
 	var code string
 	e := s.updateWhyRecorded(notes, func(tx *bolt.Tx) error {
@@ -491,8 +493,11 @@ func (s *Store) startOverAccount(actor, target string, hash PasswordHash, now ti
 		if e = s.deleteOwned(tx, p.ID); e != nil {
 			return e
 		}
+		if e = s.dropPerson(tx, p.ID); e != nil {
+			return e
+		}
 		p.setPassword(hash)
-		p.Invited = true
+		p.Invited, p.Role = true, roleUser
 		clearFactors(&p) // the phone, recovery codes and passkeys
 		if code, e = issueEnrollment(&p, now); e != nil {
 			return errRefused

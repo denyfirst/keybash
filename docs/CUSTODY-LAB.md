@@ -190,13 +190,12 @@ secret, and counts against a per-administrator budget:
         code. The code expires after 72 hours, and a new one replaces it.
       - Attempts with a wrong code count per name and per source, each after an
         Argon2id derivation. The right one waits for nobody's.
-    - **Both: start over** (`/api/users/{id}/restart`) deletes the account's
-      keys, passwords and connections and makes it an invite with a new code,
-      in one transaction, so the administrator who receives the code never
-      reaches what it held. Its ID, name and role stay.
-  - In every case the keys and passwords stay, except after starting over.
-  - Delete removes its keys, passwords and connections in the same
-    transaction.
+    - **Both: start over** (`/api/users/{id}/restart`) makes the account an
+      invite with a new code, takes it off every server account and makes its
+      role User, in one transaction, so the administrator who receives the code
+      reaches nothing with it (ADR 0039). Its ID and name stay.
+  - After the other two the role and the server accounts stay.
+  - Delete takes it off every server account in the same transaction.
 
 An administrator cannot change their own account on this page (their own
 password and factor are on Account), and every change is refused unless an

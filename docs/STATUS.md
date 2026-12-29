@@ -69,9 +69,11 @@ left before a release is at the end of this page and in `ROADMAP.md`.
     password.
   - **Their password:** "Forgot password?" with an administrator's code and
     their own phone code.
-  - **Both:** start over with a new invite; the servers they sign in to stay.
+  - **Both:** start over with a new invite, as a user on no server. An
+    administrator gives the role and the servers again (ADR 0039).
 
-  No administrator can become someone else.
+  The first two codes open nothing without the person's own password or phone.
+  The third opens an account that has nothing.
 - `keybash account-recover --admin` on the server, for when no administrator
   can sign in.
 - Just me or a team (ADR 0021), asked once after setup. Just me leaves

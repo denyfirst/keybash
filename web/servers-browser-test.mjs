@@ -1640,6 +1640,26 @@ try {
   await page.locator('#rule-cancel').click();
   await carolContext.close();
 
+  stage = 'starting over';
+  // Someone who lost both comes back with nothing, and what they had is shown
+  // beside the code, once.
+  await page.locator('.rail-item[data-page=users]').click(); await page.waitForURL(config.Origin + '/users'); await settled();
+  await page.locator('.person', { hasText: 'carol' }).getByRole('link', { name: 'carol', exact: true }).click(); await page.locator('#person-panel').waitFor({ state: 'visible' }); await settled();
+  if (!await page.locator('#person-access .access-item').count()) {
+    await page.locator('#give-access').click(); await page.locator('#give-dialog').waitFor({ state: 'visible' });
+    await page.locator('#give-server').selectOption({ label: 'Desk · Desktop (RDP)' }); await page.locator('#give-submit').click();
+    await page.locator('#give-dialog').waitFor({ state: 'hidden' }); await settled();
+  }
+  assert.equal(await page.locator('#person-access .access-item').count(), 1);
+  await page.locator('#person-card').getByRole('button', { name: 'Reset access…', exact: true }).click(); await page.locator('#reset-dialog').waitFor({ state: 'visible' });
+  await page.locator('#reset-dialog input[value=restart]').check(); assert.equal(await page.locator('#reset-submit').textContent(), 'Start over');
+  assert.match(await page.locator('#reset-dialog .role-option', { hasText: 'start over' }).textContent(), /They come back as a user on no server/);
+  await page.locator('#reset-submit').click(); await page.locator('#code-dialog').waitFor({ state: 'visible' }); await settled();
+  assert.equal(await page.locator('#code-title').textContent(), 'New invite for carol');
+  assert.match(await page.locator('#code-steps').textContent(), /They come back as a user on no server\. Give them what they need once they have signed in\. They had: Approver; 2 servers as kbtest\.$/);
+  await page.locator('#close-code').click(); await page.locator('#notice').filter({ hasText: /^carol starts over with a new invite, as a user on no server\.$/ }).waitFor();
+  assert.equal(await page.locator('#lead').textContent(), 'User · Invited'); assert.equal(await page.locator('#person-access .access-item').count(), 0);
+
   stage = 'a short window';
   // An administrator's menu on a short window: Sign out stays in view, the
   // pages scroll and keep the current one shown, and the folded menu still
