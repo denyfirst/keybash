@@ -1,4 +1,4 @@
-import { inspectPaste, pasteBytes, decodeOutput, MAX_INPUT } from './paste.mjs';
+import { inspectPaste, terminalText, pasteBytes, decodeOutput, MAX_INPUT } from './paste.mjs';
 import { ownedRemote, remoteProof, remoteErrorMessage, endedMessage, notStarted, enterFullscreen, watchFullscreen, nameSession, sessionChrome, saveTextSize } from './remote.mjs';
 import { opening } from './opening.mjs';
 import { watchConnection, cutOff, quietMessage, backMessage, lostMessage } from './connection.mjs';
@@ -6,6 +6,8 @@ import { watchConnection, cutOff, quietMessage, backMessage, lostMessage } from 
 const $ = id => document.getElementById(id);
 const encoder = new TextEncoder();
 const pasteLimit = 'A paste can be at most 32 KiB.';
+const mac = /^(Mac|iP)/.test(navigator.platform);
+if (mac) $('paste').title = $('paste').title.replace('Ctrl+V', '⌘V');
 // The text's size, from 80% to 200% of 13 px in these steps, as the bar's −
 // and + or Ctrl+−, Ctrl+= and Ctrl+0 choose it. An owned terminal opens in the
 // size its account keeps on the server (one of these numbers on the page's
@@ -94,14 +96,18 @@ term.onData(sendInput);
 // A paste is sent whole or not at all: the limit counts what xterm will send,
 // with the marks of a bracketed paste when the program asked for them.
 const terminalBytes = text => pasteBytes(text, term.modes.bracketedPasteMode);
-function requestPaste(text) {
+function requestPaste(pasted) {
   if (!connected) return;
+  const { text, removed } = terminalText(pasted);
   const inspection = inspectPaste(text, terminalBytes);
   if (!inspection.allowed) { notice(pasteLimit); return; }
   notice('');
-  if (inspection.review) {
+  if (!text) { if (removed) notice('Nothing was pasted: the text held only control characters.'); return; }
+  if (inspection.review || removed) {
     pendingPaste = text;
     $('paste-preview').value = inspection.preview;
+    $('paste-removed').hidden = !removed;
+    $('paste-removed').textContent = removed ? `${removed === 1 ? 'One control character was' : `${removed} control characters were`} taken out: the server would have taken ${removed === 1 ? 'it for a key' : 'them for keys'} you pressed.` : '';
     $('paste-review').showModal();
     $('cancel-paste').focus();
   } else { term.paste(text); term.focus(); }
@@ -156,6 +162,11 @@ term.attachCustomKeyEventHandler(event => {
   if (event.type === 'keydown' && ((event.ctrlKey && event.shiftKey) || event.metaKey) && event.key.toLowerCase() === 'c' && term.hasSelection()) {
     event.preventDefault(); void copySelection(); return false;
   }
+  // Ctrl+V is the browser's paste, which comes through the review above: sent
+  // as a key, it would have the shell take the next paste's first character
+  // literally and run its lines. A Mac pastes with ⌘V and keeps Ctrl+V for the
+  // server.
+  if (!mac && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.keyCode === 86) return false;
   // Ctrl+= (or Ctrl++, the keypad's too), Ctrl+− and Ctrl+0 size the text, as
   // in Windows Terminal, instead of zooming the whole page. Ctrl+_ is still
   // the shell's undo.

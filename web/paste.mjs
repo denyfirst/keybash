@@ -11,6 +11,16 @@ export function pasteBytes(text, bracketed = false) {
   return textBytes(text.replace(/\r?\n/g, '\r')) + (bracketed ? 12 : 0);
 }
 
+// What a terminal may be given of a pasted text: no control character but tab
+// and line ends. The program there would take each as a key: an Escape could
+// end its bracketed paste, and what follows would run at once. A text too long
+// to paste is left as it is: inspectPaste refuses it.
+export function terminalText(text) {
+  if (typeof text !== 'string' || text.length > 2 * MAX_INPUT) return { text, removed: 0 };
+  const left = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f]/gu, '');
+  return { text: left, removed: text.length - left.length };
+}
+
 // measure: the bytes the paste sends; a desktop's unless a terminal says.
 export function inspectPaste(text, measure = textBytes) {
   if (typeof text !== 'string' || text.length > 2 * MAX_INPUT || measure(text) > MAX_INPUT) {

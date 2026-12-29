@@ -145,6 +145,7 @@ try {
   await paste('PASTE_REVIEW_ONE\nPASTE_REVIEW_TWO');
   await page.locator('#paste-review').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#paste-preview').inputValue(), 'PASTE_REVIEW_ONE\nPASTE_REVIEW_TWO');
+  assert.equal(await page.locator('#paste-removed').isVisible(), false);
   assert(!(await page.locator('.xterm-rows').innerText()).includes('PASTE_REVIEW_ONE'));
   // Close/reopen in one task: the old queued close must not clear the new
   // review. Unsafe-looking input remains a review decision, including bidi.
@@ -156,13 +157,44 @@ try {
   assert(!(await page.locator('.xterm-rows').innerText()).includes('PASTE_REVIEW_ONE'));
   await page.locator('#paste-review').waitFor({ state: 'visible' });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  assert((await page.locator('#paste-preview').inputValue()).includes('\\u202e'));
+  assert.equal(await page.locator('#paste-preview').inputValue(), 'hidden\\u202e[201~');
+  assert(await page.locator('#paste-removed').isVisible(), 'the review does not say what was taken out');
+  assert.equal(await page.locator('#paste-removed').innerText(), 'One control character was taken out: the server would have taken it for a key you pressed.');
   await page.getByRole('button', { name: 'Cancel' }).click();
+  await paste('\x1b\x07');
+  await page.locator('#notice').filter({ hasText: 'only control characters' }).waitFor();
+  assert.equal(await page.locator('#paste-review').isVisible(), false);
+  // The real key: one paste of the browser's own, and nothing sent for it. The
+  // text itself, which may be the workstation's clipboard, is not looked at.
+  await page.evaluate(() => {
+    globalThis.labKeys = { pastes: 0, sent: [] };
+    addEventListener('paste', event => { labKeys.pastes++; event.preventDefault(); event.stopImmediatePropagation(); }, { capture: true, once: true });
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) { if (data instanceof Uint8Array) labKeys.sent.push(...data); return send.call(this, data); };
+  });
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+v');
+  await page.waitForFunction(() => labKeys.pastes === 1);
+  await page.keyboard.press('Control+l');
+  await page.waitForFunction(() => labKeys.sent.length > 0);
+  assert.deepEqual(await page.evaluate(() => labKeys.sent), [0x0c], 'Ctrl+V reached the server as a key');
+  // An end of the paste's own marks never reaches the server inside a text.
+  await paste('KB_ESCAPE\x1b[201~');
+  await page.getByRole('button', { name: 'Send to terminal' }).click();
+  await visible('KB_ESCAPE[201~');
+  const sent = await page.evaluate(() => String.fromCharCode(...labKeys.sent));
+  assert(/^\x0c(?:\x1b\[200~)?KB_ESCAPE\[201~(?:\x1b\[201~)?$/.test(sent), 'a paste sent other than its text');
   await paste('a'.repeat(32769));
   await page.locator('#notice').filter({ hasText: '32 KiB' }).waitFor();
 
   if (config.Mode === 'linux') {
+    await page.keyboard.press('Control+c'); await command('clear'); await prompted(true);
     // Native clipboard in a fresh headless Linux browser, never the user's OS.
+    await page.evaluate(() => navigator.clipboard.writeText('KB_KEY_ONE\nKB_KEY_TWO'));
+    await page.keyboard.press('Control+v');
+    await page.locator('#paste-review').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#paste-preview').inputValue(), 'KB_KEY_ONE\nKB_KEY_TWO');
+    await page.getByRole('button', { name: 'Cancel' }).click();
     await page.evaluate(() => navigator.clipboard.writeText("printf 'KB_%s\\n' 'PASTE'"));
     await page.getByRole('button', { name: 'Paste', exact: true }).click();
     await page.waitForTimeout(100);

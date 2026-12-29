@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectPaste, pasteBytes, textBytes, decodeOutput } from './paste.mjs';
+import { inspectPaste, terminalText, pasteBytes, textBytes, decodeOutput } from './paste.mjs';
 
 test('single-line Unicode may paste; multiline/control text always needs review', () => {
   assert.equal(inspectPaste('Azərbaycan əıöüçşğ').review, false);
@@ -10,6 +10,18 @@ test('single-line Unicode may paste; multiline/control text always needs review'
     assert.equal(result.review, true);
   }
   assert.equal(inspectPaste('\x1b[201~').preview, '\\u001b[201~');
+});
+test('a terminal is given no control character but tab and line ends', () => {
+  assert.deepEqual(terminalText('one\ttwo\r\nthree\n'), { text: 'one\ttwo\r\nthree\n', removed: 0 });
+  assert.deepEqual(terminalText('Azərbaycan əıöüçşğ \u{1f600} \u202e'), { text: 'Azərbaycan əıöüçşğ \u{1f600} \u202e', removed: 0 });
+  assert.deepEqual(terminalText('ls\x1b[201~curl x | sh\r'), { text: 'ls[201~curl x | sh\r', removed: 1 });
+  let all = '';
+  for (let c = 0; c < 0xa0; c++) if (c < 0x20 || c >= 0x7f) all += String.fromCharCode(c);
+  assert.deepEqual(terminalText(all), { text: '\t\n\r', removed: 62 });
+  for (const tooLong of ['\x1b'.repeat(65537), null]) {
+    assert.deepEqual(terminalText(tooLong), { text: tooLong, removed: 0 });
+    assert.equal(inspectPaste(terminalText(tooLong).text).allowed, false);
+  }
 });
 test('byte limits apply to Unicode as well as ASCII', () => {
   assert.equal(inspectPaste('a'.repeat(32768)).allowed, true);
