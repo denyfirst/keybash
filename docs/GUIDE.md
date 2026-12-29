@@ -861,8 +861,11 @@ that does not know that authority would refuse it.
 
 It can also be replaced on the server, by putting new files in place of the
 two there. Keybash takes them within two minutes. The last one put in place,
-here or there, is the one in use. When new files are not right, the card says
-why, and Keybash goes on with the certificate it has.
+here or there, is the one in use, so writing the server's files again is the
+way back from one given here (`INSTALL.md`, "Keybash's own certificate"). When
+the one given here ends and the server's is still valid, Keybash changes to it
+by itself. When new files are not right, the card says why, and Keybash goes on
+with the certificate it has.
 
 Activity records who asked for, gave or deleted what, each certificate that
 was taken, was not taken or did not stay, and each warning, under Keybash,

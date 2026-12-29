@@ -77,6 +77,15 @@ func (f files) write(name, text string) {
 	}
 }
 
+// again writes both files as they are, as a copy over them does. The time is
+// set, so that no test waits for the file system's clock.
+func (f files) again(at time.Time) {
+	f.t.Helper()
+	if os.Chtimes(f.cert, at, at) != nil || os.Chtimes(f.key, at, at) != nil {
+		f.t.Fatal("the files' time was not set")
+	}
+}
+
 func TestEveryProblemIsNamed(t *testing.T) {
 	good := p256(t)
 	cert, key := issue(t, good, nil)
@@ -239,6 +248,11 @@ func TestANewPairIsTakenOnceBothFilesAreThere(t *testing.T) {
 	}
 	if k.Look() != (Change{}) {
 		t.Fatal("the same pair was taken twice")
+	}
+	// A tool that copies the pair in use every night brings no news.
+	f.again(noon)
+	if k.Look() != (Change{}) {
+		t.Fatal("the pair in use was taken as new when it was copied again")
 	}
 }
 
