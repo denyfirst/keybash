@@ -56,6 +56,7 @@ type shellLab struct {
 	seen   strings.Builder
 	marks  bool // bash asks for bracketed paste, so its prompts can be told
 	ahead  bool // keys do not wait for the prompt
+	mute   bool // bash may show nothing more, and then runs nothing
 }
 
 type shellCase struct {
@@ -159,6 +160,9 @@ func (lab *shellLab) prompted(before int) {
 	}
 	for limit := time.Now().Add(10 * time.Second); lab.prompts() <= before; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(limit) {
+			if lab.mute {
+				return
+			}
 			lab.t.Fatalf("no prompt came: %q", lab.seen.String())
 		}
 	}
@@ -278,6 +282,7 @@ func TestCommandsOfARealShell(t *testing.T) {
 			lab := newShellLab(t, c.shell)
 			lab.ahead = c.name == "typed ahead"
 			lab.marks = !strings.Contains(c.shell.setup, "enable-bracketed-paste off")
+			lab.mute = c.name == "a paste given up while bash reads it"
 			lab.keys(c.keys)
 			switch c.name {
 			case "typed ahead":

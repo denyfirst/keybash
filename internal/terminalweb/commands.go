@@ -723,12 +723,15 @@ func (c *CommandStream) prompted(on bool) {
 		return
 	}
 	entered := len(c.enters) > 0
+	lost := c.typing.pasted + len(c.typing.text)/s.cols // rows, when no Enter ran it
 	if entered {
 		c.took()
+		lost = 0
 	} else if c.taken > 0 && !c.stop {
 		c.taken--
 		c.took()
 	}
+	s.in.lost = lost
 	if c.stop { // given up, and no key since
 		clear(c.typing.text)
 		c.typing = input{}

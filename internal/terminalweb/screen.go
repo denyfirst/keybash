@@ -48,15 +48,18 @@ type typedAt struct {
 	above     bool // and did
 	torn      bool // some of it was cut off, or pushed off the screen's end
 	cleared   bool // its first row was erased; what is written next may be higher up
+	lost      int  // rows a line given up took: an editor may count them where the screen never had them
 }
 
 // start begins a line on row y: where a prompt comes, and again where the first
 // key finds the cursor. One that comes right below the last, with no output
-// between them, or on a row of it, may be more of the same input.
+// between them, or on a row of it, may be more of the same input. A Ctrl+C
+// throws away what the server had yet to send, line ends too, and bash then goes
+// back to a row above the one its line began on.
 func (in *typedAt) start(y int) {
 	next := typedAt{set: true, from: y, low: y, prior: y}
 	if y <= in.low+1 {
-		next.prior = min(in.prior, y)
+		next.prior = min(in.prior, y) - in.lost
 	}
 	if in.set && !in.begun && in.above {
 		next.from, next.above = min(in.from, y), true
