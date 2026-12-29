@@ -247,22 +247,29 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		run("/usr/bin/systemctl", "is-active", "--quiet", unit)
 	}
 	// What the running gateway itself has of /run, through its own mounts: a
-	// folder for each thing it asks that there is, and nothing else. Neither
-	// the checker nor the sender was started, and it runs without them.
+	// folder for each thing it asks that there is, and one systemd gives every
+	// unit with mounts of its own, empty and closed to it. Neither the checker
+	// nor the sender was started, and it runs without them.
 	seen := func() string {
 		t.Helper()
 		pid := strings.TrimSpace(string(run("/usr/bin/systemctl", "show", "-p", "MainPID", "--value", "keybash-gateway.service")))
-		entries, e := os.ReadDir("/proc/" + pid + "/root/run")
-		if e != nil {
-			t.Fatal(e)
-		}
+		root := "/proc/" + pid + "/root/run"
 		var names []string
-		for _, entry := range entries {
-			names = append(names, entry.Name())
+		if e := filepath.WalkDir(root, func(path string, d fs.DirEntry, e error) error {
+			if e != nil || path == root {
+				return e
+			}
+			names = append(names, strings.TrimPrefix(path, root+"/"))
+			if d.IsDir() && strings.HasPrefix(d.Name(), "keybash-") {
+				return fs.SkipDir
+			}
+			return nil
+		}); e != nil {
+			t.Fatal(e)
 		}
 		return strings.Join(names, " ")
 	}
-	if got := seen(); got != "keybash-manager" {
+	if got := seen(); got != "keybash-manager systemd systemd/incoming" {
 		t.Fatalf("the gateway has in /run: %s", got)
 	}
 	// The gateway reaches only two addresses of loopback and its target
@@ -505,7 +512,7 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	// Now that both sockets are there, the gateway has them too, and still
 	// nothing else.
 	run("/usr/bin/systemctl", "start", "keybash-gateway.service")
-	if got := seen(); got != "keybash-alerts keybash-manager keybash-updates" {
+	if got := seen(); got != "keybash-alerts keybash-manager keybash-updates systemd systemd/incoming" {
 		t.Fatalf("the gateway has in /run: %s", got)
 	}
 	if got := socketProbe(sight...); got != "/run/keybash-alerts/send.sock /run/keybash-manager/control.sock /run/keybash-updates/check.sock" {

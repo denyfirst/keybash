@@ -293,12 +293,14 @@ bounded() {
 }
 bounded "${hosts}" || { echo 'the install has no network boundary' >&2; exit 1; }
 # Of the host's /run the running gateway has only the folders of what it asks:
-# not D-Bus, not the resolver's, not snapd's.
+# not D-Bus, not the resolver's, not snapd's. systemd/incoming is one that systemd
+# gives every unit with mounts of its own, empty and closed to it.
 sees_only_its_own() {
   managers='keybash-manager'
   test -z "${runtime}" || managers='keybash-manager keybash-rdp-manager'
-  saw="$(sudo -n ls "/proc/$(systemctl show --property=MainPID --value keybash-gateway.service)/root/run" | tr '\n' ' ')"
-  test "${saw}" = "keybash-alerts ${managers} keybash-updates " || { echo "$1: the gateway has in /run: ${saw}" >&2; exit 1; }
+  seen="/proc/$(systemctl show --property=MainPID --value keybash-gateway.service)/root/run"
+  saw="$(sudo -n find "${seen}" -mindepth 1 -printf '%P\n' -path "${seen}/keybash-*" -prune | LC_ALL=C sort | tr '\n' ' ')"
+  test "${saw}" = "keybash-alerts ${managers} keybash-updates systemd systemd/incoming " || { echo "$1: the gateway has in /run: ${saw}" >&2; exit 1; }
 }
 sees_only_its_own 'the install'
 echo 'Installed service runs, serves verified HTTPS and accepted the printed bootstrap code'

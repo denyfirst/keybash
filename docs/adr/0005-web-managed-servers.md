@@ -58,8 +58,8 @@ the same power, so their reach needs a limit the gateway cannot lift.
   host for whoever asks: D-Bus, systemd-resolved, snapd. The gateway's unit has
   an empty `/run` of its own (`TemporaryFileSystem=/run:ro`), and in it only the
   folders of what it asks: the managers, the update checker and the alert
-  sender (`BindReadOnlyPaths=`). It takes them as it starts, so it starts
-  after them. Without the checker or the sender it runs without that one, and
+  sender (`BindReadOnlyPaths=`); systemd adds one of its own, empty and closed
+  to the gateway. It takes them as it starts, so it starts after them. Without the checker or the sender it runs without that one, and
   one added later is seen when the gateway starts again.
 - An allowed network cannot have a hole in it, so a target network may touch
   no protected network, loopback, link-local, multicast, translation range or
