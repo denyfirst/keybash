@@ -56,8 +56,8 @@ func TestWhatIsRemovedLeavesTheDatabaseFile(t *testing.T) {
 	dir, bob, account := f.store.root.Name(), f.bob, f.b
 	password := f.make("password", "deploy", "A password for deploy", []string{f.one, f.two}, account.ID)
 	key := f.make("ssh-key", "ops", "", []string{f.one})
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/mail", goodMail)
 	for _, step := range []struct {
 		name   string
 		bucket []byte
@@ -66,10 +66,10 @@ func TestWhatIsRemovedLeavesTheDatabaseFile(t *testing.T) {
 		{"an account with a password", serverAccountBucket, func() { f.alice.expect("DELETE", "/api/accounts/"+password, "{}", 204) }},
 		{"an account with a key", serverAccountBucket, func() { f.alice.expect("DELETE", "/api/accounts/"+key, "{}", 204) }},
 		{"a bot token replaced", installationBucket, func() {
-			f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken2), 204)
+			f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken2))
 		}},
 		{"a mail password forgotten", installationBucket, func() {
-			f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "mail"}), 204)
+			f.setAlert("/api/alerts/off", inputJSON(map[string]string{"channel": "mail"}))
 		}},
 		{"a password changed", accountBucket, func() {
 			bob.expect("POST", "/api/password", inputJSON(map[string]string{"password": bobPassword, "next": nextPassword}), 204)

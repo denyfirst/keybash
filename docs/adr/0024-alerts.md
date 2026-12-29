@@ -93,9 +93,10 @@ transfers. A person who wants those reads Activity.
   over: an alert that late helps nobody.
 - **Gathered:** what arrives within a minute goes in one message, counted
   by kind. At most one message a minute.
-- **Bounded:** at most 30 messages an hour. Past that, one message says
-  "More alerts this hour: open Activity", and nothing more goes until the
-  hour ends. A flood of refused sign-ins cannot become a flood of messages.
+- **Bounded, each kind by itself** (since 29 December, below; before, 30
+  messages an hour for all kinds together): five messages a minute apart,
+  then one every quarter of an hour. A flood of refused sign-ins cannot
+  become a flood of messages, and cannot hold back another kind.
 - **Delivered:** a message counts as sent when at least one channel took
   it. When none did, it is tried again after 1, 5, 15 and 60 minutes, then
   every hour, and dropped after 24 hours. The page lists the last 20 sends,
@@ -169,7 +170,9 @@ Either or both. Each is optional, and each has **Send a test**.
   only for the server, port and username it was given for.
 - **Fresh proof:** saving a channel, turning one off, and changing the
   groups all need fresh proof, so a stolen session can neither send alerts
-  elsewhere nor silence them. Turning a channel off forgets its secret.
+  elsewhere nor silence them. Turning a channel off forgets its secret. Since
+  29 December, once a channel is set up, each change needs a proof of its own,
+  and is told on the channels themselves (below).
 - **Activity** records each change, with who made it and which channel or
   group, and never a secret, address or recipient.
 - **A test message** needs a signed-in administrator only: one at a time,
@@ -205,8 +208,8 @@ Either or both. Each is optional, and each has **Send a test**.
   through Telegram, with the copy's name in the link. Nothing else does.
 - **A live host compromise** reveals the mail password and the bot token,
   as it reveals server passwords. A stolen database or backup does not.
-- **Up to a minute late,** more when a channel fails, and nothing while the
-  gateway is stopped.
+- **Up to a minute late,** more when a channel fails or a kind goes on and
+  on, and nothing while the gateway is stopped.
 
 ## Limits
 
@@ -215,6 +218,9 @@ Either or both. Each is optional, and each has **Send a test**.
 - **One set of channels for the installation:** an approver hears of a
   request only through the shared chat or the shared list of addresses.
   Alerts to each person's own address would be their own decision.
+- **A last word may not arrive:** one that no try of four delivers in 21
+  minutes is dropped, and so is one that waits as Keybash stops. Activity
+  holds the change either way.
 - **No private mail server:** a company mail server on a private network
   is not reachable. Opening one would be root's choice at installation, and
   its own change.
@@ -273,8 +279,8 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
   quotes, comments, routes or address literals; the domain lower case. The
   gateway lowers it before it saves.
 - **Text:** valid UTF-8 without control characters, line breaks only in the
-  text. At most 4000 bytes, under Telegram's 4096 characters, so a message
-  is never cut. Subjects at most 200 bytes, encoded; usernames and
+  text. At most 4096 bytes (4000 before 29 December), as many as Telegram
+  takes characters, so a message is never cut. Subjects at most 200 bytes, encoded; usernames and
   passwords at most 256.
 - **Telegram:** a chat by number (negative for groups and channels) or a
   public channel's `@name`. The token's characters are limited to those
@@ -289,8 +295,8 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
   48 MiB memory goal itself, so its unit passes nothing in and stays the
   checker's line for line but for its limits.
 - **The socket starts at most 20 senders a minute,** the checker's 10 being
-  too few for two channels plus tests. The gateway's own limits keep far
-  under it.
+  too few for two channels plus tests. The gateway's own limits keep under
+  it.
 - **Standard library only:** `net/smtp` and `net/http`.
 
 ### Tests
@@ -380,7 +386,8 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
   | `POST /api/alerts/test` | a test message on a channel set up: 202, then the page asks again |
 
 - **Fresh proof and the limit:** every request but a test needs a factor
-  proved within ten minutes and counts against the administrator's twenty
+  proved within ten minutes (one proved for it alone since 29 December, below)
+  and counts against the administrator's twenty
   changes a minute, like the backup schedule. Inside its transaction a
   change is refused unless its author is still an active administrator.
 - **Without the sender,** on a host `install.sh` did not set up or in a
@@ -520,6 +527,7 @@ on every channel set up.
   | Activity is full, and entries less than 30 days old are leaving it (since 29 December, ADR 0012) | Security | `record-trimmed` with `young` | Activity |
   | entries left Activity before they were read for alerts (since 29 December) | Security | none: seen from the first entry's number | Activity |
   | Activity is not whole: entries were taken out or changed outside Keybash, or do not read (since 29 December, ADR 0012) | Security | `record-broken` | Activity |
+  | where alerts go, or which are sent, was changed (since 29 December, below) | none: always sent | `alerts-channel-set`, `alerts-channel-off`, `alerts-groups` | Activity |
   | a request for access waits for an answer | Requests | `access-requested` | Requests |
   | a backup failed | Health | `backup-failed` | Backups |
   | a release list did not verify with the release key | Health | `release-unverified` | Installation |
@@ -543,8 +551,8 @@ on every channel set up.
 - **The cursor** is a third record beside the settings and secrets,
   `alert-cursor`, sealed under its own name: the last entry handled. It
   exists exactly while a channel is set up, or the records do not agree and
-  are refused. Setting up the first channel starts it at the newest entry,
-  so nothing from before alerts; turning off the last forgets it, and
+  are refused. Setting up the first channel starts it at that change's own
+  entry, so nothing from before alerts; turning off the last forgets it, and
   nothing recorded while none was set up ever alerts. Only delivery moves
   it, forward only, never past the newest entry, and only once nothing it
   read waits to be sent. A restart reads again from it, so nothing is lost;
@@ -563,13 +571,10 @@ on every channel set up.
 
   Several kinds are a count, then a line each, with one link per page,
   kinds of one page together. Every kind at once, with the longest name a
-  host can have, stay under the sender's 4000 bytes. A mail subject that
+  host can have, stay under the sender's bound. A mail subject that
   the copy's name would make longer than 200 bytes says "Keybash:" alone;
   so does the test message's.
-- **Bounded:** at most 30 messages are tried in an hour, counted from the
-  first. The 31st says "more alerts this hour", once, and nothing more goes
-  until the hour ends; then what waited goes as one message, with its
-  counts.
+- **Bounded:** each kind has its own pace (since 29 December, below).
 - **Delivered:** a message counts as sent when one channel took it. When
   none did, it is tried again after 1, 5, 15 and 60 minutes, then every
   hour; what arrives meanwhile joins it. A kind whose newest entry is a day
@@ -589,7 +594,7 @@ Tests:
   four kinds, word for word; no name, address, reason, command or setting
   in the text or subject; nothing new, no message; one kind, its sentence;
   both channels off and one set up again, nothing from between.
-- `TestAtMostOneMessageAMinute` (mail alone), `TestTheHourIsBounded`,
+- `TestAtMostOneMessageAMinute` (mail alone),
   `TestAMessageIsTriedAgainThenDropped` (tries at minutes 1, 2, 7, 22, 82
   and 142; mail taking it while Telegram fails ends the tries; dropped
   after a day), `TestARestartCarriesOnFromTheCursor` (a real restart on the
@@ -603,8 +608,7 @@ Tests:
   through a backup.
 - **Sabotage, both directions,** each case failing its test: a name in a
   sentence, the cursor moved before delivery, a late entry counted, a group
-  turned off ignored, no hourly bound, the hour's last message repeated, no
-  wait between tries, a message never dropped, the cursor started at zero,
+  turned off ignored, no wait between tries, a message never dropped, the cursor started at zero,
   kept with no channel, made by delivery, moved back or past the newest
   entry, the records not required to agree, an entry skipped or the wrong
   block read, the wrong size of group, passkeys-only counted once, any role
@@ -708,6 +712,53 @@ from that, as from everything else.
 `TestADesktopStopsBeforeTheServerWhenItsCertificateChanged` and
 `TestBrowserServersPage` check it.
 
+### What silences the alerts (29 December)
+
+Somebody who took an administrator's session, or an administrator who means
+harm, has a reason to silence the alerts first. Three ways to do it quietly
+are closed:
+
+- **A code for each change.** A factor proved within ten minutes let the
+  whole session change the alerts, so for ten minutes after any sign-in one
+  could be turned off without a code. Once a channel is set up, each change
+  needs a factor proved for it alone: `POST /api/reauth/alerts`, or
+  `/api/reauth/passkey/alerts` with a passkey, allows the next change, once,
+  within the ten minutes. A proof given for anything else allows none. A
+  change that is refused or changes nothing uses none up. The first channel
+  needs only a fresh proof: before it nothing can be silenced.
+- **A change is always told.** Each is an alert of its own, in no group, so
+  no switch turns it off. And the channel that was turned off, or whose
+  settings were changed, gets a **last word** with the settings and the
+  secret it had: that alerts were turned off here, or that where they go was
+  changed, when, and that what was not sent yet is only in Activity.
+  - It goes at once, and again after 1, 5 and 15 minutes while the service
+    cannot be reached or is busy. A refusal ends it.
+  - The secret it needs stays in memory until then, 21 minutes at most, and
+    nowhere else. A restart forgets it.
+  - At most three wait for each channel, the first ones, since those go where
+    people were reading; one leaves every ten seconds. They are not among
+    the last sends, which speak of the channels as they are.
+- **A pace for each kind.** Thirty messages an hour for all kinds together
+  let one kind use them up: refused sign-ins, which anybody can cause, could
+  keep a new administrator quiet for an hour. Now each kind has five messages
+  a minute apart, then one every quarter of an hour. A message goes when a kind
+  is due, and carries what else waits with it. When more of a kind may wait,
+  the message says until when.
+
+A channel that failed is also not waited for once it is mended: when settings
+are saved, or a test or any other send is delivered, what waits is sent at
+the next pass, not up to an hour later.
+
+`TestAChangeOfTheAlertsNeedsItsOwnCode`,
+`TestAPasskeyConfirmsAChangeOfTheAlerts`, `TestASilencedChannelHearsOfIt`,
+`TestALastWordIsTriedAgainThenForgotten`, `TestEachKindHasItsOwnPace`,
+`TestAMendedChannelSendsAtOnce` and `TestBrowserAlertsPage` check it.
+Sabotage, 52 cases in both directions, each failing its test: among them any
+fresh proof taken, a proof used twice, a code for alerts that proves nothing
+else, the first channel asking too, the change put in a group, the last word
+with the new settings, tried for ever or after a refusal, a kind carried along
+that pays for it, one pace for all, and a pass writing its old wait back.
+
 ## Tests, when built
 
 - **The sender:**
@@ -722,7 +773,7 @@ from that, as from everything else.
 - **The gateway:**
   - each kind above makes exactly its alert, and no other entry makes one;
   - no name, address or typed reason reaches the text;
-  - gathering, the hourly bound, retries, the 24 hours, and a restart that
+  - gathering, each kind's pace, retries, the 24 hours, and a restart that
     carries on from the cursor;
   - settings need fresh proof and an administrator; secrets are never
     returned; turning off forgets the secret; Activity records each change.

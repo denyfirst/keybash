@@ -118,6 +118,9 @@ code. Under a name, a passkey (ADR 0022) does the same: `POST
 /api/reauth/passkey/options` gives the session a challenge for five minutes,
 and `POST /api/reauth/passkey` takes the signature, with the same limit and the
 same five refusals. A passkey sign-in counts as fresh proof from that moment.
+A change of the alerts needs a factor proved for it alone (ADR 0024): the page
+sends it to `/api/reauth/alerts` or `/api/reauth/passkey/alerts`, which is a
+fresh proof like any other and also allows the next change of the alerts, once.
 Adding a record, creating a connection, trusting a catalog identity and opening
 an approved connection need only a ready MFA session.
 

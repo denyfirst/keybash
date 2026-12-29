@@ -317,8 +317,8 @@ StandardError=journal
 // reaches only public addresses and the stub resolver, and is stopped after
 // 30 seconds, within 64 MiB and 16 tasks. Its sandbox is the checker's line
 // for line but for those limits (TestTheSenderIsBoundedLikeTheChecker).
-// An alert at most a minute and a test at most every ten seconds, for two
-// channels, stay well under the socket's 20 starts a minute.
+// An alert at most a minute for two channels, a test and a last word at most
+// every ten seconds, stay well under the socket's 20 starts a minute.
 func senderUnits(gatewayGID uint32) (string, string) {
 	socket := fmt.Sprintf(`[Unit]
 Description=Keybash alert socket

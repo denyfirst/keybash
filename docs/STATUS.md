@@ -217,8 +217,11 @@ left before a release is at the end of this page and in `ROADMAP.md`.
   a passkey that looks copied, a console recovery or a restore), requests that
   wait, and health (a failed backup, a newer signed release, a release list that
   does not verify, a certificate that ended).
+- A change of the alerts asks for a code of its own once a channel is set up, is
+  always told, and the channel that was turned off or changed says so last.
 - A message names the kind of event, how many and when, never a person,
-  server, address or command; at most one a minute and thirty an hour. A
+  server, address or command. At most one a minute; a kind that goes on is told
+  five times, then every quarter of an hour, and holds back no other. A
   separate sender, handed one message and its channel's secret at a time,
   sends it, keeps nothing and may reach only public addresses.
 - The saved mail password is kept only for its own mail server, port and

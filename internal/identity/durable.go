@@ -199,8 +199,9 @@ func (l *Lab) confirmEnrollmentLocked(id [32]byte, code string) (string, recover
 // a current authenticator code or an unused recovery code. The session already
 // proved the password at sign-in; what a stolen or unattended session lacks is
 // the phone. At stepUpFailures wrong codes this session ends; they count
-// nowhere else, so nobody's sign-in waits for them.
-func (l *Lab) stepUp(ctx context.Context, id [32]byte, code string) error {
+// nowhere else, so nobody's sign-in waits for them. With forAlerts, the code was
+// typed for one change of the alerts, and allows it too.
+func (l *Lab) stepUp(ctx context.Context, id [32]byte, code string, forAlerts bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.readyLocked(id, false)
@@ -218,6 +219,15 @@ func (l *Lab) stepUp(ctx context.Context, id [32]byte, code string) error {
 	}
 	s.stepFailures = 0
 	s.last = l.now() // the person is present
-	s.reauthUntil = l.now().Add(freshProof)
+	s.proveLocked(l.now(), forAlerts)
 	return nil
+}
+
+// proveLocked keeps a factor proved now: for freshProof it allows what needs a
+// fresh one, and with forAlerts one change of the alerts.
+func (s *session) proveLocked(now time.Time, forAlerts bool) {
+	s.reauthUntil = now.Add(freshProof)
+	if forAlerts {
+		s.alertProof = s.reauthUntil
+	}
 }

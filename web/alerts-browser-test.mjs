@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 // The Alerts page (ADR 0024, part 3): Telegram and e-mail set up through
 // their sheets, tests delivered and refused, the mark on the menu, a group
-// turned off with a fresh code, a channel turned off, and Just me. No secret
-// ever comes back to the page.
+// turned off, a channel turned off, each change with a code of its own, and
+// Just me. No secret ever comes back to the page.
 const config = JSON.parse(readFileSync(0, 'utf8'));
 assert.equal(new URL(config.Origin).hostname, '127.0.0.1');
 const browser = await chromium.launch({ headless: true, ...(process.env.KEYBASH_BROWSER_CHANNEL ? { channel: process.env.KEYBASH_BROWSER_CHANNEL } : {}) });
@@ -40,6 +40,14 @@ async function session() { return (await page.request.get(config.Origin + '/api/
 async function api(path, data, method = 'POST') {
   const state = await session();
   return page.request.fetch(config.Origin + path, { method, headers: await withKey(page, { Origin: config.Origin, 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }), data: JSON.stringify(data) });
+}
+// A code is typed for each change once a channel is set up: the dialog says
+// that the next one asks again.
+async function code() { await fixture('code'); return otp(undefined, seed); }
+async function confirmed() {
+  await page.locator('#stepup-dialog').waitFor({ state: 'visible' });
+  assert.equal(await text('stepup-lasts'), 'Each change of the alerts asks again.');
+  await page.keyboard.type(await code()); await page.locator('#stepup-dialog').waitFor({ state: 'hidden' });
 }
 const menu = () => page.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page));
 const text = async id => (await page.locator('#' + id).textContent()).trim();
@@ -156,6 +164,7 @@ try {
   await page.locator('#mail-dialog .dialog-notice').filter({ hasText: 'That was not taken. The mail server is a name, not an address' }).waitFor();
   assert.equal(await page.locator('#mail-password').inputValue(), '', 'a refused password stayed in the field');
   await page.locator('#mail-server').fill('SMTP.example.com'); await page.locator('#mail-password').fill(config.MailPassword); await page.locator('#mail-submit').click();
+  await confirmed();
   await page.locator('#mail-dialog').waitFor({ state: 'hidden' }); await settled();
   await noticeIs('Saved: alerts go by e-mail. Send a test to check it.');
   assert.equal(await text('mail-state'), 'Alerts go to ops@example.com, second@example.com, from keybash@example.com, through smtp.example.com on port 465.');
@@ -186,11 +195,13 @@ try {
   // and the sheet says why and asks.
   const mail = { server: 'smtp.example.com', port: '465', username: 'alerts', password: config.MailPassword, from: 'keybash@example.com', to: 'ops@example.com second@example.com' };
   await page.locator('#mail-set').click(); await page.locator('#mail-dialog').waitFor({ state: 'visible' });
+  assert.equal((await api('/api/alerts/mail', { ...mail, server: 'smtp.example.org' })).status(), 428, 'a second change went with the first one’s code');
+  assert.equal((await api('/api/reauth/alerts', { code: await code() })).status(), 204);
   assert.equal((await api('/api/alerts/mail', { ...mail, server: 'smtp.example.org' })).status(), 204);
   await page.locator('#mail-submit').click();
   await page.locator('#mail-dialog .dialog-notice').filter({ hasText: 'The saved password is for another mail server, port or username, so it was not sent. Type the password for this one.' }).waitFor(); await settled();
   assert(!(await kept()), 'the sheet does not ask for the password it was refused for'); assert.equal(await text('mail-password-hint'), askedHint);
-  await page.locator('#mail-password').fill(config.MailPassword); await page.locator('#mail-submit').click();
+  await page.locator('#mail-password').fill(config.MailPassword); await page.locator('#mail-submit').click(); await confirmed();
   await page.locator('#mail-dialog').waitFor({ state: 'hidden' }); await settled();
   assert.equal(await text('mail-state'), 'Alerts go to ops@example.com, second@example.com, from keybash@example.com, through smtp.example.com on port 465.');
   // Each channel's words are its own, and each is marked on its own.
@@ -208,11 +219,13 @@ try {
   await shot('alerts-set-up');
 
   stage = 'groups';
-  // Ten minutes on, turning a group off asks for the code first; the switch
-  // shows what was saved.
-  await fixture('lapse');
+  // Turning a group off asks for the code first, seconds after another change;
+  // without it the switch shows what is saved.
   await page.locator('label[for=group-health]').click();
-  await page.locator('#stepup-dialog').waitFor({ state: 'visible' }); await page.keyboard.type(otp(undefined, seed));
+  await page.locator('#stepup-dialog').waitFor({ state: 'visible' }); await shot('alerts-code'); await page.locator('#stepup-cancel').click();
+  await noticeIs('Confirmation cancelled. Nothing changed.'); await settled();
+  assert(await page.locator('#group-health').isChecked(), 'the switch shows a change that was not saved');
+  await page.locator('label[for=group-health]').click(); await confirmed();
   await noticeIs('Health alerts are off: nothing of this group is sent.'); await settled();
   assert(!(await page.locator('#group-health').isChecked()) && await page.locator('#group-security').isChecked() && await page.locator('#group-requests').isChecked());
   assert.deepEqual((await (await api('/api/alerts', undefined, 'GET')).json()).groups, { security: true, requests: true, health: false });
@@ -223,7 +236,8 @@ try {
   await page.locator('#telegram-off').click(); await page.locator('#delete-dialog').waitFor({ state: 'visible' });
   assert.equal(await text('delete-title'), 'Turn off Telegram alerts?'); assert.equal(await text('delete-name'), 'The chat -1001234567890');
   assert.equal(await text('confirm-delete'), 'Turn off');
-  await page.locator('#confirm-delete').click(); await noticeIs('Telegram alerts are off, and the bot token is forgotten.'); await settled();
+  assert.match(await text('delete-hint'), /^One last message says so there\. Then nothing more is sent, and Keybash forgets the bot token\./);
+  await page.locator('#confirm-delete').click(); await confirmed(); await noticeIs('Telegram alerts are off, and the bot token is forgotten.'); await settled();
   assert.equal(await text('telegram-pill'), 'Off'); assert(!(await page.locator('#telegram-test').isVisible()));
   assert(!(await page.locator('#rail-alerts').isVisible()), 'the mark outlived its channel');
   // Set up again, it needs the token typed again.

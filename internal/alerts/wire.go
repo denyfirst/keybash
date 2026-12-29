@@ -41,6 +41,12 @@ func (s Status) Known() bool {
 // Delivered reports whether the channel took the message for someone.
 func (s Status) Delivered() bool { return s == Sent || s == SentToSome }
 
+// MayPass reports whether the same request may be taken later: what refused it
+// is the connection or the service's own moment, not the request.
+func (s Status) MayPass() bool {
+	return s == NoName || s == NotPublic || s == Unreachable || s == Untrusted || s == NoTLS || s == Busy
+}
+
 // The request on the socket: a fixed first line, the channel, the number of
 // fields, then each field after its length as two big-endian bytes. The
 // gateway then closes its side; the sender reads at most maxRequest bytes,

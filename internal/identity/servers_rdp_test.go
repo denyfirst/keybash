@@ -544,7 +544,7 @@ func TestARenewedCertificateIsToldOnce(t *testing.T) {
 	f, reads, _ := desktopFixture(t)
 	sender := &fakeSender{}
 	withSender(f, sender)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
 	const at = "10.20.0.8:3389"
 	id, old := addDesktop(t, f, reads, "Desk", at)
 	addDesktop(t, f, reads, "Other", "10.20.0.9:3389")

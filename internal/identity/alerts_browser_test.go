@@ -66,6 +66,9 @@ func TestBrowserAlertsPage(t *testing.T) {
 	sender.status = alerts.Sent
 	l.mu.Lock()
 	l.now = func() time.Time { return time.Unix(now.Load(), 0) }
+	// Alerts from Activity have tests of their own: here none goes between the
+	// tests the page sends.
+	l.alert.delivery.running = true
 	l.alert.send = func(ctx context.Context, r alerts.Request) (alerts.Status, error) {
 		sender.Lock()
 		sender.requests = append(sender.requests, r)
@@ -96,8 +99,8 @@ func TestBrowserAlertsPage(t *testing.T) {
 			switch {
 			case action == "tick":
 				now.Add(11)
-			case action == "lapse":
-				now.Add(610)
+			case action == "code": // the authenticator's next
+				now.Add(31)
 			case action == "hold":
 				sender.hold = make(chan struct{})
 			case strings.HasPrefix(action, "release/") && sender.hold != nil && answers[strings.TrimPrefix(action, "release/")] != 0:
@@ -131,12 +134,24 @@ func TestBrowserAlertsPage(t *testing.T) {
 	}
 
 	// The sender got exactly what the page saved: each test on its channel,
-	// with the secret typed once, and the test's fixed words.
+	// with the secret typed once, and the test's fixed words; and a last word
+	// on each channel that was changed or turned off, as it was set up before.
+	for until := time.Now().Add(10 * time.Second); lastWordsWaiting(l) > 0 && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+		now.Add(1)
+	}
 	sender.Lock()
 	requests := slices.Clone(sender.requests)
 	sender.Unlock()
 	var telegram, mail int
+	var last []string
 	for _, r := range requests {
+		if strings.Contains(r.Text, "This is the last message with the settings as they were") {
+			if r.Channel == alerts.Mail && r.Password != browserMailPassword || r.Channel == alerts.Telegram && r.Token != browserBotToken {
+				t.Fatal("a last word went with another secret")
+			}
+			last = append(last, r.Host+r.Chat)
+			continue
+		}
 		if !strings.Contains(r.Text, "a test message from the Alerts page") || !strings.HasSuffix(r.Text, "Open: "+origin+"/alerts") {
 			t.Fatalf("a send that is not the test message: %q", r.Text)
 		}
@@ -153,6 +168,9 @@ func TestBrowserAlertsPage(t *testing.T) {
 				t.Fatalf("mail test %+v", r.To)
 			}
 		}
+	}
+	if !slices.Equal(last, []string{"smtp.example.com", "smtp.example.org", "-1001234567890"}) {
+		t.Fatalf("the last words went to %v", last)
 	}
 	if telegram != 2 || mail != 18 {
 		t.Fatalf("%d Telegram and %d mail tests sent", telegram, mail)

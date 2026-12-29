@@ -20,6 +20,7 @@ import (
 //	POST /api/passkeys/remove          remove one (fresh proof)
 //	POST /api/reauth/passkey/options   a challenge to confirm with
 //	POST /api/reauth/passkey           confirm: the ten minutes start again
+//	POST /api/reauth/passkey/alerts    the same, for one change of the alerts
 //
 // Binary values travel as base64url without padding, as browsers give them.
 
@@ -343,7 +344,7 @@ func (l *Lab) passkeysHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 	case r.URL.Path == "/api/reauth/passkey/options" && r.Method == "POST":
 		l.confirmOptionsLocked(w, r, s, rp, now)
 		return
-	case r.URL.Path == "/api/reauth/passkey" && r.Method == "POST":
+	case (r.URL.Path == "/api/reauth/passkey" || r.URL.Path == "/api/reauth/passkey/alerts") && r.Method == "POST":
 		l.confirmPasskeyLocked(w, r, id, s, now)
 		return
 	case r.URL.Path == "/api/passkeys/only" && r.Method == "POST":
@@ -544,6 +545,9 @@ func (l *Lab) confirmPasskeyLocked(w http.ResponseWriter, r *http.Request, id [3
 		return
 	}
 	e := l.passkeyConfirmedLocked(id, s, a, now)
+	if e == nil {
+		s.proveLocked(now, r.URL.Path == "/api/reauth/passkey/alerts")
+	}
 	l.mu.Unlock()
 	if e != nil {
 		identityError(w, e)

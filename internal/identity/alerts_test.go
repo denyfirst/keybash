@@ -69,6 +69,14 @@ func withSender(f *adminLab, sender *fakeSender) {
 	f.l.mu.Unlock()
 }
 
+// holdAlerts keeps alerts from Activity from leaving by themselves, in a test
+// that counts test messages: the gateway's own look goes on every second.
+func holdAlerts(f *adminLab, hold bool) {
+	f.l.mu.Lock()
+	f.l.alert.delivery.running = hold
+	f.l.mu.Unlock()
+}
+
 const (
 	testToken    = "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	testToken2   = "987654321:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
@@ -114,6 +122,20 @@ func (f *adminLab) reprove() {
 	f.t.Helper()
 	f.alice.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": f.codes[0]}), 204)
 	f.codes = f.codes[1:]
+}
+
+// setAlert saves a change of the alerts, with a factor proved for it as the
+// page asks for one.
+func (f *adminLab) setAlert(path, body string) {
+	f.t.Helper()
+	f.l.mu.Lock()
+	for _, s := range f.l.sessions {
+		if s.username == "alice" {
+			s.alertProof = f.now.Add(freshProof)
+		}
+	}
+	f.l.mu.Unlock()
+	f.alice.expect("POST", path, body, 204)
 }
 
 // tested waits for a started test to end.
@@ -192,19 +214,19 @@ func TestAlertSettingsNeedFreshProofAndAreRecorded(t *testing.T) {
 		t.Fatal("a change without fresh proof was saved or recorded")
 	}
 	f.reprove()
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204) // the same: nothing written
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
-	f.alice.expect("POST", "/api/alerts/groups", groupsBody("on", "off", "on"), 204)
-	f.alice.expect("POST", "/api/alerts/groups", groupsBody("on", "off", "on"), 204) // the same
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken)) // the same: nothing written
+	f.setAlert("/api/alerts/mail", goodMail)
+	f.setAlert("/api/alerts/groups", groupsBody("on", "off", "on"))
+	f.setAlert("/api/alerts/groups", groupsBody("on", "off", "on")) // the same
 	v := alertsOf(t, f.alice)
 	if v.Telegram == nil || v.Telegram.Chat != testChat || v.Mail == nil || v.Mail.Server != "smtp.example.com" || v.Mail.Port != 587 ||
 		v.Mail.Username != "alerts" || v.Mail.From != "alerts@example.com" || !slices.Equal(v.Mail.To, []string{"ops@example.com"}) ||
 		!v.Groups["security"] || v.Groups["requests"] || !v.Groups["health"] {
 		t.Fatalf("after saving: %+v", v)
 	}
-	f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}), 204)
-	f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}), 204) // already off
+	f.setAlert("/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}))
+	f.setAlert("/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"})) // already off
 	if v := alertsOf(t, f.alice); v.Telegram != nil || v.Mail == nil {
 		t.Fatalf("after turning Telegram off: %+v", v)
 	}
@@ -274,8 +296,8 @@ func TestASecretIsNeverShownAndAnEmptyFieldKeepsIt(t *testing.T) {
 	f := adminFixture(t)
 	sender := &fakeSender{}
 	withSender(f, sender)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/mail", goodMail)
 	for _, path := range []string{"/api/alerts", "/api/session", "/api/installation"} {
 		body := f.alice.expect("GET", path, "", 200).Body.String()
 		if strings.Contains(body, testToken) || strings.Contains(body, strings.Split(testToken, ":")[1]) || strings.Contains(body, testPassword) {
@@ -283,23 +305,23 @@ func TestASecretIsNeverShownAndAnEmptyFieldKeepsIt(t *testing.T) {
 		}
 	}
 	// An empty token keeps the saved one; the chat changes.
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody("@keybashalerts", ""), 204)
-	f.alice.expect("POST", "/api/alerts/mail", mailBody("smtp.example.com", "587", "alerts", "", "alerts@example.com", "second@example.com"), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody("@keybashalerts", ""))
+	f.setAlert("/api/alerts/mail", mailBody("smtp.example.com", "587", "alerts", "", "alerts@example.com", "second@example.com"))
 	if c := alertConfigOf(t, f.store); c.secrets.Token != testToken || c.secrets.Password != testPassword || c.settings.Telegram.Chat != "@keybashalerts" || !slices.Equal(c.settings.Mail.To, []string{"second@example.com"}) {
 		t.Fatalf("an empty secret did not keep the saved one: %+v", c.settings)
 	}
 	// A new one replaces it.
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody("@keybashalerts", testToken2), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody("@keybashalerts", testToken2))
 	if alertConfigOf(t, f.store).secrets.Token != testToken2 {
 		t.Fatal("a new token did not replace the saved one")
 	}
 	// Off forgets it; an empty field then keeps nothing.
-	f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}), 204)
+	f.setAlert("/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}))
 	if c := alertConfigOf(t, f.store); c.secrets.Token != "" || c.secrets.Password != testPassword {
 		t.Fatal("turning Telegram off did not forget its token, or forgot the password")
 	}
 	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, ""), 400)
-	f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "mail"}), 204)
+	f.setAlert("/api/alerts/off", inputJSON(map[string]string{"channel": "mail"}))
 	_ = f.store.view(func(tx *bolt.Tx) error {
 		if tx.Bucket(installationBucket).Get(alertSecretsKey) != nil {
 			t.Error("the secrets record stayed with no secret left")
@@ -318,7 +340,7 @@ func TestTheMailPasswordStaysWithItsServer(t *testing.T) {
 	sender := &fakeSender{}
 	withSender(f, sender)
 	const from, to = "alerts@example.com", "ops@example.com"
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/mail", goodMail)
 	for name, body := range map[string]string{
 		"another server":                 mailBody("smtp.example.net", "587", "alerts", "", from, to),
 		"a server under it":              mailBody("x.smtp.example.com", "587", "alerts", "", from, to),
@@ -341,16 +363,16 @@ func TestTheMailPasswordStaysWithItsServer(t *testing.T) {
 		t.Fatalf("after refused changes a test goes to %s", r.Host)
 	}
 	// The same place, however it is typed, keeps it, whoever sends and gets.
-	f.alice.expect("POST", "/api/alerts/mail", mailBody(" SMTP.Example.COM ", "587", " alerts ", "", "keybash@example.com", "second@example.com"), 204)
+	f.setAlert("/api/alerts/mail", mailBody(" SMTP.Example.COM ", "587", " alerts ", "", "keybash@example.com", "second@example.com"))
 	if c := alertConfigOf(t, f.store); c.secrets.Password != testPassword || c.settings.Mail.From != "keybash@example.com" || !slices.Equal(c.settings.Mail.To, []string{"second@example.com"}) {
 		t.Fatalf("the same server did not keep its password: %+v", c.settings.Mail)
 	}
 	// With its own password another server is saved, and the first is gone.
-	f.alice.expect("POST", "/api/alerts/mail", mailBody("smtp.example.net", "465", "other", "another password", from, to), 204)
+	f.setAlert("/api/alerts/mail", mailBody("smtp.example.net", "465", "other", "another password", from, to))
 	if c := alertConfigOf(t, f.store); c.settings.Mail.Server != "smtp.example.net" || c.secrets.Password != "another password" {
 		t.Fatalf("another server with its password: %+v", c.settings.Mail)
 	}
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/mail", goodMail)
 	// Without fresh proof the code comes first, whatever is changed.
 	f.advance(freshProof)
 	f.alice.expect("POST", "/api/alerts/mail", mailBody("smtp.example.net", "587", "alerts", "", from, to), 428)
@@ -363,13 +385,14 @@ func TestTestMessagesAreBoundedADay(t *testing.T) {
 	f := adminFixture(t)
 	sender := &fakeSender{}
 	withSender(f, sender)
+	holdAlerts(f, true)
 	second, _ := f.person("erin", roleAdmin)
 	body := func(channel string) string { return inputJSON(map[string]string{"channel": channel}) }
 	// A test of a channel not set up counts for nothing.
 	f.alice.expect("POST", "/api/alerts/test", body("mail"), 409)
 	f.reprove()
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/mail", goodMail)
 	began := f.now
 	for i := range alertTestsADay {
 		who, channel := f.alice, "telegram"
@@ -398,6 +421,7 @@ func TestTestMessagesAreBoundedADay(t *testing.T) {
 		t.Fatal("a refused test was sent or recorded")
 	}
 	// Alerts are not tests: one still goes.
+	holdAlerts(f, false)
 	f.happened("backup-failed", map[string]string{"why": "space"})
 	f.deliver(alertGather)
 	if sent := sender.sent(); len(sent) != 22 || strings.Contains(sent[20].Text, "a test message") {
@@ -481,7 +505,7 @@ func TestAlertSettingsAreCheckedBeforeSaving(t *testing.T) {
 	// semicolons, spaces or lines.
 	f.alice.expect("POST", "/api/alerts/mail", mailBody(" SMTP.Example.COM ", "465", " alerts ", testPassword, " Alerts@Example.COM ",
 		"Ops@Example.com;second@example.com\nthird@EXAMPLE.org  fourth@example.net,"), 204)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(" @keybash_alerts ", " "+testToken+"\n"), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(" @keybash_alerts ", " "+testToken+"\n"))
 	c := alertConfigOf(t, f.store)
 	if m := c.settings.Mail; m.Server != "smtp.example.com" || m.Username != "alerts" || m.From != "Alerts@example.com" ||
 		!slices.Equal(m.To, []string{"Ops@example.com", "second@example.com", "third@example.org", "fourth@example.net"}) {
@@ -491,7 +515,7 @@ func TestAlertSettingsAreCheckedBeforeSaving(t *testing.T) {
 		t.Fatalf("saved %+v", c.settings.Telegram)
 	}
 	ten := mailBody("smtp.example.com", "465", "alerts", "", "alerts@example.com", strings.Join(eleven[:10], " "))
-	f.alice.expect("POST", "/api/alerts/mail", ten, 204)
+	f.setAlert("/api/alerts/mail", ten)
 }
 
 // A test goes to a channel set up, with fixed sentences and the page's link,
@@ -501,6 +525,7 @@ func TestATestAlertGoesToTheChannelSetUp(t *testing.T) {
 	f := adminFixture(t)
 	sender := &fakeSender{release: make(chan struct{})}
 	withSender(f, sender)
+	holdAlerts(f, true)
 	test := func(channel string, status int) alertsView {
 		t.Helper()
 		var v alertsView
@@ -517,8 +542,8 @@ func TestATestAlertGoesToTheChannelSetUp(t *testing.T) {
 	if len(alertEntries(t, f.store)) != 0 || alertsOf(t, f.alice).Wait != 0 {
 		t.Fatal("a refused test was recorded or counted")
 	}
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/mail", mailBody("smtp.example.com", "587", "alerts", testPassword, "alerts@example.com", "ops@example.com, second@example.com"), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/mail", mailBody("smtp.example.com", "587", "alerts", testPassword, "alerts@example.com", "ops@example.com, second@example.com"))
 	// Fresh proof is not needed for a test.
 	f.advance(freshProof)
 	if v := test("telegram", 202); !v.Testing || v.Wait != 10 {
@@ -576,7 +601,7 @@ func TestAFailedSendShowsUntilOneIsDelivered(t *testing.T) {
 	sender := &fakeSender{}
 	withSender(f, sender)
 	auditor, _ := f.person("dave", roleAuditor)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
 	testOn := func(channel string) {
 		t.Helper()
 		f.advance(alertTestEvery)
@@ -614,14 +639,14 @@ func TestAFailedSendShowsUntilOneIsDelivered(t *testing.T) {
 	}
 	sender.answer(alerts.Busy, nil)
 	test()
-	f.alice.expect("POST", "/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}), 204)
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	f.setAlert("/api/alerts/off", inputJSON(map[string]string{"channel": "telegram"}))
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
 	if v := alertsOf(t, f.alice); v.Failed || len(v.Failing) != 0 {
 		t.Fatal("a failure outlived its channel")
 	}
 	// Each channel is marked on its own: mail failing beside Telegram
 	// working is mail's mark alone, until mail delivers.
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/mail", goodMail)
 	sender.answer(alerts.Sent, nil)
 	test()
 	sender.answer(alerts.NoTLS, nil)
@@ -681,8 +706,8 @@ func TestNoSenderNoAlerts(t *testing.T) {
 func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
 	f := adminFixture(t)
 	withSender(f, &fakeSender{})
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
-	f.alice.expect("POST", "/api/alerts/mail", goodMail, 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	f.setAlert("/api/alerts/mail", goodMail)
 	verify := func() error {
 		return f.store.view(func(tx *bolt.Tx) error { _, e := f.store.verifyAll(tx); return e })
 	}
@@ -852,7 +877,7 @@ func TestTheGatewayHandsTheSenderItsRequest(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	f.alice.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
 	f.alice.expect("POST", "/api/alerts/test", inputJSON(map[string]string{"channel": "telegram"}), 202)
 	tested(t, f.l)
 	select {
@@ -878,14 +903,14 @@ func TestOnlyAnActiveAdministratorsChangeIsSaved(t *testing.T) {
 		return nil
 	}
 	note := activityEntry{Kind: "alerts-groups", Detail: map[string]string{"security": "on", "requests": "on", "health": "off"}}
-	if _, e := f.store.setAlerts(user.ID, note, change); !errors.Is(e, errNotAdmin) {
+	if _, _, e := f.store.setAlerts(user.ID, true, note, change); !errors.Is(e, errNotAdmin) {
 		t.Fatalf("a user's change: %v", e)
 	}
 	if alertConfigOf(t, f.store).settings.Off != nil || len(alertEntries(t, f.store)) != 0 {
 		t.Fatal("a user's change was saved or recorded")
 	}
 	note.Actor = mustLookup(t, f.store, "alice").ID
-	if _, e := f.store.setAlerts(note.Actor, note, change); e != nil || !slices.Equal(alertConfigOf(t, f.store).settings.Off, []string{"health"}) {
+	if _, _, e := f.store.setAlerts(note.Actor, true, note, change); e != nil || !slices.Equal(alertConfigOf(t, f.store).settings.Off, []string{"health"}) {
 		t.Fatalf("an administrator's change: %v", e)
 	}
 }

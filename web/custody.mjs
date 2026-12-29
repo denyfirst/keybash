@@ -95,9 +95,10 @@ async function request(path, method = 'GET', value, retried = false) {
     if (method !== 'GET') { headers['Content-Type'] = 'application/json'; headers['X-Keybash-CSRF'] = csrf; }
     const response = await fetch(path, { method, headers, body: value === undefined ? undefined : JSON.stringify(value), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
     serverGap = clockGap(response.headers.get('Date'), Date.now());
-    // 428: this action needs a factor proved in the last ten minutes. Ask for
-    // the code once, then send the same request again.
-    if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(); return request(path, method, value, true); }
+    // 428: this action needs a factor proved in the last ten minutes, and a
+    // change of the alerts one proved for it alone. Ask for the code once, then
+    // send the same request again.
+    if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(path.startsWith('/api/alerts/')); return request(path, method, value, true); }
     if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status, wait: Number(response.headers.get('Retry-After')) });
     if (response.status === 204) return null;
     if (response.headers.get('Content-Type') !== 'application/json; charset=utf-8') throw new Error('invalid response');
@@ -184,9 +185,11 @@ async function havePasskeys() {
 // The step-up dialog: the second factor alone renews the fresh window. It
 // settles the waiting action's request: resolved after the server accepts a
 // code or a passkey, rejected on cancel or when the session has ended (five
-// refusals end it, and the person signs in again).
+// refusals end it, and the person signs in again). With once, what is typed is
+// for the change that waits and no other, so a session somebody took cannot
+// silence the alerts (ADR 0024).
 let stepping = null;
-function stepUp() {
+function stepUp(once = false) {
   if (stepping) return stepping;
   stepping = new Promise((resolve, reject) => {
     const dialog = $('stepup-dialog'), input = $('stepup-code'), submit = $('stepup-submit'), passkey = $('stepup-passkey');
@@ -210,7 +213,7 @@ function stepUp() {
       const only = dialog.dataset.only !== undefined, orCode = only ? '' : ', or enter the code';
       try {
         const options = await request('/api/reauth/passkey/options', 'POST', {});
-        await request('/api/reauth/passkey', 'POST', await passkeySign(options, options?.allow));
+        await request(once ? '/api/reauth/passkey/alerts' : '/api/reauth/passkey', 'POST', await passkeySign(options, options?.allow));
         finish(); return;
       } catch (error) {
         if (error.status === 'passkey-unused') $('stepup-error').textContent = `No passkey was used. Try again${orCode}.`;
@@ -226,13 +229,14 @@ function stepUp() {
       const code = input.value.trim(); input.value = ''; input.parentElement.dataset.filled = '0';
       if (sending || !code) return;
       sending = true; submit.disabled = true; $('stepup-error').textContent = '';
-      try { await request('/api/reauth', 'POST', { code }); finish(); return; }
+      try { await request(once ? '/api/reauth/alerts' : '/api/reauth', 'POST', { code }); finish(); return; }
       catch (error) { await refused(error, withClock('That code was not accepted. Enter the current code from the app: a code works only once.', codeRefused(error, code))); }
       finally { sending = false; submit.disabled = false; }
       if (stepping) input.focus();
     }
     function cancel(event) { event?.preventDefault(); finish(Object.assign(new Error('cancelled'), { status: 'cancelled' })); }
     $('stepup-form').addEventListener('submit', send); $('stepup-cancel').addEventListener('click', cancel); dialog.addEventListener('cancel', cancel); passkey.addEventListener('click', usePasskey);
+    $('stepup-lasts').textContent = once ? 'Each change of the alerts asks again.' : 'You won’t be asked again for 10 minutes.';
     codeMode(dialog, 'phone'); $('stepup-error').textContent = ''; submit.disabled = passkey.disabled = false; delete dialog.dataset.passkey; delete dialog.dataset.only;
     // With Passkeys only, a passkey alone confirms. Otherwise a person with
     // a passkey may confirm with it: the dialog says so once it knows.
@@ -2718,9 +2722,9 @@ const confirmKinds = {
   norule: { title: 'Delete this rule?', hint: '', path: x => `/api/accounts/${x.id}/approval-lift`, method: 'POST', word: 'Delete rule' },
   revoke: { title: 'Take them off this account?', hint: 'Their open sessions through it end at once, on every server it is on. You can put them on again later.', path: x => `/api/accounts/${x.id}/revoke`, method: 'POST', body: x => ({ person: x.person }), word: 'Take off' },
   passkey: { title: 'Remove this passkey?', hint: 'It no longer signs you in. Your other sessions end now, as for a lost device; this one stays.', word: 'Remove' },
-  telegramoff: { title: 'Turn off Telegram alerts?', hint: 'Nothing more is sent there, and Keybash forgets the bot token at once. To set it up again, paste the token again.', word: 'Turn off' },
+  telegramoff: { title: 'Turn off Telegram alerts?', hint: 'One last message says so there. Then nothing more is sent, and Keybash forgets the bot token. To set it up again, paste the token again.', word: 'Turn off' },
   certificaterequest: { title: 'Delete this request?', hint: 'Its private key goes with it, so a certificate your authority makes from it cannot be used here any more. The certificate in use stays.', word: 'Delete' },
-  mailoff: { title: 'Turn off e-mail alerts?', hint: 'Nothing more is sent there, and Keybash forgets the mail password at once. To set it up again, type the password again.', word: 'Turn off' },
+  mailoff: { title: 'Turn off e-mail alerts?', hint: 'One last message says so there. Then nothing more is sent, and Keybash forgets the mail password. To set it up again, type the password again.', word: 'Turn off' },
 };
 function askConfirm(kind, record) {
   pendingDelete = { kind, ...record };

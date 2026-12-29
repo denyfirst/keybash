@@ -618,7 +618,7 @@ func TestCustodyCancelledReauthentication(t *testing.T) {
 	advance(l, &now, freshProof) // let the sign-in proof lapse first
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if l.stepUp(ctx, id, codes[1]) == nil {
+	if l.stepUp(ctx, id, codes[1], false) == nil {
 		t.Fatal("cancelled reauth accepted")
 	}
 	l.mu.Lock()

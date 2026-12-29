@@ -40,6 +40,10 @@ var errAlertsInvalid = errors.New("alert settings refused")
 // port or username than it was given for (ADR 0034).
 var errAlertPassword = errors.New("alert password is for another mail server")
 
+// errAlertProof refuses a change made without a proof of its own, once a
+// channel is set up.
+var errAlertProof = errors.New("changing alerts needs a factor proved for it")
+
 type telegramChannel struct {
 	Chat string `json:"chat"`
 }
@@ -226,11 +230,13 @@ func (s *Store) activityHead(tx *bolt.Tx) (uint64, error) {
 // setAlerts changes the setting in the transaction that records who changed
 // it. actor must still be an active administrator; change edits the setting
 // as read inside the transaction, and refuses with errUnchanged when there is
-// nothing to write. Settings the sender would not take are errAlertsInvalid.
-// The first channel set up starts the cursor at the newest entry, before
-// this change's own; the last turned off forgets it. It returns the settings
-// saved.
-func (s *Store) setAlerts(actor string, note activityEntry, change func(*alertConfig) error) (alertSettings, error) {
+// nothing to write. Settings the sender would not take are errAlertsInvalid,
+// and a change without proved, once a channel is set up, errAlertProof.
+// The first channel set up starts the cursor at this change's own entry, which
+// tells nobody of anything; the last turned off forgets it. It returns the
+// setting as it was, with its secrets, and the settings saved.
+func (s *Store) setAlerts(actor string, proved bool, note activityEntry, change func(*alertConfig) error) (alertConfig, alertSettings, error) {
+	var was alertConfig
 	var saved alertSettings
 	e := s.updateWhyRecorded([]activityEntry{note}, func(tx *bolt.Tx) error {
 		by, e := s.readAccount(tx, actor)
@@ -241,6 +247,7 @@ func (s *Store) setAlerts(actor string, note activityEntry, change func(*alertCo
 		if e != nil {
 			return errRefused
 		}
+		was = c
 		if e = change(&c); e != nil {
 			return e
 		}
@@ -252,10 +259,13 @@ func (s *Store) setAlerts(actor string, note activityEntry, change func(*alertCo
 			if e != nil {
 				return errRefused
 			}
-			c.cursor = &alertCursor{Seq: head}
+			c.cursor = &alertCursor{Seq: head + 1}
 		}
 		if !c.valid() {
 			return errAlertsInvalid
+		}
+		if was.settings.any() && !proved {
+			return errAlertProof
 		}
 		if e = s.putAlerts(tx, c, revisions); e != nil {
 			return e
@@ -263,7 +273,10 @@ func (s *Store) setAlerts(actor string, note activityEntry, change func(*alertCo
 		saved = c.settings
 		return nil
 	})
-	return saved, e
+	if e != nil {
+		return alertConfig{}, alertSettings{}, e
+	}
+	return was, saved, nil
 }
 
 // putAlerts reseals the records at their next revisions. A setting with no

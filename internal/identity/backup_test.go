@@ -132,7 +132,7 @@ func TestBackupRestoresEveryRecordAndResetsMFA(t *testing.T) {
 		saved[id], _ = s.readServerAccount(server, id)
 	}
 	// Alerts (ADR 0024): a channel, its secret and the cursor.
-	if _, e := s.setAlerts(alice.ID, activityEntry{Time: now.Unix(), Kind: "alerts-channel-set", Actor: alice.ID, Detail: map[string]string{"channel": "telegram"}},
+	if _, _, e := s.setAlerts(alice.ID, true, activityEntry{Time: now.Unix(), Kind: "alerts-channel-set", Actor: alice.ID, Detail: map[string]string{"channel": "telegram"}},
 		func(c *alertConfig) error {
 			c.settings.Telegram, c.secrets.Token = &telegramChannel{Chat: testChat}, testToken
 			return nil

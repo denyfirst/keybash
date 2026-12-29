@@ -72,11 +72,12 @@ type session struct {
 	replacing     bool
 	setupProved   bool // bootstrap or operator setup code shown for first enrollment
 	reauthUntil   time.Time
-	stepFailures  int     // wrong step-up codes in this session; see stepUpFailures
-	source        string  // where the sign-in came from (Lab.source), for the activity record
-	page          pageKey // the browser page's own key, needed beside the cookie (ADR 0032)
-	browser       string  // the known browser it began in (knownBrowser.key), while a code is owed
-	wrongCodes    int     // wrong codes given in this sign-in, while one is owed (ADR 0033)
+	alertProof    time.Time // until when a factor proved for a change of the alerts allows one
+	stepFailures  int       // wrong step-up codes in this session; see stepUpFailures
+	source        string    // where the sign-in came from (Lab.source), for the activity record
+	page          pageKey   // the browser page's own key, needed beside the cookie (ADR 0032)
+	browser       string    // the known browser it began in (knownBrowser.key), while a code is owed
+	wrongCodes    int       // wrong codes given in this sign-in, while one is owed (ADR 0033)
 	// Passkey challenges given to this session (ADR 0022): to add one, and
 	// to confirm a change with one.
 	passkeyAdd, passkeyConfirm passkeyWaiting
@@ -273,6 +274,7 @@ func (l *Lab) everySecondLocked() {
 	l.certificateDueLocked()
 	// Alerts from what Activity recorded (ADR 0024).
 	l.alertsDueLocked()
+	l.lastWordsDueLocked()
 }
 
 func (l *Lab) Close() error {
