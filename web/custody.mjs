@@ -2515,19 +2515,25 @@ const codeSteps = {
   reset: [['Give them the code by another channel, for example by phone.'], ['They sign in as usual with their own username and password, not with ', 'I have an invite', '.'], ['Keybash then asks for this code and shows a new QR code for their authenticator. The code works once and expires in 72 hours.']],
   password: [['Give them the code by another channel, for example by phone.'], ['On the Keybash sign-in page they choose ', 'Forgot password?', ' and enter their username, this code and their current authentication code.'], ['Then they choose a new password. The code works once and expires in 72 hours.']],
 };
+// What a person had before starting over, for whoever gives it back.
+let had = '';
+const hadWords = person => {
+  const list = signInsOf(person.id).map(account => `${whereWords(account)} as ${account.username}`);
+  return ` They had: ${[roleWords[person.role], ...list.slice(0, 8), ...list.length > 8 ? [`${list.length - 8} more accounts`] : []].join('; ')}.`;
+};
 const codeDialogs = {
   invite: { title: name => `Invite for ${name}`, lead: name => `This code is shown only now. With it, ${name} chooses their own password: you never learn it.`, steps: codeSteps.invite },
   newcode: { title: name => `New invite code for ${name}`, lead: name => `This code is shown only now and replaces the earlier one. With it, ${name} chooses their own password: you never learn it.`, steps: codeSteps.invite },
   reset: { title: name => `New authenticator code for ${name}`, lead: name => `This code is shown only now. ${name} signs in with their own password, then enters it to set up a new authenticator. The code alone opens nothing.`, steps: codeSteps.reset },
   password: { title: name => `Password reset code for ${name}`, lead: name => `This code is shown only now. ${name} needs it with their current authentication code to choose a new password: the code alone opens nothing.`, steps: codeSteps.password },
-  restart: { title: name => `New invite for ${name}`, lead: name => `${name}’s password and authenticator stopped working. This code is shown only now; with it, ${name} chooses a new password and sets up an authenticator. Their servers stay.`, steps: codeSteps.invite },
+  restart: { title: name => `New invite for ${name}`, lead: name => `${name}’s password and authenticator stopped working. This code is shown only now; with it, ${name} chooses a new password and sets up an authenticator.`, steps: codeSteps.invite, last: () => [[`They come back as a user on no server. Give them what they need once they have signed in.${had}`]] },
 };
 // What a person lost decides the reset: a phone keeps the password, a
 // password keeps the phone, and losing both starts the account over.
 const resetKinds = {
   phone: { path: 'reset', word: 'Make authenticator code', dialog: 'reset', done: name => `${name}’s authenticator was reset.` },
   password: { path: 'password', word: 'Make password code', dialog: 'password', done: name => `${name} has a password reset code.` },
-  restart: { path: 'restart', word: 'Start over', dialog: 'restart', done: name => `${name} starts over with a new invite. Their servers stay.` },
+  restart: { path: 'restart', word: 'Start over', dialog: 'restart', done: name => `${name} starts over with a new invite, as a user on no server.` },
 };
 function chooseReset() {
   const kind = document.querySelector('input[name=reset-kind]:checked')?.value;
@@ -2547,7 +2553,7 @@ function showCode(code, name, kind) {
   if (!codeOK(code) || !Object.hasOwn(codeDialogs, kind)) throw new Error('invalid code');
   const dialog = codeDialogs[kind];
   $('code-title').textContent = dialog.title(name); $('code-lead').textContent = dialog.lead(name);
-  $('code-steps').replaceChildren(...dialog.steps.map(parts => {
+  $('code-steps').replaceChildren(...[...dialog.steps, ...dialog.last?.() ?? []].map(parts => {
     const step = document.createElement('li');
     parts.forEach((part, i) => { if (i % 2) step.append(make('strong', '', part)); else step.append(part); });
     return step;
@@ -4495,7 +4501,7 @@ $('reset-dialog')?.addEventListener('close', () => { pendingPerson = null; });
 bind('reset-form', async () => {
   const person = pendingPerson, kind = document.querySelector('input[name=reset-kind]:checked')?.value;
   if (!person || !Object.hasOwn(resetKinds, kind)) return;
-  let reply;
+  let reply; had = hadWords(person);
   try { reply = await request(`/api/users/${person.id}/${resetKinds[kind].path}`, 'POST', {}); }
   catch (error) { throw error.status === 409 ? Object.assign(new Error('conflict'), { status: kind !== 'password' ? 'last-admin' : person.passkeysOnly ? 'uses-passkeys-only' : 'no-phone' }) : error; }
   $('reset-dialog').close(); await reloadPersonOrList(person.id); showCode(reply?.code, person.username, resetKinds[kind].dialog); notice(resetKinds[kind].done(person.username));

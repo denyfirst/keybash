@@ -169,16 +169,20 @@ func TestPasswordResetCodesAreForEnrolledPeople(t *testing.T) {
 }
 
 // Starting over, for someone who lost both password and phone, makes the
-// account a fresh invite and deletes how its pages look. The ID, name and role
-// stay, and so do the server accounts it is on: they belong to the servers.
-func TestStartOverDeletesWhatTheAccountHeld(t *testing.T) {
+// account a fresh invite with nothing (ADR 0039): how its pages look is deleted,
+// and it is off every server account and approver of none. The ID and the name
+// stay, and so do the server accounts, for the others on them.
+func TestStartOverLeavesTheAccountNothing(t *testing.T) {
 	f := adminFixture(t)
 	frankSession, frank := f.person("frank", roleUser)
 	if f.store.setPreferences(frank.ID, preferences{Theme: "dark"}) != nil {
 		t.Fatal("fixture look failed")
 	}
-	account := accountFixture(t, f.l, f.target.ID, "frank", "Synthetic start-over secret 91", frank.ID)
 	self := mustLookup(t, f.store, "alice")
+	_, grace := f.person("grace", roleApprover)
+	account := accountFixture(t, f.l, f.target.ID, "frank", "Synthetic start-over secret 91", frank.ID, self.ID)
+	second := accountFixture(t, f.l, f.target.ID, "graces", "Synthetic start-over secret 92", frank.ID, grace.ID)
+	f.alice.expect("POST", accountPath(f.target.ID, account, "approver-grant"), inputJSON(map[string]string{"person": grace.ID}), 204)
 	f.alice.expect("POST", "/api/users/"+self.ID+"/restart", "{}", 403)
 	f.alice.expect("POST", "/api/users/"+frank.ID+"/restart", `{"extra":"1"}`, 400)
 	code := resetCode(t, f.alice.expect("POST", "/api/users/"+frank.ID+"/restart", "{}", 200))
@@ -200,8 +204,26 @@ func TestStartOverDeletesWhatTheAccountHeld(t *testing.T) {
 	}) != nil {
 		t.Fatal("a look outlived starting over")
 	}
-	if got, e := f.store.readServerAccount(f.target.ID, account); e != nil || !slices.Equal(got.People, []string{frank.ID}) {
-		t.Fatal("starting over took the person off a server account")
+	on := func(id string) serverAccount {
+		t.Helper()
+		got, e := f.store.readServerAccount(f.target.ID, id)
+		if e != nil {
+			t.Fatal("starting over removed a server account")
+		}
+		return got
+	}
+	if got := on(account); !slices.Equal(got.People, []string{self.ID}) || !slices.Equal(got.Approvers, []string{grace.ID}) {
+		t.Fatalf("after frank started over: %v, approvers %v", got.People, got.Approvers)
+	}
+	if got := on(second); !slices.Equal(got.People, []string{grace.ID}) {
+		t.Fatalf("after frank started over: %v on the second account", got.People)
+	}
+	f.alice.expect("POST", "/api/users/"+grace.ID+"/restart", "{}", 200)
+	if got := mustLookup(t, f.store, "grace"); got.Role != roleUser || got.ID != grace.ID || !got.Invited {
+		t.Fatalf("an approver who started over: role %q", got.Role)
+	}
+	if len(on(account).Approvers) != 0 || len(on(second).People) != 0 {
+		t.Fatal("an approver who started over stayed on a list")
 	}
 	if _, e := f.store.Backup(io.Discard, f.now); e != nil {
 		t.Fatal("the store no longer verifies after starting over")
@@ -210,6 +232,44 @@ func TestStartOverDeletesWhatTheAccountHeld(t *testing.T) {
 	claimed := &custodyClient{t: t, l: f.l}
 	claimed.expect("POST", "/api/invite", inputJSON(map[string]string{"username": "frank", "code": code, "password": nextPassword}), 204)
 	claimed.session("enroll")
+}
+
+// An administrator who takes the code of someone they started over, whoever it
+// was, reaches no server, answers no request and administers nothing in that
+// person's name.
+func TestAnAdministratorReachesNothingAsSomeoneStartedOver(t *testing.T) {
+	for _, role := range []string{roleUser, roleApprover, roleAdmin, roleAuditor} {
+		t.Run("a former "+roleWord(role), func(t *testing.T) {
+			r := requestFixture(t)
+			_, frank := r.person("frank", role)
+			if role != roleAuditor {
+				accountFixture(t, r.l, r.target.ID, "franks", "Synthetic start-over secret 93", frank.ID)
+			}
+			r.onNeedingApproval(r.account, r.aliceID, 204)
+			askFor(r.alice, r.account, 900, "Read one log line", 204)
+			code := resetCode(t, r.alice.expect("POST", "/api/users/"+frank.ID+"/restart", "{}", 200))
+			as := &custodyClient{t: t, l: r.l, page: "Synthetic-page-key-of-one-browser-000000004"}
+			as.expect("POST", "/api/invite", inputJSON(map[string]string{"username": "frank", "code": code, "password": nextPassword}), 204)
+			as.session("enroll")
+			var seed struct{ Secret string }
+			if json.Unmarshal(as.expect("POST", "/api/mfa/enrollment", "{}", 200).Body.Bytes(), &seed) != nil {
+				t.Fatal("no seed")
+			}
+			as.expect("POST", "/api/mfa/confirm", verifyBody(otpCode(t, seed.Secret, r.now.Unix()/30)), 200)
+			as.session("ready")
+			if got := roleOf(t, as); got != "user" {
+				t.Fatalf("the account came back as %s", got)
+			}
+			access := []json.RawMessage{nil}
+			if w := as.expect("GET", "/api/access", "", 200); json.Unmarshal(w.Body.Bytes(), &access) != nil || len(access) != 0 {
+				t.Fatalf("the account still reaches %s", w.Body.String())
+			}
+			as.expect("GET", "/api/requests", "", 403)
+			as.expect("POST", "/api/requests/"+waitingID(t, r.alice, r.account)+"/approve", "{}", 403)
+			as.expect("GET", "/api/users", "", 403)
+			as.expect("GET", "/api/servers", "", 403)
+		})
+	}
 }
 
 // A record's reset code is whole or absent, with its expiry, and never on an
