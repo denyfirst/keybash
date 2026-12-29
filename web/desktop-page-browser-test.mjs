@@ -64,7 +64,9 @@ try {
   assert.deepEqual(sockets, [config.Origin.replace('https:', 'wss:') + '/api/remote/desktop']);
   // The way broke at the server, and the drawing says so over the reason.
   assert.deepEqual(await page.evaluate(() => [document.querySelector('.opening').dataset.state, document.querySelector('.opening').dataset.made, document.querySelector('.opening-word').getBoundingClientRect().bottom < document.getElementById('notice').getBoundingClientRect().top]), ['failed', '3', true]);
-  assert.equal(await page.evaluate(() => typeof WebAssembly === 'object' && performance.getEntriesByType('resource').some(e => e.name.endsWith('/vendor/ironrdp/ironrdp_web_bg.wasm'))), true);
+  // The module crosses compressed, and is whole: a third of its size.
+  const [crossed, whole] = await page.evaluate(() => { const e = performance.getEntriesByType('resource').find(entry => entry.name.endsWith('/vendor/ironrdp/ironrdp_web_bg.wasm')); return [e.encodedBodySize, e.decodedBodySize]; });
+  assert.ok(whole > 5_000_000 && crossed > 0 && crossed < whole / 2, `the module crossed as ${crossed} of ${whole} bytes`);
 
   // 2. A desktop that never answers: the page says so after 20 seconds.
   //    Meanwhile its bar counts down to an end set four and a half minutes

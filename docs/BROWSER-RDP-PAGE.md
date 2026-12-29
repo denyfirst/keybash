@@ -106,9 +106,15 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
 
 A desktop that has not answered within 20 seconds of being asked for ends with
 a clear message ("The desktop did not start"), and Connect again tries once
-more. The page asks only once its module, about 7.5 MB, is there: until
-22 December 2026 the 20 seconds and the proof's 30 ran while it downloaded,
-so on a slow network no desktop could ever open. Until the first picture the
+more. The page asks only once its module is there: until 22 December 2026 the
+20 seconds and the proof's 30 ran while it downloaded. The server's own ten
+seconds for an answer went on cutting it off below about six megabits a
+second until 29 December 2026. Now each answer has time by its size
+(`internal/identity/assets.go`), and the module, 7.5 MB, crosses compressed,
+as about 2.3 MB. The browser keeps it and asks each time whether it is still
+the same, so the next desktop does not wait for it. (Browsers keep nothing from
+an address whose certificate they do not trust: there it crosses each time.)
+Until the first picture the
 tab shows the opening screen (`web/opening.mjs`), and once the desktop ended,
 or could not start, its drawing is back over the reason.
 
@@ -214,9 +220,13 @@ guacd and FreeRDP use leaves, each part in its own pull request:
     on the GPU (`remote-desktop-gfx.mjs`), within fixed bounds:
     - the largest desktop (full HD at 200%);
     - 16 surfaces and twice that many pixels;
-    - the 16 MiB small cache;
-    - four video decoders, 4,096 items to a record.
+    - the 16 MiB small cache, emptied when Windows closes the channel;
+    - four video decoders, those on their way out among them;
+    - 4,096 items to a record, and 131,072 records and items to a batch;
+    - 256 MiB and 32 pictures waiting to be drawn.
     A record past these ends the desktop before anything is allocated for it.
+    The page draws for 50 ms at most before it looks at the keys and buttons
+    again, so no batch, however long, takes Disconnect away from the person.
   - **The rest**: the look Windows draws (ClearType, the theme; wallpaper,
     animations and live dragging off, as guacd had it), Smooth or Sharp, Fit
     or a fixed size through display control, and the 20-second start limit.
@@ -227,6 +237,7 @@ guacd and FreeRDP use leaves, each part in its own pull request:
     - node tests for the input rules and the renderer's bounds;
     - `TestBrowserDesktopPage` in a real browser against a test proxy;
     - `TestOnlyTheDesktopPageMayCompileWebAssembly`;
+    - `TestTheDesktopsEngineArrivesOverASlowLink`;
     - the maintainer's test on the Windows VM.
   The native lab's owned-page test drove guacd's page, which the UI no
   longer reaches, so it leaves here; the native end-to-end test returns in 3e.

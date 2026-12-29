@@ -7,7 +7,8 @@
 //
 // Everything here comes from Windows through the proxy, so every count, size
 // and length is checked before it is used, and memory is bounded: a record
-// outside these limits ends the desktop.
+// outside these limits ends the desktop. RDP's own compression makes a batch
+// of millions of records out of a few bytes, so their number is bounded too.
 
 const RESET = 1, CREATE = 2, DELETE = 3, MAP = 4, FILL = 5, COPY = 6, TO_CACHE = 7, FROM_CACHE = 8;
 const EVICT = 9, BITMAP = 10, AVC420 = 11, AVC444 = 12, END_FRAME = 13, MAP_SCALED = 14, NOTE = 15;
@@ -21,8 +22,19 @@ export const limits = Object.freeze({
   // The small cache Keybash's patch asks for: 16 MiB (MS-RDPEGFX 2.2.3.1).
   cacheSlots: 4096, cachePixels: 4 * 1024 * 1024,
   items: 4096, decoders: 4, bytes: 64 * 1024 * 1024,
+  // The records of one batch, with their rectangles and points.
+  commands: 128 * 1024,
+  // NAL units read before a picture's first slice.
+  units: 64,
   // Frames drawn behind the session before it waits, and the longest wait.
-  framesAhead: 3, waitMs: 250
+  framesAhead: 3, waitMs: 250,
+  // What waits to be drawn: H.264 pictures, and bytes, with commandBytes for
+  // each command. The session waits past bytes; past these the desktop ends.
+  pictures: 32, held: 256 * 1024 * 1024, commandBytes: 64,
+  // Changed rectangles kept one by one; past these, the box around them all.
+  rects: 48,
+  // The longest the page draws before it looks at its keys and buttons.
+  turnMs: 50
 });
 
 class Reader {
@@ -30,13 +42,16 @@ class Reader {
     this.b = bytes;
     this.v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.o = 0;
+    this.commands = 0;
   }
   more() { return this.o < this.b.length; }
   need(n) { if (this.o + n > this.b.length) throw new Error('graphics record cut short'); }
   u8() { this.need(1); return this.v.getUint8(this.o++); }
   u16() { this.need(2); const x = this.v.getUint16(this.o, true); this.o += 2; return x; }
   u32() { this.need(4); const x = this.v.getUint32(this.o, true); this.o += 4; return x; }
-  count() { const n = this.u16(); if (n > limits.items) throw new Error('graphics record too long'); return n; }
+  // Counts n commands more of this batch.
+  take(n) { this.commands += n; if (this.commands > limits.commands) throw new Error('too many graphics records'); return n; }
+  count() { const n = this.u16(); if (n > limits.items) throw new Error('graphics record too long'); return this.take(n); }
   rect() { const l = this.u16(), t = this.u16(), r = this.u16(), b = this.u16(); return { l, t, r, b }; }
   rects() { const n = this.count(), a = []; for (let i = 0; i < n; i++) a.push(this.rect()); return a; }
   points() { const n = this.count(), a = []; for (let i = 0; i < n; i++) a.push({ x: this.u16(), y: this.u16() }); return a; }
@@ -54,7 +69,7 @@ export function nalUnits(data) {
     if (start < 0 || start >= data.length) continue;
     const type = data[start] & 0x1f;
     units.push([type, start]);
-    if (type === 1 || type === 5) break;
+    if (type === 1 || type === 5 || units.length >= limits.units) break;
     i = start;
   }
   return units;
@@ -73,17 +88,44 @@ function clip(rect, w, h) {
   return right > l && bottom > t ? { l, t, r: right, b: bottom } : null;
 }
 
+// The smallest box around both.
+function widen(a, b) {
+  a.l = Math.min(a.l, b.l); a.t = Math.min(a.t, b.t); a.r = Math.max(a.r, b.r); a.b = Math.max(a.b, b.b);
+  return a;
+}
+
+// Gives a canvas' memory back now, not when the browser next collects.
+function release(canvas) { if (canvas) { canvas.width = 0; canvas.height = 0; } }
+
+// Lets the page answer its events, then goes on. Unlike a timer, it is not
+// slowed down in a tab behind others.
+const turn = () => new Promise(resolve => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
+  channel.port2.postMessage(0);
+});
+
 export function createRenderer() {
-  const surfaces = new Map(), cache = new Map(), decoders = new Map(), queue = [];
-  let output = null, octx = null, pumping = false, framesQueued = 0, waiters = [], closed = false;
+  // queue holds the batches not drawn yet, in order, each with its own place.
+  const surfaces = new Map(), cache = new Map(), decoders = new Map(), retired = new Set(), queue = [];
+  let output = null, octx = null, pumping = false, framesQueued = 0, picturesQueued = 0, held = 0, waiters = [], closed = false;
   const stats = { codec: '', frames: 0, decoded: 0, skipped: 0, errors: 0, stalls: 0, notes: 0 };
 
+  // Ends a decoder; the pictures it still owes are drawn by nobody.
+  function shut(d) {
+    retired.delete(d);
+    for (const entry of d.pending.splice(0)) entry.resolve(null);
+    try { d.dec.close(); } catch {}
+  }
   function retire(id) {
     const d = decoders.get(id);
     if (!d) return;
     decoders.delete(id);
-    // Pictures already sent still come out before the decoder closes.
-    d.dec.flush().then(() => d.dec.close(), () => {}).catch(() => {});
+    // Pictures already sent still come out before the decoder closes. As many
+    // again may be on their way out as may be open; then the oldest goes now.
+    if (retired.size >= limits.decoders) shut(retired.values().next().value);
+    retired.add(d);
+    d.dec.flush().catch(() => {}).then(() => shut(d));
   }
   function retireAll() { for (const id of [...decoders.keys()]) retire(id); }
 
@@ -105,6 +147,7 @@ export function createRenderer() {
         stats.errors++;
         for (const entry of d.pending.splice(0)) entry.resolve(null);
         if (decoders.get(id) === d) decoders.delete(id);
+        retired.delete(d);
       }
     });
     const codec = avcCodec(data, units);
@@ -136,9 +179,14 @@ export function createRenderer() {
     });
   }
 
+  // Puts a record behind the others of the newest batch.
   function push(op, waitFor) {
-    if (waitFor) op.wait = Promise.all(waitFor).then(frames => { op.frames = frames; });
-    queue.push(op);
+    queue.at(-1).ops.push(op);
+    if (!waitFor) return;
+    op.pictures = waitFor.length;
+    op.wait = Promise.all(waitFor).then(frames => { op.frames = frames; });
+    picturesQueued += op.pictures;
+    if (picturesQueued > limits.pictures) throw new Error('too many pictures behind');
   }
 
   // What the records will hold once drawn, counted as they are read, in
@@ -155,23 +203,26 @@ export function createRenderer() {
     const s = planned.surfaces.get(id);
     if (s) { planned.pixels -= s.w * s.h; planned.surfaces.delete(id); }
   }
+  // The part of the rectangle that is on the surface, null for none: then the
+  // slot is empty, both here and once it is drawn.
   function planTile(id, slot, rect) {
-    const s = planned.surfaces.get(id), r = s && clip(rect, s.w, s.h);
+    const s = planned.surfaces.get(id), r = s ? clip(rect, s.w, s.h) : null;
     planDropTile(slot);
-    if (!r) return;
+    if (!r) return null;
     const area = (r.r - r.l) * (r.b - r.t);
     if (slot >= limits.cacheSlots || planned.cachePixels + area > limits.cachePixels) throw new Error('graphics cache overflow');
     planned.cache.set(slot, area);
     planned.cachePixels += area;
+    return r;
   }
   function planDropTile(slot) {
     planned.cachePixels -= planned.cache.get(slot) ?? 0;
     planned.cache.delete(slot);
   }
 
-  function parse(bytes) {
-    const r = new Reader(bytes);
+  function parse(r) {
     while (r.more()) {
+      r.take(1);
       const op = r.u8();
       switch (op) {
         case RESET: {
@@ -197,9 +248,8 @@ export function createRenderer() {
         case FILL: push({ op, id: r.u16(), rgba: [r.u8(), r.u8(), r.u8(), r.u8()], rects: r.rects() }); break;
         case COPY: push({ op, src: r.u16(), dst: r.u16(), rect: r.rect(), points: r.points() }); break;
         case TO_CACHE: {
-          const id = r.u16(), slot = r.u16(), rect = r.rect();
-          planTile(id, slot, rect);
-          push({ op, id, slot, rect });
+          const id = r.u16(), slot = r.u16();
+          push({ op, id, slot, rect: planTile(id, slot, r.rect()) });
           break;
         }
         case FROM_CACHE: push({ op, slot: r.u16(), id: r.u16(), points: r.points() }); break;
@@ -244,17 +294,24 @@ export function createRenderer() {
     }
   }
 
+  // Marks what the next frame's end draws on the page. A surface that is not
+  // mapped is on no screen; mapping it marks all of it.
   function dirty(s, l, t, w, h) {
-    if (w > 0 && h > 0) s.dirty.push({ l, t, r: l + w, b: t + h });
+    if (!s.mapped || w <= 0 || h <= 0) return;
+    const rect = { l, t, r: l + w, b: t + h };
+    if (s.box) { widen(s.box, rect); return; }
+    s.dirty.push(rect);
+    if (s.dirty.length > limits.rects) s.box = s.dirty.splice(0).reduce(widen);
   }
 
   function makeSurface(w, h, alpha) {
     const canvas = new OffscreenCanvas(w, h);
-    return { canvas, ctx: canvas.getContext('2d', { alpha }), w, h, alpha, x: 0, y: 0, tw: w, th: h, mapped: false, dirty: [] };
+    return { canvas, ctx: canvas.getContext('2d', { alpha }), w, h, alpha, x: 0, y: 0, tw: w, th: h, mapped: false, dirty: [], box: null };
   }
-  const dropSurface = id => surfaces.delete(id);
-  const dropSurfaces = () => surfaces.clear();
-  const dropCache = slot => cache.delete(slot);
+  function dropSurface(id) { release(surfaces.get(id)?.canvas); surfaces.delete(id); }
+  function dropSurfaces() { for (const id of [...surfaces.keys()]) dropSurface(id); }
+  function dropTile(slot) { release(cache.get(slot)); cache.delete(slot); }
+  function dropTiles() { for (const slot of [...cache.keys()]) dropTile(slot); }
 
   // A decoded picture on its surface inside the given rectangles: picture
   // (x, y) is surface (x, y), as FreeRDP draws it. Without rectangles, the
@@ -282,19 +339,12 @@ export function createRenderer() {
 
   function composite() {
     for (const s of surfaces.values()) {
-      if (!s.mapped || !s.dirty.length) continue;
-      let rects = s.dirty;
-      if (rects.length > 48) {
-        const b = { l: Infinity, t: Infinity, r: 0, b: 0 };
-        for (const r of rects) { b.l = Math.min(b.l, r.l); b.t = Math.min(b.t, r.t); b.r = Math.max(b.r, r.r); b.b = Math.max(b.b, r.b); }
-        rects = [b];
-      }
       const sx = s.tw / s.w, sy = s.th / s.h;
-      for (const r of rects) {
+      for (const r of s.box ? [s.box] : s.dirty) {
         const w = r.r - r.l, h = r.b - r.t;
         octx.drawImage(s.canvas, r.l, r.t, w, h, s.x + r.l * sx, s.y + r.t * sy, w * sx, h * sy);
       }
-      s.dirty = [];
+      s.dirty = []; s.box = null;
     }
   }
 
@@ -350,12 +400,13 @@ export function createRenderer() {
           dst.ctx.drawImage(from, fx, fy, w, h, p.x, p.y, w, h);
           dirty(dst, p.x, p.y, Math.min(w, dst.w - p.x), Math.min(h, dst.h - p.y));
         }
+        if (from !== src.canvas) release(from);
         break;
       }
       case TO_CACHE: {
-        const s = surfaces.get(op.id);
-        const r = s && clip(op.rect, s.w, s.h);
-        if (!r) break;
+        dropTile(op.slot);
+        const s = surfaces.get(op.id), r = op.rect;
+        if (!s || !r) break;
         const w = r.r - r.l, h = r.b - r.t;
         const tile = new OffscreenCanvas(w, h);
         tile.getContext('2d', { alpha: s.alpha }).drawImage(s.canvas, r.l, r.t, w, h, 0, 0, w, h);
@@ -372,7 +423,7 @@ export function createRenderer() {
         }
         break;
       }
-      case EVICT: dropCache(op.slot); break;
+      case EVICT: dropTile(op.slot); break;
       case BITMAP: {
         const s = surfaces.get(op.id);
         if (!s) break;
@@ -399,22 +450,44 @@ export function createRenderer() {
         composite();
         framesQueued--;
         stats.frames++;
-        if (framesQueued <= 1) for (const resolve of waiters.splice(0)) resolve();
+        caughtUp();
         break;
-      case CLOSE: dropSurfaces(); break;
+      // The channel ended, and with it all that Windows had put in it.
+      case CLOSE: dropSurfaces(); dropTiles(); break;
     }
   }
 
+  function caughtUp() {
+    if (framesQueued <= 1 && held <= limits.bytes) for (const go of waiters.splice(0)) go();
+  }
+
+  // Draws what waits, in order.
   async function pump() {
     if (pumping) return;
     pumping = true;
+    let since = performance.now();
     try {
-      while (queue.length && !closed) {
-        const op = queue[0];
-        if (op.wait) await op.wait;
+      while (queue.length) {
+        const batch = queue[0];
+        while (batch.at < batch.ops.length) {
+          const op = batch.ops[batch.at];
+          if (op.wait) {
+            await op.wait;
+            if (closed) return;
+            picturesQueued -= op.pictures;
+            since = performance.now();
+          }
+          batch.at++;
+          try { run(op); } catch { stats.errors++; for (const f of op.frames ?? []) f?.close(); }
+          if (performance.now() - since > limits.turnMs) {
+            await turn();
+            if (closed) return;
+            since = performance.now();
+          }
+        }
         queue.shift();
-        if (closed) { for (const f of op.frames ?? []) f?.close(); break; }
-        try { run(op); } catch { stats.errors++; for (const f of op.frames ?? []) f?.close(); }
+        held -= batch.cost;
+        caughtUp();
       }
     } finally {
       pumping = false;
@@ -426,27 +499,34 @@ export function createRenderer() {
     apply(canvas, bytes) {
       if (closed) throw new Error('the desktop has ended');
       if (!(canvas instanceof HTMLCanvasElement) || !(bytes instanceof Uint8Array) || bytes.length > limits.bytes) throw new Error('graphics batch refused');
+      if (held + bytes.length > limits.held) throw new Error('too much behind');
       if (canvas !== output) { output = canvas; octx = canvas.getContext('2d'); }
-      parse(bytes);
+      const batch = { ops: [], at: 0, cost: bytes.length }, reader = new Reader(bytes);
+      queue.push(batch);
+      parse(reader);
+      batch.cost += reader.commands * limits.commandBytes;
+      held += batch.cost;
       void pump();
-      // Frames behind: the session waits, and reads nothing from Windows
-      // meanwhile, so Windows slows down. A decoder holding a picture back
-      // must not stop the desktop, hence the time limit.
-      if (framesQueued > limits.framesAhead) {
+      // Behind: the session waits. Windows sends only so many frames that were
+      // not answered, so it slows down; one that goes on sending meets the
+      // limits above. A decoder holding a picture back must not stop the
+      // desktop, hence the time limit.
+      if (framesQueued > limits.framesAhead || held > limits.bytes) {
         return new Promise(resolve => {
-          waiters.push(resolve);
-          setTimeout(() => { stats.stalls++; resolve(); }, limits.waitMs);
+          const timer = setTimeout(() => { stats.stalls++; resolve(); }, limits.waitMs);
+          waiters.push(() => { clearTimeout(timer); resolve(); });
         });
       }
       return undefined;
     },
     close() {
       closed = true;
-      retireAll();
-      for (const op of queue.splice(0)) op.wait?.then(() => { for (const f of op.frames ?? []) f?.close(); });
+      for (const d of [...decoders.values(), ...retired]) shut(d);
+      decoders.clear();
+      for (const batch of queue.splice(0)) for (const op of batch.ops.slice(batch.at)) op.wait?.then(() => { for (const f of op.frames) f?.close(); });
       dropSurfaces();
-      cache.clear();
-      for (const resolve of waiters.splice(0)) resolve();
+      dropTiles();
+      for (const go of waiters.splice(0)) go();
     }
   };
 }

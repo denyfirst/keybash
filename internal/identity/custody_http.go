@@ -38,6 +38,11 @@ func workspacePage(path string) bool {
 	return false
 }
 
+// workspaceAssets are the files of the sign-in page and the workspace, which
+// anybody may read. session-ends.mjs is here for how a date is written.
+var workspaceAssets = map[string]string{"/custody.mjs": "custody.mjs", "/systems.mjs": "systems.mjs", "/clock.mjs": "clock.mjs", "/away.mjs": "away.mjs", "/certificate.mjs": "certificate.mjs",
+	"/session-ends.mjs": "session-ends.mjs", "/page-key.mjs": "page-key.mjs", "/auth.css": "auth.css", "/custody.css": "custody.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
+
 // serveWorkspace sends the workspace already in the layout of the session's
 // stage, so moving between pages never shows the second-factor layout for a
 // moment, and in the account's chosen look, so it never flashes the other
@@ -62,8 +67,15 @@ func serveWorkspace(w http.ResponseWriter, stage string, look preferences) {
 		root += ` data-servers="` + look.Servers + `"`
 	}
 	data = bytes.Replace(data, []byte(workspaceBody), []byte(tag), 1)
+	sendPage(w, bytes.Replace(data, []byte(workspaceRoot), []byte(root+">"), 1), http.StatusOK)
+}
+
+// sendPage sends a page, which no browser keeps.
+func sendPage(w http.ResponseWriter, page []byte, status int) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(bytes.Replace(data, []byte(workspaceRoot), []byte(root+">"), 1))
+	allowTime(w, len(page))
+	w.WriteHeader(status)
+	_, _ = w.Write(page)
 }
 
 // lookCookie carries the scheme an account chose to the pages drawn before
@@ -135,9 +147,7 @@ func serveLookPage(w http.ResponseWriter, name, theme string, status int) {
 		refuse(w, http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	_, _ = w.Write(page)
+	sendPage(w, page, status)
 }
 
 func readFields(w http.ResponseWriter, r *http.Request, limit int, names ...string) (map[string]string, bool) {
@@ -291,43 +301,13 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
 	if r.Method == "GET" {
+		if name := workspaceAssets[r.URL.Path]; name != "" {
+			sendAsset(w, r, name)
+			return
+		}
 		switch r.URL.Path {
 		case "/login":
 			serveLookPage(w, "custody-login.html", requestLook(r), http.StatusOK)
-			return
-		case "/custody.mjs":
-			serveAsset(w, "custody.mjs")
-			return
-		case "/systems.mjs":
-			serveAsset(w, "systems.mjs")
-			return
-		case "/clock.mjs":
-			serveAsset(w, "clock.mjs")
-			return
-		case "/away.mjs":
-			serveAsset(w, "away.mjs")
-			return
-		case "/certificate.mjs":
-			serveAsset(w, "certificate.mjs")
-			return
-		case "/session-ends.mjs":
-			// How a date is written, for these pages too.
-			serveAsset(w, "session-ends.mjs")
-			return
-		case "/page-key.mjs":
-			serveAsset(w, "page-key.mjs")
-			return
-		case "/auth.css":
-			serveAsset(w, "auth.css")
-			return
-		case "/custody.css":
-			serveAsset(w, "custody.css")
-			return
-		case "/keybash.css":
-			serveAsset(w, "keybash.css")
-			return
-		case web.FontPath:
-			serveAsset(w, "schibsted-grotesk.woff2")
 			return
 		case "/api/setup":
 			ready, e := l.store.initialized()

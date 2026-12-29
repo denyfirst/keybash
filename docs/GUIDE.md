@@ -32,8 +32,8 @@ While a session opens, its tab shows the server's name and the way to it. The
 point at the end of our name goes along that way to the server and comes back.
 The way lights up while the page gets ready, and all of it is lit once Keybash
 is reaching the server. When it takes longer than five seconds, the page says
-what it is waiting for. On a slow network a desktop takes longest, as its page
-first loads about 7.5 MB.
+what it is waiting for. On a slow network the first desktop takes longest, as its
+page loads about 2.3 MB. The browser keeps that for the next ones.
 
 If it cannot connect, the way and the server turn red, with the reason and
 **Connect again** under them. Red is where the trouble is: when the point at

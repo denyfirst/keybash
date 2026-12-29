@@ -256,7 +256,9 @@ before the session mutex; key parsing/KDF use bounded slots outside it. Secret
 responses stop on observed session cancellation, but bytes already delivered
 cannot be retracted. The loopback/numeric exact Host, TLS 1.3, exact Origin,
 custom request header, page key, CSRF, secure HttpOnly SameSite Strict host
-cookie, no-store, self-only CSP and fixed public errors remain enforced.
+cookie, no-store on every page and answer, self-only CSP and fixed public errors
+remain enforced. Only Keybash's own scripts, styles, font and desktop module may
+stay in the browser, which asks each time whether they are still the same.
 
 A person without an SSH key can have one made here
 (`POST /api/credentials/generate {"name","username"}`, a ready session like any
