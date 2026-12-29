@@ -136,6 +136,8 @@ keystrokes, the clipboard, names typed that are not an account.
   entries, about 90,000), so that sealed it still fits a backup beside
   everything else, and entries are kept for a year. A part's oldest whole
   blocks leave first, and an entry in that part says how many and up to when.
+  While a page of the file with some of a part's blocks does not read, nothing
+  leaves that part, and it grows until a copy is restored (ADR 0040).
   Refused sign-ins are grouped, and have a part of their own: someone who
   cannot sign in, from however many addresses, pushes nothing out but older
   refusals.

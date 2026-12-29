@@ -175,7 +175,7 @@ func (s *Store) takeRoom(part *activityPart, entry activityEntry, size int, now 
 func (s *Store) sayLimit() {
 	note := s.limited
 	s.limited = nil
-	if note == nil {
+	if note == nil || !s.ready() {
 		return
 	}
 	part := recordMain
@@ -217,6 +217,39 @@ func trimmed(m *storeMeta, part *activityPart, count int, until int64, forRoom b
 	return e
 }
 
+// edge is the number of a part's oldest block, or of its newest; zero when it
+// has none. It is refused when the page that says so does not read.
+func (s *Store) edge(b *bolt.Bucket, newest bool) (n uint64, e error) {
+	e = s.guard(func() error {
+		move := b.Cursor().First
+		if newest {
+			move = b.Cursor().Last
+		}
+		if k, _ := move(); len(k) == 8 {
+			n = binary.BigEndian.Uint64(k)
+		}
+		return nil
+	})
+	return n, e
+}
+
+// span is the numbers a part's blocks have, which follow one another. Where
+// the page of its oldest or newest block does not read, that end is as far as
+// it can be.
+func (s *Store) span(b *bolt.Bucket, part *activityPart) (first, last uint64, ok bool) {
+	first, fe := s.edge(b, false)
+	last, le := s.edge(b, true)
+	if fe != nil && le != nil {
+		return 0, 0, false
+	}
+	if fe != nil {
+		first = last - min(last-1, 2*part.blocks)
+	} else if le != nil {
+		last = first + 2*part.blocks
+	}
+	return first, last, true
+}
+
 // activityWalk reads one part's entries, block by block: back from the newest,
 // or on from the oldest. A block that does not read is passed over: the rest
 // of the record still reads, and the check shows the break.
@@ -224,8 +257,7 @@ type activityWalk struct {
 	s       *Store
 	part    *activityPart
 	b       *bolt.Bucket
-	c       *bolt.Cursor
-	k       []byte
+	n, left uint64 // the block it reads next, and how many are left with it
 	back    bool
 	entries []activityEntry // of the block it stands on, not given yet
 }
@@ -233,18 +265,16 @@ type activityWalk struct {
 // next is the walk's next entry, which stays until taken; nil at its end.
 func (w *activityWalk) next() *activityEntry {
 	for len(w.entries) == 0 {
-		if w.k == nil {
+		if w.left == 0 {
 			return nil
 		}
-		if len(w.k) == 8 {
-			if block, _, e := w.s.readBlock(w.b, w.part, binary.BigEndian.Uint64(w.k)); e == nil {
-				w.entries = block.Entries
-			}
+		if block, _, e := w.s.readBlock(w.b, w.part, w.n); e == nil {
+			w.entries = block.Entries
 		}
-		if w.back {
-			w.k, _ = w.c.Prev()
+		if w.left--; w.back {
+			w.n--
 		} else {
-			w.k, _ = w.c.Next()
+			w.n++
 		}
 	}
 	if w.back {
@@ -271,16 +301,19 @@ func (s *Store) activityFrom(tx *bolt.Tx, from uint64, back bool) iter.Seq[activ
 			if b == nil {
 				continue
 			}
-			w := &activityWalk{s: s, part: part, b: b, c: b.Cursor(), back: back}
-			n, found := s.blockFor(b, part, from)
-			switch {
-			case found && (from != 0 || !back):
-				w.k, _ = w.c.Seek(blockKey(n))
-			case back:
-				w.k, _ = w.c.Last()
-			default:
-				// A block on the way does not read: from the beginning.
-				w.k, _ = w.c.First()
+			first, last, ok := s.span(b, part)
+			if !ok {
+				continue
+			}
+			// When a block on the way to it does not read: from the end.
+			if n, found := s.blockFor(b, part, from); found && from != 0 && back {
+				last = n
+			} else if found && from != 0 {
+				first = n
+			}
+			w := &activityWalk{s: s, part: part, b: b, n: first, left: last - first + 1, back: back}
+			if back {
+				w.n = last
 			}
 			walks = append(walks, w)
 		}

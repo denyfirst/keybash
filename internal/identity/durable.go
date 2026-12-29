@@ -42,6 +42,7 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	}
 	// Backups (ADR 0015): what a copy cut short left is swept, and the folder
 	// read for the newest copy, before l.mu is taken.
+	store.tellTo(l.say)
 	store.sweepPartials()
 	newest := store.newestCopy(l.now())
 	// Files operations a stop cut off get their entries (ADR 0012), before

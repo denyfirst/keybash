@@ -11,14 +11,17 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+	berrors "go.etcd.io/bbolt/errors"
 )
 
 var metaBucket = []byte("meta-v1")
@@ -53,13 +56,20 @@ type storeMeta struct {
 // account/credential envelopes and keyed username indexes enter that file.
 // The 32-byte instance key belongs outside the data directory and DB backups.
 type Store struct {
-	mu                 sync.RWMutex
-	writing            sync.Mutex // one write at a time, from its commit to its erasing
-	db                 *bolt.DB
-	file               storeFile // db's own open file, for eraseFreed
-	reads              openReads
-	unsure             bool // the last commit failed; nothing is erased until one succeeds
-	unsettled          bool // the file may hold what no finished commit wrote; see zeroFreed
+	mu      sync.RWMutex
+	writing sync.Mutex // one write at a time, from its commit to its erasing
+	db      *bolt.DB
+	file    storeFile // db's own open file, for eraseFreed
+	reads   openReads
+	// What a failing disk leaves (ADR 0040). Only a write touches the first
+	// four, under writing.
+	unsure    bool        // the disk may not hold the state that is read here; see settle
+	newest    *naming     // the page that names it, until the disk has it
+	over      bool        // a write that failed made that state: reads from before it are not safe from a write
+	unsettled bool        // the file may hold what no finished commit wrote; see zeroFreed
+	stopped   atomic.Bool // no more writes until Keybash starts again
+	dead      atomic.Bool // nor reads: bbolt broke while it held its own lock
+	storeNotes
 	root               *os.Root
 	instance           string
 	wrap               cipher.AEAD
@@ -359,15 +369,28 @@ func openStore(dir string, key []byte) (*Store, error) {
 	if e != nil {
 		return nil, e
 	}
-	// That program may have been stopped in the middle of a commit.
-	s.unsettled = true
-	s.eraseNow()
-	if s.eraseRetiredOnOpen() != nil {
-		why := s.damage()
+	if e = s.takeOver(); e != nil {
 		_ = s.Close()
-		return nil, why
+		return nil, e
 	}
 	return s, nil
+}
+
+// takeOver makes sure of the state that the program before this one left. It
+// may have been stopped in the middle of a commit, or after one that failed.
+func (s *Store) takeOver() error {
+	s.unsure, s.unsettled = true, true
+	s.eraseNow()
+	if !s.unsure && !s.stopped.Load() && s.eraseRetiredOnOpen() == nil {
+		return nil
+	}
+	why := s.damage()
+	if why == errRefused && s.stopped.Load() {
+		return damagedFile
+	} else if why == errRefused && s.unsure {
+		return damagedDisk
+	}
+	return why
 }
 
 // openDB opens the pinned database. With no instance it reads the stored one
@@ -386,11 +409,16 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 		return nil, errRefused
 	}
 	s := &Store{root: r}
+	var opened *os.File
 	ok := false
 	defer func() {
 		if !ok {
 			if s.db != nil {
-				_ = s.db.Close()
+				if !s.dead.Load() { // or it would wait for a lock bbolt never gives back
+					_ = s.db.Close()
+				}
+			} else if opened != nil {
+				_ = opened.Close() // bbolt broke over it
 			}
 			_ = r.Close()
 		}
@@ -399,7 +427,7 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 	if e != nil || !info.Mode().IsRegular() {
 		return nil, errRefused
 	}
-	s.db, e = bolt.Open("custody.db", 0600, &bolt.Options{Timeout: time.Second, MaxSize: 256 * 1024 * 1024,
+	options := &bolt.Options{Timeout: time.Second, MaxSize: 256 * 1024 * 1024,
 		OpenFile: func(_ string, flags int, mode os.FileMode) (*os.File, error) {
 			// Root prevents escaping the pinned directory. Reject symlinks and
 			// changed entries as well; host administrator compromise is excluded.
@@ -413,17 +441,21 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 				_ = f.Close()
 				return nil, errRefused
 			}
-			s.file = f
+			s.file, opened = f, f
 			return f, nil
-		}})
-	if e != nil {
+		}}
+	e = s.guard(func() error { var e error; s.db, e = bolt.Open("custody.db", 0600, options); return e })
+	switch {
+	case errors.Is(e, damagedFile), errors.Is(e, berrors.ErrInvalid), errors.Is(e, berrors.ErrChecksum), errors.Is(e, berrors.ErrVersionMismatch):
+		return nil, damagedFile
+	case e != nil:
 		return nil, errRefused
 	}
 	initial := instance != ""
 	if initial {
 		s.instance = instance
 	} else {
-		e = s.db.View(func(tx *bolt.Tx) error {
+		_, e = s.read(func(tx *bolt.Tx) error {
 			var m storeMeta
 			if tx.Bucket(metaBucket) == nil || decodeRecord(tx.Bucket(metaBucket).Get(metaKey), &m, 2048) != nil || m.Version != 1 || !validID(m.Instance) {
 				return errRefused
@@ -432,7 +464,9 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 			return nil
 		})
 	}
-	if e != nil {
+	if errors.Is(e, damagedFile) {
+		return nil, damagedFile
+	} else if e != nil {
 		return nil, damagedState
 	}
 	for _, item := range []struct {
@@ -456,7 +490,7 @@ func openDB(dir string, key []byte, instance string) (*Store, error) {
 		return nil, errRefused
 	}
 	if !initial {
-		if e = s.db.View(func(tx *bolt.Tx) error { _, e := s.meta(tx); return e }); e != nil {
+		if _, e = s.read(func(tx *bolt.Tx) error { _, e := s.meta(tx); return e }); e != nil {
 			return nil, damagedState
 		}
 	}
@@ -478,7 +512,9 @@ func (s *Store) view(fn func(*bolt.Tx) error) error {
 	if last {
 		s.eraseNow()
 	}
-	if e != nil {
+	if errors.Is(e, damagedFile) {
+		return damagedFile
+	} else if e != nil {
 		return errRefused
 	}
 	return nil
@@ -489,12 +525,18 @@ func (s *Store) view(fn func(*bolt.Tx) error) error {
 func (s *Store) read(fn func(*bolt.Tx) error) (last bool, e error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.closed {
+	if s.closed || s.dead.Load() {
 		return false, errRefused
 	}
 	state := s.reads.begin()
 	defer func() { last = s.reads.end(state) }()
-	return false, s.db.View(fn)
+	began := false
+	e = s.guard(func() error { return s.db.View(func(tx *bolt.Tx) error { began = true; return fn(tx) }) })
+	if !began && errors.Is(e, damagedFile) {
+		s.dead.Store(true) // it still holds the lock a read begins with
+		s.stop()
+	}
+	return false, e
 }
 
 // update runs fn in a write transaction, and takes what it removed or replaced
@@ -504,7 +546,7 @@ func (s *Store) update(fn func(*bolt.Tx) error) error {
 	defer s.writing.Unlock()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.closed {
+	if s.closed || !s.ready() {
 		return errRefused
 	}
 	if s.commit(fn) != nil {
@@ -514,19 +556,30 @@ func (s *Store) update(fn func(*bolt.Tx) error) error {
 	s.eraseFreed()
 	return nil
 }
+
+// commit runs fn in a write transaction. The caller has asked ready.
 func (s *Store) commit(fn func(*bolt.Tx) error) error {
-	agreed := false
-	e := s.db.Update(func(tx *bolt.Tx) error {
-		e := fn(tx)
-		agreed = e == nil
-		return e
+	var write *bolt.Tx
+	made, agreed := 0, false
+	e := s.guard(func() error {
+		return s.db.Update(func(tx *bolt.Tx) error {
+			write, made = tx, tx.ID()
+			e := fn(tx)
+			agreed = e == nil
+			return e
+		})
 	})
-	if agreed {
-		// When the commit itself failed, nobody knows which state the disk
-		// holds, and it may have written past the last page in use.
-		s.unsure = e != nil
-		s.unsettled = s.unsettled || s.unsure
-		s.reads.committed()
+	if errors.Is(e, damagedFile) && (write == nil || write.DB() != nil) {
+		// bbolt could not even take the write back, and still holds its lock.
+		s.stop()
+		return e
+	}
+	if !agreed {
+		return e
+	}
+	s.reads.committed()
+	if e != nil && s.failed(made) {
+		return nil
 	}
 	return e
 }
@@ -540,7 +593,10 @@ func (s *Store) Close() error {
 	}
 	s.eraseFreed()
 	s.closed = true
-	e := s.db.Close()
+	var e error = errRefused
+	if !s.stopped.Load() {
+		e = s.db.Close()
+	} // else bbolt may hold its lock for good; the program ends now
 	_ = s.root.Close()
 	clear(s.indexKey[:])
 	clear(s.checkKey[:])

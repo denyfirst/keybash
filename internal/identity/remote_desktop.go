@@ -39,13 +39,16 @@ func Journal(w io.Writer) Option {
 }
 
 // noteRefusal writes a refused desktop's line, one whole line at a time.
-func (l *Lab) noteRefusal(r terminalweb.Refusal) {
+func (l *Lab) noteRefusal(r terminalweb.Refusal) { l.say(r.Line()) }
+
+// say writes one line to the server's journal.
+func (l *Lab) say(line string) {
 	if l.journal == nil {
 		return
 	}
 	l.journalMu.Lock()
 	defer l.journalMu.Unlock()
-	_, _ = io.WriteString(l.journal, r.Line())
+	_, _ = io.WriteString(l.journal, line)
 }
 
 // fastPathInput is a browser message that starts with a fast-path input PDU:

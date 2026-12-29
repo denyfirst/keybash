@@ -18,6 +18,9 @@ const (
 	damagedRequest DamagedRecord = "request"
 	damagedFiles   DamagedRecord = "files"
 	damagedSetting DamagedRecord = "setting"
+	// Not a record: a page of the file itself, and a disk that takes no write.
+	damagedFile DamagedRecord = "file"
+	damagedDisk DamagedRecord = "disk"
 )
 
 func (d DamagedRecord) Error() string {
@@ -46,6 +49,10 @@ func (d DamagedRecord) Sentence() string {
 		return "the record of a file operation is damaged in the database"
 	case damagedSetting:
 		return "the record of a setting is damaged in the database"
+	case damagedFile:
+		return "the database file is damaged"
+	case damagedDisk:
+		return "this server's disk does not take a write to the database; check it, and the room left on it, before anything else"
 	}
 	return "the database could not be read whole"
 }
@@ -55,12 +62,14 @@ func (d DamagedRecord) Sentence() string {
 // something was refused.
 func (s *Store) damage() error {
 	why := error(errRefused)
-	_ = s.view(func(tx *bolt.Tx) error {
+	if e := s.view(func(tx *bolt.Tx) error {
 		if _, e := s.verifyAll(tx); e != nil {
 			why = e
 		}
 		return nil
-	})
+	}); e != nil {
+		return e
+	}
 	return why
 }
 

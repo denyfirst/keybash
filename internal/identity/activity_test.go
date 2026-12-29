@@ -235,6 +235,23 @@ func TestActivityShowsWhereItWasChanged(t *testing.T) {
 	})
 }
 
+// A part's last block holds its head: it stays, however old it is, and what
+// comes next goes into it.
+func TestThePartsLastBlockStays(t *testing.T) {
+	s, alice := activityStore(t)
+	long, now := time.Now().Add(-activityKeep-48*time.Hour), time.Now()
+	line := activityEntry{Kind: "command", Actor: alice, Detail: map[string]string{"line": "ls"}}
+	for _, at := range []time.Time{long, now} {
+		line.Time = at.Unix()
+		if s.record(at, line) != nil {
+			t.Fatal("entry refused")
+		}
+	}
+	if got := entries(t, s, only("command")); len(got) != 2 || got[1].Time != long.Unix() || len(entries(t, s, only("record-trimmed"))) != 0 || check(t, s).Broken {
+		t.Fatalf("%d entries are left: %+v", len(got), got)
+	}
+}
+
 // Old entries leave by age and by size, whole blocks at a time, with an
 // entry that says how many and up to when; the chain still holds.
 func TestActivityTrimsByAgeAndSize(t *testing.T) {

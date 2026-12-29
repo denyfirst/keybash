@@ -348,8 +348,8 @@ func TestAnOpenErasesWhatWasLeft(t *testing.T) {
 	}
 }
 
-// A Close leaves nothing behind either, unless the last commit failed: then
-// only an open knows which state the disk holds.
+// A Close leaves nothing behind either, unless the disk still refuses the
+// state that the last write left in doubt.
 func TestACloseErasesWhatIsLeft(t *testing.T) {
 	for _, failed := range []bool{false, true} {
 		s, _, dir, _ := custodyFixture(t)
@@ -359,12 +359,12 @@ func TestACloseErasesWhatIsLeft(t *testing.T) {
 				t.Fatal("write refused")
 			}
 		}
-		s.unsure = failed
+		s.unsure, s.file = failed, &watchedFile{storeFile: s.file, refuseSync: failed}
 		if c.leftIn(databaseFile(t, dir)) == 0 || s.Close() != nil {
 			t.Fatal("nothing was left, or the close failed")
 		}
 		if left := c.leftIn(databaseFile(t, dir)); (left > 0) != failed {
-			t.Fatalf("last commit failed %v: %d removed records are there after the close", failed, left)
+			t.Fatalf("in doubt %v: %d removed records are there after the close", failed, left)
 		}
 	}
 }
@@ -480,18 +480,19 @@ func (w *watchedFile) WriteAt(p []byte, at int64) (int, error) {
 	if w.refuseAll {
 		return 0, errors.New("the disk refused")
 	}
-	if n := len(w.did); n == 0 || w.did[n-1] != "zeros" {
-		w.did = append(w.did, "zeros")
-	}
+	what := "zeros"
 	if slices.Max(p) != 0 {
-		w.did = append(w.did, "NOT ZEROS")
+		what = fmt.Sprintf("page %d", at/int64(len(p)))
+	}
+	if n := len(w.did); n == 0 || w.did[n-1] != what {
+		w.did = append(w.did, what)
 	}
 	return w.storeFile.WriteAt(p, at)
 }
 
 // The zeros go out only over a state that is on the disk, and a write does not
-// wait for the disk again after them. When the disk refuses, the change stands
-// and the next write erases.
+// wait for the disk again after them. When the disk refuses the zeros, the
+// change stands and the next write erases.
 func TestErasingWaitsForTheDisk(t *testing.T) {
 	s, _, dir, _ := custodyFixture(t)
 	defer s.Close()
@@ -526,33 +527,52 @@ func TestErasingWaitsForTheDisk(t *testing.T) {
 	if s.update(c.step) != nil || did() != "zeros" || c.leftIn(databaseFile(t, dir)) != 0 {
 		t.Fatal("what could not be erased stayed")
 	}
-	// A commit that fails: nothing is erased over a state nobody is sure of.
-	limit := s.db.MaxSize
-	s.db.MaxSize = 1
-	if s.update(func(tx *bolt.Tx) error {
-		return tx.Bucket(eraseBucket).Put([]byte("huge"), bytes.Repeat([]byte("x"), 8<<20))
-	}) == nil {
-		t.Fatal("a commit past the largest size went through")
+	// A commit that fails: the page that names the state goes out once more,
+	// and as long as the disk refuses that, nothing is erased or changed.
+	names := func() string {
+		var state int
+		_ = s.view(func(tx *bolt.Tx) error { state = tx.ID(); return nil })
+		return fmt.Sprintf("page %d", state%2)
 	}
-	s.db.MaxSize = limit
-	s.eraseNow()
-	if did() != "" || !s.unsettled || !s.unsure {
-		t.Fatal("a failed commit was followed by erasing")
+	full := func() {
+		t.Helper()
+		limit := s.db.MaxSize
+		s.db.MaxSize = 1
+		if s.update(func(tx *bolt.Tx) error {
+			return tx.Bucket(eraseBucket).Put([]byte("huge"), bytes.Repeat([]byte("x"), 8<<20))
+		}) == nil {
+			t.Fatal("a commit past the largest size went through")
+		}
+		s.db.MaxSize = limit
 	}
-	// The next one syncs first; as long as that fails nothing is erased.
 	w.refuseSync = true
-	if s.update(c.step) != nil || did() != "" || !s.unsettled {
-		t.Fatal("zeros went over a state that is not on the disk")
+	full()
+	if did() != names() || !s.unsure || !s.unsettled {
+		t.Fatal("a state in doubt was not written again")
+	}
+	s.eraseNow()
+	if s.update(func(*bolt.Tx) error { t.Error("a write began over a state in doubt"); return nil }) == nil || strings.Contains(did(), "zeros") || !s.unsure {
+		t.Fatal("a state in doubt was written over")
 	}
 	w.refuseSync = false
-	if s.update(c.step) != nil || did() != "sync zeros" || s.unsettled || c.leftIn(databaseFile(t, dir)) != 0 {
-		t.Fatal("the state did not reach the disk before the zeros")
+	name := names()
+	s.eraseNow()
+	if got := did(); got != name+" sync zeros" && got != name+" sync" || s.unsure || s.unsettled {
+		t.Fatalf("once the disk took it, Keybash did %q", got)
+	}
+	full()
+	if got := did(); got != name+" sync" || s.unsure || !s.unsettled {
+		t.Fatalf("a commit that failed was followed by %q", got)
+	}
+	if s.update(c.step) != nil || did() != "zeros" || s.unsettled || c.leftIn(databaseFile(t, dir)) != 0 {
+		t.Fatal("the next write did not go on as any other")
 	}
 	c.check(t, s, "at the end")
 }
 
-// An open begins with a sync too: the program before it may have been stopped
-// in the middle of a commit, whose pages only the system's memory holds.
+// An open begins by writing the page that names the state again and a sync:
+// the program before it may have been stopped in the middle of a commit, whose
+// pages only the system's memory holds.
 func TestAnOpenIsNotSettled(t *testing.T) {
 	s, _, _, _ := custodyFixture(t)
 	defer s.Close()
@@ -564,9 +584,10 @@ func TestAnOpenIsNotSettled(t *testing.T) {
 			t.Fatal("write refused")
 		}
 	}
-	s.unsettled = true
-	s.eraseNow()
-	if got := strings.Join(w.did, " "); got != "sync zeros" {
+	if s.takeOver() != nil {
+		t.Fatal("the store was not taken over")
+	}
+	if got := strings.Join(w.did, " "); got != "page 0 sync zeros" && got != "page 1 sync zeros" {
 		t.Fatalf("an open did %q", got)
 	}
 }

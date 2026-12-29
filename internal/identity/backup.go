@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -147,53 +148,92 @@ func (s *Store) Backup(w io.Writer, now time.Time) (BackupSummary, error) {
 	return summary, nil
 }
 
+// sealOverhead is what sealing adds to a body: GCM's nonce and its tag.
+const sealOverhead = 12 + 16
+
 // sealBackup is a backup file of the whole store, with the SHA-256 of the
 // body it sealed: a copy read back is checked against it (ADR 0015). The
 // records are verified and copied out in one read transaction, which ends
 // before they are sealed: a writer that must grow the database's map waits
 // for that transaction, and the gateway with it.
+//
+// The file is put together where it will stand and sealed there, so a copy
+// needs its own size in memory and not several times that: the gateway holds
+// everybody's sessions, and shares its limit with them.
 func (s *Store) sealBackup(now time.Time) ([]byte, [32]byte, BackupSummary, error) {
 	var digest [32]byte
 	var summary BackupSummary
-	var entries []byte
-	refused := error(errRefused)
-	e := s.view(func(tx *bolt.Tx) error {
-		var e error
-		if summary, e = s.verifyAll(tx); e != nil {
-			refused = e
-			return e
-		}
-		// Every key and value is copied into entries: none points into the
-		// map once the transaction ends.
-		entries, e = snapshotBuckets(tx, s.damagedLooks(tx))
-		return e
-	})
-	if e != nil {
-		return nil, digest, BackupSummary{}, refused
-	}
 	salt := make([]byte, 32)
-	if _, e = rand.Read(salt); e != nil {
+	if _, e := rand.Read(salt); e != nil {
 		return nil, digest, BackupSummary{}, errRefused
 	}
 	aead, e := backupAEAD(s.backupKey[:], salt)
 	if e != nil {
 		return nil, digest, BackupSummary{}, errRefused
 	}
-	created := now.UTC().Truncate(time.Second)
+	created, program := now.UTC().Truncate(time.Second), programVersion()
 	header := ssh.Marshal(&backupHeader{Magic: backupMagic, Instance: s.instance, Created: created.Format(time.RFC3339), Salt: salt})
-	summary.Instance, summary.Created, summary.Program = s.instance, created, programVersion()
-	body := ssh.Marshal(&backupBody{Schema: backupSchema, Program: summary.Program, Entries: entries})
-	clear(entries)
+	lead, first := ssh.Marshal(&backupFile{Header: header}), ssh.Marshal(&backupBody{Schema: backupSchema, Program: program})
+	lead = lead[:len(lead)-4] // the length of what is sealed is not known yet
+	var file []byte
+	start := len(lead) + 4
+	refused := error(errRefused)
+	e = s.view(func(tx *bolt.Tx) error {
+		var e error
+		if summary, e = s.verifyAll(tx); e != nil {
+			refused = e
+			return e
+		}
+		leave := s.damagedLooks(tx)
+		size := 0
+		if e = eachBackupEntry(tx, leave, func(_ uint8, k, v []byte) error {
+			if size += entryOverhead + len(k) + len(v); size > backupRoom {
+				return errRefused
+			}
+			return nil
+		}); e != nil {
+			return e
+		}
+		sealed := len(first) + size + sealOverhead
+		file = make([]byte, 0, start+sealed)
+		file = binary.BigEndian.AppendUint32(append(file, lead...), uint32(sealed)) // #nosec G115 -- bounded by maxBackupBody
+		file = append(file, first...)
+		// Every key and value is copied: none points into the map once the
+		// transaction ends.
+		return eachBackupEntry(tx, leave, func(id uint8, k, v []byte) error {
+			file = appendBackupEntry(file, id, k, v)
+			return nil
+		})
+	})
+	if errors.Is(e, damagedFile) {
+		refused = damagedFile
+	}
+	if e != nil || len(file)+sealOverhead != cap(file) {
+		clear(file)
+		return nil, digest, BackupSummary{}, refused
+	}
+	summary.Instance, summary.Created, summary.Program = s.instance, created, program
+	body := file[start:]
 	digest = sha256.Sum256(body)
-	// NewGCMWithRandomNonce requires a nil nonce and generates its own.
-	out := ssh.Marshal(&backupFile{Header: header, Sealed: aead.Seal(nil, nil, body, header)}) // #nosec G407 -- required random-nonce GCM API, never a fixed IV.
-	clear(body)
-	return out, digest, summary, nil
+	// NewGCMWithRandomNonce requires a nil nonce and generates its own. It
+	// seals over the body itself: the room for that is there.
+	return aead.Seal(file[:start], nil, body, header), digest, summary, nil // #nosec G407 -- required random-nonce GCM API, never a fixed IV.
+}
+
+// entryOverhead is what an entry has beside its key and value.
+const entryOverhead = 1 + 4 + 4
+
+// appendBackupEntry appends a backupEntry as ssh.Marshal writes it.
+func appendBackupEntry(out []byte, id uint8, k, v []byte) []byte {
+	out = binary.BigEndian.AppendUint32(append(out, id), uint32(len(k)))   // #nosec G115 -- bbolt's keys are at most 32 KiB
+	out = binary.BigEndian.AppendUint32(append(out, k...), uint32(len(v))) // #nosec G115 -- the caller bounds the sum
+	return append(out, v...)
 }
 
 // openBackupCopy opens a backup file with this store's own key and returns
 // the SHA-256 of its body. It refuses a file of another instance, one that
-// does not open, and one whose body does not parse.
+// does not open, and one whose body does not parse. It opens the file where
+// it stands, and leaves nothing of it.
 func (s *Store) openBackupCopy(data []byte) ([32]byte, error) {
 	var digest [32]byte
 	header, aad, sealed, e := parseBackupFile(data)
@@ -204,7 +244,7 @@ func (s *Store) openBackupCopy(data []byte) ([32]byte, error) {
 	if e != nil {
 		return digest, errRefused
 	}
-	body, e := aead.Open(nil, nil, sealed, aad)
+	body, e := aead.Open(sealed[:0], nil, sealed, aad)
 	if e != nil {
 		return digest, errRefused
 	}
@@ -215,9 +255,11 @@ func (s *Store) openBackupCopy(data []byte) ([32]byte, error) {
 	return sha256.Sum256(body), nil
 }
 
-// snapshotBuckets is every record, but the looks to leave out.
-func snapshotBuckets(tx *bolt.Tx, leave [][]byte) ([]byte, error) {
-	var out []byte
+// backupRoom is what a backup's records may take; tests lower it.
+var backupRoom = maxBackupBody - 1024
+
+// eachBackupEntry gives fn every record, but the looks to leave out.
+func eachBackupEntry(tx *bolt.Tx, leave [][]byte, fn func(id uint8, k, v []byte) error) error {
 	for _, bucket := range backupBuckets {
 		b := tx.Bucket(bucket.name)
 		if b == nil || bucket.retired {
@@ -227,16 +269,12 @@ func snapshotBuckets(tx *bolt.Tx, leave [][]byte) ([]byte, error) {
 			if bytes.Equal(bucket.name, preferenceBucket) && slices.ContainsFunc(leave, func(bad []byte) bool { return bytes.Equal(bad, k) }) {
 				return nil
 			}
-			out = append(out, ssh.Marshal(&backupEntry{Bucket: bucket.id, Key: k, Value: v})...)
-			if len(out) > maxBackupBody-1024 {
-				return errRefused
-			}
-			return nil
+			return fn(bucket.id, k, v)
 		}) != nil {
-			return nil, errRefused
+			return errRefused
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // verifyAll reads every record as the service would and checks that the

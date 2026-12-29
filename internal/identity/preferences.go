@@ -150,11 +150,26 @@ func (s *Store) setPreferences(owner string, p preferences) error {
 	return s.changePreferences(owner, func(old *preferences) { *old = p })
 }
 
+// lookAttempts is how many choices of how the pages look an account may save a
+// minute, all of them together: each is a write.
+const lookAttempts = 60
+
 // changePreferences changes some of an account's choices and keeps the rest,
-// read and written in one transaction.
+// read and written in one transaction. A choice that is there already writes
+// nothing.
 func (s *Store) changePreferences(owner string, change func(*preferences)) error {
 	if !validID(owner) {
 		return errRefused
+	}
+	same := false
+	if e := s.view(func(tx *bolt.Tx) error {
+		p, _, e := s.preference(tx, owner)
+		was := p
+		change(&p)
+		same = e == nil && p == was
+		return e
+	}); e == nil && same {
+		return nil
 	}
 	return s.update(func(tx *bolt.Tx) error {
 		if _, e := s.readAccount(tx, owner); e != nil {

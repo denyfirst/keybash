@@ -235,6 +235,10 @@ left before a release is at the end of this page and in `ROADMAP.md`.
   installation's key before it counts, only the newest few are kept, and every
   copy kept is in Activity. Administrators download one, with their phone
   confirmed in the last ten minutes, to keep it elsewhere.
+- A failing disk costs as little as it can (ADR 0040): a write it refuses at
+  the very end cannot lose the database in a power cut after it, a page of the
+  file that does not read stops only what needs it and no session, and the
+  journal says what to do.
 
 **Engineering**
 - Signed commits checked in CI, CodeQL, staticcheck, gosec and govulncheck.
