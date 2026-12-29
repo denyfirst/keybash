@@ -232,6 +232,19 @@ try {
     await pill('unknown', /^Kept$/); assert.match(await page.locator('#backup-state').textContent(), /their age is not known/);
     assert.match(await copyRow.locator('.record-meta').textContent(), / · dated ahead of this server’s clock, so its age is not known$/);
   });
+  // A page asked for while another still loads shows right after it, the last
+  // one asked for; and so does the page that Back returns to.
+  const slowly = async meanwhile => {
+    let release; const held = new Promise(done => { release = done; });
+    await page.route('**/api/installation', async route => { await held; await route.continue(); });
+    await page.locator('.rail-item[data-page=installation]').click(); await page.waitForURL(config.Origin + '/installation');
+    await meanwhile();
+    const loaded = page.waitForResponse(config.Origin + '/api/backups'); release(); await loaded; await settled();
+    await page.unroute('**/api/installation');
+    assert.equal(new URL(page.url()).pathname, '/backups'); assert(await page.locator('#backups-panel').isVisible() && await page.locator('#installation-panel').isHidden(), 'the page asked for does not show');
+  };
+  await slowly(async () => { for (const next of ['alerts', 'backups']) await page.locator(`.rail-item[data-page=${next}]`).click(); });
+  await slowly(() => page.goBack());
   await page.locator('.rail-item[data-page=activity]').click(); await page.waitForURL(config.Origin + '/activity'); await page.locator('#activity-panel').waitFor({ state: 'visible' }); await settled();
   await checkBackdrop(page, 'room', 'Activity');
   await page.locator('#activity-tabs').getByRole('tab', { name: 'Keybash', exact: true }).click(); await settled();

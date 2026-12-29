@@ -310,6 +310,11 @@ function errorMessage(error) {
   if (error.status === 400) return 'That input was not accepted. Check the name and the password.';
   return 'That did not go through. Check your connection and reload the page.';
 }
+// A page asked for while another still loads, or while something is being
+// done, shows as soon as that has ended: the last one asked for. Other clicks
+// do not wait.
+let nextPage = null;
+function move(action) { if (busy) nextPage = action; else void run(action); }
 async function run(action) {
   if (busy) return;
   busy = true; notice('');
@@ -318,6 +323,8 @@ async function run(action) {
   document.body.dataset.busy = '';
   try { await action(); } catch (error) { notice(errorMessage(error)); }
   finally { busy = false; delete document.body.dataset.busy; buttons.forEach(el => { el.disabled = false; }); }
+  const next = nextPage; nextPage = null;
+  if (next && document.body.dataset.stage === 'ready') void run(next);
 }
 function bind(id, action) {
   $(id)?.addEventListener('submit', event => { event.preventDefault(); void run(action); });
@@ -4310,9 +4317,9 @@ document.addEventListener('click', event => {
   const url = new URL(link.href, location.href);
   if (url.origin !== location.origin || document.body.dataset.stage !== 'ready') return;
   event.preventDefault(); setMenu(false);
-  void run(() => go(url.pathname));
+  move(() => go(url.pathname));
 });
-window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { showPage(true); inUse(); void run(loadPage); } });
+window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { showPage(true); inUse(); move(loadPage); } });
 // The person opened a page, which starts the fifteen minutes again. Pages say
 // so themselves: a page load needs the cookie alone, so it counts for nothing
 // (ADR 0032), and neither do the questions pages ask on their own. A session
