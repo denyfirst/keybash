@@ -565,7 +565,7 @@ echo 'Upgrade pinned the new worker, kept the account and left a root-only backu
 # server. --target-networks names others, and later upgrades keep them; it is
 # refused before any change when it leaves a server out.
 bounded "${hosts}" || { echo 'the upgrade lost the network boundary' >&2; exit 1; }
-sudo -n sed -i -e '/^IPAddressDeny=/d' -e '/^IPAddressAllow=/d' -e '/^TemporaryFileSystem=/d' -e '/^BindReadOnlyPaths=/d' -e 's| --target-networks=[^ ]*$||' /etc/systemd/system/keybash-gateway.service
+sudo -n sed -i -e '/^IPAddressDeny=/d' -e '/^IPAddressAllow=/d' -e 's| --target-networks=[^ ]*$||' /etc/systemd/system/keybash-gateway.service
 sudo -n systemctl daemon-reload
 if grep -q 'IPAddress\|--target-networks' /etc/systemd/system/keybash-gateway.service; then echo 'the older unit was not reconstructed' >&2; exit 1; fi
 upgrade_ok scripts/upgrade.sh "${stage_b}"
