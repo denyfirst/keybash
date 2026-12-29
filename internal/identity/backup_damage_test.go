@@ -309,6 +309,15 @@ func TestADamagedBlockGoesIntoTheCopy(t *testing.T) {
 	if got := entries(t, restored, activityFilter{Kinds: map[string]bool{"file-uploaded": true}}); len(got) < 10 || got[0].Detail["path"] != "/after" {
 		t.Fatalf("%d entries read after the restore", len(got))
 	}
+
+	// The next copy fails: nothing is said of what the one before went past.
+	_, bob := f.person("bob", roleUser)
+	flipBit(t, f.store.db, accountBucket, []byte(bob.ID))
+	f.advance(backupEvery)
+	backUpNow(t, f, 202)
+	if v = backupsOf(t, f.alice); v.Outcome != "store-person" || v.Blocks != 0 || v.Looks != 0 {
+		t.Fatalf("after a copy that failed: %+v", v)
+	}
 }
 
 // How somebody's pages look is worth no backup: a look that does not read is
