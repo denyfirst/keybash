@@ -33,12 +33,16 @@ func refusedIn(t *testing.T, s *Store) (count, in int) {
 func TestStrangersCostFewWrites(t *testing.T) {
 	const addresses = 5*refusalsTogether + 7
 	f := adminFixture(t)
-	refuse := func() {
+	// Keybash's own pass goes on every second beside the test's: what a call
+	// writes is counted with its lock held, and a round's writes together.
+	refuse := func() (made int) {
 		f.l.mu.Lock()
 		defer f.l.mu.Unlock()
+		before := writes(t, f.store)
 		for i := range addresses {
 			f.l.refusedLocked("", fmt.Sprintf("10.0.%d.%d", i/250, 1+i%250), "passkey")
 		}
+		return writes(t, f.store) - before
 	}
 	pass := func() (made int) {
 		f.l.mu.Lock()
@@ -48,14 +52,14 @@ func TestStrangersCostFewWrites(t *testing.T) {
 		return writes(t, f.store) - before
 	}
 	before := writes(t, f.store)
-	refuse()
-	if made := writes(t, f.store) - before; made != refusalsAtOnce {
+	if made := refuse(); made != refusalsAtOnce {
 		t.Fatalf("%d addresses in one second made %d writes", addresses, made)
 	}
-	refuse()
-	for i := range 2 { // the first of each, then the rest of its ten minutes
-		passes := 0
-		for ; ; passes++ {
+	if made := refuse(); made != 0 {
+		t.Fatalf("the same again made %d writes", made)
+	}
+	for i, want := range []int{refusalsAtOnce + (addresses-refusalsAtOnce)/refusalsTogether + 1, 1} { // the first of each, then the rest of its ten minutes
+		for passes := 0; ; passes++ {
 			made := pass()
 			if made == 0 {
 				break
@@ -64,9 +68,10 @@ func TestStrangersCostFewWrites(t *testing.T) {
 				t.Fatalf("pass %d made %d writes", passes, made)
 			}
 		}
-		if want := []int{(addresses-refusalsAtOnce)/refusalsTogether + 1, 1}[i]; passes != want {
-			t.Fatalf("round %d: %d passes wrote %d groups", i, passes, addresses)
+		if made := writes(t, f.store) - before; made != want {
+			t.Fatalf("round %d: %d writes for %d groups, and %d were enough", i, made, addresses, want)
 		}
+		before = writes(t, f.store)
 		f.advance(refusalWindow)
 	}
 	// Those written at once say one refusal and then one, the others both.
@@ -81,11 +86,12 @@ func TestStrangersCostFewWrites(t *testing.T) {
 	}
 	// The next second has its own.
 	f.advance(time.Second)
-	before = writes(t, f.store)
 	f.l.mu.Lock()
+	before = writes(t, f.store)
 	f.l.refusedLocked("", "10.9.9.9", "passkey")
+	made := writes(t, f.store) - before
 	f.l.mu.Unlock()
-	if writes(t, f.store) != before+1 {
+	if made != 1 {
 		t.Fatal("a refusal alone was not written at once")
 	}
 }

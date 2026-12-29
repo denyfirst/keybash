@@ -17,7 +17,7 @@ import (
 func fillPart(t *testing.T, s *Store, part *activityPart, blocks uint64, now time.Time) {
 	t.Helper()
 	for want := blocksOf(t, s, part) + blocks; blocksOf(t, s, part) < want; {
-		if s.record(now, slices.Repeat([]activityEntry{lineOf(part)}, 40)...) != nil {
+		if s.record(now, slices.Repeat([]activityEntry{lineOf(part)}, 4)...) != nil {
 			t.Fatal("entry refused")
 		}
 	}
@@ -295,7 +295,7 @@ func TestACheckGoesOnFromTheLast(t *testing.T) {
 		lowerBlocks(t, recordWork, 2)
 		fillPart(t, s, recordRefused, 1, now)
 		for range 12 { // every block the walk has read leaves
-			if s.record(now, slices.Repeat([]activityEntry{lineOf(recordWork)}, 100)...) != nil {
+			if s.record(now, slices.Repeat([]activityEntry{lineOf(recordWork)}, 4)...) != nil {
 				t.Fatal("entry refused")
 			}
 		}

@@ -2,6 +2,7 @@ package identity
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,21 +25,26 @@ func yearOld(t *testing.T, s *Store, part *activityPart, blocks uint64, now time
 	t.Helper()
 	old := now.Add(-activityKeep - 48*time.Hour)
 	for blocksOf(t, s, part) < blocks {
-		if s.record(old, slices.Repeat([]activityEntry{lineOf(part)}, 40)...) != nil {
+		if s.record(old, slices.Repeat([]activityEntry{lineOf(part)}, 4)...) != nil {
 			t.Fatal("entry refused")
 		}
 	}
 }
 
-// lineOf is an entry of part that nobody's room is taken for.
+// shortLine takes next to no room in the main part.
+var shortLine = activityEntry{Kind: "signed-out", Detail: map[string]string{"why": "idle"}}
+
+// lineOf is an entry of part that nobody's room is taken for: a long one, of
+// which few fill a block.
 func lineOf(part *activityPart) activityEntry {
+	long := strings.Repeat("x", 4000)
 	switch part {
 	case recordWork:
-		return activityEntry{Kind: "commands-not-shown", Detail: map[string]string{"count": "1", "why": "too-many"}}
+		return activityEntry{Kind: "command", Detail: map[string]string{"line": long}}
 	case recordRefused:
-		return activityEntry{Kind: "sign-in-refused", Source: "10.0.0.1", Detail: map[string]string{"count": "1", "step": "password"}}
+		return activityEntry{Kind: "sign-in-refused", Source: "10.0.0.1", Detail: map[string]string{"count": long[:256], "step": long[:256]}}
 	}
-	return activityEntry{Kind: "signed-out", Detail: map[string]string{"why": "idle"}}
+	return activityEntry{Kind: "access-requested", Detail: map[string]string{"reason": long}}
 }
 
 // A clock that is wrong for a moment, or for a while, does not empty the
@@ -56,7 +62,7 @@ func TestAClockAheadDoesNotEmptyTheRecord(t *testing.T) {
 			program := runBy(s)
 			right := time.Now()
 			for blocksOf(t, s, recordMain) < had {
-				if s.record(right, slices.Repeat([]activityEntry{lineOf(recordMain)}, 40)...) != nil {
+				if s.record(right, slices.Repeat([]activityEntry{lineOf(recordMain)}, 4)...) != nil {
 					t.Fatal("entry refused")
 				}
 			}
@@ -125,12 +131,12 @@ func TestAQuietMonthIsNoWrongClock(t *testing.T) {
 	s, _ := activityStore(t)
 	program, now := runBy(s), time.Now()
 	yearOld(t, s, recordMain, had, now)
-	if s.record(now, lineOf(recordMain)) != nil {
+	if s.record(now, shortLine) != nil {
 		t.Fatal("entry refused")
 	}
 	for i := range uint64(3) {
 		now, program.d = now.Add(30*24*time.Hour), program.d+30*24*time.Hour
-		if s.record(now, lineOf(recordMain)) != nil || blocksOf(t, s, recordMain) != had-1-i {
+		if s.record(now, shortLine) != nil || blocksOf(t, s, recordMain) != had-1-i {
 			t.Fatalf("month %d: %d of %d blocks are left", i, blocksOf(t, s, recordMain), had)
 		}
 	}
@@ -144,13 +150,13 @@ func TestSmallStepsOfTheClockDoNotEmptyTheRecord(t *testing.T) {
 	s, _ := activityStore(t)
 	program, now := runBy(s), time.Now()
 	yearOld(t, s, recordMain, had, now)
-	if s.record(now, lineOf(recordMain)) != nil { // the clock went on by a year
+	if s.record(now, shortLine) != nil { // the clock went on by a year
 		t.Fatal("entry refused")
 	}
 	program.d += ageEvery
 	for range 40 {
 		now, program.d = now.Add(clockGap-time.Hour), program.d+10*time.Minute
-		if s.record(now, lineOf(recordMain)) != nil {
+		if s.record(now, shortLine) != nil {
 			t.Fatal("entry refused")
 		}
 	}
@@ -167,13 +173,13 @@ func TestStartsDoNotHurryTheRecord(t *testing.T) {
 	now := time.Now()
 	yearOld(t, s, recordMain, had, now)
 	program := runBy(s)
-	if s.record(now, lineOf(recordMain)) != nil {
+	if s.record(now, shortLine) != nil {
 		t.Fatal("entry refused")
 	}
 	program.d, now = program.d+ageEvery, now.Add(ageEvery)
 	left := uint64(0)
 	for i := range 5 {
-		if s.record(now, lineOf(recordMain)) != nil {
+		if s.record(now, shortLine) != nil {
 			t.Fatal("entry refused")
 		}
 		if n := blocksOf(t, s, recordMain); i == 0 {
@@ -195,7 +201,7 @@ func TestStartsDoNotHurryTheRecord(t *testing.T) {
 	}
 	// A start a day later goes on: a computer that is off every night too.
 	now = now.Add(ageEvery)
-	if s.record(now, lineOf(recordMain)) != nil || blocksOf(t, s, recordMain) != left-1 {
+	if s.record(now, shortLine) != nil || blocksOf(t, s, recordMain) != left-1 {
 		t.Fatalf("%d blocks are left a day later, %d before", blocksOf(t, s, recordMain), left)
 	}
 	if s.Close() != nil {
@@ -226,14 +232,15 @@ func TestABlockUnderAWrongNumber(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			lowerBlocks(t, recordWork, 2*had)
-			f := adminFixture(t)
-			for blocksOf(t, f.store, recordWork) < had {
-				if f.store.record(f.now, slices.Repeat([]activityEntry{lineOf(recordWork)}, 40)...) != nil {
+			s, _ := activityStore(t)
+			now := time.Now()
+			for blocksOf(t, s, recordWork) < had {
+				if s.record(now, slices.Repeat([]activityEntry{lineOf(recordWork)}, 4)...) != nil {
 					t.Fatal("entry refused")
 				}
 			}
-			all := len(entries(t, f.store, activityFilter{}))
-			if f.store.update(func(tx *bolt.Tx) error {
+			all := len(entries(t, s, activityFilter{}))
+			if s.update(func(tx *bolt.Tx) error {
 				b := tx.Bucket(recordWork.bucket)
 				k, _ := b.Cursor().First()
 				l, _ := b.Cursor().Last()
@@ -247,28 +254,28 @@ func TestABlockUnderAWrongNumber(t *testing.T) {
 				t.Fatal("no wrong number")
 			}
 			for range 3 {
-				if f.store.record(f.now, lineOf(recordWork)) != nil {
+				if s.record(now, lineOf(recordWork)) != nil {
 					t.Fatal("nothing more is recorded")
 				}
 			}
-			if n := blocksOf(t, f.store, recordWork); n < had || n > had+1 {
+			if n := blocksOf(t, s, recordWork); n < had || n > had+1 {
 				t.Fatalf("%d blocks are left of %d", n, had)
 			}
-			back := entries(t, f.store, activityFilter{})
-			on, more, _, e := f.store.activityAfter(0, 100000)
+			back := entries(t, s, activityFilter{})
+			on, more, _, e := s.activityAfter(0, 100000)
 			if e != nil || more || len(on) != len(back) || len(back) < all*(had-2)/had || len(back) > all+3 {
 				t.Fatalf("%d entries read back and %d on, of %d: %v", len(back), len(on), all, e)
 			}
-			if !check(t, f.store).Broken {
+			if !check(t, s).Broken {
 				t.Fatal("a block that is gone went unnoticed")
 			}
 			// Once it is full, what leaves is what is too much, and no more.
 			for range 40 {
-				if f.store.record(f.now, slices.Repeat([]activityEntry{lineOf(recordWork)}, 100)...) != nil {
+				if s.record(now, slices.Repeat([]activityEntry{lineOf(recordWork)}, 4)...) != nil {
 					t.Fatal("nothing more is recorded once the part is full")
 				}
 			}
-			if n := blocksOf(t, f.store, recordWork); n < 2*had || n > 2*had+1 {
+			if n := blocksOf(t, s, recordWork); n < 2*had || n > 2*had+1 {
 				t.Fatalf("%d blocks of a part that holds %d", n, 2*had)
 			}
 		})
@@ -286,7 +293,7 @@ func TestAKeyThatIsNoBlock(t *testing.T) {
 		if s.update(func(tx *bolt.Tx) error { return tx.Bucket(recordWork.bucket).Put(key, []byte("x")) }) != nil {
 			t.Fatal("no such key")
 		}
-		if s.record(time.Now(), lineOf(recordMain)) != nil {
+		if s.record(time.Now(), shortLine) != nil {
 			t.Fatalf("%q stops what has nothing to do with it", key)
 		}
 		if last := i == 1; (s.record(time.Now(), lineOf(recordWork)) != nil) != last {
