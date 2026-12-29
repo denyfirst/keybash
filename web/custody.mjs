@@ -3008,7 +3008,8 @@ function sentence(e, oneServer = false) {
     case 'backup-made': {
       // How many older copies it replaces: they go once it is kept.
       const n = Number(d.replaces) || 0, replaces = n === 0 ? '' : n === 1 ? ', replacing the oldest copy' : `, replacing the ${n} oldest copies`;
-      return [...(e.actor ? [who, ' made a backup, '] : ['The schedule made a backup, ']), { code: d.copy ?? '' }, replaces];
+      const damage = (d.blocks ? '; part of the Activity record is damaged and was copied as it is' : '') + (d.looks ? '; how some people’s pages look was damaged and left out' : '');
+      return [...(e.actor ? [who, ' made a backup, '] : ['The schedule made a backup, ']), { code: d.copy ?? '' }, replaces + damage];
     }
     case 'backup-failed': return [...(e.actor ? [who, '’s backup failed: '] : ['A scheduled backup failed: ']), backupWhyShort[d.why] ?? 'it could not be made'];
     // Access on request (ADR 0019). A request nobody answered expires with no
@@ -3075,9 +3076,14 @@ function changeLine(kind, d, person, at, server, whole = false) {
   }
   return ['make a change'];
 }
+// Which kind of record in the database did not read, when Keybash says so
+// (DamagedRecord).
+const damagedWords = { state: 'its first record', person: 'a person’s record', name: 'the record of a username', server: 'a server’s record',
+  account: 'the record of an account on a server', request: 'the record of a request for access', files: 'the record of a file operation', setting: 'the record of a setting' };
 // Why a copy failed, as Activity says it in a line.
 const backupWhyShort = { folder: 'the backup folder could not be used', room: 'not enough free disk space', write: 'the copy could not be written',
-  check: 'the copy did not read back as it was written, so it was removed', store: 'the database could not be read whole', record: 'it could not be recorded, so the copy was removed' };
+  check: 'the copy did not read back as it was written, so it was removed', store: 'the database could not be read whole', record: 'it could not be recorded, so the copy was removed',
+  ...Object.fromEntries(Object.entries(damagedWords).map(([kind, words]) => [`store-${kind}`, `the database is damaged: ${words} does not read`])) };
 const activityGroupOf = kind => /^(request|access-requested|may-ask|approv|longest|change-|two-admins)/.test(kind) ? 'requests' : kind.startsWith('command') ? 'commands' : kind.startsWith('session') ? 'session' : /^(file|folder|renamed)/.test(kind) ? 'files' : /^(server|account)/.test(kind) ? 'server' : kind.startsWith('access-') ? 'access'
   : /^(person|role|phone-reset|password-reset)/.test(kind) ? 'people' : /^(console|restored|record)/.test(kind) ? 'console' : /^(updates|release)/.test(kind) ? 'updates' : kind.startsWith('web-certificate') ? 'certificate'
   : kind.startsWith('backup') ? 'backups' : kind.startsWith('alerts-') ? 'alerts' : 'sign';
@@ -3892,6 +3898,8 @@ const backupWhyWords = {
   store: 'Keybash could not read its database whole. Activity says what changed lately.',
   record: 'The copy could not be recorded in Activity, so it was removed. Nothing is kept unrecorded.',
 };
+for (const [kind, words] of Object.entries(damagedWords))
+  backupWhyWords[`store-${kind}`] = `Keybash’s database is damaged: ${words} does not read. Check this server’s disk, then restore the newest copy below.`;
 const backupName = /^keybash-\d{8}T\d{6}Z\.backup$/;
 // The largest file a restore reads (MaxBackupFile).
 const maxBackupFile = 96 * 1024 * 1024 + 4096;
@@ -3901,24 +3909,32 @@ function backupsOK(d) {
   return typeof d === 'object' && d !== null && ['day', 'week', 'off'].includes(d.every) && [7, 14, 30, 90].includes(d.keep) &&
     typeof d.folder === 'string' && d.folder.length <= 4096 && typeof d.listed === 'boolean' && typeof d.making === 'boolean' &&
     (d.outcome === '' || d.outcome === 'made' || Object.hasOwn(backupWhyWords, d.outcome)) && (d.ended === '' || isoOK(d.ended)) &&
-    (d.next === '' || isoOK(d.next)) && Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 60 && Array.isArray(d.copies) && d.copies.length <= 4096 &&
-    d.copies.every(c => typeof c === 'object' && c !== null && backupName.test(c.name) && isoOK(c.made) && Number.isSafeInteger(c.size) && c.size >= 0);
+    (d.next === '' || isoOK(d.next)) && Number.isInteger(d.wait) && d.wait >= 0 && d.wait <= 60 &&
+    Number.isInteger(d.blocks) && d.blocks >= 0 && Number.isInteger(d.looks) && d.looks >= 0 && Array.isArray(d.copies) && d.copies.length <= 4096 &&
+    d.copies.every(c => typeof c === 'object' && c !== null && backupName.test(c.name) && isoOK(c.made) && Number.isSafeInteger(c.size) && c.size >= 0 && typeof c.ahead === 'boolean');
 }
 const backupWhen = dayAndTime;
 // The pill and the line under the title: how the last copy went.
 function backupWords(d) {
   if (d.making) return ['checking', 'Making a copy…', 'Making a copy, then reading it back to check it.'];
-  if (d.outcome === 'made') return ['current', 'Checked', `Made ${backupWhen(d.ended)}, read back and opened with this installation’s key.`];
+  if (d.outcome === 'made') {
+    const made = `Made ${backupWhen(d.ended)}, read back and opened with this installation’s key.`;
+    // What did not read does not stop a copy, but a disk may be failing.
+    const damage = [d.blocks > 0 ? 'Part of the Activity record is damaged: it was copied as it is.' : '',
+      d.looks > 0 ? 'How some people’s pages look was damaged: it was left out, and they can choose again.' : ''].filter(Boolean);
+    return damage.length ? ['warn', 'Made, damage found', [made, ...damage, 'Check this server’s disk.'].join(' ')] : ['current', 'Checked', made];
+  }
   // Amber, as the menu's dot and the notice: red is for a release not to take.
   if (d.outcome) return ['warn', 'Failed', `The last copy failed, ${backupWhen(d.ended)}. ${backupWhyWords[d.outcome]}`];
-  if (d.copies.length) return ['current', 'Kept', `The newest copy was made ${backupWhen(d.copies[0].made)}.`];
+  if (d.copies.length) return d.copies[0].ahead ? ['unknown', 'Kept', 'The copies here are dated ahead of this server’s clock, so their age is not known.'] :
+    ['current', 'Kept', `The newest copy was made ${backupWhen(d.copies[0].made)}.`];
   return ['unknown', 'No copy yet', 'No copy has been made yet.'];
 }
 function copyRow(copy) {
   const item = make('article', 'record backup-copy'); item.dataset.copy = copy.name;
   const tile = make('span', 'record-icon'); tile.append(glyph('archive', 'server-glyph'));
   const titles = make('div', 'record-titles');
-  titles.append(make('h3', 'record-name', backupWhen(copy.made)), make('p', 'record-meta', `${copy.name} · ${bytesWord(copy.size)}`));
+  titles.append(make('h3', 'record-name', backupWhen(copy.made)), make('p', 'record-meta', `${copy.name} · ${bytesWord(copy.size)}${copy.ahead ? ' · dated ahead of this server’s clock, so its age is not known' : ''}`));
   const actions = make('div', 'record-actions'), button = make('button', 'ghost');
   button.type = 'button'; button.append(glyph('download', 'button-glyph'), 'Download');
   button.setAttribute('aria-label', `Download the copy of ${backupWhen(copy.made)}`);

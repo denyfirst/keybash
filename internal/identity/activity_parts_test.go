@@ -722,8 +722,8 @@ func TestFilesPastTheRoomAreCounted(t *testing.T) {
 	}
 }
 
-// Every block of every part has to read before a copy is trusted, and there
-// may be no more of them than the parts hold together.
+// There may be no more blocks in a copy than the parts hold together, and one
+// that does not read is counted.
 func TestABackupBoundsTheParts(t *testing.T) {
 	s, alice := activityStore(t)
 	line := activityEntry{Kind: "command", Actor: alice, Detail: map[string]string{"line": strings.Repeat("x", 4000)}}
@@ -758,8 +758,14 @@ func TestABackupBoundsTheParts(t *testing.T) {
 	}) != nil {
 		t.Fatal("the store did not take it")
 	}
-	if verify() == nil {
-		t.Fatal("a block that does not read was trusted")
+	if e := s.view(func(tx *bolt.Tx) error {
+		summary, e := s.verifyAll(tx)
+		if summary.DamagedBlocks != 1 || !summary.ActivityBroken {
+			t.Errorf("a block that does not read: %+v", summary)
+		}
+		return e
+	}); e != nil {
+		t.Fatal("a block that does not read stopped the copy")
 	}
 }
 

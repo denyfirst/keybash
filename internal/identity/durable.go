@@ -26,7 +26,7 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 		return nil, errRefused
 	}
 	if _, e := store.initialized(); e != nil || store.adoptSoleAdmin() != nil || store.eraseRetiredOnOpen() != nil {
-		return nil, errRefused
+		return nil, store.damage()
 	}
 	dummy, e := token()
 	if e != nil {
@@ -43,7 +43,7 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	// Backups (ADR 0015): what a copy cut short left is swept, and the folder
 	// read for the newest copy, before l.mu is taken.
 	store.sweepPartials()
-	newest := store.newestCopy()
+	newest := store.newestCopy(l.now())
 	// Files operations a stop cut off get their entries (ADR 0012), before
 	// anything new is recorded.
 	left, e := store.filesLeft()

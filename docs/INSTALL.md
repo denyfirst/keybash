@@ -201,7 +201,9 @@ sudo systemctl start keybash-gateway
    contacted. On a host where that fails the install stops here, before there
    is any data, and says what the sandbox said.
 4. **Initializes as the gateway**, through `setpriv` with a clean environment
-   and no supplementary groups: `init`, then `key-export`.
+   and no supplementary groups: `init`, then `key-export`. With `--restore` it
+   gives the gateway the key and the database it made from the copy before the
+   first change, and `key-export` shows that they open together.
 5. **Starts** the update checker's and the alert sender's sockets and the
    gateway, and waits until the gateway is active and listening. The checker
    itself starts only when an administrator checks for a release (see
@@ -210,7 +212,8 @@ sudo systemctl start keybash-gateway
 6. **Prints once, to the terminal only**, the bootstrap code (15 minutes) and
    the instance key's recovery code (`BACKUP-RESTORE.md`). Run it on a terminal
    with nothing after it: when its output goes to a pipe or a file, it refuses
-   before the first change, so neither code stays in a log.
+   before the first change, so neither code stays in a log. With `--restore` it
+   prints each person's setup code instead.
 
 It never replaces a file, unit or account. If a step fails after the first
 change, or its terminal closes there, it stops, says so, and rolls nothing back;
@@ -230,6 +233,7 @@ change, or its terminal closes there, it stops, says so, and rolls nothing back;
 | `--target-networks=NETS` | the networks the gateway may reach, such as `192.168.1.0/24`; the kernel denies every other address to its unit. Required without `--catalog`; with one, the default is one host network per server in it. Each must hold every server in the file and touch no protected network, loopback, link-local or metadata address |
 | `--cpu-percent`, `--memory-mib`, `--tasks` | aggregate limits for every Keybash service together. CPU defaults to every processor but one, at least 200% (a desktop at 200% scale keeps more than two busy while it scrolls); memory to half the machine's memory, at least 1024 MiB (such a desktop peaks near 700 MB with the graphics pipeline); tasks 512. `upgrade.sh` can change them later |
 | `--gateway-id`, `--worker-id` | otherwise picked |
+| `--restore=/abs/file.backup` | start on a copy of an earlier Keybash instead of an empty one. It asks for that one's recovery code (`BACKUP-RESTORE.md`, "Restoring a copy") |
 
 The listener settings reach the gateway unit only through
 `keybash-service-plan`, which applies the gateway's own rules

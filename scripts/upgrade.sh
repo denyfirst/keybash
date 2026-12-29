@@ -184,8 +184,8 @@ back() {
 }
 finish() {
   status=$?
-  trap - EXIT
   trap '' HUP INT TERM
+  trap - EXIT
   set +e
   if test "${status}" != 0; then
     case "${phase}" in
@@ -229,9 +229,10 @@ finish() {
 }
 exec 3>&1 > "${work}/out" 2> "${work}/err"
 trap finish EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# Told once is enough: a second signal must not cut off the way back.
+trap 'trap "" HUP INT TERM; exit 129' HUP
+trap 'trap "" HUP INT TERM; exit 130' INT
+trap 'trap "" HUP INT TERM; exit 143' TERM
 
 stage='' networks='' cpu=keep memory=keep tasks=keep
 if test -e "${work}/options"; then

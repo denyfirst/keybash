@@ -145,6 +145,9 @@ type backupCopy struct {
 	Name string
 	Made time.Time
 	Size int64
+	// Ahead: its name says a time that has not come. The clock was ahead when
+	// it was made, or is behind now, so nobody knows how old it is.
+	Ahead bool
 }
 
 // backupWhy is why a copy was not made, in the words Activity and the page
@@ -156,11 +159,21 @@ const (
 	whyRoom   backupWhy = "room"   // too little free space
 	whyWrite  backupWhy = "write"  // the file could not be written whole
 	whyCheck  backupWhy = "check"  // it did not read back as written
-	whyStore  backupWhy = "store"  // the database could not be read whole
+	whyStore  backupWhy = "store"  // the database could not be read whole; "store-server" and the like name the kind of record (DamagedRecord)
 	whyRecord backupWhy = "record" // its entry could not be recorded
 )
 
 func (w backupWhy) Error() string { return "backup refused: " + string(w) }
+
+// whyDamaged is whyStore, with the kind of record that did not read when it is
+// known.
+func whyDamaged(e error) backupWhy {
+	var damaged DamagedRecord
+	if errors.As(e, &damaged) {
+		return whyStore + "-" + backupWhy(damaged)
+	}
+	return whyStore
+}
 
 // backupRoot opens the folder, making it first when asked. It must be a
 // private directory, not a link: the folder opened is the one checked.
@@ -201,9 +214,11 @@ func (s *Store) backupPath() string {
 	return strings.TrimSuffix(s.root.Name(), string(os.PathSeparator)) + string(os.PathSeparator) + backupFolder
 }
 
-// listCopies lists the copies, newest first. A folder that does not exist
-// yet holds none. Only regular files with a copy's name are copies.
-func (s *Store) listCopies() ([]backupCopy, error) {
+// listCopies lists the copies, newest first, and those named after now last:
+// they must not take the places of copies whose time is known. A folder that
+// does not exist yet holds none. Only regular files with a copy's name are
+// copies.
+func (s *Store) listCopies(now time.Time) ([]backupCopy, error) {
 	r, e := s.backupRoot(false)
 	if errors.Is(e, fs.ErrNotExist) {
 		return []backupCopy{}, nil
@@ -212,10 +227,10 @@ func (s *Store) listCopies() ([]backupCopy, error) {
 		return nil, e
 	}
 	defer r.Close()
-	return readCopies(r)
+	return readCopies(r, now)
 }
 
-func readCopies(r *os.Root) ([]backupCopy, error) {
+func readCopies(r *os.Root, now time.Time) ([]backupCopy, error) {
 	d, e := r.Open(".")
 	if e != nil {
 		return nil, whyFolder
@@ -235,9 +250,15 @@ func readCopies(r *os.Root) ([]backupCopy, error) {
 		if e != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		out = append(out, backupCopy{Name: entry.Name(), Made: made, Size: info.Size()})
+		out = append(out, backupCopy{Name: entry.Name(), Made: made, Size: info.Size(), Ahead: made.After(now)})
 	}
 	slices.SortFunc(out, func(a, b backupCopy) int {
+		if a.Ahead != b.Ahead {
+			if a.Ahead {
+				return 1
+			}
+			return -1
+		}
 		if c := b.Made.Compare(a.Made); c != 0 {
 			return c
 		}
@@ -258,6 +279,9 @@ type pendingCopy struct {
 	temp    string
 	created os.FileInfo
 	copy    backupCopy
+	// How many blocks of the activity record went into it as they are, and
+	// how many looks were left out, because they do not read.
+	blocks, looks int
 }
 
 // prepareCopy writes one copy, made now, under a temporary name, and reads
@@ -265,9 +289,9 @@ type pendingCopy struct {
 // backup key, name this instance, parse, and hold the body that was sealed.
 // A copy that fails is removed.
 func (s *Store) prepareCopy(now time.Time) (*pendingCopy, error) {
-	out, digest, _, e := s.sealBackup(now)
+	out, digest, summary, e := s.sealBackup(now)
 	if e != nil {
-		return nil, whyStore
+		return nil, whyDamaged(e)
 	}
 	r, e := s.backupRoot(true)
 	if e != nil {
@@ -315,7 +339,8 @@ func (s *Store) prepareCopy(now time.Time) (*pendingCopy, error) {
 		_ = r.Close()
 		return nil, whyCheck
 	}
-	return &pendingCopy{r: r, temp: temp, created: created, copy: backupCopy{Name: copyName(now), Made: now.UTC().Truncate(time.Second), Size: size}}, nil
+	return &pendingCopy{r: r, temp: temp, created: created, copy: backupCopy{Name: copyName(now), Made: now.UTC().Truncate(time.Second), Size: size},
+		blocks: summary.DamagedBlocks, looks: summary.DamagedLooks}, nil
 }
 
 // keep gives a checked copy its own name. A link never replaces a copy that
@@ -365,10 +390,10 @@ func (s *Store) sweepPartials() {
 }
 
 // newestCopy is when the newest copy in the folder was made; zero when there
-// is none, or the folder cannot be read.
-func (s *Store) newestCopy() time.Time {
-	copies, e := s.listCopies()
-	if e != nil || len(copies) == 0 {
+// is none, or the folder cannot be read. One named after now does not say.
+func (s *Store) newestCopy(now time.Time) time.Time {
+	copies, e := s.listCopies(now)
+	if e != nil || len(copies) == 0 || copies[0].Ahead {
 		return time.Time{}
 	}
 	return copies[0].Made

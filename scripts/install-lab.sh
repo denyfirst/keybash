@@ -5,7 +5,8 @@
 # service end to end, upgrades it (refusals first, a new worker digest, a
 # failed upgrade put back, a closed terminal, a full disk, an upgrade cut off,
 # upgrader mutations), refuses a second install,
-# uninstalls (keeping data), and runs installer mutations in both directions.
+# uninstalls (keeping data), starts on a copy of what that was, and runs
+# installer mutations in both directions.
 # Removes everything it made.
 #   install-lab.sh            SSH only
 #   install-lab.sh RUNTIME    also the RDP service, from a scripts/build-rdp-runtime.py tree
@@ -69,14 +70,16 @@ base="--stage=${stage} --catalog=${catalog} --tls-cert=${work}/tls/cert.pem --tl
 
 # on_terminal SHOWN COMPLAINTS COMMAND...: runs the command on a terminal, as a
 # person does, and keeps what the terminal showed; the installer shows its codes
-# nowhere else. What it complains of goes to a file of its own.
+# nowhere else. What it complains of goes to a file of its own. The keyboard
+# types what the file named in typed holds, or nothing.
+typed=''
 on_terminal() {
   shown="$1" complaints="$2"
   shift 2
   command=''
   for word in "$@"; do command="${command} '$(printf %s "${word}" | sed "s/'/'\\\\''/g")'"; done
   ended=0
-  script --echo never -qec "${command} 2>'${complaints}'" /dev/null </dev/null >"${shown}.raw" || ended=$?
+  script --echo never -qec "${command} 2>'${complaints}'" /dev/null <"${typed:-/dev/null}" >"${shown}.raw" || ended=$?
   tr -d '\r' <"${shown}.raw" >"${shown}"
   rm -f -- "${shown}.raw"
   return "${ended}"
@@ -882,7 +885,83 @@ sudo -n test -f /var/lib/keybash/custody.db
 sudo -n test -f /etc/keybash/keys/instance.key
 if on_terminal "${work}/again.out" "${work}/again.err" sudo -n sh scripts/install.sh ${base} || ! grep -q '^install refused: .* already exists' "${work}/again.err"; then echo 'install reused leftover data' >&2; exit 1; fi
 echo 'Uninstall removed programs and units and kept the data'
+
+# Back from a copy, as docs/BACKUP-RESTORE.md says it for the same server: the
+# old data is put aside, the two accounts go, and the installer starts on the
+# copy. The code is typed on the terminal, and shown nowhere.
+kept() {
+  command="$1"
+  shift
+  sudo -n setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups --reset-env -- \
+    "${stage}/bin/keybash" "${command}" --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key "$@"
+}
+sudo -n install -d -o keybash-gateway -g keybash-gateway -m 0700 /var/lib/keybash/backups
+kept key-export > "${work}/code"
+kept backup --out=/var/lib/keybash/backups/keybash-20261201T031500Z.backup >/dev/null
+mkdir -m 0700 "${work}/spare" "${work}/spare-keys"
+"${stage}/bin/keybash" init --data="${work}/spare" --key-file="${work}/spare-keys/instance.key" >/dev/null
+"${stage}/bin/keybash" key-export --data="${work}/spare" --key-file="${work}/spare-keys/instance.key" > "${work}/other-code"
+before="${work}/before"
+sudo -n mkdir -m 700 "${before}"
+sudo -n mv /var/lib/keybash "${before}/data"
+sudo -n mv /etc/keybash "${before}/etc"
+sudo -n userdel keybash-gateway
+sudo -n userdel keybash-worker
+again="--stage=${stage} --tls-cert=${before}/etc/tls/cert.pem --tls-key=${before}/etc/tls/key.pem --target-networks=10.44.0.0/24 --restore=${before}/data/backups/keybash-20261201T031500Z.backup"
+# Another Keybash's code opens nothing, and nothing of the host has changed.
+# shellcheck disable=SC2086 # again holds fixed, space-free lab paths
+other_code_refused() {
+  typed="${work}/other-code"
+  as_asked=yes
+  refused restore-other-code "$1" ${again} && grep -q '^install refused: the copy was not opened: ' "${work}/refused.err" || as_asked=no
+  typed=''
+  test "${as_asked}" = yes
+}
+# In the answer: a setup code for each person, and neither the bootstrap code
+# nor the recovery code. Nothing of the copy stays where it was opened.
+# shellcheck disable=SC2086 # again holds fixed, space-free lab paths
+restore_ok() {
+  typed="${work}/code"
+  as_asked=yes
+  on_terminal "${work}/install.out" "${work}/install.err" sudo -n sh "$1" ${again} || as_asked=no
+  typed=''
+  test "${as_asked}" = yes || return 1
+  setup="$(sed -n 's/^installlab\t\([A-Za-z0-9_-]\{43\}\)$/\1/p' "${work}/install.out")"
+  test "${#setup}" = 43 && ! grep -q 'KB1-[A-Z2-7]\|^Bootstrap code' "${work}/install.out" &&
+    test -z "$(sudo -n find /run -maxdepth 1 -name 'keybash-install.*' -print -quit)" &&
+    sudo -n cmp -s "${before}/etc/keys/instance.key" /etc/keybash/keys/instance.key && serves && signs_in
+}
+restore_failed() {
+  echo "$1" >&2
+  cat "${work}/install.err" >&2
+  sudo -n journalctl --no-pager -n 60 -u keybash-gateway.service >&2 || true
+  exit 1
+}
+other_code_refused scripts/install.sh || restore_failed 'a copy was not refused with the code of another Keybash'
+restore_ok scripts/install.sh || restore_failed 'an install did not start on a copy'
+check_owner /etc/keybash/keys/instance.key 'keybash-gateway:keybash-gateway 600'
+check_owner /var/lib/keybash 'keybash-gateway:keybash-gateway 700'
+check_owner /var/lib/keybash/custody.db 'keybash-gateway:keybash-gateway 600'
+for unit in ${enabled}; do systemctl is-active --quiet "${unit}"; done
+# With the password they had, a person sets up the phone again, and only with
+# the code they were given.
+restored_says() {
+  curl --silent --show-error --cacert "${work}/tls/ca.pem" --cookie "${work}/cookies" --cookie-jar "${work}/cookies" -o /dev/null -w '%{http_code}' \
+    -H 'Origin: https://127.0.0.1:8443' -H 'X-Keybash-Request: 1' -H "X-Keybash-Page-Key: ${page_key}" -H 'Content-Type: application/json' \
+    -H "X-Keybash-CSRF: ${csrf}" --data "$2" "https://127.0.0.1:8443$1"
+}
+: > "${work}/cookies"
+csrf=''
+test "$(restored_says /api/session '{"username":"installlab","password":"Install lab synthetic passphrase 42!"}')" = 204
+csrf="$(curl --silent --show-error --cacert "${work}/tls/ca.pem" --cookie "${work}/cookies" -H 'X-Keybash-Request: 1' -H "X-Keybash-Page-Key: ${page_key}" \
+  https://127.0.0.1:8443/api/session | sed -n 's/.*"csrf":"\([A-Za-z0-9_-]*\)".*/\1/p')"
+test -n "${csrf}"
+test "$(restored_says /api/mfa/enrollment "{\"setup\":\"$(printf 'A%.0s' $(seq 43))\"}")" = 403
+test "$(restored_says /api/mfa/enrollment "{\"setup\":\"${setup}\"}")" = 200 || restore_failed 'the setup code from the copy opens no enrolment'
+unset setup csrf
+rm -f -- "${work}/cookies"
 reset_host
+echo 'An install starts on a copy with its recovery code alone: the same key, people and passwords, and the phone is set up again'
 
 # A new install needs no server file, only the networks its servers are in:
 # the services start inside that boundary, and an upgrade keeps it.
@@ -998,7 +1077,7 @@ fi
 fresh_mutant
 mutate 'test ! -e "${path}" && test ! -L "${path}" ||' 'true ||'
 mutate 'test ! -e "/etc/systemd/system/${unit}" ||' 'true ||'
-mutate 'if printf' 'if false && printf'
+mutate 'if printf '\''%s\n'\'' "${inventory}"' 'if false && printf '\''%s\n'\'' "${inventory}"'
 mutate 'if getent passwd "${account}" >/dev/null || getent group "${account}" >/dev/null; then' 'if false; then'
 install_ok scripts/install.sh
 if ! on_terminal "${work}/again.out" "${work}/again.err" sudo -n sh "${work}/mutant.sh" ${base} && grep -q '^install refused: .* already exists' "${work}/again.err"; then
@@ -1056,5 +1135,16 @@ reset_host
 fresh_mutant
 mutate '{"version":1,"protected_networks":[],"targets":[]}' '{"version":1,"targets":[]}'
 if bare_install_ok "${work}/mutant.sh" 2>/dev/null; then escaped broken-empty-file; fi
+reset_host
+# Refusing direction: a code that does not open the copy must stop the install
+# before its first change.
+fresh_mutant
+mutate '--in="${copy}" 2>/dev/null)" ||' '--in="${copy}" 2>/dev/null)" || true ||'
+if other_code_refused "${work}/mutant.sh" >/dev/null 2>&1; then escaped skip-copy-check; fi
+reset_host
+# Accepting direction: the gateway must be able to open what was restored.
+fresh_mutant
+mutate 'install -o keybash-gateway -g keybash-gateway -m 0600 "${work}/data/custody.db"' 'install -o root -g root -m 0600 "${work}/data/custody.db"'
+if restore_ok "${work}/mutant.sh" 2>/dev/null; then escaped root-owned-database; fi
 reset_host
 echo 'Installer mutations in both directions failed their intended checks'

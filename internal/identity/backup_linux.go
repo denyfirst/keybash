@@ -3,6 +3,7 @@
 package identity
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,6 +28,10 @@ func WriteBackup(s *Store, path, keyPath string, now time.Time) (BackupSummary, 
 	if se != nil || be != nil || ye != nil || ce != nil || syncDirectory(filepath.Dir(path)) != nil {
 		if current, e := os.Lstat(path); e == nil && se == nil && os.SameFile(created, current) {
 			_ = os.Remove(path)
+		}
+		var damaged DamagedRecord
+		if errors.As(be, &damaged) {
+			return BackupSummary{}, damaged
 		}
 		return BackupSummary{}, errRefused
 	}
@@ -102,7 +107,7 @@ func ExportKeyFiles(dir, keyPath string) (string, error) {
 	defer clear(key)
 	s, e := OpenStore(dir, key)
 	if e != nil {
-		return "", errRefused
+		return "", e
 	}
 	if s.Close() != nil {
 		return "", errRefused

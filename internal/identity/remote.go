@@ -210,7 +210,8 @@ func NewRemoteLabWithLimits(origin string, store *Store, targets []RemoteTarget,
 		config.networks = targetguard.HostNetworks(addresses)
 	}
 	l.remote = config
-	// A store whose servers cannot be read starts with none.
+	// The store has just read every server (NewPersistent): one that does not
+	// read refuses the start.
 	_ = l.reloadServersLocked()
 	config.watching = l.watchEvery > 0 && rdp != nil
 	if config.watching {

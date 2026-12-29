@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +20,37 @@ func TestOperatorCommandRejectsAmbiguousArguments(t *testing.T) {
 		var output bytes.Buffer
 		if run(args, bytes.NewReader(nil), &output) == nil || output.Len() != 0 {
 			t.Fatal("invalid operator command succeeded or emitted data")
+		}
+	}
+}
+
+// A database with a damaged record is told of in words that say which kind it
+// is and where the way back is; any other refusal keeps its own. A copy that
+// was made around damage says how much there was, and one without says nothing.
+func TestTheCommandSaysWhatIsDamaged(t *testing.T) {
+	refused := errors.New("refused")
+	var messages bytes.Buffer
+	if e := told(&messages, fmt.Errorf("open: %w", identity.DamagedRecord("server")), refused); !errors.Is(e, errTold) {
+		t.Fatal("a damaged record was not told of")
+	}
+	if got, want := messages.String(), "keybash: a server's record in the database is damaged. docs/BACKUP-RESTORE.md says how to go back to the newest copy.\n"; got != want {
+		t.Fatalf("told %q", got)
+	}
+	messages.Reset()
+	if e := told(&messages, errors.New("another reason"), refused); e != refused || messages.Len() != 0 {
+		t.Fatalf("another refusal became %v with %q", e, messages.String())
+	}
+	for _, c := range []struct {
+		summary identity.BackupSummary
+		want    string
+	}{
+		{identity.BackupSummary{}, ""},
+		{identity.BackupSummary{DamagedBlocks: 2}, "Blocks of the activity record that do not read, and were copied as they are: 2. Check this server's disk.\n"},
+		{identity.BackupSummary{DamagedLooks: 1}, "People's chosen looks that do not read, and were left out: 1. Check this server's disk.\n"},
+	} {
+		messages.Reset()
+		if e := passed(&messages, c.summary); e != nil || messages.String() != c.want {
+			t.Errorf("%+v was told as %q, %v", c.summary, messages.String(), e)
 		}
 	}
 }

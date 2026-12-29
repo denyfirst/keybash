@@ -628,6 +628,11 @@ Copies are made while Keybash runs: nobody is disconnected.
   as it was written is removed. Until then it has a temporary name, so a
   copy cut short (the server stopped, the power cut) is never listed; the
   next start clears it away.
+- **When something is damaged:** a part of the activity record, or somebody's
+  chosen look, that cannot be read does not stop the copies; the page says
+  that it was found. Anything else stops them: you get an alert, and the page
+  says what it is. Check the server's disk then, and go back to the newest
+  copy.
 - **Kept:** the newest 14, unless you choose 7, 30 or 90. Older ones are
   removed only after a new one is made, checked and recorded. A copy holds what
   was there when it was made: an account removed since is still in it.
@@ -651,9 +656,11 @@ it in the last ten minutes, and Activity records who downloaded which copy.
 printed when Keybash was installed. Keep it apart from the server and from
 the copies. Without it no copy can be opened, by anyone.
 
-**Restoring** puts a copy onto a new server, from its command line:
-`BACKUP-RESTORE.md`, under "Restoring a copy". Everyone sets up their phone
-again, and adds their passkeys again; passwords stay.
+**Restoring** is one option of the installer, `--restore`, on a new server or on
+the same one: `BACKUP-RESTORE.md`, under "Restoring a copy". It asks for the
+recovery code and shows a setup code for each person. Everyone signs in with
+the password they had, sets up their phone again, and adds their passkeys
+again.
 
 ## Alerts
 

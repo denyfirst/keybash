@@ -367,9 +367,13 @@ func (s *Store) adoptSoleAdmin() error {
 			return nothing
 		}
 		a := all[0]
+		approver := a.Role == roleApprover
 		a.Role = roleAdmin
 		a.Revision++
-		return s.saveAccount(tx, a)
+		if e = s.saveAccount(tx, a); e != nil || !approver {
+			return e
+		}
+		return s.dropApprover(tx, a.ID)
 	})
 	if e == nothing {
 		return nil

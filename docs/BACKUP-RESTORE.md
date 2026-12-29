@@ -27,7 +27,13 @@ Administrators only (`GUIDE.md`, "Backups").
   is due is made 10 to 20 minutes later. Back up now runs at most once a
   minute, and needs the phone confirmed in the last ten minutes, since a new
   copy can replace the oldest. A scheduled copy that fails is tried again an
-  hour later.
+  hour later. A copy dated after the server's clock, made while that clock was
+  wrong, counts as none: the schedule goes on without it, and the page marks it.
+- **Damage:** a record that does not read stops the copy: administrators get an
+  alert, and the page and Activity say which kind of record it is. A block of
+  the activity record that does not read is copied as it is, and a person's
+  chosen look is left out, so neither stops the backups; the page says that it
+  was found.
 - **Checked:** after it is written and synced, the copy is read back. It must
   open with this installation's key, name this instance, parse, and hold
   exactly what was sealed. Otherwise it is removed. Until then it has a
@@ -37,7 +43,8 @@ Administrators only (`GUIDE.md`, "Backups").
 - **Room:** no copy is made that would leave less than 512 MiB and twice its
   own size free, so the database can always record.
 - **Kept:** the newest 7, 14 (the default), 30 or 90. Older copies are removed
-  only after a new one is checked and recorded.
+  only after a new one is checked and recorded, those dated after the server's
+  clock first.
 - **Recorded:** `backup-made`, `backup-failed`, `backup-downloaded` and
   `backups-changed` in Activity. A copy whose entry cannot be written is
   removed, so every copy on disk has its entry.
@@ -75,46 +82,100 @@ sudo systemctl start keybash-gateway
 The file holds no key and no plaintext secret, not even usernames, so it can
 be copied to another disk or site. Never keep it with the recovery code.
 
-**A restore.** Restore writes into an empty private directory owned by the
-account that runs it, with the key written from the recovery code (read from
-standard input, never from an argument):
+**Check your backups.** Making them is not enough. From time to time, open one
+in a spare folder, on any Linux machine with the `keybash` program: this
+starts nothing, and changes nothing where Keybash runs. The second command
+waits for the recovery code (it is shown as you type it; press Enter after it).
 
 ```sh
-mkdir -m 700 restored-data restored-keys
-keybash key-import --data=restored-data --key-file=restored-keys/instance.key
-keybash restore --data=restored-data --key-file=restored-keys/instance.key --in=keybash-….backup
+mkdir -m 700 check-data check-keys
+keybash key-import --data=check-data --key-file=check-keys/instance.key
+keybash restore --data=check-data --key-file=check-keys/instance.key --in=keybash-20261201T031500Z.backup
 ```
 
-It prints one setup code per account; give each person their own. Every
-account sets up its phone again (see "Restore" below). Pointing an installed
-service at a restored directory is not scripted yet.
+It prints how many people, servers and accounts the copy holds, and a code for
+each person, which is good only in that folder. Then delete both folders: they
+hold everything, and the key that opens it.
 
-**Check your backups.** From time to time, restore one into a spare empty
-directory, check that it opens, then delete that directory. Making backups
-alone is not enough.
+```sh
+rm -r check-data check-keys
+```
 
 ## Restoring a copy
 
-A copy from the Backups page restores the same way. Use one you downloaded,
-or one from `/var/lib/keybash/backups` on the old server's disk. You need the
-installation's recovery code (`KB1-…`); without it no copy opens.
+The installer starts Keybash on a copy. You need two things:
 
-1. Copy the file to the machine that will run Keybash.
-2. As the account that will own the data, write the key from the recovery code
-   and restore into a new, empty private directory:
+- **A copy:** one you downloaded, or the newest in `/var/lib/keybash/backups`
+  on the old server's disk.
+- **The recovery code** (`KB1-…`) of the Keybash it is from. Without it no copy
+  opens.
+
+What is in the copy comes back: people, servers, the accounts on them with
+their keys and passwords, settings, and Activity up to that moment. What
+happened after it was made does not.
+
+### On a new server
+
+Install Keybash as `INSTALL.md` says, from the same version as the old one or
+a newer one, and add `--restore` with the file to the install line. Name the
+networks your servers are in, as you would for a new Keybash:
+
+```sh
+sudo sh scripts/install.sh --stage="$HOME/keybash-stage" --target-networks=192.168.1.0/24 \
+  --tls-cert="$HOME/keybash-tls/cert.pem" --tls-key="$HOME/keybash-tls/key.pem" \
+  --listen=192.168.1.10:8443 --allow-from=192.168.1.0/24 --server-name=keybash.lan \
+  --restore="$HOME/keybash-20261201T031500Z.backup"
+```
+
+1. It asks for the recovery code. Paste it or type it: it is not shown.
+   Capitals, dashes and spaces do not matter, and a mistyped character is
+   noticed. The copy is opened before anything changes on the server, so with
+   a wrong code, or a file that is not whole, nothing has happened.
+2. It installs and starts Keybash, and shows one setup code for each person,
+   once.
+3. Give each person their own code. Everyone signs in with the password they
+   had, and sets up their phone again with the code, within 72 hours. Passkeys
+   are added again.
+
+Give the new server the old one's name (`--server-name`), and people go on
+using the same address. The recovery code stays the same one.
+
+### On the same server
+
+When Keybash says that its database is damaged, or a mistake has to be undone.
+If a disk is failing, use a new server.
+
+**Look first at which copy you go back to.** Everything since then is lost:
+people and servers added, passwords changed, what Activity holds.
+
+1. Remove the programs. The data stays:
 
    ```sh
-   mkdir -m 700 restored-data restored-keys
-   keybash key-import --data=restored-data --key-file=restored-keys/instance.key
-   keybash restore --data=restored-data --key-file=restored-keys/instance.key --in=keybash-20261201T031500Z.backup
+   sudo sh scripts/uninstall.sh
    ```
 
-3. Give each person the setup code printed for them. Everyone sets up their
-   phone again, and adds their passkeys again; passwords stay.
+2. Put the old data aside, and remove the two accounts:
 
-Restore refuses a copy that does not open with that key, one changed by even a
-byte, and a directory that already holds a database. Pointing an installed
-service at the restored directory is not scripted yet.
+   ```sh
+   sudo mkdir -m 700 /root/keybash-before
+   sudo mv /var/lib/keybash /root/keybash-before/data
+   sudo mv /etc/keybash /root/keybash-before/etc
+   sudo userdel keybash-gateway
+   sudo userdel keybash-worker
+   ```
+
+3. See which copies there are, the newest last:
+
+   ```sh
+   sudo ls /root/keybash-before/data/backups
+   ```
+
+4. Install as above, with `--restore=/root/keybash-before/data/backups/…` and
+   the file you chose. The certificate it had is in
+   `/root/keybash-before/etc/tls`, as `cert.pem` and `key.pem`.
+5. When everyone has signed in, delete `/root/keybash-before`: it holds the old
+   database and the key that opens it. Download or move the copies you want to
+   keep first.
 
 ## Commands
 
@@ -128,6 +189,10 @@ database's exclusive lock, so the service is stopped while `backup` or
 | `keybash key-export --data D --key-file K` | prints the instance key's recovery code, only after that key has opened the store |
 | `keybash key-import --data D --key-file K` | reads a recovery code on stdin and writes a new 0600 key file; never replaces one |
 | `keybash restore --data D --key-file K --in FILE` | restores into a private data directory that has no database, and prints one setup code per account |
+
+`install.sh --restore` uses the last two, as root in a folder in `/run`, which
+is memory and goes when it ends, and then gives the gateway the key and the
+database.
 
 ## What a backup is
 
@@ -144,7 +209,20 @@ who exist and are not auditors, and each entry, request and setting, within the
 write quotas (256 accounts, 256 servers, 16 accounts per server and 2048 overall,
 one look per account). A store holding any other namespace, a nested one, a record that does
 not read, or anything earlier versions kept for the personal path (ADR 0010)
-is refused rather than backed up in part.
+is refused rather than backed up in part, and the refusal names the kind of
+record: Keybash's first record, a person, a username's, a server, a server
+account, a request, a file operation or a setting. It never names whose.
+
+Two kinds do not stop a copy, because nobody signs in or connects with them,
+and a year of copies that never came would cost far more:
+
+- a block of the activity record that does not read is copied byte for byte.
+  Activity goes on showing the break where it is, in the restored Keybash too;
+- a person's chosen look that does not read is left out, and that person has
+  the usual one.
+
+Each copy's entry in Activity, the Backups page and the command say how many
+there were.
 
 A backup taken by an earlier version still restores. Its personal keys,
 passwords and connections and its shared credentials are read past and
@@ -218,8 +296,10 @@ entry from their authenticator app and enroll anew.
   Those copies stay on the server, and are lost with its disk, unless one is
   downloaded or another disk is mounted at the folder: nothing copies them off
   the server by itself yet. Copying a live `custody.db` is still not a backup.
-- Restoring is offline, onto a new data directory; the web pages cannot
-  restore, since a restore replaces the installation they run in.
+- The web pages cannot restore, since a restore replaces the installation they
+  run in: it is the installer's, on the server's command line.
+- While `install.sh --restore` opens a copy it needs about three times the
+  copy's size free in `/run`, which is memory; it says so when there is less.
 - There is no optional passphrase on the backup file itself yet; its secrecy
   rests on the instance key alone.
 - Key rotation is not implemented: a key that may have leaked cannot yet be
@@ -233,6 +313,13 @@ entry from their authenticator app and enroll anew.
 `TestBackupRefusesWhatItCouldNotRestore`, `TestBackupHoldsTheWriteQuotas`,
 `TestInstanceKeyCodeRoundTripAndTypos`, `FuzzBackupFile` and, on Linux, the
 whole operator path in `TestOperatorLinuxBackupKeyRecoveryAndRestore`.
+What does not read: `TestADamagedRecordIsPassedOrNamed`,
+`TestADamagedBlockGoesIntoTheCopy`, `TestADamagedLookIsLeftOut` and
+`TestTheCommandSaysWhatIsDamaged`. The installer's `--restore` runs in
+`scripts/install-lab.sh` on a real systemd, as "On the same server" above says
+it: a code of another Keybash changes nothing on the host, the right one gives
+back the same key and people, the password goes on working, and the setup code
+opens the phone's enrolment.
 
 The page's copies (ADR 0015): `TestACopyRestoresWithTheOfflineCommand`,
 `TestACopyThatFailsIsNotKept`, `TestOnlyTheNewestCopiesAreKept`,
@@ -243,6 +330,8 @@ The page's copies (ADR 0015): `TestACopyRestoresWithTheOfflineCommand`,
 `TestDownloadingIsLimitedLikeOtherChanges`, `TestOnlyAdministratorsUseBackups`,
 `TestBackUpNowIsLimitedAndRecorded`, `TestACopyIsNamedOnlyOnceCheckedAndRecorded`,
 `TestAFailedCopyRemovesNoOlderOne`, `TestACopyFromTheFutureDoesNotHoldTheScheduleBack`,
+`TestAClockThatWasAheadStopsNoCopies`, `TestCopiesFromTheFutureGoFirst`,
+`TestACopyThatIsNotDueAfterAllIsNotMade`,
 `TestALargeCopyDownloadsWholeOverASlowLink`,
 `TestABackupFolderThatIsNotPrivateIsRefused` (Linux), and the Backups stage of
 `TestBrowserDurableCustody`.

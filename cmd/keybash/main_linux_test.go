@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/denyfirst/keybash/internal/identity"
 )
@@ -284,6 +287,39 @@ func TestOperatorLinuxBackupKeyRecoveryAndRestore(t *testing.T) {
 	_ = restored.Close()
 	if _, e := call("restore", "", at(dirs["data2"], key2, "--in", backup)...); e == nil {
 		t.Fatal("restore replaced an existing database")
+	}
+	// A look that does not read is left out of a copy, and the command says so;
+	// a person's record that does not read ends it, and is told of by its kind.
+	damage := func(bucket string, value func(old []byte) []byte) {
+		t.Helper()
+		db, e := bolt.Open(filepath.Join(dirs["data2"], "custody.db"), 0600, nil)
+		if e != nil {
+			t.Fatal("the restored database does not open")
+		}
+		defer func() { _ = db.Close() }()
+		if e := db.Update(func(tx *bolt.Tx) error {
+			people := tx.Bucket([]byte("accounts-v1"))
+			id, old := people.Cursor().First()
+			b, e := tx.CreateBucketIfNotExists([]byte(bucket))
+			if e != nil {
+				return e
+			}
+			return b.Put(bytes.Clone(id), value(bytes.Clone(old)))
+		}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	damage("preferences-v1", func([]byte) []byte { return []byte("not a look") })
+	around := filepath.Join(dirs["offsite"], "around.backup")
+	if printed, e = call("backup", "", at(dirs["data2"], key2, "--out", around)...); e != nil || !strings.HasSuffix(printed, "\nPeople's chosen looks that do not read, and were left out: 1. Check this server's disk.\n") {
+		t.Fatalf("a copy around a damaged look: %v, %q", e, printed)
+	}
+	damage("accounts-v1", func(old []byte) []byte { old[len(old)-1] ^= 1; return old })
+	if _, e := call("backup", "", at(dirs["data2"], key2, "--out", filepath.Join(dirs["offsite"], "none.backup"))...); !errors.Is(e, errTold) {
+		t.Fatalf("a damaged person was not told of: %v", e)
+	}
+	if _, e := os.Lstat(filepath.Join(dirs["offsite"], "none.backup")); !os.IsNotExist(e) {
+		t.Fatal("a refused backup left a file")
 	}
 	// Another instance's key opens nothing and leaves nothing behind.
 	if _, e := call("init", "", at(dirs["data3"], key3)...); e != nil {
