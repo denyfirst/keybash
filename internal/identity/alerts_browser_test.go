@@ -145,15 +145,15 @@ func TestBrowserAlertsPage(t *testing.T) {
 	var telegram, mail int
 	var last []string
 	for _, r := range requests {
-		if strings.Contains(r.Text, "This is the last message with the settings as they were") {
+		if r.Message.About == alerts.AboutOff || r.Message.About == alerts.AboutMoved {
 			if r.Channel == alerts.Mail && r.Password != browserMailPassword || r.Channel == alerts.Telegram && r.Token != browserBotToken {
 				t.Fatal("a last word went with another secret")
 			}
 			last = append(last, r.Host+r.Chat)
 			continue
 		}
-		if !strings.Contains(r.Text, "a test message from the Alerts page") || !strings.HasSuffix(r.Text, "Open: "+origin+"/alerts") {
-			t.Fatalf("a send that is not the test message: %q", r.Text)
+		if r.Message.About != alerts.AboutTest {
+			t.Fatalf("a send that is not the test message: %+v", r.Message)
 		}
 		switch r.Channel {
 		case alerts.Telegram:
@@ -164,7 +164,7 @@ func TestBrowserAlertsPage(t *testing.T) {
 		case alerts.Mail:
 			mail++
 			if r.Host != "smtp.example.com" || r.Port != 465 || r.Username != "alerts" || r.Password != browserMailPassword || r.From != "keybash@example.com" ||
-				!slices.Equal(r.To, []string{"ops@example.com", "second@example.com"}) || r.Subject == "" {
+				!slices.Equal(r.To, []string{"ops@example.com", "second@example.com"}) {
 				t.Fatalf("mail test %+v", r.To)
 			}
 		}

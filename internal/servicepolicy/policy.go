@@ -39,6 +39,11 @@ func Default() Config {
 	return Config{CPUPercent: 200, MemoryMiB: 1024, Tasks: 512, Listen: "127.0.0.1:8443"}
 }
 
+// exposure is how the gateway is reached, by its own rules.
+func (c Config) exposure() (ingress.Exposed, error) {
+	return ingress.Exposure(ingress.Settings{Listen: c.Listen, AllowFrom: c.AllowFrom, ServerName: c.ServerName, BrowserPort: c.BrowserPort, Gate: c.Gate})
+}
+
 func (c Config) HasRDP() bool { return c.RDPWorkerDigest != "" && c.RDPRuntimeDigest != "" }
 func validDigest(s string) bool {
 	d, e := hex.DecodeString(s)
@@ -53,7 +58,7 @@ func (c Config) Valid() bool {
 			return false
 		}
 	}
-	if _, err := ingress.Exposure(ingress.Settings{Listen: c.Listen, AllowFrom: c.AllowFrom, ServerName: c.ServerName, BrowserPort: c.BrowserPort, Gate: c.Gate}); err != nil {
+	if _, err := c.exposure(); err != nil {
 		return false
 	}
 	if c.TargetNetworks != "" {
@@ -71,6 +76,10 @@ func (c Config) Valid() bool {
 // name, environment or directive can be injected into the fixed templates.
 func Render(c Config) (map[string]string, error) {
 	if !c.Valid() {
+		return nil, ErrPolicy
+	}
+	reached, err := c.exposure()
+	if err != nil {
 		return nil, ErrPolicy
 	}
 	args := fmt.Sprintf("--gateway-uid=%d --gateway-gid=%d --worker-uid=%d --worker-gid=%d --worker-digest=%s --cpu-percent=%d --memory-mib=%d --tasks=%d", c.GatewayUID, c.GatewayGID, c.WorkerUID, c.WorkerGID, c.WorkerDigest, c.CPUPercent, c.MemoryMiB, c.Tasks)
@@ -93,11 +102,14 @@ func Render(c Config) (map[string]string, error) {
 	// Allowed beside loopback: the networks the listener admits and the
 	// networks servers are in. systemd enforces both directions in the kernel.
 	// The prefixes are written out rather than as "any" and "localhost", so
-	// systemd-run reads the same two lines a test probe is given.
+	// systemd-run reads the same two lines a test probe is given. Of loopback
+	// only the two addresses that programs on this host connect from: with the
+	// rest of 127.0.0.0/8 the gateway would reach systemd-resolved, and names
+	// looked up there carry data out of the host. It looks up none.
 	network := ""
 	if c.TargetNetworks != "" {
 		exposed += " --target-networks=" + c.TargetNetworks
-		allowed := []string{"127.0.0.0/8", "::1/128"}
+		allowed := []string{"127.0.0.1/32", "::1/128"}
 		if c.AllowFrom != "" {
 			allowed = append(allowed, strings.Split(c.AllowFrom, ",")...)
 		}
@@ -133,10 +145,16 @@ StandardInput=null
 StandardOutput=null
 StandardError=journal
 `
+	// The gateway sees nothing of /run but the sockets it asks: a manager's, the
+	// update checker's and the alert sender's. The others there, such as
+	// D-Bus, systemd-resolved and snapd, are open to every account, and would
+	// look up names, reach the internet or change this host for it. The
+	// folders are taken as the gateway starts, so it starts after what makes
+	// them; without the checker or the sender, it runs without that one.
 	gateway := fmt.Sprintf(`[Unit]
 Description=Keybash SSH laboratory gateway
 BindsTo=keybash-ssh-manager.service
-After=keybash-ssh-manager.service
+After=keybash-ssh-manager.service keybash-updates.socket keybash-alerts.socket
 PartOf=keybash-ssh-manager.service
 
 [Service]
@@ -150,6 +168,8 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 %sMemoryDenyWriteExecute=yes
 ReadWritePaths=/var/lib/keybash
 InaccessiblePaths=-/etc/keybash/worker-private
+TemporaryFileSystem=/run:ro
+BindReadOnlyPaths=/run/keybash-manager -/run/keybash-updates -/run/keybash-alerts
 ExecStartPre=/usr/local/libexec/keybash/keybash-service-check --role=gateway %s
 ExecStart=/usr/local/libexec/keybash/keybash serve-ssh-lab --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key --listen=%s --tls-cert=/etc/keybash/tls/cert.pem --tls-key=/etc/keybash/tls/key.pem --config=/etc/keybash/targets.json --ssh-manager=/run/keybash-manager/control.sock%s
 
@@ -198,11 +218,12 @@ TasksMax=%d
 		"keybash.conf":                fmt.Sprintf("g keybash-gateway %d\ng keybash-worker %d\nu keybash-gateway %d:%d \"Keybash gateway\" /nonexistent /usr/sbin/nologin\nu keybash-worker %d:%d \"Keybash SSH worker\" /nonexistent /usr/sbin/nologin\n", c.GatewayGID, c.WorkerGID, c.GatewayUID, c.GatewayGID, c.WorkerUID, c.WorkerGID),
 	}
 	files["keybash-updates.socket"], files["keybash-updates.service"] = checkerUnits(c.GatewayGID)
-	files["keybash-alerts.socket"], files["keybash-alerts.service"] = senderUnits(c.GatewayGID)
+	files["keybash-alerts.socket"], files["keybash-alerts.service"] = senderUnits(c.GatewayGID, reached.Origin)
 	if c.HasRDP() {
 		for _, key := range []string{"BindsTo=", "After=", "PartOf="} {
 			gateway = strings.ReplaceAll(gateway, key+"keybash-ssh-manager.service", key+"keybash-ssh-manager.service keybash-rdp-manager.service")
 		}
+		gateway = strings.ReplaceAll(gateway, "BindReadOnlyPaths=/run/keybash-manager ", "BindReadOnlyPaths=/run/keybash-manager /run/keybash-rdp-manager ")
 		gateway = strings.ReplaceAll(gateway, "serve-ssh-lab", "serve-remote-lab")
 		gateway = strings.ReplaceAll(gateway, "--ssh-manager=/run/keybash-manager/control.sock", "--ssh-manager=/run/keybash-manager/control.sock --rdp-manager=/run/keybash-rdp-manager/control.sock")
 		files["keybash-gateway.service"] = gateway
@@ -316,10 +337,12 @@ StandardError=journal
 // It runs as a user systemd makes for the run, reads no Keybash file,
 // reaches only public addresses and the stub resolver, and is stopped after
 // 30 seconds, within 64 MiB and 16 tasks. Its sandbox is the checker's line
-// for line but for those limits (TestTheSenderIsBoundedLikeTheChecker).
+// for line but for those limits (TestTheSenderIsBoundedLikeTheChecker). origin
+// is the address a message is named by and links to: it comes from here, as root
+// set it, and not from the gateway.
 // An alert at most a minute for two channels, a test and a last word at most
 // every ten seconds, stay well under the socket's 20 starts a minute.
-func senderUnits(gatewayGID uint32) (string, string) {
+func senderUnits(gatewayGID uint32, origin string) (string, string) {
 	socket := fmt.Sprintf(`[Unit]
 Description=Keybash alert socket
 
@@ -345,7 +368,7 @@ After=keybash-alerts.socket
 
 [Service]
 Type=exec
-ExecStart=/usr/local/libexec/keybash/keybash send-alert
+ExecStart=/usr/local/libexec/keybash/keybash send-alert --origin=` + origin + `
 Slice=keybash.slice
 DynamicUser=yes
 UMask=0077

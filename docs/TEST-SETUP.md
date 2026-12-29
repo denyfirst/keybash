@@ -14,8 +14,7 @@ manual steps below stay to explain and check what those scripts do.
 - A separate **Ubuntu 24.04 x86-64 VM with systemd and cgroup v2** for Keybash.
 - As targets, a separate Linux SSH server and a Windows test server with RDP
   and NLA enabled.
-- A LAN or VPN path from the Keybash VM to the targets, and stable DNS names or
-  IP addresses.
+- A LAN or VPN path from the Keybash VM to the targets, at stable IP addresses.
 - A VM with a few GiB of RAM for the first trial. The 1 GiB service limit below
   is not a minimum RAM recommendation for the host; no measured hardware
   profile exists yet.
@@ -83,9 +82,9 @@ them to your VM network:
 
 `protected_networks` must cover the networks of the Keybash VM, the vault and
 control services, and every other forbidden service. Keeping Keybash and the
-targets in separate test subnets makes this choice clear. Every DNS answer
-must match the listed addresses. A changed address or fingerprint is never
-accepted automatically.
+targets in separate test subnets makes this choice clear. The listed addresses
+are dialed in their order, and the name is never looked up. A changed address
+or fingerprint is never accepted automatically.
 
 Take the SSH host public key from the Linux VM's console, from
 `/etc/ssh/ssh_host_ed25519_key.pub`, drop the comment, and check its SHA256

@@ -150,12 +150,25 @@ Either or both. Each is optional, and each has **Send a test**.
   In code it dials only public addresses, on 443 for Telegram and on 465 or
   587 for mail.
 - **One message, then gone:** the gateway hands it one channel's settings,
-  that channel's secret and the text, all bounded. It checks them again,
+  that channel's secret and what to say, all bounded. It checks them again,
   sends, answers with one status byte, and exits. It keeps nothing. Since ADR
   0034 it reads at most 256 KiB from the service.
-- **Why a separate process:** the gateway gains no way out. A flaw in mail
-  or TLS handling runs in a process that holds one message and one secret,
-  and can reach only public addresses.
+- **The sender writes the words** (since 29 December). What the gateway hands
+  over is which kinds, how many and since when: a kind the sender does not
+  know, or anything beside, is refused. The sentences are the sender's own, and
+  the copy's name and link come from its command line, which root's unit
+  holds (`--origin=`). Until then the gateway wrote the text, and one that
+  somebody took over could have written to the administrators in Keybash's name,
+  with a link of its choosing.
+- **Why a separate process:** the gateway itself connects to nothing outside
+  its networks. A flaw in mail or TLS handling runs in a process that holds one
+  message and one secret, and can reach only public addresses.
+- **What a gateway taken over can still do here:** name a channel of its own.
+  A mail server of somebody's sees the username, the password and the
+  addresses it is given, up to a few kilobytes, and a bot of somebody's sees
+  counts and times; the socket starts at most twenty senders a minute. A
+  channel is an administrator's to set on a page, so the gateway must be able
+  to name one.
 
 ### Settings and secrets
 
@@ -243,10 +256,16 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
 
 - **The request:** a fixed first line, the channel, the number of fields,
   then each field after its length. Telegram: the token, the chat and the
-  text. Mail: the server, its port, the username, the password, the sender
-  address, the subject, the text and one to ten recipients. The gateway
+  message. Mail: the server, its port, the username, the password, the sender
+  address, the message and one to ten recipients. The gateway
   then closes its side; the sender reads at most 16 KiB, and nothing may
   follow the last field.
+- **The message** (`alerts.Message`): what it is about (events, a test, a
+  channel turned off, a channel changed), when, and until when more may wait;
+  for events, a line for each kind with its word, a count of at most 999,999
+  and since when. The kinds stand in one order, each at most once, and every
+  number is written in one way, so a message has exactly one text. Until 29
+  December this was a subject and a text.
 - **Checked on both sides** (`Request.Check`): the gateway checks before it
   connects, the sender again before it sends. A request that fails is
   answered "invalid" and never sent.
@@ -278,9 +297,10 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
 - **Bare addresses only,** in ASCII: `local@domain`, no display name,
   quotes, comments, routes or address literals; the domain lower case. The
   gateway lowers it before it saves.
-- **Text:** valid UTF-8 without control characters, line breaks only in the
-  text. At most 4096 bytes (4000 before 29 December), as many as Telegram
-  takes characters, so a message is never cut. Subjects at most 200 bytes, encoded; usernames and
+- **Text:** the sender's own sentences, checked once more as they leave: valid
+  UTF-8 without control characters, line breaks only in the text. At most 4096
+  bytes (4000 before 29 December), as many as Telegram takes characters, so a
+  message is never cut. Subjects at most 200 bytes, encoded; usernames and
   passwords at most 256.
 - **Telegram:** a chat by number (negative for groups and channels) or a
   public channel's `@name`. The token's characters are limited to those
@@ -304,6 +324,15 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
 - `TestRequestsAreCheckedBeforeAnything`, `TestRequestsAreReadOnlyInTheirShape`
   and `TestAnswersAreReadOnlyInTheirShape`: every field in its shape and
   bounds, no field a channel does not take, nothing after the last field.
+- `TestNoWordsOfTheGatewaysReachAChannel`, `TestAMessageIsOnlyWhatIsKnown`,
+  `TestAMessageHasOneText` and `FuzzReadRequest`: words in place of a message,
+  after one, as a kind or as one field more are answered "invalid" and nothing
+  is sent; a number written another way is refused; whatever is read, writes
+  the same bytes again. `TestTheLongestRequestCrosses`: every setting at its
+  bound with every kind at once still crosses.
+- `TestTheSenderWritesTheWords`, `TestEveryKindIsWhole` and
+  `TestTheSenderNeedsItsOwnAddress`: every text to the letter, and nothing sent
+  without an address root gave.
 - `TestNoSettingAddsAHeader`: exactly nine headers, all ASCII, the subject
   encoded and the recipients folded, the text quoted-printable.
 - `TestTelegramSendsOneMessageToTheChat`, `TestTelegramSaysHowItFailed` and
@@ -323,7 +352,7 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
 - `TestTheSenderIsBoundedLikeTheChecker`: the units are the checker's line
   for line but for their names, command and limits.
 - `TestTheCheckerRunsOnlyFromItsSocket`: `keybash send-alert` refuses to
-  run by hand or with an option.
+  run by hand, without its address or with another option.
 - On a real systemd, `TestKeybashSystemdServiceBoundary`: the socket is
   root's and the gateway group's, mode 0660; the worker's account is
   refused; a token Telegram never issued comes back "sign-in refused",

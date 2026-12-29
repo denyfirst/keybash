@@ -29,8 +29,8 @@ type telegramMessage struct {
 // the address, as Telegram's API wants, so neither the address nor
 // Telegram's answer is kept: the status alone says how it ended. Link
 // previews are off, so Telegram does not fetch the page the link names.
-func (s *sender) telegram(ctx context.Context, r Request) Status {
-	message := telegramMessage{ChatID: r.Chat, Text: r.Text}
+func (s *sender) telegram(ctx context.Context, r Request, words string) Status {
+	message := telegramMessage{ChatID: r.Chat, Text: words}
 	if r.Chat[0] != '@' {
 		message.ChatID = json.Number(r.Chat)
 	}

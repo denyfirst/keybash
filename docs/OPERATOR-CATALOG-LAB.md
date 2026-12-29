@@ -64,9 +64,10 @@ networks using independently verified installation values before validation):
 ```
 
 A server with no DNS name, common on an office network, is approved by its
-address alone: `"hostname": "192.168.10.20"` with no `addresses` field. Nothing
-is resolved for it, so there is no name to rebind or poison, and the dial still
-passes the target's own policy and the protected networks. A second list beside
+address alone: `"hostname": "192.168.10.20"` with no `addresses` field. The dial
+passes the target's own policy and the protected networks. For a server with a
+name the listed addresses are dialed in their order; the name is what its
+certificate must hold and what people read, and is never looked up. A second list beside
 the address is refused rather than reconciled. The SSH host key remains the
 server's identity; the address is only where to reach it. An RDP entry in this
 file keeps a name, because both the import and the native worker check its
@@ -80,7 +81,7 @@ and custom translation ranges: the program cannot infer or prove completeness.
 Protected ranges override every target approval. Existing loopback, link-local,
 metadata, non-unicast and unsupported translation/tunnel exclusions stay in
 force. Each target receives a separate immutable policy containing only its
-own IP/port pairs; neither another target nor DNS can expand that authority.
+own IP/port pairs; no other target can expand that authority.
 RDP imports reuse the existing certificate name/purpose/key-strength and
 critical-extension checks. The validity period is not an import check: Windows
 renews its own certificate, and the approved one then expires. Such a target
@@ -130,7 +131,7 @@ The manager socket is validated on launch; HTTPS readiness alone does not
 prove a worker or remote server is available. Existing manager image/hash,
 namespace, descriptor and cancellation checks remain mandatory.
 
-Login, MFA and permission checks, the one-use lease, guarded DNS/TCP and
+Login, MFA and permission checks, the one-use lease, guarded TCP and
 logout/revocation remain unchanged. SIGINT/SIGTERM close the lab
 and shut down HTTPS; credentials/configuration contents are never logged.
 Use synthetic credentials until installation, recovery and independent review

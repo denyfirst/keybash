@@ -723,7 +723,8 @@ reach the internet, so a separate sender does it, bounded like the checker:
   It cannot read Keybash's data, keys, settings or backups, and the kernel
   refuses it the same addresses as the checker. It sends the one message
   the gateway hands it, answers how that ended, and exits. It reads at most
-  256 KiB from the mail server or Telegram.
+  256 KiB from the mail server or Telegram. The words and the link are its own:
+  the gateway says only what happened, how often and since when.
 - Mail goes only to port 465 or 587, over TLS that verifies for the mail
   server's name, from the first byte or after STARTTLS, and the password
   only over that TLS. Telegram messages go only to `api.telegram.org` on
@@ -738,6 +739,15 @@ and why it could not. To see it:
 
 ```sh
 journalctl -u keybash-alerts.service -u keybash-alerts.socket
+```
+
+The gateway sees these two sockets because it started after them. If either was
+not there yet when the gateway last started, start it and then the gateway again,
+which ends the open sessions:
+
+```sh
+sudo systemctl start keybash-updates.socket keybash-alerts.socket
+sudo systemctl restart keybash-gateway.service
 ```
 
 It needs DNS as the checker does, and direct connections to the mail

@@ -98,7 +98,7 @@ mutations (allow-all and deny-all syscall filters) must fail its public
 preflight.
 
 The gateway takes the identity from the target (`identityFor`, `boundTo`),
-dials the guarded NamedTarget once, with no other DNS lookup, and hands the
+dials the guarded NamedTarget, which looks up no name, and hands the
 manager only that TCP socket (`connectRDPManager`). The worker never chooses
 another host or port, and TLS is preserved end to end. Credentials
 travel once, in the proxy's setup frame on private pipes, never in command

@@ -424,7 +424,7 @@ func TestTestMessagesAreBoundedADay(t *testing.T) {
 	holdAlerts(f, false)
 	f.happened("backup-failed", map[string]string{"why": "space"})
 	f.deliver(alertGather)
-	if sent := sender.sent(); len(sent) != 22 || strings.Contains(sent[20].Text, "a test message") {
+	if sent := sender.sent(); len(sent) != 22 || strings.Contains(textOf(sent[20]), "a test message") {
 		t.Fatalf("%d sends after an alert, want one on each channel", len(sent)-20)
 	}
 	// A day after the first there is room for one, and for the next half a
@@ -580,15 +580,12 @@ func TestATestAlertGoesToTheChannelSetUp(t *testing.T) {
 		t.Fatalf("sent %d", len(sent))
 	}
 	const text = "Keybash (127.0.0.1): a test message from the Alerts page. Alerts will come here.\nOpen: https://127.0.0.1:8443/alerts"
-	if r := sent[0]; r.Channel != alerts.Telegram || r.Token != testToken || r.Chat != testChat || r.Text != text {
+	if r := sent[0]; r.Channel != alerts.Telegram || r.Token != testToken || r.Chat != testChat || textOf(r) != text {
 		t.Fatalf("the Telegram test: %+v", r)
 	}
 	if r := sent[1]; r.Channel != alerts.Mail || r.Host != "smtp.example.com" || r.Port != 587 || r.Username != "alerts" || r.Password != testPassword ||
-		r.From != "alerts@example.com" || !slices.Equal(r.To, []string{"ops@example.com", "second@example.com"}) || r.Subject != "Keybash (127.0.0.1): a test message" || r.Text != text {
+		r.From != "alerts@example.com" || !slices.Equal(r.To, []string{"ops@example.com", "second@example.com"}) || subjectOf(r) != "Keybash (127.0.0.1): a test message" || textOf(r) != text {
 		t.Fatalf("the mail test: %+v", r)
-	}
-	if strings.Contains(sent[0].Text, "alice") {
-		t.Fatal("a name reached the text")
 	}
 }
 
@@ -882,7 +879,7 @@ func TestTheGatewayHandsTheSenderItsRequest(t *testing.T) {
 	tested(t, f.l)
 	select {
 	case r := <-got:
-		if r.Token != testToken || r.Chat != testChat || !strings.HasPrefix(r.Text, "Keybash (127.0.0.1): a test message") {
+		if r.Token != testToken || r.Chat != testChat || !strings.HasPrefix(textOf(r), "Keybash (127.0.0.1): a test message") {
 			t.Fatalf("the sender got %+v", r)
 		}
 	case <-time.After(5 * time.Second):

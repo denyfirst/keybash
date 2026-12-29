@@ -113,11 +113,16 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	}
 	// The alert sender (ADR 0024), started by keybash-alerts.socket only:
 	// it sends one alert the gateway hands it, answers how that ended, and
-	// exits. It takes no options and reads no Keybash file. Two processors
+	// exits. Its one option is the address root gave this copy, which a
+	// message is named by and links to; it reads no Keybash file. Two processors
 	// and a memory goal keep it inside its unit's 16 tasks and 64 MiB on any
 	// machine.
 	if command == "send-alert" {
-		if len(args) != 1 {
+		if len(args) != 2 {
+			return refused
+		}
+		origin, ok := strings.CutPrefix(args[1], "--origin=")
+		if !ok || !alerts.Origin(origin) {
 			return refused
 		}
 		listener, e := alerts.Activated()
@@ -129,7 +134,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		debug.SetMemoryLimit(48 << 20)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return alerts.Serve(ctx, listener)
+		return alerts.Serve(ctx, listener, origin)
 	}
 	switch command {
 	case "init", "bootstrap-renew", "account-add", "account-recover", "serve-lab", "check-targets", "serve-ssh-lab", "serve-remote-lab", "backup", "restore", "key-export", "key-import", "check-tls", "check-sessions":

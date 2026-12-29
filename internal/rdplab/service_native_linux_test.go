@@ -272,6 +272,11 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 	for _, unit := range units[:3] {
 		run("/usr/bin/systemctl", "is-active", "--quiet", unit)
 	}
+	// Of /run the gateway has both managers' folders and nothing of the host's.
+	gateway := strings.TrimSpace(string(run("/usr/bin/systemctl", "show", "--property=MainPID", "--value", "keybash-gateway.service")))
+	if entries, e := os.ReadDir("/proc/" + gateway + "/root/run"); e != nil || len(entries) != 2 || entries[0].Name() != "keybash-manager" || entries[1].Name() != "keybash-rdp-manager" {
+		t.Fatalf("the gateway has in /run: %v, %v", entries, e)
+	}
 	// The gateway's account checks that sessions of both kinds start, as the
 	// installer does.
 	check := exec.CommandContext(ctx, "/usr/local/libexec/keybash/keybash", "check-sessions", "--ssh-manager=/run/keybash-manager/control.sock", "--rdp-manager=/run/keybash-rdp-manager/control.sock")

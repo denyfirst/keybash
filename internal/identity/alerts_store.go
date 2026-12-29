@@ -103,19 +103,19 @@ type alertRevisions struct{ settings, secrets, cursor uint64 }
 func (s alertSettings) any() bool { return s.Telegram != nil || s.Mail != nil }
 
 // alertSample stands in for a message when settings are checked: the
-// sender's checks of a channel's fields do not depend on the text.
-const alertSample = "Keybash"
+// sender's checks of a channel's fields do not depend on what it says.
+var alertSample = alerts.Message{About: alerts.AboutTest, At: 1}
 
-// request is the channel's request carrying text, with its secret. The
-// channel must be set up.
-func (c alertConfig) request(channel alerts.Channel, subject, text string) alerts.Request {
+// request is the channel's request for message, with its secret. The channel
+// must be set up.
+func (c alertConfig) request(channel alerts.Channel, message alerts.Message) alerts.Request {
 	switch {
 	case channel == alerts.Telegram && c.settings.Telegram != nil:
-		return alerts.Request{Channel: alerts.Telegram, Token: c.secrets.Token, Chat: c.settings.Telegram.Chat, Text: text}
+		return alerts.Request{Channel: alerts.Telegram, Token: c.secrets.Token, Chat: c.settings.Telegram.Chat, Message: message}
 	case channel == alerts.Mail && c.settings.Mail != nil:
 		m := c.settings.Mail
 		return alerts.Request{Channel: alerts.Mail, Host: m.Server, Port: m.Port, Username: m.Username, Password: c.secrets.Password,
-			From: m.From, To: slices.Clone(m.To), Subject: subject, Text: text}
+			From: m.From, To: slices.Clone(m.To), Message: message}
 	}
 	return alerts.Request{}
 }
@@ -139,10 +139,10 @@ func (c alertConfig) valid() bool {
 	if (c.settings.Telegram != nil) != (c.secrets.Token != "") || (c.settings.Mail != nil) != (c.secrets.Password != "") {
 		return false
 	}
-	if c.settings.Telegram != nil && c.request(alerts.Telegram, "", alertSample).Check() != nil {
+	if c.settings.Telegram != nil && c.request(alerts.Telegram, alertSample).Check() != nil {
 		return false
 	}
-	return c.settings.Mail == nil || c.request(alerts.Mail, alertSample, alertSample).Check() == nil
+	return c.settings.Mail == nil || c.request(alerts.Mail, alertSample).Check() == nil
 }
 
 // groupOn reports whether a group is on.

@@ -20,7 +20,7 @@ import (
 // sent when the server does not offer it. The certificate must verify for
 // the server's name. Only then does the username and password go, with
 // PLAIN, and the message after it.
-func (s *sender) mail(ctx context.Context, r Request) Status {
+func (s *sender) mail(ctx context.Context, r Request, subject, words string) Status {
 	raw, err := s.connect(ctx, r.Host, r.Port)
 	if err != nil {
 		return connectStatus(err)
@@ -96,7 +96,7 @@ func (s *sender) mail(ctx context.Context, r Request) Status {
 	if err != nil {
 		return replyStatus(err, Refused)
 	}
-	if _, err := w.Write(message(r, time.Now())); err != nil {
+	if _, err := w.Write(message(r, subject, words, time.Now())); err != nil {
 		return connectStatus(err)
 	}
 	if err := w.Close(); err != nil {
@@ -138,14 +138,14 @@ func hasWord(list, word string) bool {
 // message is r as a mail: bare addresses, the subject encoded, one header
 // per line and the recipients folded, the text quoted-printable. Check has
 // refused every value that could end a line, so no setting adds a header.
-func message(r Request, now time.Time) []byte {
+func message(r Request, subject, words string, now time.Time) []byte {
 	var id [16]byte
 	_, _ = rand.Read(id[:])
 	_, domain, _ := strings.Cut(r.From, "@")
 	var b bytes.Buffer
 	b.WriteString("From: " + r.From + "\r\n")
 	b.WriteString("To: " + strings.Join(r.To, ",\r\n ") + "\r\n")
-	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", r.Subject) + "\r\n")
+	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
 	b.WriteString("Date: " + now.Format(time.RFC1123Z) + "\r\n")
 	b.WriteString("Message-ID: <" + hex.EncodeToString(id[:]) + "@" + domain + ">\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
@@ -154,7 +154,7 @@ func message(r Request, now time.Time) []byte {
 	b.WriteString("Auto-Submitted: auto-generated\r\n")
 	b.WriteString("\r\n")
 	q := quotedprintable.NewWriter(&b)
-	_, _ = q.Write([]byte(r.Text))
+	_, _ = q.Write([]byte(words))
 	_ = q.Close()
 	b.WriteString("\r\n")
 	return b.Bytes()

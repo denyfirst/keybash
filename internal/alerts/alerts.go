@@ -10,8 +10,8 @@
 //
 //   - The sender (`keybash send-alert`, started by keybash-alerts.socket for
 //     each message) takes one request on that socket: one channel's settings,
-//     its secret and the text. It checks them again, sends, answers with one
-//     status byte and exits. It runs as a user of its own made for the run,
+//     its secret and what to say. It checks them again, writes the words,
+//     sends, answers with one status byte and exits. It runs as a user of its own made for the run,
 //     holds no Keybash data or key, and may reach only public addresses, on
 //     443 for Telegram and on 465 or 587 for mail, and the local resolver.
 //   - The gateway hands it the request (Send) and records the status.
@@ -21,8 +21,12 @@
 //
 // # What leaves the server
 //
-// Only what the request holds: fixed sentences, counts and times the gateway
-// wrote, and the link to the page. No status, error or record repeats what
+// The sentences this package holds, the counts and times the gateway gave
+// (Message), and a link to the page at the address root gave this copy of
+// Keybash. The gateway sends no words, so one that somebody took over can
+// neither write to people in Keybash's name nor put data into a text. What it
+// can still do is name a channel of its own: a mail server of somebody's sees
+// the username, password and addresses it is given. No status, error or record repeats what
 // Telegram or a mail server said, and none holds the bot token, which
 // Telegram takes in the address.
 package alerts
@@ -64,15 +68,14 @@ type Request struct {
 	Token, Chat string
 	// Mail: the server and its port, 465 (TLS from the first byte) or 587
 	// (STARTTLS); the username and password it signs in with; the sender
-	// address; one to ten recipients; and the subject.
+	// address; and one to ten recipients.
 	Host               string
 	Port               int
 	Username, Password string
 	From               string
 	To                 []string
-	Subject            string
-	// Text is the message, lines of fixed sentences.
-	Text string
+	// Message is what it says; the sender writes the words.
+	Message Message
 }
 
 // ErrInvalid refuses a request outside its bounds or its shape. It never
@@ -96,19 +99,19 @@ var (
 // channel does not take, a value no header or address may carry, or a size
 // over its bound.
 func (r Request) Check() error {
-	if !text(r.Text, MaxText, true) {
+	if !r.Message.check() {
 		return ErrInvalid
 	}
 	switch r.Channel {
 	case Telegram:
 		if !tokenForm.MatchString(r.Token) || !chatForm.MatchString(r.Chat) ||
-			r.Host != "" || r.Port != 0 || r.Username != "" || r.Password != "" || r.From != "" || r.To != nil || r.Subject != "" {
+			r.Host != "" || r.Port != 0 || r.Username != "" || r.Password != "" || r.From != "" || r.To != nil {
 			return ErrInvalid
 		}
 	case Mail:
 		if r.Token != "" || r.Chat != "" || !HostName(r.Host) || r.Port != 465 && r.Port != 587 ||
 			!text(r.Username, MaxSecret, false) || !text(r.Password, MaxSecret, false) ||
-			!Address(r.From) || !text(r.Subject, MaxSubject, false) || len(r.To) < 1 || len(r.To) > MaxRecipients {
+			!Address(r.From) || len(r.To) < 1 || len(r.To) > MaxRecipients {
 			return ErrInvalid
 		}
 		seen := map[string]bool{}

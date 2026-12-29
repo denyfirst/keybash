@@ -37,6 +37,7 @@ left before a release is at the end of this page and in `ROADMAP.md`.
   networks root set at install. The kernel denies every other address to its
   unit, even if the gateway is compromised. By default those are exactly the
   catalog's server addresses (`INSTALL.md`, `adr/0005-web-managed-servers.md`).
+  Of the host's own services it sees only Keybash's, and it looks up no name.
 
 **Accounts and sign-in**
 - A one-time bootstrap code for the first account; no default password.
@@ -163,7 +164,7 @@ left before a release is at the end of this page and in `ROADMAP.md`.
   A new install needs no server file: it names only the networks servers are
   in. A changed identity blocks every account on the server until an
   administrator accepts it (`SERVER-TRUST-LAB.md`, `INSTALL.md`).
-- Dials go to the pinned addresses only, with DNS answers checked and
+- Dials go to the pinned addresses only, with no name looked up, and
   metadata, loopback and protected networks refused.
 
 **In the browser**

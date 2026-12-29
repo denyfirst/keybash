@@ -287,11 +287,20 @@ hosts=10.44.0.8/32
 test -z "${runtime}" || hosts=10.44.0.8/32,10.44.0.9/32
 bounded() {
   grep -qx 'IPAddressDeny=0.0.0.0/0 ::/0' /etc/systemd/system/keybash-gateway.service &&
-    grep -qx "IPAddressAllow=127.0.0.0/8 ::1/128 $(printf '%s' "$1" | tr ',' ' ')" /etc/systemd/system/keybash-gateway.service &&
+    grep -qx "IPAddressAllow=127.0.0.1/32 ::1/128 $(printf '%s' "$1" | tr ',' ' ')" /etc/systemd/system/keybash-gateway.service &&
     grep -q -- " --target-networks=$1\$" /etc/systemd/system/keybash-gateway.service &&
     systemctl show --property=IPAddressAllow keybash-gateway.service | grep -qF "$(printf '%s' "$1" | cut -d , -f 1 | cut -d / -f 1)"
 }
 bounded "${hosts}" || { echo 'the install has no network boundary' >&2; exit 1; }
+# Of the host's /run the running gateway has only the folders of what it asks:
+# not D-Bus, not the resolver's, not snapd's.
+sees_only_its_own() {
+  managers='keybash-manager'
+  test -z "${runtime}" || managers='keybash-manager keybash-rdp-manager'
+  saw="$(sudo -n ls "/proc/$(systemctl show --property=MainPID --value keybash-gateway.service)/root/run" | tr '\n' ' ')"
+  test "${saw}" = "keybash-alerts ${managers} keybash-updates " || { echo "$1: the gateway has in /run: ${saw}" >&2; exit 1; }
+}
+sees_only_its_own 'the install'
 echo 'Installed service runs, serves verified HTTPS and accepted the printed bootstrap code'
 
 # Keybash takes a new certificate from its two files while it runs (ADR 0037).
@@ -379,8 +388,8 @@ echo 'The update checker answers the gateway, from GitHub, and refuses another a
 ask_sender() {
   sudo -n setpriv --reuid="$1" --regid="$1" --clear-groups --reset-env -- python3 -I -c '
 import socket, struct
-fields = [b"1:" + b"A" * 35, b"-1001", b"Keybash install lab: a token Telegram never issued."]
-request = b"keybash-alert 1\nT" + bytes([len(fields)]) + b"".join(struct.pack(">H", len(f)) + f for f in fields)
+fields = [b"1:" + b"A" * 35, b"-1001", b"T 1 0"]
+request = b"keybash-alert 2\nT" + bytes([len(fields)]) + b"".join(struct.pack(">H", len(f)) + f for f in fields)
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(45)
 try:
@@ -554,11 +563,12 @@ echo 'Upgrade pinned the new worker, kept the account and left a root-only backu
 # server. --target-networks names others, and later upgrades keep them; it is
 # refused before any change when it leaves a server out.
 bounded "${hosts}" || { echo 'the upgrade lost the network boundary' >&2; exit 1; }
-sudo -n sed -i -e '/^IPAddressDeny=/d' -e '/^IPAddressAllow=/d' -e 's| --target-networks=[^ ]*$||' /etc/systemd/system/keybash-gateway.service
+sudo -n sed -i -e '/^IPAddressDeny=/d' -e '/^IPAddressAllow=/d' -e '/^TemporaryFileSystem=/d' -e '/^BindReadOnlyPaths=/d' -e 's| --target-networks=[^ ]*$||' /etc/systemd/system/keybash-gateway.service
 sudo -n systemctl daemon-reload
 if grep -q 'IPAddress\|--target-networks' /etc/systemd/system/keybash-gateway.service; then echo 'the older unit was not reconstructed' >&2; exit 1; fi
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 bounded "${hosts}" || { echo 'an install from before the boundary did not get one' >&2; exit 1; }
+sees_only_its_own 'an install from before the boundary, upgraded'
 refused_upgrade server-outside-networks scripts/upgrade.sh --stage="${stage_b}" --target-networks=10.45.0.0/24
 next_upgrade
 sudo -n sh scripts/upgrade.sh --stage="${stage_b}" --target-networks=10.44.0.0/24 >"${work}/upgrade.out" 2>"${work}/upgrade.err" ||
@@ -703,6 +713,7 @@ echo 'A full disk stops an upgrade while Keybash runs, and leaves nothing behind
 no_checker() {
   sudo -n systemctl disable --now keybash-updates.socket 2>/dev/null
   sudo -n rm -f /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-updates.service
+  sudo -n rm -rf /run/keybash-updates
   sudo -n systemctl daemon-reload
 }
 checker_absent() {
@@ -714,6 +725,7 @@ broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade of an install with
 checker_absent || { echo 'a failed upgrade left the update checker behind' >&2; exit 1; }
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 checker_works || checker_failed 'an upgrade did not add a working update checker'
+sees_only_its_own 'an upgrade that adds the update checker'
 sudo -n rm -f /etc/systemd/system/keybash-updates.service
 sudo -n systemctl daemon-reload
 refused_upgrade half-a-checker scripts/upgrade.sh --stage="${stage_b}"
@@ -731,6 +743,7 @@ echo 'An upgrade adds the update checker to an install without it, a failed one 
 no_sender() {
   sudo -n systemctl disable --now keybash-alerts.socket 2>/dev/null
   sudo -n rm -f /etc/systemd/system/keybash-alerts.socket /etc/systemd/system/keybash-alerts.service
+  sudo -n rm -rf /run/keybash-alerts
   sudo -n systemctl daemon-reload
 }
 sender_absent() {
@@ -749,6 +762,7 @@ checker_absent && sender_absent || { echo 'a failed upgrade left the checker or 
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 checker_works || checker_failed 'an upgrade that adds both did not add a working update checker'
 sender_works || sender_failed 'an upgrade that adds both did not add a working alert sender'
+sees_only_its_own 'an upgrade that adds both'
 sudo -n systemctl disable --now keybash-alerts.socket 2>/dev/null
 sudo -n rm -f /etc/systemd/system/keybash-alerts.socket
 sudo -n systemctl daemon-reload

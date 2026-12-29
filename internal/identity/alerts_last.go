@@ -60,18 +60,11 @@ func (l *Lab) lastWordLocked(channel string, was alertConfig, off bool) {
 		return
 	}
 	now := l.now()
-	subject, text := l.lastWordText(off, now)
-	w.waiting = append(w.waiting, &lastWord{channel: channel, request: was.request(alertChannels[channel], subject, text), due: now})
-}
-
-// lastWordText is the subject and text of a last word.
-func (l *Lab) lastWordText(off bool, now time.Time) (string, string) {
-	head, about := l.alertHead(), "where alerts go was changed"
+	message := alerts.Message{About: alerts.AboutMoved, At: now.Unix()}
 	if off {
-		about = "alerts were turned off here"
+		message.About = alerts.AboutOff
 	}
-	return alertSubject(head, about), head + ": " + about + ". At " + alertTime(now, now) +
-		". This is the last message with the settings as they were: what was not sent yet is only in Activity.\nOpen: " + l.origin + "/activity"
+	w.waiting = append(w.waiting, &lastWord{channel: channel, request: was.request(alertChannels[channel], message), due: now})
 }
 
 // lastWordsDueLocked sends the oldest last word that is due, one at a time.

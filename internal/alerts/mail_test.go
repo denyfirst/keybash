@@ -48,7 +48,7 @@ func TestMailGoesOnlyOverVerifiedTLS(t *testing.T) {
 			t.Fatalf("%d: %v", port, err)
 		}
 		body, err := io.ReadAll(quotedprintable.NewReader(m.Body))
-		if err != nil || strings.TrimSuffix(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") != r.Text {
+		if err != nil || strings.TrimSuffix(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") != wordsOf(r) {
 			t.Errorf("%d: body %q %v", port, body, err)
 		}
 		if got := route.dialled(); !slices.Equal(got, []string{mailHost + ":" + map[int]string{465: "465", 587: "587"}[port]}) {
@@ -143,7 +143,7 @@ func TestTheSenderReachesOnlyPublicAddresses(t *testing.T) {
 	r.Host = "localhost"
 	for _, port := range []int{465, 587} {
 		r.Port = port
-		if got := production.mail(context.Background(), r); got != NotPublic {
+		if got := production.mail(context.Background(), r, "", ""); got != NotPublic {
 			t.Errorf("localhost:%d: %c", port, got)
 		}
 	}
