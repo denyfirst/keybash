@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -72,9 +71,13 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		assets := map[string]string{"/login": "auth-login.html", "/auth.mjs": "auth.mjs", "/page-key.mjs": "page-key.mjs", "/away.mjs": "away.mjs", "/auth.css": "auth.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
+		if r.URL.Path == "/login" {
+			servePage(w, "auth-login.html")
+			return
+		}
+		assets := map[string]string{"/auth.mjs": "auth.mjs", "/page-key.mjs": "page-key.mjs", "/away.mjs": "away.mjs", "/auth.css": "auth.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
 		if name := assets[r.URL.Path]; name != "" {
-			serveAsset(w, name)
+			sendAsset(w, r, name)
 			return
 		}
 	}
@@ -112,7 +115,7 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.mu.Unlock()
 	switch {
 	case r.URL.Path == "/" && r.Method == http.MethodGet:
-		serveAsset(w, "auth-workspace.html")
+		servePage(w, "auth-workspace.html")
 	case r.URL.Path == "/api/session" && r.Method == http.MethodGet:
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(struct {
@@ -176,23 +179,13 @@ func requestToken(r *http.Request) string {
 	}
 	return raw
 }
-func serveAsset(w http.ResponseWriter, name string) {
+func servePage(w http.ResponseWriter, name string) {
 	data, err := web.Assets.ReadFile(name)
 	if err != nil {
 		refuse(w, http.StatusInternalServerError)
 		return
 	}
-	typeName := "text/html; charset=utf-8"
-	switch {
-	case strings.HasSuffix(name, ".mjs"):
-		typeName = "text/javascript; charset=utf-8"
-	case strings.HasSuffix(name, ".css"):
-		typeName = "text/css; charset=utf-8"
-	case strings.HasSuffix(name, ".woff2"):
-		typeName = "font/woff2"
-	}
-	w.Header().Set("Content-Type", typeName)
-	_, _ = w.Write(data)
+	sendPage(w, data, http.StatusOK)
 }
 
 // Reject invalid UTF-8 and lone JSON surrogate escapes before encoding/json can

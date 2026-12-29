@@ -80,11 +80,6 @@ func (l *Lab) remoteAsset(w http.ResponseWriter, r *http.Request, s *session) bo
 	if file == "" {
 		return false
 	}
-	data, e := web.Assets.ReadFile(file)
-	if e != nil {
-		refuse(w, 503)
-		return true
-	}
 	scripts := "'self'"
 	if protocol == "rdp" {
 		// The desktop page runs IronRDP's WebAssembly, which needs this to
@@ -97,41 +92,37 @@ func (l *Lab) remoteAsset(w http.ResponseWriter, r *http.Request, s *session) bo
 	if protocol != "ssh" && protocol != "rdp" {
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(self)")
 	}
-	mime := "text/javascript; charset=utf-8"
-	if strings.HasSuffix(file, ".css") {
-		mime = "text/css; charset=utf-8"
+	if protocol == "" {
+		sendAsset(w, r, file)
+		return true
 	}
-	if strings.HasSuffix(file, ".wasm") {
-		// The type browsers compile WebAssembly from as it streams in.
-		mime = "application/wasm"
+	data, e := web.Assets.ReadFile(file)
+	if e != nil {
+		refuse(w, 503)
+		return true
 	}
-	if strings.HasSuffix(file, ".html") {
-		mime = "text/html; charset=utf-8"
-		// Mark the body tag whatever else it carries. A page that cannot be
-		// marked would fall back to the lab login, so it is refused instead.
-		mark := `<body data-owned-remote="` + html.EscapeString(protocol) + `" data-account="` + html.EscapeString(account) + `"`
-		// A desktop opens with the account's chosen picture, one fixed word, and
-		// its zoom, a terminal with its chosen text size, each one of the fixed
-		// steps, and every session page in the account's chosen scheme.
-		look := l.store.preferencesOf(s.owner)
-		if picture := look.Picture; protocol == "rdp" && (picture == "smooth" || picture == "sharp") {
-			mark += ` data-picture="` + picture + `"`
-		}
-		if zoom, ok := stepInput(look.Zoom, desktopZooms); protocol == "rdp" && ok && zoom != "" {
-			mark += ` data-zoom="` + zoom + `"`
-		}
-		if text, ok := stepInput(look.Text, textSizes); protocol == "ssh" && ok && text != "" {
-			mark += ` data-text="` + text + `"`
-		}
-		marked := bytes.Replace(data, []byte("<body"), []byte(mark), 1)
-		themed, ok := withLook(marked, look.Theme)
-		if bytes.Equal(marked, data) || !ok {
-			refuse(w, 503)
-			return true
-		}
-		data = themed
+	// Mark the body tag whatever else it carries. A page that cannot be
+	// marked would fall back to the lab login, so it is refused instead.
+	mark := `<body data-owned-remote="` + html.EscapeString(protocol) + `" data-account="` + html.EscapeString(account) + `"`
+	// A desktop opens with the account's chosen picture, one fixed word, and
+	// its zoom, a terminal with its chosen text size, each one of the fixed
+	// steps, and every session page in the account's chosen scheme.
+	look := l.store.preferencesOf(s.owner)
+	if picture := look.Picture; protocol == "rdp" && (picture == "smooth" || picture == "sharp") {
+		mark += ` data-picture="` + picture + `"`
 	}
-	w.Header().Set("Content-Type", mime)
-	_, _ = w.Write(data)
+	if zoom, ok := stepInput(look.Zoom, desktopZooms); protocol == "rdp" && ok && zoom != "" {
+		mark += ` data-zoom="` + zoom + `"`
+	}
+	if text, ok := stepInput(look.Text, textSizes); protocol == "ssh" && ok && text != "" {
+		mark += ` data-text="` + text + `"`
+	}
+	marked := bytes.Replace(data, []byte("<body"), []byte(mark), 1)
+	themed, ok := withLook(marked, look.Theme)
+	if bytes.Equal(marked, data) || !ok {
+		refuse(w, 503)
+		return true
+	}
+	sendPage(w, themed, http.StatusOK)
 	return true
 }
