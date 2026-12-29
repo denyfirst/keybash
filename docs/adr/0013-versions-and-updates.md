@@ -212,7 +212,8 @@ decision, with its own ADR.
   built from source keeps its two steps (pull and build, then `upgrade.sh`),
   and the page shows them first for it.
 - **What `upgrade.sh` adds.** It keeps the previous version and puts it back
-  if the new one does not start, as now.
+  if the new one does not start, as now. Since ADR 0038 it runs as a unit of its
+  own, and one that was cut off is taken back by the next.
 - **One button.** A root helper that installs only a newer release signed with
   this key would let the page update Keybash itself. That is a later decision,
   with its own ADR.

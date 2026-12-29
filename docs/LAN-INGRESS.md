@@ -42,6 +42,11 @@ keybash serve-remote-lab ... \
   has ended, or is not valid yet, is served all the same, for browsers to judge
   (ADR 0037).
 
+The address must be one this host has when Keybash is installed. Later it may
+come after the gateway: a machine that is up before its network, as after a
+power cut, starts the gateway all the same, and it answers once the address is
+there (ADR 0038).
+
 ## What is enforced
 
 - **Before TLS.** The listener closes any connection from outside the listed
@@ -167,7 +172,9 @@ beside the gate, are counted by their own connection as before.
 `TestPeopleBehindTheNamedGateCountApart`, `TestOnePersonCannotFillTheNamedGate`,
 `TestKeybashBehindAnOrdinaryGate`,
 `TestExposureNeedsNetworksAndASpecificAddress`,
-`TestTheGatewayStartsOnlyWithACertificateForItsAddress` and
+`TestTheGatewayStartsOnlyWithACertificateForItsAddress`,
+`TestTheGatewayListensBeforeItsAddressIsThere`,
+`TestTheGatewayAnswersOnceItsAddressIsThere` and
 `TestExposedListenerAdmitsOnlyItsNetworks`. `TestBrowserPasskeys` and
 `TestBrowserFilesPage` open `https://keybash.test`, with no port, in a real
 browser, and `scripts/install-lab.sh` installs behind a gate and upgrades it.

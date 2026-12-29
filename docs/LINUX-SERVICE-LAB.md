@@ -48,7 +48,7 @@ explicit dedicated identity. A partial/invalid pair or gateway collision refuses
 
 The generated units expect the following layout. `scripts/install.sh` makes it,
 `upgrade.sh` replaces the programs and puts them back if the new ones do not
-start, and `uninstall.sh` takes it away but for the data (`INSTALL.md`).
+start (ADR 0038), and `uninstall.sh` takes it away but for the data (`INSTALL.md`).
 
 | Path | Authority and contents |
 |---|---|
@@ -102,7 +102,8 @@ Manager stop/loss stops the bound gateway. Control-group shutdown includes all
 descendants; existing manager parent-death and owned-process cancellation remain,
 and each manager ends what an ended Bubblewrap leaves (`SSH-MANAGER-LAB.md`).
 There is no automatic restart loop. Recovery/restart is an explicit operator
-operation. The listener is TLS 1.3 on **127.0.0.1:8443**, with every Host, Origin,
+operation. A gateway that starts before its address is there needs none: it
+answers once the address comes (ADR 0038). The listener is TLS 1.3 on **127.0.0.1:8443**, with every Host, Origin,
 MFA and permission check, unless the plan names an address and the networks it
 admits (`LAN-INGRESS.md`). A gate in front of it is named with `--gate` (ADR
 0029); an unnamed one is only another client.

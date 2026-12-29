@@ -8,6 +8,8 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 test "$#" = 0 || { echo 'usage: uninstall.sh (no options)' >&2; exit 1; }
 test "$(id -u)" = 0 || { echo 'uninstall refused: run as root' >&2; exit 1; }
+test "$(systemctl show -p ActiveState --value keybash-upgrade.service)" = inactive ||
+  { echo 'uninstall refused: an upgrade is running (journalctl -u keybash-upgrade)' >&2; exit 1; }
 units='keybash-gateway.service keybash-rdp-manager.service keybash-ssh-manager.service keybash-updates.socket keybash-updates.service keybash-alerts.socket keybash-alerts.service'
 for unit in ${units}; do
   if test -e "/etc/systemd/system/${unit}"; then
@@ -16,10 +18,11 @@ for unit in ${units}; do
 done
 systemctl stop keybash.slice 2>/dev/null || true
 for unit in ${units} keybash.slice; do
-  rm -f -- "/etc/systemd/system/${unit}"
+  # .new and .old: what an upgrade that was cut off may have left.
+  rm -f -- "/etc/systemd/system/${unit}" "/etc/systemd/system/${unit}.new" "/etc/systemd/system/${unit}.old"
 done
 rm -f -- /etc/sysusers.d/keybash.conf
-rm -rf -- /usr/local/libexec/keybash /usr/local/lib/keybash /run/keybash-updates /run/keybash-alerts /run/systemd/system.control/keybash.slice.d
+rm -rf -- /usr/local/libexec/keybash /usr/local/libexec/keybash.new /usr/local/libexec/keybash.old /usr/local/lib/keybash /run/keybash-updates /run/keybash-alerts /run/systemd/system.control/keybash.slice.d
 systemctl daemon-reload
 for unit in ${units}; do systemctl reset-failed "${unit}" 2>/dev/null || true; done
 printf '%s\n' 'Keybash programs and units are removed. Kept, until you delete them yourself:' \

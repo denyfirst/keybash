@@ -917,7 +917,9 @@ press **Check now**, or once a day if you turn on **Check daily**.
 Updating stops Keybash for a moment, so open sessions close. Settings, people,
 servers and their accounts stay. The previous version is copied to
 `/var/backups/keybash` first and put back by itself if the new one does not
-start. The page names the version this copy runs: a release's name, or
+start. The update goes on when the terminal you started it from closes, even one
+opened in Keybash. If the Keybash server itself went down during an update, run
+the same command again. The page names the version this copy runs: a release's name, or
 "Built from source".
 
 - **From a signed release** (the default for a copy that runs one): two
