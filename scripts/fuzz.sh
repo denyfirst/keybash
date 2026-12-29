@@ -29,7 +29,9 @@ while read -r package target; do
   status=0
   # A count of inputs, not a time, avoids Go #75804's cancellation race. Go
   # takes its own -timeout off a target that fuzzes, so this one stops a hang.
-  timeout --kill-after=30s 15m go test "./${package}" -run='^$' -fuzz="^${target}\$" -fuzztime="${inputs}x" </dev/null >"${log}" 2>&1 || status=$?
+  # An input that reaches something new is shortened for up to a minute unless
+  # that has a count too: every worker did only that for most of 15 minutes.
+  timeout --kill-after=30s 15m go test "./${package}" -run='^$' -fuzz="^${target}\$" -fuzztime="${inputs}x" -fuzzminimizetime=1000x </dev/null >"${log}" 2>&1 || status=$?
   cat "${log}"
   test "${status}" -eq 0 || { echo "${target} failed, or ran for 15 minutes: ${status}" >&2; exit 1; }
   # Go passes a target it does not find, so the inputs are read back.
