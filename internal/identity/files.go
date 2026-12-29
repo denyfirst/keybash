@@ -227,4 +227,5 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}
 	why = string(terminalweb.FilesRelay(ctx, socket, stream, mode, activity, record))
+	record.close()
 }

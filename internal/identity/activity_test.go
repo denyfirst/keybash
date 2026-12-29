@@ -62,7 +62,7 @@ func TestActivityChainsAcrossBlocksAndReadsBack(t *testing.T) {
 		}
 	}
 	var blocks int
-	_ = s.view(func(tx *bolt.Tx) error { blocks = tx.Bucket(activityBucket).Stats().KeyN; return nil })
+	_ = s.view(func(tx *bolt.Tx) error { blocks = tx.Bucket(recordMain.bucket).Stats().KeyN; return nil })
 	if blocks < 2 {
 		t.Fatalf("300 entries made %d block(s)", blocks)
 	}
@@ -191,7 +191,7 @@ func TestActivityShowsWhereItWasChanged(t *testing.T) {
 				}
 				if i == 398 {
 					_ = s.view(func(tx *bolt.Tx) error {
-						_, v := tx.Bucket(activityBucket).Cursor().Last()
+						_, v := tx.Bucket(recordMain.bucket).Cursor().Last()
 						old = append([]byte(nil), v...)
 						return nil
 					})
@@ -200,7 +200,7 @@ func TestActivityShowsWhereItWasChanged(t *testing.T) {
 			if c := check(t, s); c.Broken {
 				t.Fatal("broken before the change")
 			}
-			if s.db.Update(func(tx *bolt.Tx) error { change(t, tx.Bucket(activityBucket), old); return nil }) != nil {
+			if s.db.Update(func(tx *bolt.Tx) error { change(t, tx.Bucket(recordMain.bucket), old); return nil }) != nil {
 				t.Fatal("the change failed")
 			}
 			if c := check(t, s); !c.Broken {
@@ -219,13 +219,13 @@ func TestActivityShowsWhereItWasChanged(t *testing.T) {
 			}
 		}
 		if s.update(func(tx *bolt.Tx) error {
-			b := tx.Bucket(activityBucket)
-			block, revision, e := s.readBlock(b, 1)
+			b := tx.Bucket(recordMain.bucket)
+			block, revision, e := s.readBlock(b, recordMain, 1)
 			if e != nil {
 				return e
 			}
 			block.Entries[3].Detail = map[string]string{"factor": "recovery"}
-			return s.writeBlock(tx, b, 1, revision+1, block)
+			return s.writeBlock(tx, b, recordMain, 1, revision+1, block)
 		}) != nil {
 			t.Fatal("the rewrite failed")
 		}
@@ -257,16 +257,14 @@ func TestActivityTrimsByAgeAndSize(t *testing.T) {
 		t.Fatalf("the chain broke when old entries left: %+v", c)
 	}
 
-	saved := activityMaxBlocks
-	activityMaxBlocks = 2
-	defer func() { activityMaxBlocks = saved }()
+	lowerBlocks(t, recordMain, 2)
 	for range 600 {
-		if s.record(now, activityEntry{Kind: "signed-in", Actor: alice, Detail: map[string]string{"factor": "phone"}}) != nil {
+		if s.record(now, activityEntry{Kind: "signed-out", Actor: alice, Detail: map[string]string{"why": "signed-out"}}) != nil {
 			t.Fatal("entry refused")
 		}
 	}
 	var blocks int
-	_ = s.view(func(tx *bolt.Tx) error { blocks = tx.Bucket(activityBucket).Stats().KeyN; return nil })
+	_ = s.view(func(tx *bolt.Tx) error { blocks = tx.Bucket(recordMain.bucket).Stats().KeyN; return nil })
 	if blocks > 3 {
 		t.Fatalf("the record holds %d blocks over its limit", blocks)
 	}
@@ -275,7 +273,7 @@ func TestActivityTrimsByAgeAndSize(t *testing.T) {
 	}
 	var first uint64
 	_ = s.view(func(tx *bolt.Tx) error {
-		k, _ := tx.Bucket(activityBucket).Cursor().First()
+		k, _ := tx.Bucket(recordMain.bucket).Cursor().First()
 		first = binary.BigEndian.Uint64(k)
 		return nil
 	})

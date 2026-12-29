@@ -350,60 +350,36 @@ func (s *Store) moveAlertCursor(to uint64) error {
 }
 
 // activityAfter returns up to limit entries numbered after after, oldest
-// first, and whether more follow. A block that does not read is passed over,
-// as the Activity page passes it.
-func (s *Store) activityAfter(after uint64, limit int) ([]activityEntry, bool, error) {
-	var out []activityEntry
-	more := false
-	e := s.view(func(tx *bolt.Tx) error {
+// first, whether more follow, and whether some left the record before they
+// could be read here. A block that does not read is passed over, as the
+// Activity page passes it.
+func (s *Store) activityAfter(after uint64, limit int) (out []activityEntry, more, missed bool, e error) {
+	e = s.view(func(tx *bolt.Tx) error {
 		head, e := s.activityHead(tx)
-		b := tx.Bucket(activityBucket)
-		if e != nil || b == nil || head <= after {
+		if e != nil || head <= after {
 			return e
 		}
-		c := b.Cursor()
-		var k []byte
-		if n, found := s.blockFor(b, after+1); found {
-			k, _ = c.Seek(blockKey(n))
-		} else {
-			// A block that does not read: walk back to the block that holds
-			// the first entry wanted, then forward from it.
-			for k, _ = c.Last(); k != nil; k, _ = c.Prev() {
-				if block, _, err := s.readBlock(b, binary.BigEndian.Uint64(k)); err == nil && block.First <= after+1 {
-					break
-				}
-			}
-			if k == nil {
-				k, _ = c.First()
-			}
+		if missed, e = s.activityLeft(tx, after); e != nil {
+			return e
 		}
-		for ; k != nil; k, _ = c.Next() {
-			block, _, err := s.readBlock(b, binary.BigEndian.Uint64(k))
-			if err != nil {
-				continue
+		for entry := range s.activityFrom(tx, after+1, false) {
+			if len(out) == limit {
+				more = true
+				return nil
 			}
-			for _, entry := range block.Entries {
-				if entry.Seq <= after {
-					continue
-				}
-				if len(out) == limit {
-					more = true
-					return nil
-				}
-				entry.MAC = nil
-				out = append(out, entry)
-			}
+			entry.MAC = nil
+			out = append(out, entry)
 		}
 		return nil
 	})
-	return out, more, e
+	return out, more, missed, e
 }
 
-// blockFor finds, by halving, the block that holds entry seq: the last whose
-// first entry is at or before it, or the first block when none is. Blocks
-// are numbered one after another. It reports false when a block it looks at
-// does not read.
-func (s *Store) blockFor(b *bolt.Bucket, seq uint64) (uint64, bool) {
+// blockFor finds, by halving, the block of a part that holds entry seq, or
+// would: the last whose first entry is at or before it, or the first block
+// when none is. Blocks are numbered one after another. It reports false when
+// a block it looks at does not read.
+func (s *Store) blockFor(b *bolt.Bucket, part *activityPart, seq uint64) (uint64, bool) {
 	c := b.Cursor()
 	first, _ := c.First()
 	last, _ := c.Last()
@@ -413,7 +389,7 @@ func (s *Store) blockFor(b *bolt.Bucket, seq uint64) (uint64, bool) {
 	lo, hi := binary.BigEndian.Uint64(first), binary.BigEndian.Uint64(last)
 	for lo < hi {
 		mid := lo + (hi-lo+1)/2
-		block, _, e := s.readBlock(b, mid)
+		block, _, e := s.readBlock(b, part, mid)
 		if e != nil {
 			return 0, false
 		}

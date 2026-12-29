@@ -273,7 +273,7 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
   quotes, comments, routes or address literals; the domain lower case. The
   gateway lowers it before it saves.
 - **Text:** valid UTF-8 without control characters, line breaks only in the
-  text. At most 3500 bytes, under Telegram's 4096 characters, so a message
+  text. At most 4000 bytes, under Telegram's 4096 characters, so a message
   is never cut. Subjects at most 200 bytes, encoded; usernames and
   passwords at most 256.
 - **Telegram:** a chat by number (negative for groups and channels) or a
@@ -516,6 +516,9 @@ on every channel set up.
   | someone became an administrator | Security | `person-invited` or `role-changed` with role `admin` | Activity |
   | an account was recovered on the server's console | Security | `console-account-recovered` | Activity |
   | a backup was restored | Security | `restored` | Activity |
+  | one person did more than Activity keeps of one person (since 29 December, ADR 0012) | Security | `record-limit` | Activity |
+  | Activity is full, and entries less than 30 days old are leaving it (since 29 December, ADR 0012) | Security | `record-trimmed` with `young` | Activity |
+  | entries left Activity before they were read for alerts (since 29 December) | Security | none: seen from the first entry's number | Activity |
   | a request for access waits for an answer | Requests | `access-requested` | Requests |
   | a backup failed | Health | `backup-failed` | Backups |
   | a release list did not verify with the release key | Health | `release-unverified` | Installation |
@@ -559,7 +562,7 @@ on every channel set up.
 
   Several kinds are a count, then a line each, with one link per page,
   kinds of one page together. Every kind at once, with the longest name a
-  host can have, stay under the sender's 3500 bytes. A mail subject that
+  host can have, stay under the sender's 4000 bytes. A mail subject that
   the copy's name would make longer than 200 bytes says "Keybash:" alone;
   so does the test message's.
 - **Bounded:** at most 30 messages are tried in an hour, counted from the

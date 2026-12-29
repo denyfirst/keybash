@@ -208,7 +208,7 @@ func TestActivitySessionsAreRecordedFirst(t *testing.T) {
 func TestActivityGoesOnPastADamagedBlock(t *testing.T) {
 	f := filesFixture(t)
 	if f.store.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(activityBucket)
+		b := tx.Bucket(recordMain.bucket)
 		last, _ := b.Cursor().Last()
 		return b.Put(last, []byte(`{"Version":1}`))
 	}) != nil {

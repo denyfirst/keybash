@@ -366,11 +366,29 @@ func TestBrowserFilesPage(t *testing.T) {
 			mode := "download"
 			switch r.URL.Path {
 			case "/__fixture/unanswered":
-				// A delete whose answer never came, as a start records it.
-				if store.record(time.Now(), activityEntry{Kind: "file-deleted", Actor: alice.ID, Server: catalog.ID, Account: account,
-					Detail: map[string]string{"path": "/srv/deploy/gone.txt", "outcome": string(terminalweb.FileUnknown)}}) != nil {
-					w.WriteHeader(409)
-					return
+				// A delete whose answer never came, as a start records it; and
+				// what is written once a person's share of the record is full,
+				// and when old entries leave.
+				for _, e := range []activityEntry{
+					{Kind: "file-deleted", Detail: map[string]string{"path": "/srv/deploy/gone.txt", "outcome": string(terminalweb.FileUnknown)}},
+					{Kind: "files-not-listed", Detail: map[string]string{"count": "12", "downloads": "1", "uploads": "7", "failed": "2", "size": "1536"}},
+					{Kind: "files-not-listed", Detail: map[string]string{"count": "1"}},
+					{Kind: "commands-not-shown", Detail: map[string]string{"count": "40", "why": "too-many"}},
+					{Kind: "record-limit", Detail: map[string]string{"of": "work"}},
+					{Kind: "record-limit", Detail: map[string]string{"of": "changes"}},
+					{Kind: "record-trimmed", Detail: map[string]string{"count": "90", "until": "1767225600", "of": "refused"}},
+					{Kind: "record-trimmed", Detail: map[string]string{"count": "95", "until": "1767225600", "of": "work", "young": "yes"}},
+				} {
+					if e.Kind != "record-trimmed" {
+						e.Actor = alice.ID
+					}
+					if strings.HasPrefix(e.Kind, "file") || strings.HasPrefix(e.Kind, "commands") {
+						e.Server, e.Account = catalog.ID, account
+					}
+					if store.record(time.Now(), e) != nil {
+						w.WriteHeader(409)
+						return
+					}
 				}
 				_, _ = w.Write([]byte("{}"))
 				return

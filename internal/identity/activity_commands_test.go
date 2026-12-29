@@ -102,22 +102,21 @@ func TestActivityRecordsCommandLines(t *testing.T) {
 	}
 }
 
-// Past a person's budget, lines are counted instead of written one by one,
-// and the count is recorded when the session ends.
-func TestActivityCountsLinesPastTheBudget(t *testing.T) {
+// Past a person's room, lines are counted instead of written one by one, and
+// the count is recorded when the session ends.
+func TestActivityCountsLinesPastTheirRoom(t *testing.T) {
 	f := filesFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	term := f.openTerminal(ctx)
 	bob := mustLookup(t, f.store, "bob").ID
-	f.l.mu.Lock()
-	f.l.commands = map[string]*commandBudget{bob: {left: 1, at: f.now}}
-	f.l.mu.Unlock()
-	term.typ(ctx, "ls", "\r", "pwd", "\r", "id", "\r")
+	term.typ(ctx, "ls", "\r")
+	leaveRoom(t, f.store, bob, recordWork, 100, f.now)
+	term.typ(ctx, "pwd", "\r", "id", "\r")
 	_ = term.conn.Close(websocket.StatusNormalClosure, "")
 	counted := f.waitFor("commands-not-shown")
 	lines := readActivityPage(t, f.alice, "commands").Entries
-	if len(lines) != 2 || lines[1].Detail["line"] != "ls" || counted.Detail["count"] != "2" || counted.Detail["why"] != "too-fast" {
+	if len(lines) != 2 || lines[1].Detail["line"] != "ls" || counted.Detail["count"] != "2" || counted.Detail["why"] != "too-many" {
 		t.Fatalf("recorded %+v", lines)
 	}
 }

@@ -55,6 +55,9 @@ var alertKinds = []alertKind{
 	{"new-admin", "security", "someone became an administrator", "/activity"},
 	{"console", "security", "an account was recovered on the server's console", "/activity"},
 	{"restored", "security", "a backup was restored", "/activity"},
+	{"record-limit", "security", "one person did more than Activity keeps of one person: the rest is only counted, or refused", "/activity"},
+	{"record-young", "security", "Activity is full: entries less than 30 days old are leaving it", "/activity"},
+	{"record-missed", "security", "entries left Activity before they were read for alerts", "/activity"},
 	{"not-started", "health", "a session did not start because of a fault in Keybash itself", "/activity"},
 	{"server-certificate-changed", "security", "a server shows a different certificate: nobody can connect to its desktop until an administrator checks it", "/servers"},
 	{"server-certificate-ended", "health", "a server's certificate has ended: nobody can connect to its desktop until it has a new one", "/servers"},
@@ -112,8 +115,12 @@ func alertOf(e activityEntry) (string, int) {
 		}
 	case "console-account-recovered":
 		return "console", 1
-	case "restored":
-		return "restored", 1
+	case "restored", "record-limit":
+		return e.Kind, 1
+	case "record-trimmed":
+		if e.Detail["young"] != "" {
+			return "record-young", 1
+		}
 	case "access-requested":
 		return "request", 1
 	case "server-certificate-changed", "server-certificate-ended", "backup-failed", "release-unverified", "release-newer", "web-certificate-ends", "web-certificate-ended", "web-certificate-refused":
@@ -199,27 +206,31 @@ func (l *Lab) deliver(d alertDelivery, settings alertSettings, send func(context
 		}
 		d.started, d.read, d.saved = true, c.cursor.Seq, c.cursor.Seq
 	}
+	gather := func(word string, n int, at int64) {
+		if d.pending == nil {
+			d.pending = map[string]alertCount{}
+		}
+		c, known := d.pending[word]
+		if !known {
+			c.first = at
+		}
+		c.count += n
+		c.first, c.last = min(c.first, at), max(c.last, at)
+		d.pending[word] = c
+	}
 	for {
-		list, more, e := store.activityAfter(d.read, alertRead)
+		list, more, missed, e := store.activityAfter(d.read, alertRead)
 		if e != nil {
 			break
 		}
+		if _, said := d.pending["record-missed"]; missed && !said {
+			gather("record-missed", 1, now.Unix())
+		}
 		for _, entry := range list {
 			d.read = entry.Seq
-			word, n := alertOf(entry)
-			if word == "" || now.Sub(time.Unix(entry.Time, 0)) > alertLate {
-				continue
+			if word, n := alertOf(entry); word != "" && now.Sub(time.Unix(entry.Time, 0)) <= alertLate {
+				gather(word, n, entry.Time)
 			}
-			if d.pending == nil {
-				d.pending = map[string]alertCount{}
-			}
-			c, known := d.pending[word]
-			if !known {
-				c.first = entry.Time
-			}
-			c.count += n
-			c.first, c.last = min(c.first, entry.Time), max(c.last, entry.Time)
-			d.pending[word] = c
 		}
 		if !more {
 			break

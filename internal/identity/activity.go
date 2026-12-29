@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
-	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -18,12 +18,10 @@ import (
 )
 
 // The activity record (ADR 0012): who did what, where and when. Entries go
-// into sealed blocks of the activity namespace, each entry chained to the one
-// before it by an HMAC keyed for this alone. The head of the chain lives in
-// the store's authenticated metadata. An entry is written in the same
-// transaction as the change it records.
-var activityBucket = []byte("activity-v1")
-
+// into sealed blocks of the part of the record they belong to (activityPart),
+// each entry chained to the one before it there by an HMAC keyed for this
+// alone. The head of each chain lives in the store's authenticated metadata.
+// An entry is written in the same transaction as the change it records.
 const (
 	// activityBlockBytes bounds one block's entries before sealing; a block
 	// of entries stays well under the 96 KiB a sealed record may hold.
@@ -33,11 +31,6 @@ const (
 	// activityEntryBytes bounds one entry; a path is the longest part.
 	activityEntryBytes = 6 * 1024
 )
-
-// activityMaxBlocks keeps the record at most 32 MiB of entries, about 90,000,
-// so that sealed (about a third larger) it still fits a backup beside
-// everything else. Only tests lower it.
-var activityMaxBlocks uint64 = 1024
 
 // activityEntry is one line of the record. Every word in Kind and Detail is
 // one of a fixed set (activityKinds); names are copied in when the entry is
@@ -185,8 +178,13 @@ var activityKinds = map[string][]string{
 	"renamed":         {"path", "to", "outcome", "cut"},
 	"file-deleted":    {"path", "outcome", "cut"},
 	"folder-deleted":  {"path", "outcome", "cut"},
+	// The operations of one Files session past what the record lists of one
+	// person: how many, the downloads and uploads among them, how many
+	// failed, and the bytes that moved.
+	"files-not-listed": {"count", "downloads", "uploads", "failed", "size"},
 	// Terminal command lines, as the screen showed them at Enter, and the
-	// lines only counted: in a full-screen program, or past the budget.
+	// lines only counted: in a full-screen program, or past what the record
+	// lists of one person.
 	"command":            {"line", "above", "cut"},
 	"commands-not-shown": {"count", "why"},
 	// The server's console, and the record itself.
@@ -195,7 +193,11 @@ var activityKinds = map[string][]string{
 	"console-setup-code":        nil,
 	"console-two-admins-off":    nil, // the host turned Two administrators off (an earlier version)
 	"restored":                  nil,
-	"record-trimmed":            {"count", "until"},
+	// Old entries left a part of the record ("of": work or refused, else the
+	// main one), "young" when that was too soon; and a person whose entries
+	// took all the room one person has ("of": work or changes).
+	"record-trimmed": {"count", "until", "of", "young"},
+	"record-limit":   {"of"},
 	// The update check (ADR 0013): the daily check turned on or off, a
 	// release list that did not verify with the release key, and a newer
 	// signed release the daily check found (ADR 0024), by its name.
@@ -282,20 +284,23 @@ type activityBlock struct {
 func blockID(n uint64) string  { return fmt.Sprintf("%032x", n) }
 func blockKey(n uint64) []byte { return binary.BigEndian.AppendUint64(nil, n) }
 
-// chain is the HMAC that ties an entry to everything before it.
-func (s *Store) chain(previous []byte, e activityEntry) []byte {
+// chain is the HMAC that ties an entry to everything before it in its part.
+func (s *Store) chain(part *activityPart, previous []byte, e activityEntry) []byte {
 	e.MAC = nil
 	data, _ := json.Marshal(e)
 	h := hmac.New(sha256.New, s.activityKey[:])
+	if part != recordMain {
+		_, _ = h.Write([]byte(part.seal + "/"))
+	}
 	_, _ = h.Write(previous)
 	_, _ = h.Write(binary.BigEndian.AppendUint64(nil, e.Seq))
 	_, _ = h.Write(data)
 	return h.Sum(nil)
 }
 
-func (s *Store) readBlock(b *bolt.Bucket, n uint64) (activityBlock, uint64, error) {
+func (s *Store) readBlock(b *bolt.Bucket, part *activityPart, n uint64) (activityBlock, uint64, error) {
 	var block activityBlock
-	plain, revision, e := s.unseal("activity", s.instance, blockID(n), b.Get(blockKey(n)))
+	plain, revision, e := s.unseal(part.seal, s.instance, blockID(n), b.Get(blockKey(n)))
 	if e != nil {
 		return block, 0, errRefused
 	}
@@ -306,12 +311,12 @@ func (s *Store) readBlock(b *bolt.Bucket, n uint64) (activityBlock, uint64, erro
 	return block, revision, nil
 }
 
-func (s *Store) writeBlock(tx *bolt.Tx, b *bolt.Bucket, n, revision uint64, block activityBlock) error {
+func (s *Store) writeBlock(tx *bolt.Tx, b *bolt.Bucket, part *activityPart, n, revision uint64, block activityBlock) error {
 	plain, e := json.Marshal(block)
 	if e != nil {
 		return errRefused
 	}
-	sealed, e := s.seal(tx, "activity", s.instance, blockID(n), revision, plain)
+	sealed, e := s.seal(tx, part.seal, s.instance, blockID(n), revision, plain)
 	clear(plain)
 	if e != nil {
 		return e
@@ -319,22 +324,34 @@ func (s *Store) writeBlock(tx *bolt.Tx, b *bolt.Bucket, n, revision uint64, bloc
 	return b.Put(blockKey(n), sealed)
 }
 
-// appendActivity chains entries onto the record inside tx. Each entry's names
-// are filled from its IDs where they are still known; then old blocks leave
-// if the record is over its size or age, with an entry that says so.
+// appendActivity chains entries onto their parts of the record inside tx. Each
+// entry's names are filled from its IDs where they are still known. Before
+// that, old blocks leave a part that is over its size or age, with an entry
+// that says so. An entry its person has no room for is errRecordLimit.
 func (s *Store) appendActivity(tx *bolt.Tx, now time.Time, entries ...activityEntry) error {
+	return s.appendEntries(tx, now, false, entries)
+}
+
+// appendEntries is appendActivity; paid entries took their room before.
+func (s *Store) appendEntries(tx *bolt.Tx, now time.Time, paid bool, entries []activityEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	b, e := tx.CreateBucketIfNotExists(activityBucket)
-	if e != nil {
-		return errRefused
+	// A part nothing is written to still loses what is too old, once an hour.
+	all := now.Sub(s.trimmedAll).Abs() >= time.Hour
+	for _, part := range activityParts {
+		if !all && !slices.ContainsFunc(entries, func(e activityEntry) bool { return partOf(e) == part }) {
+			continue
+		}
+		if e := s.trimActivity(tx, part, now); e != nil {
+			return e
+		}
 	}
-	if e = s.trimActivity(tx, b, now); e != nil {
-		return e
+	if all {
+		s.trimmedAll = now
 	}
 	for _, entry := range entries {
-		if e = s.chainEntry(tx, b, s.named(tx, entry, now)); e != nil {
+		if e := s.chainEntry(tx, partOf(entry), s.named(tx, entry, now), now, paid); e != nil {
 			return e
 		}
 	}
@@ -397,16 +414,16 @@ func shortened(value string, size int) string {
 	return string(head) + gap + string(tail)
 }
 
-// fitted chains an entry onto previous and encodes it. An entry too long to
-// keep has its longest cuttable detail shortened and says so with "cut"; any
-// other entry too long is refused.
-func (s *Store) fitted(previous []byte, entry activityEntry) (activityEntry, []byte, error) {
+// fitted chains an entry onto previous in part and encodes it. An entry too
+// long to keep has its longest cuttable detail shortened and says so with
+// "cut"; any other entry too long is refused.
+func (s *Store) fitted(part *activityPart, previous []byte, entry activityEntry) (activityEntry, []byte, error) {
 	for range 8 {
 		entry.MAC = nil
 		if !entry.valid() {
 			return entry, nil, errRefused
 		}
-		entry.MAC = s.chain(previous, entry)
+		entry.MAC = s.chain(part, previous, entry)
 		data, e := json.Marshal(entry)
 		if e != nil {
 			return entry, nil, errRefused
@@ -441,7 +458,11 @@ func (s *Store) fitted(previous []byte, entry activityEntry) (activityEntry, []b
 	return entry, nil, errRefused
 }
 
-func (s *Store) chainEntry(tx *bolt.Tx, b *bolt.Bucket, entry activityEntry) error {
+func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry, now time.Time, paid bool) error {
+	b, e := tx.CreateBucketIfNotExists(part.bucket)
+	if e != nil {
+		return errRefused
+	}
 	m, e := s.meta(tx)
 	if e != nil {
 		return e
@@ -450,9 +471,12 @@ func (s *Store) chainEntry(tx *bolt.Tx, b *bolt.Bucket, entry activityEntry) err
 	if entry.Seq == 0 {
 		entry.Seq = 1
 	}
-	entry, size, e := s.fitted(m.ActivityMAC, entry)
+	entry, size, e := s.fitted(part, m.head(part).MAC, entry)
 	if e != nil {
 		return e
+	}
+	if !paid && !s.takeRoom(part, entry, len(size), now) {
+		return errRecordLimit
 	}
 	// The newest block takes the entry while it has room; otherwise a new
 	// block starts. A newest block that does not read is left as it is and a
@@ -461,7 +485,7 @@ func (s *Store) chainEntry(tx *bolt.Tx, b *bolt.Bucket, entry activityEntry) err
 	n, revision, block := uint64(1), uint64(1), activityBlock{First: entry.Seq}
 	if last, _ := b.Cursor().Last(); last != nil {
 		n = binary.BigEndian.Uint64(last)
-		current, r, err := s.readBlock(b, n)
+		current, r, err := s.readBlock(b, part, n)
 		if used, _ := json.Marshal(current); err == nil && len(used)+len(size)+1 <= activityBlockBytes {
 			block, revision = current, r+1
 		} else {
@@ -469,24 +493,31 @@ func (s *Store) chainEntry(tx *bolt.Tx, b *bolt.Bucket, entry activityEntry) err
 		}
 	}
 	block.Entries = append(block.Entries, entry)
-	if e = s.writeBlock(tx, b, n, revision, block); e != nil {
+	if e = s.writeBlock(tx, b, part, n, revision, block); e != nil {
 		return e
 	}
 	// Sealing counted a seal in the metadata; the head moves on that copy.
 	if m, e = s.meta(tx); e != nil {
 		return e
 	}
-	if m.ActivityFirst == 0 {
-		m.ActivityFirst = entry.Seq
+	h := m.head(part)
+	if h.First == 0 {
+		h.First = entry.Seq
 	}
-	m.ActivityNext, m.ActivityMAC = entry.Seq+1, entry.MAC
+	h.MAC = entry.MAC
+	m.ActivityNext = entry.Seq + 1
+	m.setHead(part, h)
 	return s.putMeta(tx, m)
 }
 
-// trimActivity removes the oldest whole blocks while the record is over its
-// size or holds entries older than it keeps, and records what left.
-func (s *Store) trimActivity(tx *bolt.Tx, b *bolt.Bucket, now time.Time) error {
-	removed, until := 0, int64(0)
+// trimActivity removes the oldest whole blocks of part while it is over its
+// size or holds entries older than the record keeps, and records what left.
+func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time) error {
+	b := tx.Bucket(part.bucket)
+	if b == nil {
+		return nil
+	}
+	removed, until, forRoom := 0, int64(0), false
 	for {
 		first, _ := b.Cursor().First()
 		if first == nil {
@@ -495,12 +526,12 @@ func (s *Store) trimActivity(tx *bolt.Tx, b *bolt.Bucket, now time.Time) error {
 		last, _ := b.Cursor().Last()
 		// Blocks are numbered one after another, so the first and last say how many.
 		blocks := binary.BigEndian.Uint64(last) - binary.BigEndian.Uint64(first) + 1
-		block, _, e := s.readBlock(b, binary.BigEndian.Uint64(first))
+		block, _, e := s.readBlock(b, part, binary.BigEndian.Uint64(first))
 		if e != nil {
-			// An oldest block that does not read stays while the record has
-			// room, and leaves when it is over its size, so the record never
+			// An oldest block that does not read stays while the part has
+			// room, and leaves when it is over its size, so the part never
 			// grows past it; the check shows the break either way.
-			if blocks <= activityMaxBlocks || bytes.Equal(first, last) {
+			if blocks <= part.blocks || bytes.Equal(first, last) {
 				break
 			}
 			if e = b.Delete(first); e != nil {
@@ -509,7 +540,7 @@ func (s *Store) trimActivity(tx *bolt.Tx, b *bolt.Bucket, now time.Time) error {
 			continue
 		}
 		newest := block.Entries[len(block.Entries)-1]
-		if blocks <= activityMaxBlocks && now.Sub(time.Unix(newest.Time, 0)) <= activityKeep {
+		if blocks <= part.blocks && now.Sub(time.Unix(newest.Time, 0)) <= activityKeep {
 			break
 		}
 		// The last block always stays: it holds the head.
@@ -520,26 +551,37 @@ func (s *Store) trimActivity(tx *bolt.Tx, b *bolt.Bucket, now time.Time) error {
 		if e != nil {
 			return e
 		}
-		m.ActivityFirst, m.ActivityAnchor = newest.Seq+1, newest.MAC
+		h := m.head(part)
+		h.First, h.Anchor = newest.Seq+1, newest.MAC
+		m.setHead(part, h)
 		if e = s.putMeta(tx, m); e != nil {
 			return e
 		}
 		if e = b.Delete(first); e != nil {
 			return errRefused
 		}
-		removed += len(block.Entries)
-		until = newest.Time
+		removed, until, forRoom = removed+len(block.Entries), newest.Time, forRoom || blocks > part.blocks
 	}
 	if removed == 0 {
 		return nil
 	}
-	return s.chainEntry(tx, b, activityEntry{Time: now.Unix(), Kind: "record-trimmed", Detail: map[string]string{"count": strconv.Itoa(removed), "until": strconv.FormatInt(until, 10)}})
+	m, e := s.meta(tx)
+	if e != nil {
+		return e
+	}
+	// The entry stays in the part it is about: a flood there writes nothing
+	// into another.
+	note := trimmed(&m, part, removed, until, forRoom, now)
+	if e = s.putMeta(tx, m); e != nil {
+		return e
+	}
+	return s.chainEntry(tx, part, note, now, true)
 }
 
 // record writes entries in their own transaction: for what changes nothing
 // else in the store (a sign-out, a session's start and end, a file moved).
 func (s *Store) record(now time.Time, entries ...activityEntry) error {
-	return s.update(func(tx *bolt.Tx) error { return s.appendActivity(tx, now, entries...) })
+	return s.updateWhy(func(tx *bolt.Tx) error { return s.appendActivity(tx, now, entries...) })
 }
 
 // activityCheck is the result of walking the whole chain.
@@ -549,41 +591,59 @@ type activityCheck struct {
 	At      uint64 // the first entry that does not follow, when broken
 }
 
-// checkActivity walks the record from where it starts to its head: every
-// entry must follow the one before it, every block its predecessor, and the
-// last entry must be the head the metadata names.
+// checkActivity walks each part of the record from where it starts to its
+// head: every entry must follow the one before it, every block its
+// predecessor, and the last entry must be the head the metadata names.
 func (s *Store) checkActivity(tx *bolt.Tx) activityCheck {
 	m, e := s.meta(tx)
 	if e != nil {
 		return activityCheck{Broken: true}
 	}
-	b := tx.Bucket(activityBucket)
-	if b == nil {
-		return activityCheck{Broken: m.ActivityNext != 0}
+	var all activityCheck
+	for _, part := range activityParts {
+		check := s.checkPart(tx, part, m.head(part), m.ActivityNext)
+		all.Entries += check.Entries
+		if check.Broken && (!all.Broken || check.At < all.At) {
+			all.Broken, all.At = true, check.At
+		}
 	}
-	next, previous := m.ActivityFirst, m.ActivityAnchor
-	var count uint64
+	return all
+}
+
+func (s *Store) checkPart(tx *bolt.Tx, part *activityPart, h activityHead, end uint64) activityCheck {
+	// next is the lowest number the next entry can have: the parts are
+	// numbered together, so each skips what the others hold.
+	next, previous := max(h.First, 1), h.Anchor
+	check := activityCheck{}
+	broken := func() activityCheck { check.Broken, check.At = true, next; return check }
+	b := tx.Bucket(part.bucket)
+	if b == nil {
+		if h.MAC != nil {
+			return broken()
+		}
+		return check
+	}
 	c := b.Cursor()
 	for k, _ := c.First(); k != nil; k, _ = c.Next() {
 		if len(k) != 8 {
-			return activityCheck{Entries: count, Broken: true, At: next}
+			return broken()
 		}
-		block, _, err := s.readBlock(b, binary.BigEndian.Uint64(k))
-		if err != nil || block.First != next {
-			return activityCheck{Entries: count, Broken: true, At: next}
+		block, _, err := s.readBlock(b, part, binary.BigEndian.Uint64(k))
+		if err != nil || block.First != block.Entries[0].Seq {
+			return broken()
 		}
 		for _, entry := range block.Entries {
-			if entry.Seq != next || !entry.valid() || subtle.ConstantTimeCompare(entry.MAC, s.chain(previous, entry)) != 1 {
-				return activityCheck{Entries: count, Broken: true, At: next}
+			if entry.Seq < next || entry.Seq >= end || !entry.valid() || subtle.ConstantTimeCompare(entry.MAC, s.chain(part, previous, entry)) != 1 {
+				return broken()
 			}
-			previous, next = entry.MAC, next+1
-			count++
+			previous, next = entry.MAC, entry.Seq+1
+			check.Entries++
 		}
 	}
-	if (count > 0 || m.ActivityNext != 0) && (next != m.ActivityNext || !hmac.Equal(previous, m.ActivityMAC)) {
-		return activityCheck{Entries: count, Broken: true, At: next}
+	if !hmac.Equal(previous, h.MAC) {
+		return broken()
 	}
-	return activityCheck{Entries: count}
+	return check
 }
 
 // activityFilter narrows a page of the record.
@@ -613,30 +673,16 @@ func (s *Store) readActivity(before uint64, limit int, filter activityFilter) ([
 	var out []activityEntry
 	var more uint64
 	e := s.view(func(tx *bolt.Tx) error {
-		b := tx.Bucket(activityBucket)
-		if b == nil {
-			return nil
-		}
-		c := b.Cursor()
-		for k, _ := c.Last(); k != nil; k, _ = c.Prev() {
-			// A block that does not read is passed over: the rest of the
-			// record still reads, and the check shows the break.
-			block, _, err := s.readBlock(b, binary.BigEndian.Uint64(k))
-			if err != nil {
+		for entry := range s.activityFrom(tx, before, true) {
+			if !filter.matches(entry) {
 				continue
 			}
-			for i := len(block.Entries) - 1; i >= 0; i-- {
-				entry := block.Entries[i]
-				if before != 0 && entry.Seq >= before || !filter.matches(entry) {
-					continue
-				}
-				if len(out) == limit {
-					more = out[len(out)-1].Seq
-					return nil
-				}
-				entry.MAC = nil
-				out = append(out, entry)
+			if len(out) == limit {
+				more = out[len(out)-1].Seq
+				return nil
 			}
+			entry.MAC = nil
+			out = append(out, entry)
 		}
 		return nil
 	})

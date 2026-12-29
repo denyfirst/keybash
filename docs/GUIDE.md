@@ -551,9 +551,10 @@ How command lines are recorded:
 - In a full-screen program such as an editor, a pager or top, the lines are
   not recorded, because they may be a file's contents. The record says how
   many times Enter was pressed there.
-- One person's lines are recorded one by one up to 300, then one every two
-  seconds. Lines faster than that are counted, and the record says how many,
-  so that a flood of lines cannot push older entries out.
+- One person's lines are recorded one by one while they have room in the
+  record: about 3,000 ordinary lines at once, and 700 more each day. Lines past
+  that are counted, and the record says how many, so that nobody can push out
+  what others did.
 - If Keybash cannot write a line, the Enter is not sent and the terminal ends.
 
 It is a record of what was typed at a prompt, not of everything that ran. A
@@ -573,8 +574,20 @@ which, and each line leaves its name out; a line about the server itself says
 "this server".
 
 The record keeps a year and about 90,000 entries (busy terminals use them
-faster); when older ones leave, an
-entry says how many and up to when. Each entry is chained to the one before
+faster); when older ones leave, an entry says how many and up to when. If that
+was less than 30 days ago, it says so and you get an alert.
+
+Refused sign-ins, what people do on servers (files and command lines), and
+everything else each have a place of their own in the record, so that many of
+one do not push out the others. One person has a share of it, far more than a
+day's work needs. Whoever fills theirs goes on working on servers, and what
+they do there is **counted** instead of listed. Their further changes in
+Keybash and new sessions are refused until there is room again, except signing
+in, ending a session and blocking someone. The record says when that happens,
+and you get an alert: look at what that person, or someone with their sign-in,
+was doing, and block them on People if it was not them.
+
+Each entry is chained to the one before
 it. If the file was changed outside Keybash, this page says so in red: whoever
 administers the server should find out what happened.
 
@@ -636,7 +649,9 @@ on once a channel is set up:
   address; a session ended because a server showed another identity; a
   desktop's server shows a different certificate, usually because Windows
   renewed it, and nobody can connect until you check it on Servers;
-  someone became an administrator (invited as one, or made one); an account recovered on the console; a backup restored.
+  someone became an administrator (invited as one, or made one); an account recovered on the console; a backup restored;
+  one person did more than Activity keeps of one person; entries less than 30
+  days old are leaving Activity, or left before Keybash read them for alerts.
 - **Requests:** a request for access waits for an answer. In Just me nobody
   asks, so the page leaves this group out.
 - **Health:** a session did not start because of a fault in Keybash itself,

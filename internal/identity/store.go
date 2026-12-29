@@ -34,14 +34,19 @@ type storeMeta struct {
 	BootstrapEnd int64
 	Initialized  bool
 	Seals        uint64
-	// The activity record's chain (ADR 0012): the next entry's number, the
-	// last entry's HMAC, and where the record now starts with the HMAC before
-	// it. Absent until the first entry, so earlier metadata reads the same.
-	ActivityNext   uint64 `json:",omitempty"`
-	ActivityMAC    []byte `json:",omitempty"`
-	ActivityFirst  uint64 `json:",omitempty"`
-	ActivityAnchor []byte `json:",omitempty"`
-	MAC            []byte
+	// The activity record (ADR 0012): the next entry's number, and where the
+	// chain of each of its parts stands (activityHead), the main part's in
+	// fields of its own. Absent until a part's first entry, so earlier
+	// metadata reads the same. ActivityYoung is when entries last left too
+	// soon and it was said.
+	ActivityNext    uint64        `json:",omitempty"`
+	ActivityMAC     []byte        `json:",omitempty"`
+	ActivityFirst   uint64        `json:",omitempty"`
+	ActivityAnchor  []byte        `json:",omitempty"`
+	ActivityWork    *activityHead `json:",omitempty"`
+	ActivityRefused *activityHead `json:",omitempty"`
+	ActivityYoung   int64         `json:",omitempty"`
+	MAC             []byte
 }
 
 // Store uses an exclusive, fsynced bbolt file. Only authenticated encrypted
@@ -64,6 +69,12 @@ type Store struct {
 	activityKey        [32]byte // chains the activity record (ADR 0012)
 	browserKey         [32]byte // signs known browsers' cookies (ADR 0028)
 	closed             bool
+	// Each person's room in the record, when its parts were last all trimmed,
+	// and what a write refused for want of room has to say; see takeRoom. Only
+	// a write touches them, under writing.
+	rooms      map[roomKey]*personRoom
+	trimmedAll time.Time
+	limited    *activityEntry
 	// Tests only (ADR 0015): the free space a copy sees, a change to a copy
 	// between writing it and reading it back (nil: the disk's own), a look
 	// at the folder just before a copy's entry is written, and a gateway
@@ -492,7 +503,11 @@ func (s *Store) update(fn func(*bolt.Tx) error) error {
 	defer s.writing.Unlock()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.closed || s.commit(fn) != nil {
+	if s.closed {
+		return errRefused
+	}
+	if s.commit(fn) != nil {
+		s.sayLimit()
 		return errRefused
 	}
 	s.eraseFreed()

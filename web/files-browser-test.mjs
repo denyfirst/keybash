@@ -544,6 +544,12 @@ try {
   assert(sentences.some(line => /^alice uploaded \/srv\/deploy\/.*cut-1\.txt to .+ \(cut off: the session ended\)$/.test(line)), 'an upload cut off by the end is not in the record');
   assert(!sentences.some(line => /cut-2\.txt/.test(line)), 'the record holds an upload the server was never asked for');
   assert(sentences.some(line => /^alice deleted \/srv\/deploy\/gone\.txt on .+ \(no answer came before the session ended: it may have been done\)$/.test(line)), 'a delete nobody answered does not say so');
+  // Past a person's share of the record: counted, and said; and what left it.
+  for (const line of [/^alice did 12 more things with files on deploy on .+ \(one download, 7 uploads, 4 other changes, 1\.5 K.?B in all, 2 failed or refused\): past their share of this record, such things are counted, not listed$/,
+    /^alice did one more thing with files on deploy on .+ \(one other change\): past their share/, /^alice typed 40 more lines on deploy on .+: past their share of this record, lines are counted, not listed$/,
+    /^alice filled their share of this record: what they do on servers is counted, not listed, until there is room again$/, /^alice filled their share of this record: their changes and new sessions are refused until there is room again$/,
+    /^90 older refused sign-ins, up to .+, left the record: it keeps a year and about 90,000 entries$/, /^95 older entries about files and command lines, up to .+, left the record: .+\. That is less than 30 days ago: much was recorded since$/])
+    assert(sentences.some(text => line.test(text)), `not in the record: ${line}`);
 
   stage = 'a failed first load';
   // A first load that fails says so, and still sets the next poll: the page
