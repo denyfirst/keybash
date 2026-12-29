@@ -293,6 +293,13 @@ func TestACopyThatFailsIsNotKept(t *testing.T) {
 	}
 	backUpNow(t, f, 202)
 	failed(whyCheck)
+	// What was written is read back as it is, but does not open with this
+	// installation's key.
+	key := f.store.backupKey
+	f.store.backupWritten = func(*os.Root, string) { f.store.backupKey[0] ^= 1 }
+	backUpNow(t, f, 202)
+	f.store.backupKey = key
+	failed(whyCheck)
 	f.store.backupWritten = nil
 	// Room for the database to record is kept free.
 	f.store.backupFree = func(*os.Root) (uint64, bool) { return backupReserve, true }
@@ -304,7 +311,7 @@ func TestACopyThatFailsIsNotKept(t *testing.T) {
 	f.store.backupFree = nil
 	found := entries(t, f.store, activityFilter{Kinds: map[string]bool{"backup-failed": true}})
 	alice := mustLookup(t, f.store, "alice").ID
-	if len(found) != 4 || found[3].Detail["why"] != "check" || found[2].Detail["why"] != "check" || found[0].Detail["why"] != "room" || found[0].Actor != alice {
+	if len(found) != 5 || found[3].Detail["why"] != "check" || found[2].Detail["why"] != "check" || found[0].Detail["why"] != "room" || found[0].Actor != alice {
 		t.Fatalf("recorded %+v", found)
 	}
 	// An address no entry can hold makes the entry refuse: the copy goes.

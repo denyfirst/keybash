@@ -95,6 +95,7 @@ After it is written and synced, the copy is read back. (After the sync this
 read is most likely served from the page cache: it proves what the file
 holds, not the platter.) It must:
 
+- be what was written, by its SHA-256;
 - open with this installation's backup key;
 - name this instance;
 - parse;
@@ -102,6 +103,10 @@ holds, not the platter.) It must:
 
 A copy that fails any of these is removed. The page says a copy was checked
 only after this passed.
+
+Since 29 December 2026 the file is read back in pieces, and the same bytes in
+memory are what is opened: a copy needs its own size in memory once, and not
+five times (ADR 0040).
 
 ### What does not read
 

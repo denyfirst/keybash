@@ -582,6 +582,11 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		l.passkeysHTTP(w, r, id, s)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/preferences") && r.Method == "POST" && !l.attemptLocked("look:"+s.username, lookAttempts) {
+		l.mu.Unlock()
+		identityError(w, errLimited)
+		return
+	}
 	if r.URL.Path == "/api/preferences" && r.Method == "POST" {
 		// How this account's pages look, for every role: it reaches no server
 		// and changes no security, so a ready session is enough, as for a

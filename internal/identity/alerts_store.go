@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -380,13 +379,11 @@ func (s *Store) activityAfter(after uint64, limit int) (out []activityEntry, mor
 // when none is. Blocks are numbered one after another. It reports false when
 // a block it looks at does not read.
 func (s *Store) blockFor(b *bolt.Bucket, part *activityPart, seq uint64) (uint64, bool) {
-	c := b.Cursor()
-	first, _ := c.First()
-	last, _ := c.Last()
-	if len(first) != 8 || len(last) != 8 {
+	lo, e := s.edge(b, false)
+	hi, he := s.edge(b, true)
+	if e != nil || he != nil || lo == 0 {
 		return 0, false
 	}
-	lo, hi := binary.BigEndian.Uint64(first), binary.BigEndian.Uint64(last)
 	for lo < hi {
 		mid := lo + (hi-lo+1)/2
 		block, _, e := s.readBlock(b, part, mid)

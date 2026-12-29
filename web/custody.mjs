@@ -3084,7 +3084,7 @@ function changeLine(kind, d, person, at, server, whole = false) {
 }
 // Which kind of record in the database did not read, when Keybash says so
 // (DamagedRecord).
-const damagedWords = { state: 'its first record', person: 'a person’s record', name: 'the record of a username', server: 'a server’s record',
+const damagedWords = { file: 'a page of its file', state: 'its first record', person: 'a person’s record', name: 'the record of a username', server: 'a server’s record',
   account: 'the record of an account on a server', request: 'the record of a request for access', files: 'the record of a file operation', setting: 'the record of a setting' };
 // Why a copy failed, as Activity says it in a line.
 const backupWhyShort = { folder: 'the backup folder could not be used', room: 'not enough free disk space', write: 'the copy could not be written',

@@ -95,6 +95,12 @@ func TestServicePlanFiniteIdentityAndInjection(t *testing.T) {
 			}
 		}
 	}
+	// When memory runs out a session ends, and not the gateway with them all.
+	for name, unit := range files {
+		if strings.Contains(unit, "OOMScoreAdjust=-500\n") != (name == "keybash-gateway.service") || strings.Count(unit, "OOMScoreAdjust") > 1 {
+			t.Fatalf("%s: OOMScoreAdjust", name)
+		}
+	}
 	if !strings.Contains(files["keybash-ssh-manager.service"], "PrivateNetwork=yes\n") ||
 		!strings.Contains(files["keybash-ssh-manager.service"], "RestrictAddressFamilies=AF_UNIX AF_NETLINK\n") {
 		t.Fatal("manager private setup address families changed")

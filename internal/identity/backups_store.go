@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -285,9 +286,10 @@ type pendingCopy struct {
 }
 
 // prepareCopy writes one copy, made now, under a temporary name, and reads
-// it back after it was written: it must open with this installation's
-// backup key, name this instance, parse, and hold the body that was sealed.
-// A copy that fails is removed.
+// it back after it was written: the disk must give back what was written to
+// it, and that must open with this installation's backup key, name this
+// instance, parse, and hold the body that was sealed. A copy that fails is
+// removed.
 func (s *Store) prepareCopy(now time.Time) (*pendingCopy, error) {
 	out, digest, summary, e := s.sealBackup(now)
 	if e != nil {
@@ -315,6 +317,7 @@ func (s *Store) prepareCopy(now time.Time) (*pendingCopy, error) {
 		return nil, whyWrite
 	}
 	created, se := f.Stat()
+	written := sha256.Sum256(out)
 	n, we := f.Write(out)
 	ye := f.Sync()
 	ce := f.Close()
@@ -327,14 +330,11 @@ func (s *Store) prepareCopy(now time.Time) (*pendingCopy, error) {
 		s.backupWritten(r, temp)
 	}
 	back, e := readCopy(r, temp, created)
-	if e == nil {
-		var got [32]byte
-		got, e = s.openBackupCopy(back)
-		if e == nil && got != digest {
-			e = whyCheck
-		}
+	if e == nil && back == written {
+		// The bytes here are the file's, so what they open to, it does.
+		back, e = s.openBackupCopy(out)
 	}
-	if e != nil {
+	if e != nil || back != digest {
 		removeOwnCopy(r, temp, created, nil)
 		_ = r.Close()
 		return nil, whyCheck
@@ -407,23 +407,23 @@ func (s *Store) freeSpace(r *os.Root) (uint64, bool) {
 	return folderFree(r)
 }
 
-// readCopy reads a copy this process wrote, whole and bounded, from the same
-// file it created.
-func readCopy(r *os.Root, name string, created os.FileInfo) ([]byte, error) {
+// readCopy is the SHA-256 of a copy this process wrote, read whole and bounded
+// from the same file it created.
+func readCopy(r *os.Root, name string, created os.FileInfo) (sum [32]byte, e error) {
 	f, e := r.Open(name)
 	if e != nil {
-		return nil, whyCheck
+		return sum, whyCheck
 	}
 	defer f.Close()
 	info, e := f.Stat()
 	if e != nil || !info.Mode().IsRegular() || !os.SameFile(created, info) || info.Size() > MaxBackupFile {
-		return nil, whyCheck
+		return sum, whyCheck
 	}
-	data, e := io.ReadAll(io.LimitReader(f, MaxBackupFile+1))
-	if e != nil || len(data) > MaxBackupFile {
-		return nil, whyCheck
+	h := sha256.New()
+	if n, e := io.Copy(h, io.LimitReader(f, MaxBackupFile+1)); e != nil || n > MaxBackupFile {
+		return sum, whyCheck
 	}
-	return data, nil
+	return [32]byte(h.Sum(nil)), nil
 }
 
 // removeOwnCopy removes a file this process created, and only that file.

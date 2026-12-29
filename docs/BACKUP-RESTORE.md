@@ -33,9 +33,11 @@ Administrators only (`GUIDE.md`, "Backups").
   alert, and the page and Activity say which kind of record it is. A block of
   the activity record that does not read is copied as it is, and a person's
   chosen look is left out, so neither stops the backups; the page says that it
-  was found.
+  was found. When a page of the file itself does not read, which a failing disk
+  can leave, no copy can be made of it either: Keybash goes on with everything
+  that does not need that page, and the newest copy is the way back.
 - **Checked:** after it is written and synced, the copy is read back. It must
-  open with this installation's key, name this instance, parse, and hold
+  be what was written, open with this installation's key, name this instance, parse, and hold
   exactly what was sealed. Otherwise it is removed. Until then it has a
   temporary name no copy has (`.keybash-partial-…`), and it takes its own
   only after its entry is written: a copy cut short is never listed, and the
@@ -143,7 +145,18 @@ using the same address. The recovery code stays the same one.
 ### On the same server
 
 When Keybash says that its database is damaged, or a mistake has to be undone.
-If a disk is failing, use a new server.
+If a disk is failing, use a new server. The gateway's journal says which it is:
+
+```sh
+sudo journalctl -u keybash-gateway --since=-7d | grep 'keybash: '
+```
+
+- **the database file is damaged:** a page of it does not read.
+- **the disk does not take the database's last state:** nothing can be changed
+  until it does. Nothing is lost yet: look at the disk first, and at the room
+  left on it. Keybash goes on by itself once the disk takes a write.
+- **the database takes no more changes until Keybash starts again:** look at
+  the disk, then `sudo systemctl restart keybash-gateway`.
 
 **Look first at which copy you go back to.** Everything since then is lost:
 people and servers added, passwords changed, what Activity holds.
@@ -315,7 +328,9 @@ entry from their authenticator app and enroll anew.
 whole operator path in `TestOperatorLinuxBackupKeyRecoveryAndRestore`.
 What does not read: `TestADamagedRecordIsPassedOrNamed`,
 `TestADamagedBlockGoesIntoTheCopy`, `TestADamagedLookIsLeftOut` and
-`TestTheCommandSaysWhatIsDamaged`. The installer's `--restore` runs in
+`TestTheCommandSaysWhatIsDamaged`, and of the file itself
+`TestADamagedPageStopsOnlyWhatNeedsIt` and
+`TestAStartSaysThatTheFileIsDamaged`. The installer's `--restore` runs in
 `scripts/install-lab.sh` on a real systemd, as "On the same server" above says
 it: a code of another Keybash changes nothing on the host, the right one gives
 back the same key and people, the password goes on working, and the setup code

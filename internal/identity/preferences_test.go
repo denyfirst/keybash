@@ -13,6 +13,89 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
+// Each saved choice is a write to the disk everybody's work waits for. One
+// that is there already writes nothing, and nobody saves without end.
+func TestSavingTheLookWritesOnlyChangesAndHasALimit(t *testing.T) {
+	f := adminFixture(t)
+	_, bob := f.person("bob", roleUser)
+	carol, _ := f.person("carol", roleAuditor)
+	state := func() (id int) {
+		if f.store.view(func(tx *bolt.Tx) error { id = tx.ID(); return nil }) != nil {
+			t.Fatal("the store did not read")
+		}
+		return id
+	}
+	paths := []struct {
+		path string
+		body map[string]string
+	}{
+		{"/api/preferences", map[string]string{"theme": "dark", "menu": "collapsed"}},
+		{"/api/preferences/picture", map[string]string{"picture": "sharp"}},
+		{"/api/preferences/servers", map[string]string{"view": "list"}},
+		{"/api/preferences/text", map[string]string{"text": "125"}},
+		{"/api/preferences/zoom", map[string]string{"zoom": "150"}},
+	}
+	for range 2 {
+		for _, c := range paths {
+			f.alice.expect("POST", c.path, inputJSON(c.body), 204)
+		}
+	}
+	alice := mustLookup(t, f.store, "alice").ID
+	if got := f.store.preferencesOf(alice); got != (preferences{Theme: "dark", Menu: "collapsed", Picture: "sharp", Servers: "list", Text: "125", Zoom: "150"}) {
+		t.Fatalf("the look is %+v", got)
+	}
+	before := state()
+	for _, c := range paths {
+		f.alice.expect("POST", c.path, inputJSON(c.body), 204)
+	}
+	if state() != before {
+		t.Fatal("the same choices were written again")
+	}
+	f.alice.expect("POST", "/api/preferences/zoom", inputJSON(map[string]string{"zoom": "175"}), 204)
+	if state() != before+1 {
+		t.Fatal("a change was not written")
+	}
+
+	// All five count together, a refused one too, and each person for themself.
+	for i := 0; i < lookAttempts; i++ {
+		c := paths[i%len(paths)]
+		if i%7 == 0 {
+			carol.expect("POST", c.path, inputJSON(map[string]string{"theme": "purple"}), 400)
+		} else {
+			carol.expect("POST", c.path, inputJSON(c.body), 204)
+		}
+	}
+	before = state()
+	for _, c := range paths {
+		carol.expect("POST", c.path, inputJSON(c.body), 429)
+	}
+	carol.expect("POST", "/api/preferences", inputJSON(map[string]string{"theme": "light", "menu": "open"}), 429)
+	if state() != before {
+		t.Fatal("a refused choice was written")
+	}
+	f.alice.expect("POST", "/api/preferences/zoom", inputJSON(map[string]string{"zoom": "200"}), 204)
+	carol.expect("GET", "/", "", 200)
+	f.advance(time.Minute)
+	carol.expect("POST", "/api/preferences", inputJSON(map[string]string{"theme": "light", "menu": "open"}), 204)
+
+	// A look that does not read is written anew, also with its own choices.
+	if f.store.setPreferences(bob.ID, preferences{Theme: "dark"}) != nil {
+		t.Fatal("no look")
+	}
+	flipBit(t, f.store.db, preferenceBucket, preferenceKey(bob.ID))
+	if f.store.setPreferences(bob.ID, preferences{}) != nil || len(damagedLooksOf(t, f.store)) != 0 {
+		t.Fatal("a damaged look stays")
+	}
+}
+
+func damagedLooksOf(t *testing.T, s *Store) (keys [][]byte) {
+	t.Helper()
+	if s.view(func(tx *bolt.Tx) error { keys = s.damagedLooks(tx); return nil }) != nil {
+		t.Fatal("the store did not read")
+	}
+	return keys
+}
+
 // An account's chosen look arrives with every page, in its root tag, from a
 // few fixed words. It is kept with the account on the server; the browser
 // gets only a copy of the scheme for the sign-in page

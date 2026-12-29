@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -118,10 +119,17 @@ func (l *Lab) startBackupLocked(by *session) bool {
 			return
 		}
 		made, e := store.backupOnce(now, keep, note)
+		if made.Size > largeCopy {
+			// Its memory goes back at once, not when the gateway next needs some.
+			debug.FreeOSMemory()
+		}
 		l.finishBackup(made, e)
 	}()
 	return true
 }
+
+// largeCopy is a copy whose memory is worth giving back at once.
+const largeCopy = 8 << 20
 
 // madeCopy is a copy just made, with what did not read in it: blocks of the
 // activity record, copied as they are, and chosen looks, left out.

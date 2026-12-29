@@ -2,9 +2,12 @@ package identity
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"sync"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 // What is removed leaves the database file (ADR 0035). bbolt never changes a
@@ -66,6 +69,13 @@ func (r *openReads) committed() {
 	r.before, r.now = r.before+r.now, 0
 }
 
+// earlier reports whether a read is open that began before the last commit.
+func (r *openReads) earlier() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.before > 0
+}
+
 // clear reports whether every free page may be erased. When it may not, the
 // read it waits for says so at its end.
 func (r *openReads) clear() bool {
@@ -80,15 +90,28 @@ func (r *openReads) clear() bool {
 // for a long read such as a backup's: when one began before the last commit,
 // the pages are erased as it ends. What cannot be erased, when the disk
 // refuses, waits for the next write, Close or open: each looks at every free
-// page again.
+// page again. Nothing is erased before the disk holds the state that frees the
+// pages (settle): the state before it uses them.
 //
 // The zeros are in the file at once, for every program that reads it. They get
 // to the disk with the next commit, or within half a minute by the system; a
 // power cut before that leaves them to the next open. So a write need not wait
 // for the disk a second time.
 func (s *Store) eraseFreed() {
-	if !s.unsure && s.reads.clear() {
-		s.zeroFreed()
+	if s.stopped.Load() || !s.settle() || !s.reads.clear() {
+		return
+	}
+	// Only a write transaction may ask which pages are free.
+	var tx *bolt.Tx
+	e := s.guard(func() (e error) {
+		if tx, e = s.db.Begin(true); e != nil {
+			return e
+		}
+		defer func() { _ = tx.Rollback() }()
+		return s.zeroFreed(tx)
+	})
+	if errors.Is(e, damagedFile) && (tx == nil || tx.DB() != nil) {
+		s.stop() // bbolt still holds its lock
 	}
 }
 
@@ -105,26 +128,13 @@ func (s *Store) eraseNow() {
 }
 
 // zeroFreed writes the zeros.
-func (s *Store) zeroFreed() {
-	// The program before this one may have been stopped in the middle of a
-	// commit, whose pages only the system's memory holds. They must get to the
-	// disk first: the state before it uses pages this one has freed, and a
-	// power cut after the zeros would bring it back without them.
-	if s.unsettled && s.file.Sync() != nil {
-		return
-	}
-	// Only a write transaction may ask which pages are free.
-	tx, e := s.db.Begin(true)
-	if e != nil {
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
+func (s *Store) zeroFreed(tx *bolt.Tx) error {
 	size, end := int64(s.db.Info().PageSize), tx.Size()
 	if s.unsettled {
 		// A commit that failed may have written past the last page in use.
 		info, e := s.file.Stat()
 		if e != nil {
-			return
+			return e
 		}
 		end = info.Size()
 	}
@@ -133,7 +143,7 @@ func (s *Store) zeroFreed() {
 	for at := 2 * size; at+size <= end; at += size {
 		p, e := tx.Page(int(at / size))
 		if e != nil {
-			return
+			return e
 		}
 		if p != nil && p.Type != "free" {
 			// The first page of a long record says how many follow it.
@@ -141,14 +151,15 @@ func (s *Store) zeroFreed() {
 			continue
 		}
 		if _, e := s.file.ReadAt(page, at); e != nil {
-			return
+			return e
 		}
 		if bytes.Equal(page, zeros) {
 			continue
 		}
 		if _, e := s.file.WriteAt(zeros, at); e != nil {
-			return
+			return e
 		}
 	}
 	s.unsettled = false
+	return nil
 }

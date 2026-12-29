@@ -131,7 +131,11 @@ OOMPolicy=continue and control-group cleanup apply per service: the kernel
 kills the largest process, one desktop's proxy or one SSH worker, and only
 that session ends. With OOMPolicy=kill systemd killed the whole manager with it, and
 the gateway bound to it, so every session ended and Keybash stayed down (one
-200% desktop under guacd peaked near 500 MB of the default 1 GiB). Aggregate pressure can
+200% desktop under guacd peaked near 500 MB of the default 1 GiB). The gateway
+holds everybody's sessions, and needs the size of the database in memory while
+it makes a copy. So its unit, and no other, has OOMScoreAdjust=-500: when the
+kernel chooses, it counts half of the slice's memory less for the gateway
+([ADR 0040](adr/0040-what-a-failing-disk-leaves.md)). Aggregate pressure can
 affect either service. No remote-process-kill or kernel-uninterruptible-task
 guarantee exists. Go's worker GOMEMLIMIT remains a soft hint, not this hard cap.
 The worker RLIMIT_NPROC is 1024, a shared-per-UID backstop above the slice's

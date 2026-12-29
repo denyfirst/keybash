@@ -106,7 +106,10 @@ func Render(c Config) (map[string]string, error) {
 	// OOMPolicy=continue: when the slice runs out of memory the kernel kills
 	// the largest process, which is one desktop's proxy or one SSH worker, and
 	// only that session ends. With kill, systemd killed the whole manager with
-	// it: every desktop, and the gateway bound to it, stayed down.
+	// it: every desktop, and the gateway bound to it, stayed down. The gateway
+	// needs the size of the database once while it makes a copy, and holds
+	// everybody's sessions: OOMScoreAdjust=-500 counts half of the slice's
+	// memory less for it, and for nothing else (ADR 0040).
 	common := `Slice=keybash.slice
 Type=exec
 UMask=0077
@@ -139,7 +142,8 @@ PartOf=keybash-ssh-manager.service
 [Service]
 User=%d
 Group=%d
-%sCapabilityBoundingSet=
+%sOOMScoreAdjust=-500
+CapabilityBoundingSet=
 RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

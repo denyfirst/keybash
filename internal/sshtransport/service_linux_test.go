@@ -219,6 +219,10 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 			t.Logf("fixed service diagnostics: %s", raw)
 		}
 	})
+	gateway := strings.TrimSpace(string(run("/usr/bin/systemctl", "show", "-p", "MainPID", "--value", "keybash-gateway.service")))
+	if adjusted, e := os.ReadFile("/proc/" + gateway + "/oom_score_adj"); e != nil || string(adjusted) != "-500\n" {
+		t.Fatalf("the gateway's share when memory runs out: %q, %v", adjusted, e)
+	}
 	parsed, _ := x509.ParseCertificate(der)
 	roots := x509.NewCertPool()
 	roots.AddCert(parsed)
@@ -414,6 +418,10 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 				// journal takes the sandbox's words only.
 				if said, e := os.Stat("/proc/" + pid + "/fd/2"); e != nil || said.Sys().(*syscall.Stat_t).Rdev != 1<<8|3 {
 					t.Fatalf("the worker's standard error does not go to /dev/null: %v", e)
+				}
+				// Out of memory, a session ends and not the gateway.
+				if adjusted, e := os.ReadFile("/proc/" + pid + "/oom_score_adj"); e != nil || string(adjusted) != "0\n" {
+					t.Fatalf("the worker's share when memory runs out: %q, %v", adjusted, e)
 				}
 				found = true
 			}

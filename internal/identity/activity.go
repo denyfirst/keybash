@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -302,8 +301,12 @@ func (s *Store) chain(part *activityPart, previous []byte, e activityEntry) []by
 
 func (s *Store) readBlock(b *bolt.Bucket, part *activityPart, n uint64) (activityBlock, uint64, error) {
 	var block activityBlock
-	plain, revision, e := s.unseal(part.seal, s.instance, blockID(n), b.Get(blockKey(n)))
-	if e != nil {
+	var plain []byte
+	var revision uint64
+	if s.guard(func() (e error) {
+		plain, revision, e = s.unseal(part.seal, s.instance, blockID(n), b.Get(blockKey(n)))
+		return e
+	}) != nil {
 		return block, 0, errRefused
 	}
 	defer clear(plain)
@@ -514,55 +517,55 @@ func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry,
 
 // trimActivity removes the oldest whole blocks of part while it is over its
 // size or holds entries older than the record keeps, and records what left.
+// While a page of the part does not read, nothing leaves it: taking a block
+// out can need the pages beside it, and the write this is part of, perhaps a
+// sign-in, would be refused with it.
 func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time) error {
 	b := tx.Bucket(part.bucket)
 	if b == nil {
 		return nil
 	}
-	removed, until, forRoom := 0, int64(0), false
+	removed, until, forRoom, reads := 0, int64(0), false, false
 	for {
-		first, _ := b.Cursor().First()
-		if first == nil {
-			break
-		}
-		last, _ := b.Cursor().Last()
-		// Blocks are numbered one after another, so the first and last say how many.
-		blocks := binary.BigEndian.Uint64(last) - binary.BigEndian.Uint64(first) + 1
-		block, _, e := s.readBlock(b, part, binary.BigEndian.Uint64(first))
-		if e != nil {
-			// An oldest block that does not read stays while the part has
-			// room, and leaves when it is over its size, so the part never
-			// grows past it; the check shows the break either way.
-			if blocks <= part.blocks || bytes.Equal(first, last) {
-				break
-			}
-			if e = b.Delete(first); e != nil {
-				return errRefused
-			}
-			continue
-		}
-		newest := block.Entries[len(block.Entries)-1]
-		if blocks <= part.blocks && now.Sub(time.Unix(newest.Time, 0)) <= activityKeep {
-			break
-		}
+		first, e := s.edge(b, false)
+		last, le := s.edge(b, true)
 		// The last block always stays: it holds the head.
-		if bytes.Equal(first, last) {
+		if e != nil || le != nil || first == last {
 			break
 		}
-		m, e := s.meta(tx)
-		if e != nil {
-			return e
+		// Blocks are numbered one after another, so the first and last say how many.
+		blocks := last - first + 1
+		block, _, e := s.readBlock(b, part, first)
+		var newest activityEntry
+		if e == nil {
+			newest = block.Entries[len(block.Entries)-1]
 		}
-		h := m.head(part)
-		h.First, h.Anchor = newest.Seq+1, newest.MAC
-		m.setHead(part, h)
-		if e = s.putMeta(tx, m); e != nil {
-			return e
+		// An oldest block that does not read stays while the part has room,
+		// and leaves when it is over its size, so the part never grows past
+		// it; the check shows the break either way.
+		if blocks <= part.blocks && (e != nil || now.Sub(time.Unix(newest.Time, 0)) <= activityKeep) {
+			break
 		}
-		if e = b.Delete(first); e != nil {
+		if !reads && s.guard(func() error { return b.ForEach(func(_, _ []byte) error { return nil }) }) != nil {
+			break
+		}
+		reads = true
+		if e == nil {
+			m, e := s.meta(tx)
+			if e != nil {
+				return e
+			}
+			h := m.head(part)
+			h.First, h.Anchor = newest.Seq+1, newest.MAC
+			m.setHead(part, h)
+			if e = s.putMeta(tx, m); e != nil {
+				return e
+			}
+			removed, until, forRoom = removed+len(block.Entries), newest.Time, forRoom || blocks > part.blocks
+		}
+		if b.Delete(blockKey(first)) != nil {
 			return errRefused
 		}
-		removed, until, forRoom = removed+len(block.Entries), newest.Time, forRoom || blocks > part.blocks
 	}
 	if removed == 0 {
 		return nil

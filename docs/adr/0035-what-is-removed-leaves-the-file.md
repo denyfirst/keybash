@@ -41,11 +41,13 @@ or within about half a minute by the system. A power cut before that leaves
 them to the next open.
 
 **Only over a state that is on the disk.** bbolt syncs a commit before it
-returns, so the zeros come after it. An open syncs first, since the program
-before it may have been stopped in the middle of a commit. After a commit that
-failed nothing is erased, until one succeeds or the store is opened again:
-which of the two states the disk holds is not known, and the older one uses
-the pages the newer has freed.
+returns, so the zeros come after it. After a commit that failed, which of the
+two states the disk holds is not known, and the older one uses the pages the
+newer has freed. So the page that names the state is written again and synced
+first, and until the disk takes it nothing is erased and nothing else is
+written ([ADR 0040](0040-what-a-failing-disk-leaves.md), which replaced a sync
+alone here on 29 December 2026). An open does the same, since the program
+before it may have been stopped in the middle of a commit.
 
 **A disk that refuses the zeros does not undo the change.** The account is
 removed; its pages are erased by the next write, Close or open, each of which
