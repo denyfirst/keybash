@@ -833,11 +833,11 @@ func TestAttrs(t *testing.T) {
 	}{
 		{"none", attrBlock(0), Attr{}, true},
 		{"size", attrBlock(attrSize, uint64(1<<40)), Attr{Size: 1 << 40, HasSize: true}, true},
-		{"file", attrBlock(uint32(all), uint64(5), uint32(1), uint32(2), uint32(0o100600), uint32(3), uint32(4)), Attr{Kind: KindFile, Size: 5, HasSize: true, ModTime: 4}, true},
-		{"dir", attrBlock(attrPerms, uint32(0o040700)), Attr{Kind: KindDir}, true},
-		{"link", attrBlock(attrPerms, uint32(0o120777)), Attr{Kind: KindLink}, true},
-		{"socket", attrBlock(attrPerms, uint32(0o140777)), Attr{Kind: KindOther}, true},
-		{"fifo", attrBlock(attrPerms, uint32(0o010644)), Attr{Kind: KindOther}, true},
+		{"file", attrBlock(uint32(all), uint64(5), uint32(1), uint32(2), uint32(0o100600), uint32(3), uint32(4)), Attr{Kind: KindFile, Size: 5, HasSize: true, ModTime: 4, UID: 1, GID: 2, Mode: 0o600}, true},
+		{"dir", attrBlock(attrPerms, uint32(0o041700)), Attr{Kind: KindDir, Mode: 0o700}, true},
+		{"link", attrBlock(attrPerms, uint32(0o120777)), Attr{Kind: KindLink, Mode: 0o777}, true},
+		{"socket", attrBlock(attrPerms, uint32(0o140777)), Attr{Kind: KindOther, Mode: 0o777}, true},
+		{"fifo", attrBlock(attrPerms, uint32(0o010644)), Attr{Kind: KindOther, Mode: 0o644}, true},
 		{"modtime", attrBlock(attrACModTime, uint32(7), uint32(9)), Attr{ModTime: 9}, true},
 		{"ext-32", attrBlock(attrExtended, extPairs(32, ext, ext)...), Attr{}, true},
 		{"ext-33", attrBlock(attrExtended, extPairs(33, "a", "b")...), Attr{}, false},
@@ -1175,10 +1175,10 @@ func TestListBounds(t *testing.T) {
 			t.Fatalf("list: %d, %v", len(es), err)
 		}
 		want := map[string]Attr{
-			"file": {Kind: KindFile, Size: 5, HasSize: true, ModTime: 1234},
-			"sub":  {Kind: KindDir, HasSize: true},
-			"link": {Kind: KindLink, HasSize: true},
-			"sock": {Kind: KindOther, HasSize: true},
+			"file": {Kind: KindFile, Size: 5, HasSize: true, ModTime: 1234, UID: 1000, GID: 1000, Mode: 0o644},
+			"sub":  {Kind: KindDir, HasSize: true, UID: 1000, GID: 1000, Mode: 0o755},
+			"link": {Kind: KindLink, HasSize: true, UID: 1000, GID: 1000, Mode: 0o777},
+			"sock": {Kind: KindOther, HasSize: true, UID: 1000, GID: 1000, Mode: 0o755},
 		}
 		for _, e := range es {
 			if w, ok := want[string(e.Name)]; !ok || e.Attr != w {
@@ -1218,6 +1218,10 @@ func TestPathChecks(t *testing.T) {
 		calls["Rename-to"] = c.Rename("/ok", p)
 		_, calls["Download"] = c.Download(ctx, p, 10, noStart, noWrite)
 		calls["Upload"] = c.Upload(ctx, p, 0, 10, noNext)
+		calls["UploadOver-new"] = c.UploadOver(ctx, p, "/ok", 0, 10, noNext)
+		calls["UploadOver-old"] = c.UploadOver(ctx, "/ok", p, 0, 10, noNext)
+		calls["Replace-from"] = c.Replace(p, "/ok")
+		calls["Replace-to"] = c.Replace("/ok", p)
 		for name, err := range calls {
 			if !errors.Is(err, ErrPath) {
 				t.Errorf("%s(%q): %v", name, p, err)
@@ -1379,6 +1383,187 @@ func TestOperations(t *testing.T) {
 // TestOnlyAllowedRequests drives every call. The fake fails the test on any
 // type outside the allowed set; this also shows each allowed one is used,
 // and that RENAME is plain version 3 although posix-rename is offered.
+// The rename in one step is used only where version 1 of it is offered, and
+// not on a Windows server, whose path begins with a drive.
+func TestOneStep(t *testing.T) {
+	version := func(fields ...any) []byte { return pkt(typeVersion, append([]any{uint32(3)}, fields...)...) }
+	for name, c := range map[string]struct {
+		version []byte
+		want    bool
+	}{
+		"none":             {version(), false},
+		"version 1":        {version("statvfs@openssh.com", "2", posixRename, "1", "limits@openssh.com", "1"), true},
+		"version 2":        {version(posixRename, "2"), false},
+		"another's name":   {version("posix-rename@example.com", "1"), false},
+		"the name as data": {version("a", posixRename, "1", "b"), false},
+	} {
+		f := newFake(t)
+		f.version = c.version
+		client := f.client()
+		if got := client.OneStep("/srv/u/a"); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+		if !c.want {
+			if e := client.Replace("/srv/u/a", "/srv/u/b"); !isStatus(e, StatusOpUnsupported) || f.count() != 0 {
+				t.Errorf("%s: it was sent: %v", name, e)
+			}
+		}
+	}
+	c := newFake(t).client()
+	for path, want := range map[string]bool{"/": true, "/c": true, "/C:": false, "/C:/Users/a": false, "/z:/a": false, "/C:a": true, "/1:/a": true, "/cd:/a": true, "/@:/a": true, "/[:/a": true} {
+		if c.OneStep(path) != want {
+			t.Errorf("OneStep(%q) = %v", path, !want)
+		}
+	}
+}
+
+// A new file gets what the old one has when it is complete, not what it had
+// at first, and only what the server shows afterwards counts, whatever it
+// answered.
+func TestUploadOver(t *testing.T) {
+	const old, fresh = "/srv/u/old", "/srv/u/new"
+	upload := func(c *Client, f *fakeServer) error {
+		return c.UploadOver(f.ctx(), fresh, old, 3, 10, chunker([]byte("new")))
+	}
+	kept := func(f *fakeServer) fakeNode {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return *f.tree[fresh]
+	}
+	t.Run("changed meanwhile", func(t *testing.T) {
+		f := newFake(t)
+		f.put(old, &fakeNode{mode: 0o100644})
+		c := f.client()
+		if e := c.UploadOver(f.ctx(), fresh, old, 3, 10, func() ([]byte, error) {
+			if made := kept(f); made.mode != 0o100600 {
+				t.Errorf("while it is written it has the mode %#o", made.mode)
+			}
+			f.put(old, &fakeNode{mode: 0o104750, owner: [2]uint32{1000, 33}})
+			return []byte("new"), nil
+		}); e != nil {
+			t.Fatal(e)
+		}
+		if made := kept(f); made.mode != 0o100750 || made.owner != [2]uint32{1000, 33} || f.openHandles() != 0 {
+			t.Errorf("it was left as %+v", made)
+		}
+	})
+	for name, node := range map[string]*fakeNode{"a folder": {dir: true}, "a link": {link: "/srv/u/x"}, "a socket": {mode: 0o140600}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.put(old, node)
+			if e := upload(f.client(), f); !errors.Is(e, ErrNotKept) || f.openHandles() != 0 {
+				t.Fatalf("over %s: %v", name, e)
+			}
+		})
+	}
+	t.Run("gone", func(t *testing.T) {
+		f := newFake(t)
+		if e := upload(f.client(), f); !isStatus(e, StatusNoSuchFile) {
+			t.Fatal(e)
+		}
+	})
+	t.Run("an empty stand-in", func(t *testing.T) {
+		f := newFake(t)
+		f.put(old, &fakeNode{mode: 0o100600})
+		c := f.client()
+		f.hook = nil
+		if e := c.UploadOver(f.ctx(), fresh, old, 0, 10, func() ([]byte, error) { t.Error("asked for bytes"); return nil, io.EOF }); e != nil {
+			t.Fatal(e)
+		}
+	})
+	// A part that is not whole is no new file, whatever may be done with it.
+	t.Run("not whole", func(t *testing.T) {
+		stopped := errors.New("the page is gone")
+		for name, c := range map[string]struct {
+			write uint32
+			next  func() ([]byte, error)
+			want  func(error) bool
+		}{
+			"the server refuses a part": {StatusFailure, chunker([]byte("new")), func(e error) bool { return isStatus(e, StatusFailure) }},
+			"the page stops":            {statusOK, func() ([]byte, error) { return nil, stopped }, func(e error) bool { return errors.Is(e, stopped) }},
+		} {
+			f := newFake(t)
+			f.put(old, &fakeNode{mode: 0o100640})
+			f.hook = func(q fakeReq, r [][]byte) [][]byte {
+				if q.typ == typeWrite && c.write != statusOK {
+					return [][]byte{status(q.id, c.write)}
+				}
+				if q.typ == typeFsetstat {
+					t.Errorf("%s: it was made ready to take the name", name)
+				}
+				return r
+			}
+			if e := f.client().UploadOver(f.ctx(), fresh, old, 3, 10, c.next); !c.want(e) || f.openHandles() != 0 {
+				t.Errorf("%s: %v", name, e)
+			}
+		}
+	})
+	// The server says yes and does nothing, says no, or answers out of order.
+	for name, c := range map[string]struct {
+		mode  uint32
+		group uint32
+		reply func(id uint32) [][]byte
+		want  error
+	}{
+		"yes, not done: permissions":      {0o100644, 1000, func(id uint32) [][]byte { return [][]byte{status(id, statusOK)} }, ErrNotKept},
+		"yes, not done: the right to run": {0o100700, 1000, func(id uint32) [][]byte { return [][]byte{status(id, statusOK)} }, ErrNotKept},
+		"yes, not done: group":            {0o100640, 33, func(id uint32) [][]byte { return [][]byte{status(id, statusOK)} }, ErrNotKept},
+		"no: permissions":                 {0o100644, 1000, func(id uint32) [][]byte { return [][]byte{status(id, StatusPermissionDenied)} }, ErrNotKept},
+		"no: the same already":            {0o100600, 1000, func(id uint32) [][]byte { return [][]byte{status(id, StatusPermissionDenied)} }, nil},
+		"no: a group that can do no more": {0o100600, 33, func(id uint32) [][]byte { return [][]byte{status(id, StatusPermissionDenied)} }, nil},
+		"another request's answer":        {0o100644, 1000, func(id uint32) [][]byte { return [][]byte{status(id+9, statusOK)} }, ErrProtocol},
+		"no answer to a change":           {0o100644, 1000, func(id uint32) [][]byte { return [][]byte{pkt(typeAttrs, id, noAttrs)} }, ErrProtocol},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.put(old, &fakeNode{mode: c.mode, owner: [2]uint32{1000, c.group}})
+			undo := func() {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				f.tree[fresh].mode, f.tree[fresh].owner = 0o100600, [2]uint32{}
+			}
+			f.hook = func(q fakeReq, r [][]byte) [][]byte {
+				if q.typ != typeFsetstat {
+					return r
+				}
+				undo()
+				return c.reply(q.id)
+			}
+			if e := upload(f.client(), f); !errors.Is(e, c.want) {
+				t.Fatalf("got %v, want %v", e, c.want)
+			}
+			if made := kept(f); made.mode != 0o100600 {
+				t.Errorf("it was left as %+v", made)
+			}
+		})
+	}
+	// Windows: the right to run a file is in its name, the others are not.
+	for mode, want := range map[uint32]error{0o100700: nil, 0o100711: nil, 0o100600: nil, 0o100704: ErrNotKept, 0o100400: ErrNotKept} {
+		f := newFake(t)
+		f.put("/C:", &fakeNode{dir: true})
+		f.put("/C:/old.exe", &fakeNode{mode: mode})
+		f.hook = func(q fakeReq, r [][]byte) [][]byte {
+			if q.typ == typeFsetstat {
+				f.mu.Lock()
+				f.tree["/C:/new"].mode = 0o100600
+				f.mu.Unlock()
+			}
+			return r
+		}
+		if e := f.client().UploadOver(f.ctx(), "/C:/new", "/C:/old.exe", 1, 10, chunker([]byte("n"))); !errors.Is(e, want) {
+			t.Errorf("on Windows over the mode %#o: %v, want %v", mode, e, want)
+		}
+	}
+}
+
+// over replaces /srv/u/d/b by a new file, from beginning to end.
+func over(c *Client, f *fakeServer) error {
+	f.mu.Lock()
+	f.tree["/srv/u/d/b"].mode, f.tree["/srv/u/d/b"].owner = 0o100640, [2]uint32{1000, 33}
+	f.mu.Unlock()
+	return errors.Join(c.UploadOver(f.ctx(), "/srv/u/d/new", "/srv/u/d/b", 3, 10, chunker([]byte("new"))), c.Replace("/srv/u/d/new", "/srv/u/d/b"))
+}
+
 func TestOnlyAllowedRequests(t *testing.T) {
 	f := newFake(t)
 	f.short = true
@@ -1389,6 +1574,7 @@ func TestOnlyAllowedRequests(t *testing.T) {
 		c.Mkdir("/srv/u/d"),
 		c.Upload(ctx, "/srv/u/d/a", int64(len(data)), 1<<20, chunker(data)),
 		c.Rename("/srv/u/d/a", "/srv/u/d/b"),
+		over(c, f),
 		c.List("/srv/u/d", 10, func(Entry) error { return nil }),
 		c.Remove("/srv/u/d/b"),
 		c.Rmdir("/srv/u/d"),

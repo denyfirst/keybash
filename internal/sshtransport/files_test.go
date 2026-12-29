@@ -273,12 +273,12 @@ func TestFilesFramesRoundTripAndRefuseMalformed(t *testing.T) {
 	if _, _, ok := decodeAccept(binary.BigEndian.AppendUint64(encodeID(1), terminalweb.MaxFileSize+1)); ok {
 		t.Fatal("accept over the size limit decoded")
 	}
-	for _, failure := range []terminalweb.FileFailure{terminalweb.FailExists, terminalweb.FailMissing, terminalweb.FailDenied, terminalweb.FailNotEmpty, terminalweb.FailTooLarge, terminalweb.FailNotAllowed, terminalweb.FailFailed, terminalweb.FailCancelled} {
+	for _, failure := range []terminalweb.FileFailure{terminalweb.FailExists, terminalweb.FailMissing, terminalweb.FailDenied, terminalweb.FailNotEmpty, terminalweb.FailTooLarge, terminalweb.FailNotAllowed, terminalweb.FailFailed, terminalweb.FailCancelled, terminalweb.FailNotKept, terminalweb.FailInPart} {
 		if id, got, ok := decodeFailed(encodeFailed(4, failure)); !ok || id != 4 || got != failure {
 			t.Errorf("failure %q round trip gave %q", failure, got)
 		}
 	}
-	for _, bad := range [][]byte{append(encodeID(1), 0), append(encodeID(1), 9), append(encodeID(0), 1), {1, 2}} {
+	for _, bad := range [][]byte{append(encodeID(1), 0), append(encodeID(1), 11), append(encodeID(0), 1), {1, 2}} {
 		if _, _, ok := decodeFailed(bad); ok {
 			t.Errorf("failed frame %v decoded", bad)
 		}

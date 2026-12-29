@@ -19,7 +19,7 @@ var allowedRequests = map[byte]bool{
 	typeOpen: true, typeClose: true, typeRead: true, typeWrite: true,
 	typeLstat: true, typeFstat: true, typeOpendir: true, typeReaddir: true,
 	typeRemove: true, typeMkdir: true, typeRmdir: true, typeRealpath: true,
-	typeStat: true, typeRename: true,
+	typeStat: true, typeRename: true, typeFsetstat: true, typeExtended: true,
 }
 
 // raw is packet bytes added without a length prefix.
@@ -62,6 +62,7 @@ type fakeNode struct {
 	mode  uint32 // overrides the type bits, for sockets and the like
 	data  []byte
 	mtime uint32
+	owner [2]uint32 // user and group; 1000 and 1000 when both are 0
 }
 
 func (n *fakeNode) perm() uint32 {
@@ -79,8 +80,12 @@ func (n *fakeNode) perm() uint32 {
 func attrsOf(n *fakeNode) raw {
 	b := binary.BigEndian.AppendUint32(nil, attrSize|attrUIDGID|attrPerms|attrACModTime)
 	b = binary.BigEndian.AppendUint64(b, uint64(len(n.data)))
-	b = binary.BigEndian.AppendUint32(b, 1000)
-	b = binary.BigEndian.AppendUint32(b, 1000)
+	owner := n.owner
+	if owner == [2]uint32{} {
+		owner = [2]uint32{1000, 1000}
+	}
+	b = binary.BigEndian.AppendUint32(b, owner[0])
+	b = binary.BigEndian.AppendUint32(b, owner[1])
 	b = binary.BigEndian.AppendUint32(b, n.perm())
 	b = binary.BigEndian.AppendUint32(b, 1700000000)
 	b = binary.BigEndian.AppendUint32(b, n.mtime)
@@ -283,7 +288,7 @@ func (f *fakeServer) handle(p []byte) (byte, [][]byte) {
 		if f.version != nil {
 			return typ, [][]byte{f.version}
 		}
-		// Extensions are offered so a test can see they are never used.
+		// More are offered than the client may use.
 		return typ, [][]byte{pkt(typeVersion, uint32(3),
 			"posix-rename@openssh.com", "1", "statvfs@openssh.com", "2", "hardlink@openssh.com", "1")}
 	}
@@ -399,7 +404,13 @@ func (f *fakeServer) do(typ byte, id uint32, r *reader) []byte {
 	case typeOpen:
 		p := f.path(r, false)
 		flags := r.u32()
-		if attrFlags := r.u32(); attrFlags != 0 {
+		mode := uint32(0)
+		if attrFlags := r.u32(); attrFlags == attrPerms && flags != openRead {
+			if mode = r.u32(); mode != 0o600 {
+				f.t.Errorf("OPEN asked for the mode %#o", mode)
+			}
+			mode |= 0o100000
+		} else if attrFlags != 0 {
 			f.t.Errorf("OPEN sent attributes %#x", attrFlags)
 		}
 		if !f.ended(r) {
@@ -423,7 +434,7 @@ func (f *fakeServer) do(typ byte, id uint32, r *reader) []byte {
 			if !f.parentIsDir(p) {
 				return status(id, StatusNoSuchFile)
 			}
-			n = &fakeNode{}
+			n = &fakeNode{mode: mode}
 			f.tree[p] = n
 			return f.newHandle(id, &fakeHandle{node: n, write: true})
 		}
@@ -501,6 +512,51 @@ func (f *fakeServer) do(typ byte, id uint32, r *reader) []byte {
 			return status(id, StatusFailure)
 		}
 		return pkt(typeAttrs, id, attrsOf(h.node))
+
+	case typeFsetstat:
+		h := f.handles[string(r.str(1<<16))]
+		var owner [2]uint32
+		var mode uint32
+		flags := r.u32()
+		switch flags {
+		case attrUIDGID:
+			owner = [2]uint32{r.u32(), r.u32()}
+		case attrPerms:
+			mode = r.u32()
+		default:
+			f.t.Errorf("FSETSTAT with flags %#x", flags)
+		}
+		if !f.ended(r) {
+			return status(id, StatusBadMessage)
+		}
+		if h == nil || !h.write || mode&^0o777 != 0 {
+			f.t.Errorf("FSETSTAT of a file not being made, or to the mode %#o", mode)
+			return status(id, StatusFailure)
+		}
+		if flags == attrUIDGID {
+			h.node.owner = owner
+		} else {
+			h.node.mode = 0o100000 | mode
+		}
+		return status(id, statusOK)
+
+	case typeExtended:
+		name := string(r.str(1 << 16))
+		from := f.path(r, false)
+		to := f.path(r, false)
+		if !f.ended(r) {
+			return status(id, StatusBadMessage)
+		}
+		if name != posixRename {
+			f.t.Errorf("the extension %q was used", name)
+			return status(id, StatusOpUnsupported)
+		}
+		if f.tree[from] == nil {
+			return status(id, StatusNoSuchFile)
+		}
+		f.tree[to] = f.tree[from]
+		delete(f.tree, from)
+		return status(id, statusOK)
 
 	case typeOpendir:
 		p := f.path(r, false)

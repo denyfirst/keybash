@@ -285,10 +285,21 @@ func (s *memoryFiles) Upload(data []byte) error {
 	s.body.Write(data)
 	if uint64(s.body.Len()) == s.upload.Size {
 		s.folder.mu.Lock()
-		s.folder.nodes[s.upload.Path] = &memoryNode{data: bytes.Clone(s.body.Bytes()), time: uint32(time.Now().Unix())}
-		s.folder.mu.Unlock()
-		s.done(s.upload.ID, s.upload.Size, "")
+		defer s.folder.mu.Unlock()
+		r := *s.upload
 		s.upload = nil
+		old := s.folder.nodes[r.Path]
+		switch dir, name := path.Split(r.Path); {
+		case old != nil && name == "half.txt": // stopped with the old file aside
+			s.folder.nodes[dir+".keybash-replaced-0011223344556677"] = old
+			delete(s.folder.nodes, r.Path)
+			s.fail(r.ID, terminalweb.FailInPart)
+		case old != nil && name == "open.txt":
+			s.fail(r.ID, terminalweb.FailNotKept)
+		default:
+			s.folder.nodes[r.Path] = &memoryNode{data: bytes.Clone(s.body.Bytes()), time: uint32(time.Now().Unix())}
+			s.done(r.ID, r.Size, "")
+		}
 	}
 	return nil
 }

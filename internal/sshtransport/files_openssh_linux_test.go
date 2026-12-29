@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -289,6 +290,87 @@ func TestFilesWorkerAgainstOpenSSH(t *testing.T) {
 	}
 	_ = parent.Close()
 	endsWithin(t, done)
+}
+
+// A replace against OpenSSH's own sftp-server, whole and with requests turned
+// off as an administrator may: the new file has the old one's permissions and
+// group, or the old one stays.
+func TestAReplaceAgainstOpenSSH(t *testing.T) {
+	server := sftpServer(t)
+	other := os.Getgid() // a group the account may choose that is not its first
+	if groups, _ := os.Getgroups(); os.Getuid() == 0 {
+		other = 12345
+	} else if at := slices.IndexFunc(groups, func(g int) bool { return g != other }); at >= 0 {
+		other = groups[at]
+	}
+	for _, c := range []struct {
+		name string
+		off  string // the requests sftp-server refuses (-P)
+		mode os.FileMode
+		told string
+	}{
+		{"in one step", "", 0o640, ""},
+		{"in one step, private", "", 0o600, ""},
+		{"in one step, a script", "", 0o755, ""},
+		{"aside", "posix-rename", 0o640, ""},
+		{"aside, a script", "posix-rename", 0o755, ""},
+		{"no rename", "posix-rename,rename", 0o640, "denied"},
+		{"no removal", "posix-rename,remove", 0o640, "in-part"},
+		{"no permissions", "fsetstat", 0o644, "not-kept"},
+		{"no permissions, none needed", "fsetstat", 0o600, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			folder, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			group := other
+			if c.off == "fsetstat" {
+				group = os.Getgid()
+			}
+			name := folder + "/config"
+			if os.WriteFile(name, []byte("old"), 0o600) != nil || os.Chown(name, -1, group) != nil || os.Chmod(name, c.mode) != nil {
+				t.Fatal("no file to replace")
+			}
+			serve := func(channel ssh.Channel) {
+				command := exec.Command(server)
+				if c.off != "" {
+					command = exec.Command(server, "-P", c.off)
+				}
+				command.Dir, command.Stdin, command.Stdout, command.Stderr = folder, channel, channel, io.Discard
+				_ = command.Run()
+				_ = channel.Close()
+			}
+			if told := replaceFile(t, serve, name, []byte("new")); told != c.told {
+				t.Errorf("the page is told %q, want %q", told, c.told)
+			}
+			want := "new"
+			if c.told == "denied" || c.told == "not-kept" {
+				want = "old"
+			}
+			info, err := os.Stat(name)
+			if err != nil {
+				t.Fatal("no file has the name")
+			}
+			data, _ := os.ReadFile(name)
+			if owner := info.Sys().(*syscall.Stat_t); string(data) != want || info.Mode() != c.mode || int(owner.Gid) != group {
+				t.Errorf("it holds %q with the mode %v and the group %d, want %q, %v and %d", data, info.Mode(), owner.Gid, want, c.mode, group)
+			}
+			left, _ := os.ReadDir(folder)
+			if c.told == "in-part" {
+				hidden, _ := filepath.Glob(folder + "/.keybash-replaced-*")
+				if len(hidden) != 1 || len(left) != 2 {
+					t.Fatalf("%d files, %d of them set aside", len(left), len(hidden))
+				}
+				data, _ = os.ReadFile(hidden[0])
+				if string(data) != "old" {
+					t.Errorf("the one set aside holds %q", data)
+				}
+			} else if len(left) != 1 {
+				t.Errorf("%d files are left", len(left))
+			}
+		})
+	}
 }
 
 // The link to the page ending in the middle of an upload, as when its tab

@@ -172,13 +172,14 @@ func decodeDone(data []byte) (uint32, uint64, string, bool) {
 var failureCodes = []terminalweb.FileFailure{
 	1: terminalweb.FailExists, 2: terminalweb.FailMissing, 3: terminalweb.FailDenied, 4: terminalweb.FailNotEmpty,
 	5: terminalweb.FailTooLarge, 6: terminalweb.FailNotAllowed, 7: terminalweb.FailFailed, 8: terminalweb.FailCancelled,
+	9: terminalweb.FailNotKept, 10: terminalweb.FailInPart,
 }
 
 func encodeFailed(id uint32, failure terminalweb.FileFailure) []byte {
 	code := byte(7)
 	for i, known := range failureCodes {
 		if known != "" && known == failure {
-			code = byte(i) // #nosec G115 -- the table has eight entries
+			code = byte(i) // #nosec G115 -- the table has ten entries
 		}
 	}
 	return append(encodeID(id), code)
