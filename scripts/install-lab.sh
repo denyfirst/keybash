@@ -912,20 +912,20 @@ again="--stage=${stage} --tls-cert=${before}/etc/tls/cert.pem --tls-key=${before
 # shellcheck disable=SC2086 # again holds fixed, space-free lab paths
 other_code_refused() {
   typed="${work}/other-code"
-  ended=0
-  refused restore-other-code "$1" ${again} && grep -q '^install refused: the copy was not opened: ' "${work}/refused.err" || ended=1
+  as_asked=yes
+  refused restore-other-code "$1" ${again} && grep -q '^install refused: the copy was not opened: ' "${work}/refused.err" || as_asked=no
   typed=''
-  return "${ended}"
+  test "${as_asked}" = yes
 }
 # In the answer: a setup code for each person, and neither the bootstrap code
 # nor the recovery code. Nothing of the copy stays where it was opened.
 # shellcheck disable=SC2086 # again holds fixed, space-free lab paths
 restore_ok() {
   typed="${work}/code"
-  ended=0
-  on_terminal "${work}/install.out" "${work}/install.err" sudo -n sh "$1" ${again} || ended=1
+  as_asked=yes
+  on_terminal "${work}/install.out" "${work}/install.err" sudo -n sh "$1" ${again} || as_asked=no
   typed=''
-  test "${ended}" = 0 || return 1
+  test "${as_asked}" = yes || return 1
   setup="$(sed -n 's/^installlab\t\([A-Za-z0-9_-]\{43\}\)$/\1/p' "${work}/install.out")"
   test "${#setup}" = 43 && ! grep -q 'KB1-[A-Z2-7]\|^Bootstrap code' "${work}/install.out" &&
     test -z "$(sudo -n find /run -maxdepth 1 -name 'keybash-install.*' -print -quit)" &&
@@ -948,13 +948,17 @@ for unit in ${enabled}; do systemctl is-active --quiet "${unit}"; done
 restored_says() {
   curl --silent --show-error --cacert "${work}/tls/ca.pem" --cookie "${work}/cookies" --cookie-jar "${work}/cookies" -o /dev/null -w '%{http_code}' \
     -H 'Origin: https://127.0.0.1:8443' -H 'X-Keybash-Request: 1' -H "X-Keybash-Page-Key: ${page_key}" -H 'Content-Type: application/json' \
-    --data "$2" "https://127.0.0.1:8443$1"
+    -H "X-Keybash-CSRF: ${csrf}" --data "$2" "https://127.0.0.1:8443$1"
 }
 : > "${work}/cookies"
+csrf=''
 test "$(restored_says /api/session '{"username":"installlab","password":"Install lab synthetic passphrase 42!"}')" = 204
+csrf="$(curl --silent --show-error --cacert "${work}/tls/ca.pem" --cookie "${work}/cookies" -H 'X-Keybash-Request: 1' -H "X-Keybash-Page-Key: ${page_key}" \
+  https://127.0.0.1:8443/api/session | sed -n 's/.*"csrf":"\([A-Za-z0-9_-]*\)".*/\1/p')"
+test -n "${csrf}"
 test "$(restored_says /api/mfa/enrollment "{\"setup\":\"$(printf 'A%.0s' $(seq 43))\"}")" = 403
 test "$(restored_says /api/mfa/enrollment "{\"setup\":\"${setup}\"}")" = 200 || restore_failed 'the setup code from the copy opens no enrolment'
-unset setup
+unset setup csrf
 rm -f -- "${work}/cookies"
 reset_host
 echo 'An install starts on a copy with its recovery code alone: the same key, people and passwords, and the phone is set up again'
