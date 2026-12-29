@@ -166,4 +166,5 @@ type storeNotes struct {
 	journalMu                         sync.Mutex
 	journal                           func(string)
 	toldDamage, toldDisk, toldStopped atomic.Bool
+	toldBroken                        atomic.Bool
 }

@@ -98,8 +98,11 @@ type BackupSummary struct {
 	Accounts, Servers, ServerAccounts int
 	// The activity record (ADR 0012): its entries, and whether its chain
 	// holds. A broken chain does not stop a backup: the copy shows it too.
-	ActivityEntries uint64
-	ActivityBroken  bool
+	// ActivityFrom is the first entry that does not follow, and ActivityTaken
+	// how many breaks no block that does not read explains.
+	ActivityEntries, ActivityFrom uint64
+	ActivityBroken                bool
+	ActivityTaken                 int
 	// What one flipped bit no longer costs the whole copy: blocks of the
 	// activity record that do not read, copied as they are, and chosen looks
 	// that do not, left out.
@@ -431,7 +434,7 @@ func (s *Store) verifyAll(tx *bolt.Tx) (BackupSummary, error) {
 		}
 	}
 	check := s.checkActivity(tx)
-	summary.ActivityEntries, summary.ActivityBroken = check.Entries, check.Broken
+	summary.ActivityEntries, summary.ActivityBroken, summary.ActivityFrom, summary.ActivityTaken = check.Entries, check.Broken, check.At, check.Taken
 	return summary, nil
 }
 

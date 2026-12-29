@@ -202,7 +202,7 @@ left before a release is at the end of this page and in `ROADMAP.md`.
   sessions, file transfers and the command lines typed in terminals, as the
   screen showed them at Enter. Each entry is written with its change, or
   before its session, line or file operation goes ahead; entries are chained
-  one to the next and kept a year, and neither one person nor strangers at the
+  one to the next and kept a year, a record that is not whole alerts, and neither one person nor strangers at the
   sign-in page can push out what others did. Tabs sort it: sign-ins, connections,
   requests, people, servers and Keybash itself.
 - A Sessions page (ADR 0014): every terminal, desktop and Files session open

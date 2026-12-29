@@ -2820,7 +2820,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed', 'server-certificate-changed', 'server-certificate-ended',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
-  'file-deleted', 'folder-deleted', 'files-not-listed', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed', 'record-limit',
+  'file-deleted', 'folder-deleted', 'files-not-listed', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed', 'record-limit', 'record-broken',
   'updates-daily', 'release-unverified', 'release-newer', 'web-certificate-taken', 'web-certificate-refused', 'web-certificate-ends', 'web-certificate-ended', 'web-certificate-undone', 'web-certificate-asked', 'web-certificate-dropped', 'web-certificate-replaced', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
@@ -3007,6 +3007,7 @@ function sentence(e, oneServer = false) {
     }
     case 'record-limit': return d.of === 'work' ? [who, ' filled their share of this record: what they do on servers is counted, not listed, until there is room again'] :
       [who, ' filled their share of this record: their changes and new sessions are refused until there is room again'];
+    case 'record-broken': return [`Keybash found that this record is not whole: what was written ${{ work: 'about files and command lines ', refused: 'about refused sign-ins ' }[d.of] ?? ''}from number ${d.from ?? '?'} on does not follow what came before. Entries were taken out or changed outside Keybash, or a page of its file does not read`];
     case 'updates-daily': return d.to === 'on' ? [who, ' turned on the daily update check: once a day, Keybash asks GitHub whether a newer release exists'] : [who, ' turned off the daily update check'];
     case 'release-unverified': return [e.actor ? [who, ' checked for updates'] : 'The daily update check', ': the release list GitHub served does not verify with the release key. Do not update until a check verifies again'].flat();
     case 'release-newer': return ['The daily update check found a newer signed release, ', { code: d.release ?? '' }];

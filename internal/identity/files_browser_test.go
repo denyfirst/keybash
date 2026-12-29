@@ -391,10 +391,11 @@ func TestBrowserFilesPage(t *testing.T) {
 					{Kind: "command", Detail: map[string]string{"line": "$ three", "above": "4", "cut": "yes"}},
 					{Kind: "record-limit", Detail: map[string]string{"of": "work"}},
 					{Kind: "record-limit", Detail: map[string]string{"of": "changes"}},
+					{Kind: "record-broken", Detail: map[string]string{"from": "1234", "of": "work"}},
 					{Kind: "record-trimmed", Detail: map[string]string{"count": "90", "until": "1767225600", "of": "refused"}},
 					{Kind: "record-trimmed", Detail: map[string]string{"count": "95", "until": "1767225600", "of": "work", "young": "yes"}},
 				} {
-					if e.Kind != "record-trimmed" {
+					if e.Kind != "record-trimmed" && e.Kind != "record-broken" {
 						e.Actor = alice.ID
 					}
 					if strings.HasPrefix(e.Kind, "file") || strings.HasPrefix(e.Kind, "command") {

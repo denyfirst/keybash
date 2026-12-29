@@ -256,6 +256,7 @@ func TestThePartsLastBlockStays(t *testing.T) {
 // entry that says how many and up to when; the chain still holds.
 func TestActivityTrimsByAgeAndSize(t *testing.T) {
 	s, alice := activityStore(t)
+	program := runBy(s)
 	long := time.Now().Add(-400 * 24 * time.Hour)
 	for range 200 {
 		if s.record(long, activityEntry{Time: long.Unix(), Kind: "signed-in", Actor: alice, Detail: map[string]string{"factor": "phone"}}) != nil {
@@ -263,8 +264,11 @@ func TestActivityTrimsByAgeAndSize(t *testing.T) {
 		}
 	}
 	now := time.Now()
-	if s.record(now, activityEntry{Kind: "signed-out", Actor: alice, Detail: map[string]string{"why": "signed-out"}}) != nil {
-		t.Fatal("entry refused")
+	for range 2 { // once the clock has kept its time for a day
+		if s.record(now, activityEntry{Kind: "signed-out", Actor: alice, Detail: map[string]string{"why": "signed-out"}}) != nil {
+			t.Fatal("entry refused")
+		}
+		now, program.d = now.Add(ageEvery), program.d+ageEvery
 	}
 	trimmed := entries(t, s, activityFilter{Kinds: map[string]bool{"record-trimmed": true}})
 	if len(trimmed) != 1 || trimmed[0].Detail["count"] == "" || trimmed[0].Detail["until"] != strconv.FormatInt(long.Unix(), 10) {

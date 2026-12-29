@@ -46,6 +46,8 @@ func TestTheCommandSaysWhatIsDamaged(t *testing.T) {
 	}{
 		{identity.BackupSummary{}, ""},
 		{identity.BackupSummary{DamagedBlocks: 2}, "Blocks of the activity record that do not read, and were copied as they are: 2. Check this server's disk.\n"},
+		{identity.BackupSummary{DamagedBlocks: 1, ActivityBroken: true, ActivityFrom: 9}, "Blocks of the activity record that do not read, and were copied as they are: 1. Check this server's disk.\n"},
+		{identity.BackupSummary{ActivityBroken: true, ActivityFrom: 41, ActivityTaken: 1}, "The activity record is not whole from entry 41 on: entries were taken out or changed outside Keybash. Whoever administers this server should find out what happened.\n"},
 		{identity.BackupSummary{DamagedLooks: 1}, "People's chosen looks that do not read, and were left out: 1. Check this server's disk.\n"},
 	} {
 		messages.Reset()

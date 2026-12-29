@@ -557,6 +557,7 @@ try {
     /^alice typed \$ one\n?two on deploy on .+ \(read once the shell had taken it\) \(perhaps not whole: the screen had not shown it all yet\) \(one more line of it was not on the screen\)$/,
     /^alice typed \$ three on deploy on .+ \(4 more lines of it were not on the screen\) \(shortened: too long to keep whole\)$/, /^alice typed 40 more lines on deploy on .+: past their share of this record, lines are counted, not listed$/,
     /^alice filled their share of this record: what they do on servers is counted, not listed, until there is room again$/, /^alice filled their share of this record: their changes and new sessions are refused until there is room again$/,
+    /^Keybash found that this record is not whole: what was written about files and command lines from number 1234 on does not follow what came before\. Entries were taken out or changed outside Keybash, or a page of its file does not read$/,
     /^90 older refused sign-ins, up to .+, left the record: it keeps a year and about 90,000 entries$/, /^95 older entries about files and command lines, up to .+, left the record: .+\. That is less than 30 days ago: much was recorded since$/])
     assert(sentences.some(text => line.test(text)), `not in the record: ${line}`);
 

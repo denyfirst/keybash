@@ -374,19 +374,14 @@ func (s *Store) activityAfter(after uint64, limit int) (out []activityEntry, mor
 	return out, more, missed, e
 }
 
-// blockFor finds, by halving, the block of a part that holds entry seq, or
+// blockFor finds, by halving, which of a part's blocks holds entry seq, or
 // would: the last whose first entry is at or before it, or the first block
-// when none is. Blocks are numbered one after another. It reports false when
-// a block it looks at does not read.
-func (s *Store) blockFor(b *bolt.Bucket, part *activityPart, seq uint64) (uint64, bool) {
-	lo, e := s.edge(b, false)
-	hi, he := s.edge(b, true)
-	if e != nil || he != nil || lo == 0 {
-		return 0, false
-	}
+// when none is. It reports false when a block it looks at does not read.
+func (s *Store) blockFor(b *bolt.Bucket, part *activityPart, blocks []uint64, seq uint64) (int, bool) {
+	lo, hi := 0, len(blocks)-1
 	for lo < hi {
 		mid := lo + (hi-lo+1)/2
-		block, _, e := s.readBlock(b, part, mid)
+		block, _, e := s.readBlock(b, part, blocks[mid])
 		if e != nil {
 			return 0, false
 		}

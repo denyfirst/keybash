@@ -525,9 +525,10 @@ func TestYoungEntriesDoNotLeaveUnsaid(t *testing.T) {
 }
 
 // What is older than a year leaves every part, also one that nothing is
-// written to any more, within an hour of the next entry anywhere.
+// written to any more, once the clock has kept its time for a day.
 func TestEveryPartLosesWhatIsTooOld(t *testing.T) {
 	s, alice := activityStore(t)
+	program := runBy(s)
 	old := time.Now().Add(-activityKeep - 48*time.Hour)
 	refused := activityEntry{Kind: "sign-in-refused", Source: "10.0.0.1", Detail: map[string]string{"count": "1", "step": "password"}}
 	for range 3 {
@@ -539,8 +540,10 @@ func TestEveryPartLosesWhatIsTooOld(t *testing.T) {
 	if had < 2 {
 		t.Fatal("too few blocks")
 	}
-	if s.record(time.Now(), activityEntry{Kind: "signed-in", Actor: alice, Detail: signedIn}) != nil {
-		t.Fatal("entry refused")
+	for now := time.Now(); program.d < 3*ageEvery; now, program.d = now.Add(ageEvery), program.d+ageEvery {
+		if s.record(now, activityEntry{Kind: "signed-in", Actor: alice, Detail: signedIn}) != nil {
+			t.Fatal("entry refused")
+		}
 	}
 	if n := blocksOf(t, s, recordRefused); n != 1 {
 		t.Fatalf("%d of %d blocks of old refusals are left, want the last one", n, had)

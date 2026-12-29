@@ -608,9 +608,13 @@ in, ending a session and blocking someone. The record says when that happens,
 and you get an alert: look at what that person, or someone with their sign-in,
 was doing, and block them on People if it was not them.
 
-Each entry is chained to the one before
-it. If the file was changed outside Keybash, this page says so in red: whoever
-administers the server should find out what happened.
+Each entry is chained to the one before it, and Keybash follows the chain at
+every start and every day. If the file was changed outside Keybash, you get an
+alert, and this page says so in red: whoever administers the server should
+find out what happened.
+
+What is older than a year leaves a little each day, so that a server whose
+clock is wrong for a while loses next to nothing.
 
 ## Backups
 
@@ -679,7 +683,9 @@ on once a channel is set up:
   renewed it, and nobody can connect until you check it on Servers;
   someone became an administrator (invited as one, or made one); an account recovered on the console; a backup restored;
   one person did more than Activity keeps of one person; entries less than 30
-  days old are leaving Activity, or left before Keybash read them for alerts.
+  days old are leaving Activity, or left before Keybash read them for alerts;
+  Activity is not whole: something was taken out of it or changed outside
+  Keybash, or does not read.
 - **Requests:** a request for access waits for an answer. In Just me nobody
   asks, so the page leaves this group out.
 - **Health:** a session did not start because of a fault in Keybash itself,

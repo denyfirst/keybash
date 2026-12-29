@@ -60,7 +60,9 @@ func NewPersistent(origin string, store *Store, options ...Option) (*Lab, error)
 	l.startBackupsLocked(newest)
 	l.startAlertsLocked()
 	l.startCertificateLocked()
+	l.record.wholeAt = l.now()
 	l.mu.Unlock()
+	l.startRecordCheck()
 	return l, nil
 }
 

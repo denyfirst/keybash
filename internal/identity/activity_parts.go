@@ -217,17 +217,26 @@ func trimmed(m *storeMeta, part *activityPart, count int, until int64, forRoom b
 	return e
 }
 
+// blockOf is the number a block's key says.
+func blockOf(key []byte) uint64 { return binary.BigEndian.Uint64(key) }
+
 // edge is the number of a part's oldest block, or of its newest; zero when it
-// has none. It is refused when the page that says so does not read.
+// has none. It is refused when the page that says so does not read, or says
+// what is no block's number.
 func (s *Store) edge(b *bolt.Bucket, newest bool) (n uint64, e error) {
 	e = s.guard(func() error {
 		move := b.Cursor().First
 		if newest {
 			move = b.Cursor().Last
 		}
-		if k, _ := move(); len(k) == 8 {
-			n = binary.BigEndian.Uint64(k)
+		k, _ := move()
+		if k == nil {
+			return nil
 		}
+		if len(k) != 8 || blockOf(k) == 0 {
+			return errRefused
+		}
+		n = blockOf(k)
 		return nil
 	})
 	return n, e
@@ -257,7 +266,7 @@ type activityWalk struct {
 	s       *Store
 	part    *activityPart
 	b       *bolt.Bucket
-	n, left uint64 // the block it reads next, and how many are left with it
+	blocks  []uint64 // those it has not read yet, lowest first
 	back    bool
 	entries []activityEntry // of the block it stands on, not given yet
 }
@@ -265,16 +274,17 @@ type activityWalk struct {
 // next is the walk's next entry, which stays until taken; nil at its end.
 func (w *activityWalk) next() *activityEntry {
 	for len(w.entries) == 0 {
-		if w.left == 0 {
+		if len(w.blocks) == 0 {
 			return nil
 		}
-		if block, _, e := w.s.readBlock(w.b, w.part, w.n); e == nil {
-			w.entries = block.Entries
-		}
-		if w.left--; w.back {
-			w.n--
+		n := w.blocks[0]
+		if w.back {
+			n, w.blocks = w.blocks[len(w.blocks)-1], w.blocks[:len(w.blocks)-1]
 		} else {
-			w.n++
+			w.blocks = w.blocks[1:]
+		}
+		if block, _, e := w.s.readBlock(w.b, w.part, n); e == nil {
+			w.entries = block.Entries
 		}
 	}
 	if w.back {
@@ -301,21 +311,17 @@ func (s *Store) activityFrom(tx *bolt.Tx, from uint64, back bool) iter.Seq[activ
 			if b == nil {
 				continue
 			}
-			first, last, ok := s.span(b, part)
-			if !ok {
+			blocks, ok := s.blockNumbers(b, part)
+			if !ok || len(blocks) == 0 {
 				continue
 			}
 			// When a block on the way to it does not read: from the end.
-			if n, found := s.blockFor(b, part, from); found && from != 0 && back {
-				last = n
+			if i, found := s.blockFor(b, part, blocks, from); found && from != 0 && back {
+				blocks = blocks[:i+1]
 			} else if found && from != 0 {
-				first = n
+				blocks = blocks[i:]
 			}
-			w := &activityWalk{s: s, part: part, b: b, n: first, left: last - first + 1, back: back}
-			if back {
-				w.n = last
-			}
-			walks = append(walks, w)
+			walks = append(walks, &activityWalk{s: s, part: part, b: b, blocks: blocks, back: back})
 		}
 		for {
 			var at *activityWalk
