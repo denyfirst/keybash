@@ -108,6 +108,8 @@ refusals! {
     Internal = 62 => "proxy internal",
     DynamicChannelTooLarge = 63 => "dynamic channel message too large",
     FastPathTooLarge = 64 => "fast-path update too large",
+    LogonInformation = 65 => "logon information",
+    Redirection = 66 => "redirection to another server",
 }
 
 #[cfg(test)]
