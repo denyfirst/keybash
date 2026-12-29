@@ -46,7 +46,7 @@ test "$(id -u)" = 0 || refuse 'run as root'
 test "$(uname -sm)" = 'Linux x86_64' || refuse 'Linux x86-64 only'
 test "$(cat /proc/1/comm)" = systemd || refuse 'systemd must be PID 1'
 test -f /sys/fs/cgroup/cgroup.controllers || refuse 'cgroup v2 is required'
-for tool in systemctl systemd-sysusers systemd-analyze getent sha256sum install find setpriv prlimit ss nproc; do
+for tool in systemctl systemd-sysusers systemd-analyze getent sha256sum install find setpriv prlimit ip ss nproc; do
   command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
 done
 # The aggregate CPU limit leaves one processor to the host and gives Keybash the
@@ -154,6 +154,9 @@ finish() {
   exit "${status}"
 }
 trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 chmod 0700 "${work}"
 # The catalog loader requires a root-owned file in root-owned directories.
 # Servers are added on the Servers page, so the file usually lists none; one
@@ -185,6 +188,18 @@ origin="$("${stage}/bin/keybash" check-tls --tls-cert="${cert}" --tls-key="${key
 origin="${origin#TLS certificate valid for }"
 origin="${origin%.}"
 case "${origin}" in https://*) ;; *) refuse 'keybash check-tls did not name the address people open' ;; esac
+# The gateway listens on its address also while the host does not have it, as
+# after a power cut, so one that was mistyped has to be seen here.
+address="${listen%:*}"
+address="${address#[}"
+address="${address%]}"
+case "${address}" in
+  127.* | ::1) ;;
+  *)
+    test -n "$(ip -o address show to "${address}" 2>/dev/null)" ||
+      refuse "this host has no address ${address}. Name one that 'ip address' shows with --listen"
+    ;;
+esac
 # The gateway runs without root's rights, so it cannot take a port the kernel
 # keeps for root, such as 443.
 first="$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null)" || first=1024
@@ -238,7 +253,8 @@ if test "${rdp}" = yes; then
   mkdir -m 0755 -p /usr/local/lib/keybash
   cp -R -- "${stage}/runtime" "${runtime}"
   chown -R root:root "${runtime}"
-  chmod -R go-w "${runtime}"
+  # The worker, which is not root, reads it whatever umask it was unpacked under.
+  chmod -R u=rwX,go=rX "${runtime}"
   test -z "$(find "${runtime}" -type l -print -quit)" || refuse 'installed runtime contains a symlink'
   test -z "$(find "${runtime}" -type f -links +1 -print -quit)" || refuse 'installed runtime contains a hard link'
   rdp_digest="$(digest "${libexec}/keybash-rdp-worker")"

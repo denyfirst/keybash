@@ -63,7 +63,7 @@ func TestTheGatewayStartsOnlyWithACertificateForItsAddress(t *testing.T) {
 }
 
 func TestExposedListenerAdmitsOnlyItsNetworks(t *testing.T) {
-	plain, e := listen("127.0.0.1:0", ingress.Exposed{})
+	plain, e := listen("127.0.0.1:0", ingress.Exposed{}, io.Discard)
 	if e != nil {
 		t.Fatal("loopback listener refused")
 	}
@@ -71,7 +71,7 @@ func TestExposedListenerAdmitsOnlyItsNetworks(t *testing.T) {
 	if _, wrapped := plain.(*ingress.Listener); wrapped {
 		t.Fatal("a loopback listener was wrapped")
 	}
-	exposed, e := listen("127.0.0.1:0", ingress.Exposed{Sources: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}})
+	exposed, e := listen("127.0.0.1:0", ingress.Exposed{Sources: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}}, io.Discard)
 	if e != nil {
 		t.Fatal("listener refused")
 	}
@@ -98,7 +98,7 @@ func TestExposedListenerAdmitsOnlyItsNetworks(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	// A gate that is not one of the networks opens no listener at all.
-	if l, e := listen("127.0.0.1:0", ingress.Exposed{Sources: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}, Gate: netip.MustParseAddr("10.8.0.1")}); e == nil {
+	if l, e := listen("127.0.0.1:0", ingress.Exposed{Sources: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}, Gate: netip.MustParseAddr("10.8.0.1")}, io.Discard); e == nil {
 		_ = l.Close()
 		t.Fatal("a gate outside the networks was accepted")
 	}

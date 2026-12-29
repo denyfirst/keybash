@@ -213,8 +213,8 @@ sudo systemctl start keybash-gateway
    before the first change, so neither code stays in a log.
 
 It never replaces a file, unit or account. If a step fails after the first
-change, it stops, says so, and rolls nothing back; `uninstall.sh` removes
-programs and units.
+change, or its terminal closes there, it stops, says so, and rolls nothing back;
+`uninstall.sh` removes programs and units.
 
 ## Options
 
@@ -223,7 +223,7 @@ programs and units.
 | `--stage=/abs/stage` | from `build-stage.sh` (required) |
 | `--catalog=/abs/targets.json` | an existing server file (`OPERATOR-CATALOG-LAB.md`); its servers move into the Servers page at the first start. Optional |
 | `--tls-cert=…`, `--tls-key=…` | the gateway's HTTPS pair (required) |
-| `--listen=IP:PORT` | default `127.0.0.1:8443`; another address needs `--allow-from` (`LAN-INGRESS.md`). Never a port the kernel keeps for root, below 1024 unless the host says otherwise |
+| `--listen=IP:PORT` | default `127.0.0.1:8443`; another address needs `--allow-from` (`LAN-INGRESS.md`). An address this host has, and never a port the kernel keeps for root, below 1024 unless the host says otherwise |
 | `--allow-from=NETS`, `--server-name=NAME` | exposed listener only |
 | `--browser-port=PORT` | exposed listener only: the port people open, when a gate in front takes another than `--listen`, such as 443. Kept by `upgrade.sh` |
 | `--gate=ADDRESS` | exposed listener only: the one address of a gate that says in `X-Forwarded-For` who each request is from (`LAN-INGRESS.md`, "A gate that says who asks"). Without a gate, leave it out. Kept by `upgrade.sh` |
@@ -613,11 +613,22 @@ commands too, for a release or for a source checkout.
   - the new plan must keep the same accounts and pass `systemd-analyze verify`;
   - the stage must keep the mode: an SSH-only install upgrades to SSH only,
     and an RDP install to RDP.
-- It copies the old programs, units, runtime and database to
-  `/var/backups/keybash/<UTC time>` (root, 0700), stops the services, swaps the
-  files and starts them. If they do not come up, or no session can start with
-  them, it says why, puts the copies back and starts the old version.
-- Upgrading closes open sessions. One upgrade runs at a time.
+- **It does not need its terminal** (ADR 0038). It runs as a systemd unit of its
+  own, `keybash-upgrade`, and the terminal only waits for it. If the terminal
+  closes or the connection drops, the upgrade goes on, also when that terminal
+  was opened through this Keybash. `sudo journalctl -u keybash-upgrade` says
+  how it ended. One upgrade runs at a time.
+- While Keybash still runs, it copies the old programs, units, runtime and
+  database to `/var/backups/keybash/<UTC time>` (root, 0700) and writes the new
+  ones beside the installed ones. If there is no room for that, or none to put
+  the database back, it stops there and nothing has changed.
+- Then it stops the services, which closes open sessions, takes the database's
+  final copy, puts the new files in the old ones' place by renaming them, and
+  starts them. If they do not come up, or no session can start with them, it
+  says why, takes the renames back, puts the database back and starts the old
+  version.
+- It replaces the programs' folder `/usr/local/libexec/keybash` whole, so it
+  refuses one that holds anything else.
 - The backup holds the sealed database, not the instance key. Remove it once
   the new version works: accounts removed after the upgrade are still in it
   (ADR 0035).
@@ -627,6 +638,15 @@ commands too, for a release or for a source checkout.
   use it. Nobody reaches a server again until you add its accounts and put
   people on them. The copy in `/var/backups/keybash` still holds the earlier
   data, sealed, until you remove it.
+
+**If the machine went down during an upgrade, run the same `upgrade.sh` line
+again.** It first takes back what was half replaced and starts the old version,
+and then upgrades. In the worst moment, between two renames, the machine comes
+up without Keybash until you do.
+
+If a version that was started before the machine went down does not run, and
+upgrading again does not help, the one before it is in the newest folder of
+`/var/backups/keybash`: its programs, units, runtime and database.
 
 An upgrade from a source checkout trusts the code GitHub serves over HTTPS;
 signed commits are checked in CI, not on the server. A signed release is
@@ -812,7 +832,15 @@ It then upgrades that install:
   serves. Programs, units, runtime and database must be byte-identical
   afterwards, and the old version must serve and sign in. The same for an
   upgrade that serves, on a host whose Bubblewrap has stopped building the
-  sandbox since.
+  sandbox since. Links that the failed gateway leaves in its own folder lead
+  root to no other file.
+- **An upgrade that is cut off:**
+  - its terminal closes: it goes on, and the journal says how it ended;
+  - systemd ends it while Keybash is stopped: the old version is back;
+  - the disk is full: it stops while the gateway still runs, and leaves
+    nothing behind;
+  - it is killed between two renames: the next upgrade takes that back, and
+    upgrades.
 - **Mutations of a copy of the upgrader:** each must fail its intended check:
   - skipping the unit check (an edited unit is upgraded over);
   - skipping the restore (a failed upgrade leaves the host down);

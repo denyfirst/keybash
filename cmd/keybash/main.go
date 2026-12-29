@@ -368,7 +368,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			return refused
 		}
 		defer lab.Close()
-		listener, e := listen(reached.Listen, exposed)
+		listener, e := listen(reached.Listen, exposed, os.Stderr)
 		if e != nil {
 			return refused
 		}
@@ -478,9 +478,18 @@ func reportUnavailable(output io.Writer, e error, targets []identity.RemoteTarge
 }
 
 // listen opens the TCP listener; an exposed one admits only its networks,
-// within the connection limits for a source, for the gate and for all.
-func listen(address string, exposed ingress.Exposed) (net.Listener, error) {
+// within the connection limits for a source, for the gate and for all. After a
+// power cut the machine may be up before its network is, and nothing would
+// start the gateway again, so it does not wait for its address.
+func listen(address string, exposed ingress.Exposed, messages io.Writer) (net.Listener, error) {
 	listener, e := net.Listen("tcp", address)
+	if errors.Is(e, syscall.EADDRNOTAVAIL) {
+		early := net.ListenConfig{Control: freebind}
+		if listener, e = early.Listen(context.Background(), "tcp", address); e == nil {
+			host, _, _ := net.SplitHostPort(address)
+			_, _ = fmt.Fprintf(messages, "this machine has no address %s now; Keybash answers there once it does\n", host)
+		}
+	}
 	if e != nil || exposed.Sources == nil {
 		return listener, e
 	}

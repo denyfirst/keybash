@@ -22,10 +22,18 @@
 # it, and if that upgrade fails it is left without it again. They add no
 # account: systemd makes one per run.
 #
-# Before anything is replaced, the old programs, units, RDP runtime and
-# database are copied to /var/backups/keybash/<time>. If the new version does
-# not come up, they are put back and the old version is started again.
-# Upgrading stops the service, so open sessions end. See docs/INSTALL.md.
+# The work is done in a systemd unit of its own, keybash-upgrade. A terminal
+# that closes does not cut it off, not even one opened through this Keybash.
+#
+# The old programs, units, RDP runtime and database are copied to
+# /var/backups/keybash/<time>, and the new programs, runtime and units are
+# written beside the old ones, all while Keybash still runs: a full disk stops
+# the upgrade there. The services stop, which ends open sessions, for the
+# database's copy and for renames alone: X becomes X.old and X.new becomes X.
+# If the new version does not come up, or no session can start with it, the
+# renames are taken back, the database is put back and the old version starts.
+# If the machine goes down in the middle, the next run takes back what is half
+# done, starts the old version, and then upgrades. See docs/INSTALL.md.
 set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -34,23 +42,50 @@ export PATH
 refuse() { printf 'upgrade refused: %s\n' "$1" >&2; exit 1; }
 fail() { printf 'upgrade failed: %s\n' "$1" >&2; exit 1; }
 
-stage='' networks='' cpu=keep memory=keep tasks=keep
-for argument in "$@"; do
-  case "${argument}" in
-    --stage=*) stage="${argument#*=}" ;;
-    --target-networks=*) networks="${argument#*=}" ;;
-    --cpu-percent=*) cpu="${argument#*=}" ;;
-    --memory-mib=*) memory="${argument#*=}" ;;
-    --tasks=*) tasks="${argument#*=}" ;;
-    *) refuse "unknown option ${argument} (options take the --name=value form)" ;;
-  esac
+# --- Host -------------------------------------------------------------------
+test "$(id -u)" = 0 || refuse 'run as root'
+test "$(uname -sm)" = 'Linux x86_64' || refuse 'Linux x86-64 only'
+test "$(cat /proc/1/comm)" = systemd || refuse 'systemd must be PID 1'
+for tool in systemctl systemd-run systemd-analyze sha256sum install find ss cmp date setpriv timeout; do
+  command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
 done
-# A limit named here replaces the installed one; the new service plan checks
-# its range. Unnamed limits are kept.
-for value in "${cpu}" "${memory}" "${tasks}"; do
-  case "${value}" in keep) continue ;; '' | *[!0-9]* | 0*) refuse 'limits are positive integers' ;; esac
-  test "${#value}" -le 9 || refuse 'limit out of range'
-done
+
+# --- A unit of its own --------------------------------------------------------
+# Started by hand, this copies itself aside, has systemd run the copy, and
+# waits to show what it said. What follows runs in the copy.
+state() { systemctl show -p ActiveState --value keybash-upgrade.service; }
+case "$0" in
+  /run/keybash-upgrade.??????/upgrade.sh) work="${0%/upgrade.sh}" ;;
+  *)
+    test -f "$0" || refuse 'run it as a file: sh upgrade.sh --stage=/abs/stage'
+    test "$(state)" = inactive || refuse 'another upgrade is running (journalctl -u keybash-upgrade)'
+    work="$(mktemp -d /run/keybash-upgrade.XXXXXX)"
+    cat -- "$0" > "${work}/upgrade.sh"
+    test "$#" = 0 || printf '%s\n' "$@" > "${work}/options"
+    left_alone() {
+      printf '%s\n' 'The upgrade goes on without this terminal. How it ended: journalctl -u keybash-upgrade' >&2
+      exit 130
+    }
+    printf '%s\n' 'Upgrading. If this terminal closes, the upgrade goes on; then see: journalctl -u keybash-upgrade'
+    systemd-run --quiet --collect --unit=keybash-upgrade --service-type=exec --description='Keybash upgrade' \
+      /bin/sh "${work}/upgrade.sh" || { rm -rf -- "${work}"; refuse 'systemd did not start it (is another upgrade running?)'; }
+    trap left_alone HUP INT TERM
+    while test ! -e "${work}/status"; do
+      case "$(state)" in inactive | failed) break ;; esac
+      sleep 0.2
+    done
+    status=1
+    if test -e "${work}/status"; then
+      cat -- "${work}/out"
+      cat -- "${work}/err" >&2
+      status="$(cat -- "${work}/status")"
+    else
+      printf '%s\n' 'upgrade failed: it was cut off. Run the same line again: it first takes back what is half done.' >&2
+    fi
+    rm -rf -- "${work}"
+    exit "${status}"
+    ;;
+esac
 
 libexec=/usr/local/libexec/keybash
 runtime=/usr/local/lib/keybash/rdp
@@ -58,17 +93,192 @@ systemd=/etc/systemd/system
 database=/var/lib/keybash/custody.db
 backups=/var/backups/keybash
 
-# --- Host -------------------------------------------------------------------
-test "$(id -u)" = 0 || refuse 'run as root'
-test "$(uname -sm)" = 'Linux x86_64' || refuse 'Linux x86-64 only'
-test "$(cat /proc/1/comm)" = systemd || refuse 'systemd must be PID 1'
-for tool in systemctl systemd-analyze sha256sum install find ss cmp date setpriv; do
-  command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
+# Everything an upgrade replaces. While it does, X.new is what comes and X.old
+# what was there, empty when there was nothing.
+places="${libexec} ${runtime}"
+for unit in keybash.slice keybash-gateway.service keybash-ssh-manager.service keybash-rdp-manager.service \
+  keybash-updates.socket keybash-updates.service keybash-alerts.socket keybash-alerts.service; do
+  places="${places} ${systemd}/${unit}"
 done
+beside() {
+  for path in ${places}; do test ! -e "${path}.$1" || return 0; done
+  return 1
+}
+drop() {
+  dropped=0
+  for path in ${places}; do rm -rf -- "${path}.$1" || dropped=1; done
+  return "${dropped}"
+}
+swap() {
+  for path in ${places}; do
+    test -e "${path}.new" || continue
+    if test -e "${path}"; then mv -T -- "${path}" "${path}.old"; else : > "${path}.old"; fi
+    mv -T -- "${path}.new" "${path}"
+  done
+}
+# Takes a swap back, whole or cut off anywhere, also in here: as long as one
+# X.old is left there is an X.new too.
+unswap() {
+  for path in ${places}; do
+    test -e "${path}.old" || continue
+    if test -e "${path}"; then mv -T -- "${path}" "${path}.new" || return 1; fi
+    if test -f "${path}.old" && test ! -s "${path}.old"; then
+      rm -f -- "${path}.old" || return 1
+    else
+      mv -T -- "${path}.old" "${path}" || return 1
+    fi
+  done
+}
+
+# On the disk, so that a machine that goes down leaves it as it is told here.
+settled() {
+  for path in "${libexec%/*}" "${systemd}" "${database%/*}" "${backups}"; do test ! -d "${path}" || sync -f -- "${path}"; done
+}
+
+phase=checks backup='' enabled='' enabled_before='' added_sockets='' listen='' rdp=no
+as_gateway() { setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups --reset-env -- "$@"; }
+# The gateway has opened its port, however long its database takes, and every
+# unit runs. One that has ended opens none.
+ready() {
+  attempt=0
+  until ss -Hltn "sport = :${listen##*:}" | grep -q .; do
+    systemctl is-active --quiet keybash-gateway.service || return 1
+    attempt=$((attempt + 1))
+    test "${attempt}" -lt 120 || return 1
+    sleep 0.5
+  done
+  # shellcheck disable=SC2086 # enabled holds fixed unit names
+  for unit in ${enabled}; do systemctl is-active --quiet "${unit}" || return 1; done
+}
+# The database as it was before the new version ran, which may have written to
+# it. The gateway's own account writes it, in the gateway's own folder: root
+# follows no name there. A new file takes the old one's place in one step.
+database_back() {
+  # shellcheck disable=SC2016 # the inner shell expands them
+  as_gateway /bin/sh -c 'set -eu; umask 077; rm -rf -- "$1.back"; set -C; cat > "$1.back"; mv -fT -- "$1.back" "$1"' \
+    sh "${database}" < "${backup}/custody.db" && cmp -s "${backup}/custody.db" "${database}"
+}
+# Puts the previous version back and starts it. Each step is checked here,
+# since a failing command in a condition does not stop the script.
+back() {
+  # shellcheck disable=SC2086
+  systemctl stop ${enabled} 2>/dev/null
+  # An install that had no update checker or alert sender has none again.
+  for socket in ${added_sockets}; do
+    systemctl disable "${socket}" 2>/dev/null
+    systemctl stop "${socket}" "${socket%.socket}.service" 2>/dev/null
+  done
+  enabled="${enabled_before}"
+  # The database first: cut off between the two, a version finds one that it
+  # can read. Only a new version that ran can have written to it.
+  if test "${phase}" = started; then database_back || phase=database; fi
+  unswap || return 1
+  settled
+  systemctl daemon-reload || return 1
+  test "${phase}" != database || return 1
+  # shellcheck disable=SC2086
+  systemctl reset-failed ${enabled} 2>/dev/null
+  # shellcheck disable=SC2086
+  systemctl start ${enabled} || return 1
+  ready
+}
+finish() {
+  status=$?
+  trap - EXIT
+  trap '' HUP INT TERM
+  set +e
+  if test "${status}" != 0; then
+    case "${phase}" in
+      checks) ;;
+      prepare)
+        rm -rf -- "${backup}.part"
+        printf '%s\n' 'Nothing was replaced; the running version is unchanged.' >&2
+        ;;
+      stopped)
+        rm -rf -- "${backup}.part"
+        if back; then
+          printf '%s\n' 'The previous version is back and running; nothing was replaced.' >&2
+        else
+          printf '%s\n' 'Nothing was replaced, but Keybash did not start again. Inspect:' \
+            '  journalctl -u keybash-gateway -u keybash-ssh-manager' >&2
+        fi
+        ;;
+      *)
+        if back; then
+          printf '%s\n' "The previous version is back and running. Its copies stay in ${backup}." >&2
+        elif test "${phase}" = database; then
+          printf '%s\n' 'The previous programs are back, but the database could not be put back, so Keybash is stopped.' \
+            'Make room on the disk if it is full, then:' \
+            "  install -o keybash-gateway -g keybash-gateway -m 0600 ${backup}/custody.db ${database}" \
+            '  systemctl start keybash-gateway' >&2
+        else
+          printf '%s\n' 'The previous version was put back but does not run, or could not be put back whole.' \
+            'Inspect: journalctl -u keybash-gateway -u keybash-ssh-manager' \
+            'Run the same line again once the cause is gone: it first takes back what is half done.' \
+            "The previous programs, units and runtime are also in ${backup}." >&2
+        fi
+        ;;
+    esac
+  fi
+  beside old || drop new
+  rm -rf -- "${work}/installed" "${work}/plan" "${work}/certificate.pem"
+  cat -- "${work}/out" "${work}/err" >&3
+  printf '%s\n' "${status}" > "${work}/status.part"
+  mv -- "${work}/status.part" "${work}/status"
+  exit "${status}"
+}
+exec 3>&1 > "${work}/out" 2> "${work}/err"
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+stage='' networks='' cpu=keep memory=keep tasks=keep
+if test -e "${work}/options"; then
+  while IFS= read -r argument; do
+    case "${argument}" in
+      --stage=*) stage="${argument#*=}" ;;
+      --target-networks=*) networks="${argument#*=}" ;;
+      --cpu-percent=*) cpu="${argument#*=}" ;;
+      --memory-mib=*) memory="${argument#*=}" ;;
+      --tasks=*) tasks="${argument#*=}" ;;
+      *) refuse "unknown option ${argument} (options take the --name=value form)" ;;
+    esac
+  done < "${work}/options"
+fi
+# A limit named here replaces the installed one; the new service plan checks
+# its range. Unnamed limits are kept.
+for value in "${cpu}" "${memory}" "${tasks}"; do
+  case "${value}" in keep) continue ;; '' | *[!0-9]* | 0*) refuse 'limits are positive integers' ;; esac
+  test "${#value}" -le 9 || refuse 'limit out of range'
+done
+
+# --- What an upgrade that was cut off left --------------------------------------
+cut=no
+if beside old || beside new; then
+  cut=yes
+  # Both are there only in the middle of the renames. The new version has not
+  # run then. Without the one or the other, the installed files are whole.
+  if beside old && beside new; then
+    unswap || fail 'an upgrade was cut off, and what it had replaced could not be put back'
+    printf '%s\n' 'An upgrade that was cut off has been taken back.'
+  else
+    # What it replaced is whole. The sockets it added are enabled after that.
+    for socket in keybash-updates.socket keybash-alerts.socket; do
+      if test -e "${systemd}/${socket}.old" && test ! -s "${systemd}/${socket}.old"; then
+        systemctl enable --quiet "${socket}"
+      fi
+    done
+  fi
+  drop old
+  drop new
+  rm -rf -- "${backups}"/????????T??????Z.part
+  settled
+  systemctl daemon-reload
+fi
 
 # --- The installed Keybash ----------------------------------------------------
 test -d "${libexec}" && test ! -L "${libexec}" || refuse 'Keybash is not installed here (install.sh installs it)'
-rdp=no
 if test -e "${systemd}/keybash-rdp-manager.service" || test -L "${systemd}/keybash-rdp-manager.service"; then rdp=yes; fi
 programs='keybash keybash-ssh-manager keybash-ssh-worker keybash-service-check keybash-service-plan'
 units='keybash.slice keybash-gateway.service keybash-ssh-manager.service'
@@ -78,14 +288,11 @@ if test "${rdp}" = yes; then
   units="${units} keybash-rdp-manager.service"
   enabled="${enabled} keybash-rdp-manager.service"
   test -d "${runtime}" && test ! -L "${runtime}" || refuse "${runtime} is missing"
-  for path in "${runtime}.new" "${runtime}.old"; do
-    test ! -e "${path}" && test ! -L "${path}" || refuse "${path} exists (left by an earlier upgrade?)"
-  done
 fi
 # The update checker (ADR 0013) and the alert sender (ADR 0024) came after
 # the first installs. An install with one keeps it, checked like every unit;
 # one without it gets it. Each is a socket and a service, never one alone.
-added='' added_sockets=''
+added='' add_sockets=''
 for pair in keybash-updates:'the update checker' keybash-alerts:'the alert sender'; do
   found=''
   for unit in "${pair%%:*}.socket" "${pair%%:*}.service"; do
@@ -98,15 +305,21 @@ for pair in keybash-updates:'the update checker' keybash-alerts:'the alert sende
       ;;
     '')
       added="${added} ${pair%%:*}.socket ${pair%%:*}.service"
-      added_sockets="${added_sockets} ${pair%%:*}.socket"
+      add_sockets="${add_sockets} ${pair%%:*}.socket"
       ;;
     *) refuse "only one of ${pair#*:}'s two units is installed (remove it by hand, then upgrade again)" ;;
   esac
 done
 enabled="${enabled} keybash-gateway.service"
+enabled_before="${enabled}"
+# The whole directory is replaced, so it may hold nothing else.
+set --
 for program in ${programs}; do
   test -f "${libexec}/${program}" && test ! -L "${libexec}/${program}" || refuse "${libexec}/${program} is missing"
+  set -- "$@" ! -name "${program}"
 done
+extra="$(find "${libexec}" -mindepth 1 -maxdepth 1 "$@" -print -quit)"
+test -z "${extra}" || refuse "${extra} is not Keybash's; move it elsewhere"
 for unit in ${units}; do
   test -f "${systemd}/${unit}" && test ! -L "${systemd}/${unit}" || refuse "${systemd}/${unit} is missing"
 done
@@ -114,6 +327,10 @@ for file in /etc/sysusers.d/keybash.conf /etc/keybash/targets.json /etc/keybash/
   /etc/keybash/keys/instance.key "${database}"; do
   test -f "${file}" && test ! -L "${file}" || refuse "${file} is missing"
 done
+
+# An upgrade that was cut off may have left Keybash stopped.
+# shellcheck disable=SC2086
+if test "${cut}" = yes; then systemctl start ${enabled} || true; fi
 
 # --- Stage ------------------------------------------------------------------
 case "${stage}" in /*) ;; *) refuse '--stage must be an absolute path' ;; esac
@@ -160,8 +377,9 @@ for word in ${start}; do
       case "${word}" in --listen=*) listen="${word#*=}" ;; *) exposure="${exposure} ${word}" ;; esac
       ;;
     --target-networks=*)
-      printf '%s\n' "${word#*=}" | grep -Eqx '[0-9a-f.:,/]{1,4096}' || refuse "unexpected setting in the gateway unit: ${word}"
       old_networks="${word#*=}"
+      case "${old_networks}" in '' | *[!0-9a-f.:,/]*) refuse "unexpected setting in the gateway unit: ${word}" ;; esac
+      test "${#old_networks}" -le 4096 || refuse 'unexpected setting in the gateway unit: the target networks are too long'
       ;;
     --data=/var/lib/keybash | --key-file=/etc/keybash/keys/instance.key | --tls-cert=/etc/keybash/tls/cert.pem | \
       --tls-key=/etc/keybash/tls/key.pem | --config=/etc/keybash/targets.json | \
@@ -179,20 +397,7 @@ else
 fi
 
 # --- Checks with the installed and the new programs -----------------------------
-mkdir -m 0700 /run/keybash-upgrade.lock 2>/dev/null ||
-  refuse 'another upgrade is running (or one was killed: remove /run/keybash-upgrade.lock)'
-work='' changed=no stopped=no swapped=no started=no backup='' units_added=no enabled_before="${enabled}"
 digest() { sha256sum -- "$1" | cut -d ' ' -f 1; }
-ready() {
-  attempt=0
-  until systemctl is-active --quiet keybash-gateway.service && ss -Hltn "sport = :${listen##*:}" | grep -q .; do
-    attempt=$((attempt + 1))
-    test "${attempt}" -lt 20 || return 1
-    sleep 0.5
-  done
-  # shellcheck disable=SC2086 # enabled holds fixed unit names
-  for unit in ${enabled}; do systemctl is-active --quiet "${unit}" || return 1; done
-}
 # What the managers' journal says since "$1" of a session that did not start.
 # The managers write it quoted, so it holds no control character.
 why_not() {
@@ -205,65 +410,8 @@ why_not() {
 sessions_start() {
   set -- --ssh-manager=/run/keybash-manager/control.sock
   test "${rdp}" = no || set -- "$@" --rdp-manager=/run/keybash-rdp-manager/control.sock
-  setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups --reset-env -- "${libexec}/keybash" check-sessions "$@" >/dev/null 2>&1
+  as_gateway "${libexec}/keybash" check-sessions "$@" >/dev/null 2>&1
 }
-# Puts back what the backup holds and starts it. Each step is checked here,
-# since a failing command in a condition does not stop the script.
-restore() {
-  # shellcheck disable=SC2086
-  systemctl stop ${enabled} 2>/dev/null
-  # An install that had no update checker or alert sender has none again.
-  if test "${units_added}" = yes; then
-    for socket in ${added_sockets}; do
-      systemctl disable "${socket}" 2>/dev/null
-      systemctl stop "${socket%.socket}.service" 2>/dev/null
-    done
-    for unit in ${added}; do rm -f -- "${systemd}/${unit}" || return 1; done
-    enabled="${enabled_before}"
-  fi
-  for program in ${programs}; do
-    install -o root -g root -m 0755 "${backup}/bin/${program}" "${libexec}/${program}.new" &&
-      mv -f -- "${libexec}/${program}.new" "${libexec}/${program}" || return 1
-  done
-  for unit in ${units}; do
-    install -o root -g root -m 0644 "${backup}/units/${unit}" "${systemd}/${unit}" || return 1
-  done
-  if test "${rdp}" = yes && test -d "${runtime}.old"; then
-    rm -rf -- "${runtime}" && mv -- "${runtime}.old" "${runtime}" || return 1
-  fi
-  # Only a new version that ran can have written to the database.
-  if test "${started}" = yes; then
-    cp -p -- "${backup}/custody.db" "${database}" || return 1
-  fi
-  systemctl daemon-reload || return 1
-  # shellcheck disable=SC2086
-  systemctl start ${enabled} || return 1
-  ready
-}
-finish() {
-  status=$?
-  trap - EXIT
-  set +e
-  if test "${status}" != 0 && test "${changed}" = yes; then
-    if test "${swapped}" = no && test "${stopped}" = no; then
-      printf '%s\n' 'Nothing was replaced; the running version is unchanged.' >&2
-    elif restore; then
-      printf '%s\n' "The previous version is back and running. Its copies stay in ${backup}." >&2
-    else
-      printf '%s\n' 'The previous version could not be put back.' \
-        "Its programs, units, runtime and database are in ${backup}; restore them by hand, then" \
-        '  systemctl daemon-reload; systemctl start keybash-gateway' \
-        'Inspect: journalctl -u keybash-gateway -u keybash-ssh-manager' >&2
-    fi
-  fi
-  test -z "${work}" || rm -rf -- "${work}"
-  if test "${rdp}" = yes; then rm -rf -- "${runtime}.new"; fi
-  rmdir /run/keybash-upgrade.lock
-  exit "${status}"
-}
-trap finish EXIT
-work="$(mktemp -d /run/keybash-upgrade.XXXXXX)"
-chmod 0700 "${work}"
 
 # shellcheck disable=SC2086 # kept, exposure and old_rdp hold only the words checked above
 "${libexec}/keybash-service-plan" ${kept} --worker-digest="${old_worker}" ${old_rdp} --listen="${listen}" ${exposure} \
@@ -297,9 +445,12 @@ test -n "${networks}" || refuse 'name the networks your servers are in with --ta
 # may be the only thing that tells people so (ADR 0037). Neither do files that
 # are wrong, or gone, where an administrator gave the certificate on the page:
 # the gateway leaves that one, without its key, beside the database.
+# The gateway runs and may change what stands there: its own account reads it.
 page_certificate=''
-if test -f /var/lib/keybash/certificate.pem && test ! -L /var/lib/keybash/certificate.pem; then
-  page_certificate='--page-certificate=/var/lib/keybash/certificate.pem'
+if as_gateway test -f /var/lib/keybash/certificate.pem; then
+  as_gateway timeout 10 head -c 1048576 /var/lib/keybash/certificate.pem > "${work}/certificate.pem" ||
+    refuse '/var/lib/keybash/certificate.pem cannot be read'
+  page_certificate="--page-certificate=${work}/certificate.pem"
 fi
 # shellcheck disable=SC2086
 "${stage}/bin/keybash" check-tls --also-ended ${page_certificate} --tls-cert=/etc/keybash/tls/cert.pem --tls-key=/etc/keybash/tls/key.pem --listen="${listen}" ${exposure} >/dev/null ||
@@ -308,12 +459,14 @@ new_rdp=''
 if test "${rdp}" = yes; then
   # The runtime is prepared beside the installed one, owned and moded as
   # install.sh leaves it, so its inventory is the one the manager will check.
-  cp -R -- "${stage}/runtime" "${runtime}.new"
+  # The worker, which is not root, reads it whatever umask it was unpacked under.
+  cp -R -- "${stage}/runtime" "${runtime}.new" || refuse 'the new RDP runtime could not be copied (is the disk full?)'
   chown -R root:root "${runtime}.new"
-  chmod -R go-w "${runtime}.new"
+  chmod -R u=rwX,go=rX "${runtime}.new"
   test -z "$(find "${runtime}.new" -type l -print -quit)" || refuse 'prepared runtime contains a symlink'
   new_runtime="$("${stage}/bin/keybash-rdp-inventory" "${runtime}.new")" || refuse 'the new RDP runtime was refused'
-  new_rdp="--rdp-worker-digest=$(digest "${stage}/bin/keybash-rdp-worker") --rdp-runtime-digest=${new_runtime}"
+  new_rdp_worker="$(digest "${stage}/bin/keybash-rdp-worker")"
+  new_rdp="--rdp-worker-digest=${new_rdp_worker} --rdp-runtime-digest=${new_runtime}"
 fi
 new_worker="$(digest "${stage}/bin/keybash-ssh-worker")"
 # The kept settings, with any limit named on the command line in its place.
@@ -345,42 +498,57 @@ if test -f "${stage}/source-revision"; then
   printf '%s\n' "${revision}" | grep -Eqx '[0-9a-f]{40}' || revision=''
 fi
 backup="${backups}/$(date -u +%Y%m%dT%H%M%SZ)"
-test ! -e "${backup}" && test ! -L "${backup}" || refuse "${backup} already exists; wait a second and run again"
+while test -e "${backup}" || test -L "${backup}"; do
+  sleep 1
+  backup="${backups}/$(date -u +%Y%m%dT%H%M%SZ)"
+done
+kib_free() { df --output=avail -k -- "$1" | tail -n 1 | tr -d ' '; }
 
-# --- Upgrade: the first change -------------------------------------------------
-changed=yes
-test -d /var/backups || install -d -o root -g root -m 0755 /var/backups
-test -d "${backups}" || install -d -o root -g root -m 0700 "${backups}"
-install -d -o root -g root -m 0700 "${backup}" "${backup}/bin" "${backup}/units"
-for program in ${programs}; do cp -p -- "${libexec}/${program}" "${backup}/bin/${program}"; done
-for unit in ${units}; do cp -p -- "${systemd}/${unit}" "${backup}/units/${unit}"; done
-if test "${rdp}" = yes; then cp -Rp -- "${runtime}" "${backup}/runtime"; fi
-stopped=yes
+# --- Upgrade: all that needs room, while Keybash runs ----------------------------
+phase=prepare
+# Called in a condition, where a failing command does not stop the script.
+prepare() {
+  test -d /var/backups || install -d -o root -g root -m 0755 /var/backups || return 1
+  test -d "${backups}" || install -d -o root -g root -m 0700 "${backups}" || return 1
+  install -d -o root -g root -m 0700 "${backup}.part" "${backup}.part/bin" "${backup}.part/units" || return 1
+  for program in ${programs}; do cp -p -- "${libexec}/${program}" "${backup}.part/bin/${program}" || return 1; done
+  for unit in ${units}; do cp -p -- "${systemd}/${unit}" "${backup}.part/units/${unit}" || return 1; done
+  test "${rdp}" = no || cp -Rp -- "${runtime}" "${backup}.part/runtime" || return 1
+  # Its place only: it is copied again, over this, once the gateway has stopped.
+  as_gateway timeout 300 head -c 268435456 "${database}" > "${backup}.part/custody.db" || return 1
+  install -d -o root -g root -m 0755 "${libexec}.new" || return 1
+  for program in ${programs}; do
+    install -o root -g root -m 0755 "${stage}/bin/${program}" "${libexec}.new/${program}" || return 1
+  done
+  for unit in ${units} ${added}; do install -o root -g root -m 0644 "${work}/plan/${unit}" "${systemd}/${unit}.new" || return 1; done
+  # What putting the database back would take, and some.
+  test "$(kib_free "${database%/*}")" -ge "$(($(stat -c %s -- "${database}") / 1024 + 32768))"
+}
+prepare || fail "the copies of the previous version and the new one could not be written, or leave no room to go back (df -h /usr/local ${backups%/*} ${database%/*})"
+test "$(digest "${libexec}.new/keybash-ssh-worker")" = "${new_worker}" || fail 'the SSH worker changed while upgrading'
+test "${rdp}" = no || test "$(digest "${libexec}.new/keybash-rdp-worker")" = "${new_rdp_worker}" || fail 'the RDP worker changed while upgrading'
+settled
+
+# --- The change -----------------------------------------------------------------
+phase=stopped
 # shellcheck disable=SC2086
 systemctl stop ${enabled}
-cp -p -- "${database}" "${backup}/custody.db"
-cmp -s "${database}" "${backup}/custody.db" || fail 'the database copy differs from the database'
-
-swapped=yes
-for program in ${programs}; do
-  install -o root -g root -m 0755 "${stage}/bin/${program}" "${libexec}/${program}.new"
-  mv -f -- "${libexec}/${program}.new" "${libexec}/${program}"
-  test "$(digest "${libexec}/${program}")" = "$(digest "${stage}/bin/${program}")" || fail "${program} changed while upgrading"
-done
-test "$(digest "${libexec}/keybash-ssh-worker")" = "${new_worker}" || fail 'SSH worker changed while upgrading'
-if test "${rdp}" = yes; then
-  mv -- "${runtime}" "${runtime}.old"
-  mv -- "${runtime}.new" "${runtime}"
-fi
-for unit in ${units}; do install -o root -g root -m 0644 "${work}/plan/${unit}" "${systemd}/${unit}"; done
-test -z "${added}" || units_added=yes
-for unit in ${added}; do install -o root -g root -m 0644 "${work}/plan/${unit}" "${systemd}/${unit}"; done
+# Nothing runs as the gateway now, so what stands there stays what it is.
+test -f "${database}" && test ! -L "${database}" || fail "${database} is not a plain file"
+cp -p -- "${database}" "${backup}.part/custody.db" && cmp -s "${database}" "${backup}.part/custody.db" ||
+  fail 'the database could not be copied'
+mv -T -- "${backup}.part" "${backup}"
+settled
+phase=swapped
+swap
+settled
 systemctl daemon-reload
+added_sockets="${add_sockets}"
 for socket in ${added_sockets}; do
   systemctl enable "${socket}" 2>/dev/null
   enabled="${enabled} ${socket}"
 done
-started=yes
+phase=started
 # shellcheck disable=SC2086
 systemctl start ${enabled} || fail 'the new version did not start'
 ready || fail 'the new version did not come up'
@@ -389,7 +557,10 @@ sessions_start || {
   why="$(why_not "${asked}")"
   fail "no session can start with the new version (keybash check-sessions). ${why:-See journalctl -u keybash-ssh-manager -u keybash-rdp-manager}"
 }
-if test "${rdp}" = yes; then rm -rf -- "${runtime}.old"; fi
+# From here on it is done, whatever this unit is told.
+trap '' HUP INT TERM
+phase=checks
+drop old || true
 
 printf '%s\n' "Keybash is upgraded and running${revision:+ (source ${revision})}." \
   "The previous programs, units and database are in ${backup}." \

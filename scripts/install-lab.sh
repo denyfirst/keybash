@@ -3,7 +3,8 @@
 # refuses bad input before changing anything and a host that starts no session
 # before there is data, installs, checks the running
 # service end to end, upgrades it (refusals first, a new worker digest, a
-# failed upgrade put back, upgrader mutations), refuses a second install,
+# failed upgrade put back, a closed terminal, a full disk, an upgrade cut off,
+# upgrader mutations), refuses a second install,
 # uninstalls (keeping data), and runs installer mutations in both directions.
 # Removes everything it made.
 #   install-lab.sh            SSH only
@@ -16,8 +17,10 @@ work="$(mktemp -d /tmp/keybash-install-lab.XXXXXX)"
 case "${work}" in /tmp/keybash-install-lab.*) ;; *) exit 1 ;; esac
 chmod 755 "${work}"
 reset_host() {
+  sudo -n systemctl stop keybash-upgrade.service 2>/dev/null || true
   sudo -n sh scripts/uninstall.sh >/dev/null 2>&1 || true
-  sudo -n rm -rf -- /var/lib/keybash /etc/keybash /var/backups/keybash /run/keybash-upgrade.lock
+  sudo -n umount /var/backups/keybash 2>/dev/null || true
+  sudo -n rm -rf -- /var/lib/keybash /etc/keybash /var/backups/keybash /run/keybash-upgrade.??????
   for account in keybash-gateway keybash-worker; do
     sudo -n userdel "${account}" 2>/dev/null || true
     sudo -n groupdel "${account}" 2>/dev/null || true
@@ -37,12 +40,15 @@ mend_bubblewrap() {
   test "${broken}" = no || sudo -n umount /usr/bin/bwrap || return 1
   broken=no
 }
-trap 'mend_bubblewrap; no_forward; reset_host; sudo -n rm -rf -- "${work}"' EXIT
+trap 'mend_bubblewrap; no_forward; reset_host; sudo -n ip link del kb-lab0 2>/dev/null || true; sudo -n rm -rf -- "${work}"' EXIT
 installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-alerts.socket'
 
 stage="${work}/stage"
 if test -n "${runtime}"; then
   sh scripts/build-stage.sh "${stage}" --rdp-runtime="${runtime}"
+  # As a release unpacked under a strict umask leaves it. The worker, which is
+  # not root, must still read what is installed from it.
+  chmod -R go-rwx "${stage}/runtime"
 else
   sh scripts/build-stage.sh "${stage}"
 fi
@@ -136,12 +142,24 @@ root_port_refused() {
   refused "$1" "$2" --stage="${stage}" --tls-cert="${work}/tls/cert.pem" --tls-key="${work}/tls/key.pem" --target-networks=10.44.0.0/24 --listen=127.0.0.1:443 &&
     grep -q '^install refused: the gateway cannot listen on port 443: .* add --browser-port=443$' "${work}/refused.err"
 }
+# The gateway starts on an address the host does not have yet, so an install on
+# one that it never had is refused by name, before any change.
+strange_address_refused() {
+  refused "$1" "$2" --stage="${stage}" --tls-cert="${work}/gate-tls/cert.pem" --tls-key="${work}/gate-tls/key.pem" --target-networks=10.44.0.0/24 \
+    --listen=192.0.2.10:8443 --allow-from=192.0.2.0/24 --server-name=keybash.lan &&
+    grep -q '^install refused: this host has no address 192.0.2.10\. ' "${work}/refused.err"
+}
 # An install behind a gate: people open https://keybash.lan, port 443, and the
-# gate passes them to this host's own address on 8443. curl stands in for the
+# gate passes them to this host's own address on 8443, one the lab gives it, so
+# that it can also take it away. curl stands in for the
 # browser and the gate: it sends the Host a browser sends for 443, and says as
 # the gate that the request is from a device behind it, unless device is empty.
-own_address="$(ip -o -4 route get 192.0.2.1 | sed -n 's/.* src \([0-9.]*\) .*/\1/p')"
-test -n "${own_address}"
+own_address=10.77.0.10
+sudo -n ip link add kb-lab0 type dummy
+sudo -n ip link set kb-lab0 up
+address_there() { sudo -n ip address add "${own_address}/24" dev kb-lab0; }
+address_gone() { sudo -n ip address del "${own_address}/24" dev kb-lab0; }
+address_there
 gate="--stage=${stage} --tls-cert=${work}/gate-tls/cert.pem --tls-key=${work}/gate-tls/key.pem --target-networks=10.44.0.0/24 --listen=${own_address}:8443 --allow-from=${own_address}/32 --server-name=keybash.lan"
 device=10.99.0.5
 through_gate() {
@@ -189,6 +207,7 @@ fi
   refused all-interfaces scripts/install.sh ${base} --listen=0.0.0.0:8443 --allow-from=192.0.2.0/24
   refused injected-name scripts/install.sh ${base} --listen=192.0.2.10:8443 --allow-from=192.0.2.0/24 '--server-name=keybash.lan --tls-key=/tmp/x'
   root_port_refused root-port scripts/install.sh || { echo 'a port only root can take was not refused by name' >&2; cat "${work}/refused.err" >&2; exit 1; }
+  strange_address_refused strange-address scripts/install.sh || { echo 'an address this host does not have was not refused by name' >&2; cat "${work}/refused.err" >&2; exit 1; }
   refused loopback-browser-port scripts/install.sh ${base} --browser-port=443
   refused padded-browser-port scripts/install.sh ${gate} --browser-port=0443
   refused injected-browser-port scripts/install.sh ${gate} '--browser-port=443 --tls-key=/tmp/x'
@@ -436,8 +455,10 @@ pinned() {
     grep -q -- "--worker-sha256=$1 " /etc/systemd/system/keybash-ssh-manager.service &&
     test "$(sum_of /usr/local/libexec/keybash/keybash-ssh-worker)" = "$1"
 }
-# refused_upgrade LABEL UPGRADER ARGS...: refused first, and the host, the lock
-# and the running service are exactly as before.
+# What one run of the upgrade keeps for itself.
+work_left() { test -n "$(sudo -n find /run -maxdepth 1 -name 'keybash-upgrade.*' -print -quit)"; }
+# refused_upgrade LABEL UPGRADER ARGS...: refused first, nothing left behind,
+# and the host and the running service are exactly as before.
 refused_upgrade() {
   label="$1" upgrader="$2"
   shift 2
@@ -446,7 +467,7 @@ refused_upgrade() {
     echo "upgrade accepted: ${label}" >&2
     return 1
   fi
-  if ! grep -q '^upgrade refused: ' "${work}/upgrade.err" || test "$(snapshot)" != "${before}" || test -e /run/keybash-upgrade.lock ||
+  if ! grep -q '^upgrade refused: ' "${work}/upgrade.err" || test "$(snapshot)" != "${before}" || work_left ||
     ! systemctl is-active --quiet keybash-gateway.service; then
     echo "upgrade did not refuse before changing the host: ${label}" >&2
     return 1
@@ -487,14 +508,20 @@ refused_upgrade unknown-option scripts/upgrade.sh --stage="${stage_b}" --force
 refused_upgrade relative-stage scripts/upgrade.sh --stage=stage-b
 refused_upgrade stage-lacks-program scripts/upgrade.sh --stage="${stage_lacking}"
 refused_upgrade other-mode scripts/upgrade.sh --stage="${stage_mode}"
-sudo -n mkdir /run/keybash-upgrade.lock
+# One at a time: the unit's name is taken as long as an upgrade runs.
+sudo -n systemd-run --quiet --collect --unit=keybash-upgrade sleep 600
 before="$(snapshot)"
 if sudo -n sh scripts/upgrade.sh --stage="${stage_b}" >/dev/null 2>"${work}/upgrade.err" ||
   ! grep -q '^upgrade refused: another upgrade is running' "${work}/upgrade.err" || test "$(snapshot)" != "${before}"; then
   echo 'upgrade ran beside another upgrade' >&2
   exit 1
 fi
-sudo -n rmdir /run/keybash-upgrade.lock
+if sudo -n sh scripts/uninstall.sh >/dev/null 2>"${work}/upgrade.err" ||
+  ! grep -q '^uninstall refused: an upgrade is running' "${work}/upgrade.err" || test "$(snapshot)" != "${before}"; then
+  echo 'uninstall ran beside an upgrade' >&2
+  exit 1
+fi
+sudo -n systemctl stop keybash-upgrade.service
 # A unit edited by hand is refused: its settings could not be read back.
 sudo -n cp -p /etc/systemd/system/keybash-gateway.service "${work}/gateway.unit"
 edit_unit() { printf '%s\n' '# edited by hand' | sudo -n tee -a /etc/systemd/system/keybash-gateway.service >/dev/null; }
@@ -516,7 +543,7 @@ test "$(sudo -n sha256sum "${backup}/bin/keybash-ssh-worker" | cut -d ' ' -f 1)"
 check_owner /var/backups/keybash 'root:root 700'
 check_owner "${backup}" 'root:root 700'
 check_owner "${backup}/custody.db" 'keybash-gateway:keybash-gateway 600'
-test ! -e /run/keybash-upgrade.lock
+if work_left; then echo 'the upgrade left its work directory behind' >&2; exit 1; fi
 echo 'Upgrade pinned the new worker, kept the account and left a root-only backup'
 
 # The upgrade kept the network boundary. An install from before it, whose
@@ -562,7 +589,15 @@ echo 'Upgrades keep and replace the aggregate limits, and refuse limits that are
 stage_c="${work}/stage-c"
 cp -R "${stage_b}" "${stage_c}"
 mv "${stage_c}/bin/keybash" "${stage_c}/bin/keybash-real"
-printf '#!/bin/sh\ncase "$1" in check-*) exec %s "$@" ;; esac\nexit 1\n' "${stage_c}/bin/keybash-real" > "${stage_c}/bin/keybash"
+# Told to, it leaves in its own folder what a gateway somebody has taken over
+# could: names that lead to a file of root's.
+cat > "${stage_c}/bin/keybash" <<END
+#!/bin/sh
+case "\$1" in check-*) exec ${stage_c}/bin/keybash-real "\$@" ;; esac
+cd /var/lib/keybash && test -e plant && rm -f custody.db custody.db.back &&
+  ln -s "${work}/victim" custody.db && ln -s "${work}/victim" custody.db.back && rm -f plant
+exit 1
+END
 chmod 755 "${stage_c}/bin/keybash"
 broken_upgrade() {
   next_upgrade
@@ -573,6 +608,14 @@ broken_upgrade() {
 }
 broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade did not put the previous version back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 echo 'A failed upgrade put the previous programs, units and database back and started them'
+printf '%s\n' untouched > "${work}/victim"
+sudo -n touch /var/lib/keybash/plant
+broken_upgrade scripts/upgrade.sh || { echo 'links in the data folder kept a failed upgrade from going back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+sudo -n test ! -e /var/lib/keybash/plant || { echo 'the lab gateway planted no links' >&2; exit 1; }
+test "$(cat "${work}/victim")" = untouched || { echo 'root wrote through a link in the data folder' >&2; exit 1; }
+sudo -n test ! -L /var/lib/keybash/custody.db
+check_owner /var/lib/keybash/custody.db 'keybash-gateway:keybash-gateway 600'
+echo 'Going back, root follows no name the gateway left in its folder'
 
 # So must an upgrade after which no session can start, though the gateway
 # serves: here Bubblewrap changed since the last one.
@@ -590,6 +633,67 @@ sessionless_upgrade() {
 }
 sessionless_upgrade scripts/upgrade.sh || { echo 'an upgrade after which no session starts was not put back for that' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 echo 'An upgrade after which no session can start put the previous version back and said why'
+
+# The terminal closes: sudo and the shell in it end, the upgrade does not.
+wait_for() {
+  tries=0
+  until "$@"; do
+    tries=$((tries + 1))
+    test "${tries}" -lt 1200 || return 1
+    sleep 0.1
+  done
+}
+upgrade_state() { systemctl show -p ActiveState --value keybash-upgrade.service; }
+upgrade_runs() { test "$(upgrade_state)" = active; }
+upgrade_over() { test "$(upgrade_state)" = inactive; }
+gateway_down() { ! systemctl is-active --quiet keybash-gateway.service; }
+next_upgrade
+asked="$(date +%s)"
+script --echo never -qec "sudo -n sh scripts/upgrade.sh --stage='${stage}'" /dev/null </dev/null >/dev/null 2>&1 &
+terminal=$!
+wait_for upgrade_runs
+kill -KILL "${terminal}"
+wait "${terminal}" 2>/dev/null || true
+upgrade_runs || { echo 'the upgrade was over, or ended, when its terminal closed' >&2; exit 1; }
+wait_for upgrade_over
+sudo -n journalctl --sync
+sudo -n journalctl --quiet --no-pager --output=cat --since="@${asked}" -u keybash-upgrade.service > "${work}/upgrade.out"
+grep -q '^Keybash is upgraded and running' "${work}/upgrade.out" && pinned "${worker_a}" && serves && signs_in ||
+  { echo 'an upgrade did not outlive its terminal' >&2; cat "${work}/upgrade.out" >&2; exit 1; }
+sudo -n rm -rf -- /run/keybash-upgrade.??????
+echo 'An upgrade goes on when its terminal closes, and the journal says how it ended'
+
+# Told to end while Keybash is stopped, it starts the previous version again.
+next_upgrade
+before="$(snapshot)"
+sudo -n sh scripts/upgrade.sh --stage="${stage_b}" >"${work}/upgrade.out" 2>"${work}/upgrade.err" &
+upgrading=$!
+wait_for gateway_down
+sudo -n systemctl stop keybash-upgrade.service
+if wait "${upgrading}" || ! grep -q '^The previous version is back and running' "${work}/upgrade.err" ||
+  test "$(snapshot)" != "${before}" || ! serves || ! signs_in; then
+  echo 'an upgrade told to end did not put the previous version back' >&2
+  cat "${work}/upgrade.err" >&2
+  exit 1
+fi
+echo 'An upgrade told to end puts the previous version back'
+
+# A full disk is met while Keybash still runs.
+next_upgrade
+before="$(snapshot)"
+gateway_pid="$(systemctl show -p MainPID --value keybash-gateway.service)"
+sudo -n mount -t tmpfs -o size=4m,mode=0700 tmpfs /var/backups/keybash
+if sudo -n sh scripts/upgrade.sh --stage="${stage_b}" >"${work}/upgrade.out" 2>"${work}/upgrade.err" ||
+  ! grep -q '^upgrade failed: the copies of the previous version' "${work}/upgrade.err" ||
+  ! grep -q '^Nothing was replaced; the running version is unchanged' "${work}/upgrade.err" ||
+  test -n "$(sudo -n find /var/backups/keybash -mindepth 1 -print -quit)" || test "$(snapshot)" != "${before}" ||
+  test "$(systemctl show -p MainPID --value keybash-gateway.service)" != "${gateway_pid}"; then
+  echo 'a full disk did not stop an upgrade before its first change' >&2
+  cat "${work}/upgrade.err" >&2
+  exit 1
+fi
+sudo -n umount /var/backups/keybash
+echo 'A full disk stops an upgrade while Keybash runs, and leaves nothing behind'
 
 # An install from before the update checker has neither of its units. A
 # failed upgrade leaves it so; a good one adds both, and the checker works.
@@ -673,12 +777,32 @@ edit_unit
 if refused_upgrade edited-unit "${work}/upgrader.sh" --stage="${stage_b}" >/dev/null 2>&1; then escaped_upgrade skip-unit-check; fi
 # Restoring direction: without restore, a failed upgrade leaves the host down.
 fresh_upgrader
-mutate_upgrader 'elif restore; then' 'elif true; then'
+mutate_upgrader '  unswap || return 1' '  true'
 if broken_upgrade "${work}/upgrader.sh" >/dev/null 2>&1; then escaped_upgrade skip-restore; fi
-# The mutant left the swapped-out runtime behind, which the upgrader refuses.
-sudo -n rm -rf -- /usr/local/lib/keybash/rdp.old
+upgrade_ok scripts/upgrade.sh "${stage}"
+pinned "${worker_a}"
+# Cut off between two renames, as by a machine that goes down, it leaves a host
+# without Keybash. The next upgrade takes back what is half done, and upgrades.
+fresh_upgrader
+mutate_upgrader 'mv -T -- "${path}.new" "${path}"' \
+  'test "${path##*/}" != keybash-ssh-manager.service || kill -KILL $$; mv -T -- "${path}.new" "${path}"'
+next_upgrade
+if sudo -n sh "${work}/upgrader.sh" --stage="${stage_b}" >"${work}/upgrade.out" 2>"${work}/upgrade.err" ||
+  ! grep -q '^upgrade failed: it was cut off. Run the same line again' "${work}/upgrade.err" ||
+  test -e /etc/systemd/system/keybash-ssh-manager.service || test ! -e /etc/systemd/system/keybash-ssh-manager.service.old ||
+  serves 2>/dev/null; then
+  echo 'the lab cut no upgrade off in the middle' >&2
+  cat "${work}/upgrade.err" >&2
+  exit 1
+fi
 upgrade_ok scripts/upgrade.sh "${stage_b}"
+grep -q '^An upgrade that was cut off has been taken back' "${work}/upgrade.out"
 pinned "${worker_b}"
+test -z "$(sudo -n find /usr/local/libexec /usr/local/lib/keybash /etc/systemd/system /var/backups/keybash -maxdepth 1 \
+  \( -name '*.new' -o -name '*.old' -o -name '*.part' \) -print -quit)"
+serves
+signs_in
+echo 'An upgrade cut off in the middle is taken back by the next one, which then upgrades'
 # Refusing direction: an upgrade that starts no session must not stay.
 fresh_upgrader
 mutate_upgrader 'sessions_start || {' 'true || {'
@@ -697,14 +821,14 @@ serves
 # Accepting direction: an install without the checker must get it.
 no_checker
 fresh_upgrader
-mutate_upgrader 'for unit in ${added}; do install' 'for unit in ; do install'
+mutate_upgrader 'for unit in ${units} ${added}; do install' 'for unit in ${units}; do install'
 if upgrade_ok "${work}/upgrader.sh" "${stage}" 2>/dev/null && checker_works; then escaped_upgrade skip-adding-checker; fi
 upgrade_ok scripts/upgrade.sh "${stage}"
 checker_works || checker_failed 'the upgrade after the skip-adding-checker mutant did not add a working checker'
 # Restoring direction: a failed upgrade must take back the units it added.
 no_checker
 fresh_upgrader
-mutate_upgrader 'for unit in ${added}; do rm -f' 'for unit in ; do rm -f'
+mutate_upgrader 'rm -f -- "${path}.old" || return 1' 'mv -T -- "${path}.new" "${path}"; rm -f -- "${path}.old"'
 if broken_upgrade "${work}/upgrader.sh" >/dev/null 2>&1 && checker_absent; then escaped_upgrade keep-added-checker; fi
 no_checker
 upgrade_ok scripts/upgrade.sh "${stage}"
@@ -806,6 +930,20 @@ if upgrade_ok "${work}/upgrader.sh" "${stage_b}" 2>/dev/null; then escaped_upgra
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 gate_serves || { echo 'an upgrade lost the port people open, or the gate' >&2; exit 1; }
 test "$(through_gate_post https://keybash.lan /api/session "${sign_in}")" = 204
+# After a power cut the host may be up before its network. The gateway starts
+# all the same, says so, and answers once its address is there.
+asked="$(date +%s)"
+address_gone
+sudo -n systemctl restart keybash-gateway.service
+sleep 3
+systemctl is-active --quiet keybash-gateway.service || gate_failed 'the gateway did not start before its address was there'
+sudo -n journalctl --sync
+sudo -n journalctl --quiet --no-pager --output=cat --since="@${asked}" -u keybash-gateway.service |
+  grep -q "^this machine has no address ${own_address} now; Keybash answers there once it does$" || gate_failed 'the gateway did not say that its address is missing'
+address_there
+gate_serves || gate_failed 'the gateway does not answer though its address is there'
+test "$(through_gate_post https://keybash.lan /api/session "${sign_in}")" = 204
+echo 'The gateway starts before its address is there, and answers once it is'
 reset_host
 echo 'Behind a gate, an install answers at https://keybash.lan alone, and an upgrade keeps it'
 
@@ -832,6 +970,11 @@ reset_host
 fresh_mutant
 mutate 'test "${listen##*:}" -ge "${first}" ||' 'true ||'
 if root_port_refused root-port "${work}/mutant.sh" >/dev/null 2>&1; then escaped skip-port-check; fi
+reset_host
+# Refusing direction: so must an address the host does not have.
+fresh_mutant
+mutate 'test -n "$(ip -o address show to "${address}" 2>/dev/null)" ||' 'true ||'
+if strange_address_refused strange-address "${work}/mutant.sh" >/dev/null 2>&1; then escaped skip-address-check; fi
 reset_host
 # Accepting direction: the port people open must reach the gateway.
 fresh_mutant
