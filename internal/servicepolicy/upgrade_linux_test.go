@@ -48,7 +48,9 @@ var upgradeTools = map[string]string{
 to=$last; test ! -d "$to" || to=$to/${from##*/}
 next; test ! -f "$from" || case "$n" in "${CUT-}" | "${FAIL-}") head -c "$(($(stat -c %s "$from") / 2))" "$from" > "$to" ;; esac
 step cp "$@" && exec /usr/bin/cp "$@"`,
-	"install": `step install "$@" || exit 1
+	"install": `for last; do from=${to-} to=$last; done
+next; test ! -f "$from" || case "$n" in "${CUT-}" | "${FAIL-}") head -c "$(($(stat -c %s "$from") / 2))" "$from" > "$to" ;; esac
+step install "$@" || exit 1
 made=no mode=0755
 while :; do case "$1" in -o | -g) shift 2 ;; -m) mode=$2; shift 2 ;; -d) made=yes; shift ;; *) break ;; esac; done
 if test $made = yes; then exec mkdir -p -m "$mode" "$@"; else exec /usr/bin/install -m "$mode" "$@"; fi`,
