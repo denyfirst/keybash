@@ -2,15 +2,18 @@ package servicepolicy
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // These run the real scripts/upgrade.sh with nothing changed but where its
@@ -52,7 +55,7 @@ if test $made = yes; then exec mkdir -p -m "$mode" "$@"; else exec /usr/bin/inst
 	"setpriv": `while test "$1" != --; do shift; done; shift; exec "$@"`,
 	// The unit of its own: its processes are a group of their own, and end
 	// with it.
-	"systemd-run": `while test "$1" != /bin/sh; do shift; done; shift; INSIDE=yes setsid --wait ${KEYBASH_SH-/bin/sh} "$@"; exit 0`,
+	"systemd-run": `while test "$1" != /bin/sh; do shift; done; shift; INSIDE=yes setsid --wait /bin/sh -c 'echo $$ > "$0"; exec "$@"' "$R/group" ${KEYBASH_SH-/bin/sh} "$@"; exit 0`,
 	// A version runs only when all of it is there. A new one that runs writes
 	// to the database.
 	"systemctl": `case "$1" in
@@ -67,15 +70,18 @@ disable) /usr/bin/rm -f -- "$R/enabled/$1" ;;
 stop) for unit; do /usr/bin/rm -f "$R/active/$unit"; done
   test -z "${AT_STOP-}" || eval "$AT_STOP" ;;
 start)
+  # Until it knows better: started before everything was back.
+  : > "$R/half"
   versions=$(cat "$R"/etc/systemd/system/keybash*.service "$R"/etc/systemd/system/keybash.slice "$R"/etc/systemd/system/keybash*.socket "$R"/usr/local/libexec/keybash/* "$R"/usr/local/lib/keybash/rdp/proxy 2>&1 | grep -a '^# version ' | sort -u)
   test "$(ls "$R/usr/local/libexec/keybash" | wc -l)" = 8 || { echo 'a program is missing' >&2; exit 1; }
   case "$versions" in
-  '# version old') ;;
+  '# version old') for old in "$R"/usr/local/lib/keybash/*.old "$R"/usr/local/libexec/*.old "$R"/etc/systemd/system/*.old; do test ! -e "$old" || exit 0; done ;;
   '# version new') echo 'written by new' >> "$R/var/lib/keybash/custody.db"; test -z "${AT_START-}" || eval "$AT_START" ;;
-  '# version bad') echo 'written by bad' >> "$R/var/lib/keybash/custody.db"; test -z "${AT_START-}" || eval "$AT_START"; exit 0 ;;
+  '# version bad') echo 'written by bad' >> "$R/var/lib/keybash/custody.db"; test -z "${AT_START-}" || eval "$AT_START"; /usr/bin/rm "$R/half"; exit 0 ;;
   *) echo "a mixture: $versions" >&2; exit 1 ;;
   esac
-  for unit; do test -e "$R/etc/systemd/system/$unit" || { echo "no unit $unit" >&2; exit 5; }; : > "$R/active/$unit"; done ;;
+  for unit; do test -e "$R/etc/systemd/system/$unit" || { echo "no unit $unit" >&2; exit 5; }; : > "$R/active/$unit"; done
+  /usr/bin/rm "$R/half" ;;
 esac`,
 }
 
@@ -103,6 +109,7 @@ type upgradeLab struct {
 	t      *testing.T
 	root   string
 	script string
+	whole  map[string]string // each version's files, as "old/keybash"
 }
 
 // newUpgradeLab is a host with the old version installed and running, without
@@ -114,7 +121,7 @@ func newUpgradeLab(t *testing.T) *upgradeLab {
 			t.Skip(err)
 		}
 	}
-	l := &upgradeLab{t: t, root: t.TempDir()}
+	l := &upgradeLab{t: t, root: t.TempDir(), whole: map[string]string{}}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "upgrade.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +163,8 @@ func newUpgradeLab(t *testing.T) *upgradeLab {
 		t.Fatalf("%v: %s", err, out)
 	}
 	for _, unit := range []string{"keybash.slice", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-rdp-manager.service"} {
-		l.file("etc/systemd/system/"+unit, l.read("plan/"+unit), 0o600)
+		l.whole["old/"+unit] = l.read("plan/" + unit)
+		l.file("etc/systemd/system/"+unit, l.whole["old/"+unit], 0o600)
 		l.file("active/"+unit, "", 0o600)
 	}
 	l.file("etc/sysusers.d/keybash.conf", l.read("plan/keybash.conf"), 0o600)
@@ -201,6 +209,7 @@ func (l *upgradeLab) version(version, bin, runtime string) {
 		"keybash-ssh-manager": "", "keybash-ssh-worker": "", "keybash-service-check": "", "keybash-rdp-manager": "", "keybash-rdp-worker": "",
 		"keybash-service-plan": upgradePlan, "keybash-rdp-inventory": "cd \"$1\" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -d ' ' -f 1\n",
 	} {
+		l.whole[version+"/"+name] = head + body
 		l.file(rel(filepath.Join(bin, name)), head+body, 0o700)
 	}
 	l.file(rel(filepath.Join(runtime, "proxy")), "# version "+version+"\n", 0o600)
@@ -222,6 +231,14 @@ func (l *upgradeLab) upgrade(stage string, env ...string) (status int, steps []s
 	command.Env = append([]string{"LC_ALL=C"}, env...)
 	var out bytes.Buffer
 	command.Stdout, command.Stderr = &out, &out
+	// One that waits for ever, as on a pipe, is ended with all it started.
+	end := time.AfterFunc(2*time.Minute, func() {
+		raw, _ := os.ReadFile(l.path("group"))
+		if group, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && group > 1 {
+			_ = syscall.Kill(-group, syscall.SIGKILL)
+		}
+	})
+	defer end.Stop()
 	err := command.Run()
 	if command.ProcessState == nil {
 		l.t.Fatal(err)
@@ -234,6 +251,9 @@ func (l *upgradeLab) upgrade(stage string, env ...string) (status int, steps []s
 
 // runs says which version is installed, whole, and running.
 func (l *upgradeLab) runs() (string, error) {
+	if _, err := os.Stat(l.path("half")); err == nil {
+		return "", errors.New("started before everything was back")
+	}
 	for _, name := range []string{"usr/local/libexec/keybash", "usr/local/lib/keybash/rdp", "etc/systemd/system/keybash"} {
 		for _, end := range []string{"*.new", "*.old"} {
 			if left, _ := filepath.Glob(l.path(name) + end); left != nil {
@@ -260,6 +280,9 @@ func (l *upgradeLab) runs() (string, error) {
 			return "", fmt.Errorf("%s is of no version", name)
 		}
 		seen[string(m[1])] = true
+		if want, known := l.whole[string(m[1])+"/"+filepath.Base(name)]; known && string(raw) != want {
+			return "", fmt.Errorf("%s is not whole", name)
+		}
 	}
 	if len(seen) != 1 {
 		return "", fmt.Errorf("a mixture: %v", seen)
@@ -297,7 +320,8 @@ func (l *upgradeLab) keeps() error {
 				if entry.IsDir() {
 					continue
 				}
-				if raw, err := os.ReadFile(filepath.Join(backup, dir, entry.Name())); err != nil || !bytes.Contains(raw, []byte("# version old\n")) { // #nosec G304 -- the test's own files.
+				raw, err := os.ReadFile(filepath.Join(backup, dir, entry.Name())) // #nosec G304 -- the test's own files.
+				if want, known := l.whole["old/"+entry.Name()]; err != nil || !bytes.Contains(raw, []byte("# version old\n")) || known && string(raw) != want {
 					return fmt.Errorf("%s/%s/%s is not the previous version's: %v", backup, dir, entry.Name(), err)
 				}
 			}
@@ -417,6 +441,16 @@ func TestUpgradeStepsThatFailLeaveOneVersionRunning(t *testing.T) {
 	}
 }
 
+// Told to end just when it has stopped the services, it starts them again.
+func TestUpgradeToldToEndWhenItHasStopped(t *testing.T) {
+	t.Parallel()
+	l := newUpgradeLab(t)
+	status, _, said := l.upgrade(l.stage("new"), "AT_STOP=kill -TERM 0")
+	if version, err := l.runs(); status != 143 || version != "old" || err != nil || !strings.Contains(said, "\nThe previous version is back and running; nothing was replaced.\n") {
+		t.Fatalf("status %d, runs %q %v: %s", status, version, err, said)
+	}
+}
+
 // The same while it goes back from a version that does not come up. Told to
 // end, it still goes back. A step that fails may keep it from that; then it
 // says so, starts nothing on a database that is not the previous one, and the
@@ -441,6 +475,9 @@ func TestUpgradeGoingBackIsFinished(t *testing.T) {
 				ours := l.read("var/lib/keybash/custody.db") == "accounts and servers\n"
 				if back && ours && version == "old" && err == nil {
 					return
+				}
+				if _, err := os.Stat(l.path("half")); err == nil {
+					t.Fatalf("at %q: started before everything was back: %s", steps[step-1], said)
 				}
 				_, stopped := os.Stat(l.path("active/keybash-gateway.service"))
 				if how == "TERMINATE" || back != (stopped == nil) || back && !ours || !back && !strings.Contains(said, "could not be put back") {
