@@ -199,7 +199,7 @@ keystrokes, the clipboard, names typed that are not an account.
   make a path of control characters six times longer. Such a path loses its
   middle, on whole characters, and the entry says "cut"; where it starts and
   the file's own name stay, and its operation is still recorded. A command
-  line is shortened the same way. Nothing else is cut. The page shows a control or direction
+  line is shortened the same way. Nothing else is cut. The page shows a hidden
   character in a path as a visible mark, as the Files page does.
 - **Backups** carry the record, and a restore keeps it, with an entry for the
   restore.

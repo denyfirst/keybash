@@ -1,7 +1,8 @@
 // The Files page: one folder of a server at a time. Everything it knows about
 // the server arrives through files-socket.mjs; nothing here reaches the server
 // another way. Remote names are untrusted: they are written as text, never as
-// markup, and a control or direction character is shown as a visible mark.
+// markup, and a character that draws nothing, or turns the text after it, is
+// shown as a visible mark (unseen.mjs).
 
 import { openFiles } from './files-socket.mjs';
 import { systems } from './systems.mjs';
@@ -9,6 +10,7 @@ import { dateText, followEnd } from './session-ends.mjs';
 import { notStarted } from './remote.mjs';
 import { opening } from './opening.mjs';
 import { quietMessage, backMessage } from './connection.mjs';
+import { hasUnseen, inWords, replaceUnseen, withMarks } from './unseen.mjs';
 
 const $ = id => document.getElementById(id);
 const MAX_NAME = 255;
@@ -31,49 +33,36 @@ const state = {
 const over = () => state.leaving || document.body.dataset.stage === 'ended';
 
 // ── Names, shown for what they are ─────────────────────────────────────────
-function hidden(point) {
-  return point < 0x20 || (point >= 0x7f && point <= 0x9f) || point === 0x061c || point === 0x180e ||
-    (point >= 0x200b && point <= 0x200f) || (point >= 0x202a && point <= 0x202e) ||
-    (point >= 0x2060 && point <= 0x2064) || (point >= 0x2066 && point <= 0x2069) || point === 0xfeff;
-}
-function hasHidden(name) {
-  for (const char of name) if (hidden(char.codePointAt(0))) return true;
-  return false;
-}
-function nameNodes(name) {
+const nameNodes = name => withMarks(name, 'A hidden character in this name');
+// A name on a row, where there may be no room for all of it: its middle is cut
+// (files.css), for its end says what kind of file it is. The end is as many
+// characters as ten digits have room for. A name written from right to left
+// stays in one piece, since two would change places.
+const rightToLeft = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+const room = char => hasUnseen(char) ? 7 : /\p{M}/u.test(char) ? 0 : /[A-Zmw@%&]|[^\0-\u10ff]/u.test(char) ? 1.7 : 1;
+function rowName(name) {
+  const chars = [...name];
+  let at = chars.length, left = 10;
+  while (at > 0 && (left -= room(chars[at - 1])) >= 0) at--;
+  while (at > 0 && at < chars.length && /\p{M}/u.test(chars[at])) at--;
+  if (at < 8 || rightToLeft.test(name)) return nameNodes(name);
   const out = document.createDocumentFragment();
-  let run = '';
-  for (const char of name) {
-    const point = char.codePointAt(0);
-    if (!hidden(point)) { run += char; continue; }
-    if (run) { out.append(run); run = ''; }
-    const mark = document.createElement('span');
-    mark.className = 'ctl';
-    mark.textContent = `U+${point.toString(16).toUpperCase().padStart(4, '0')}`;
-    mark.title = 'A hidden character in this name';
-    out.append(mark);
+  for (const [part, text] of [['name-start', chars.slice(0, at)], ['name-end', chars.slice(at)]]) {
+    const span = document.createElement('span');
+    span.className = part; span.append(nameNodes(text.join(''))); out.append(span);
   }
-  if (run) out.append(run);
-  return out;
-}
-// The same as plain text, for a title or a label that holds no marks.
-function plain(name) {
-  let out = '';
-  for (const char of name) { const point = char.codePointAt(0); out += hidden(point) ? `[U+${point.toString(16).toUpperCase().padStart(4, '0')}]` : char; }
   return out;
 }
 // The name a download is saved under: the same, with hidden characters and
 // separators replaced, so it cannot pretend to be another kind of file.
 function saveName(name) {
-  let out = '';
-  for (const char of name) out += hidden(char.codePointAt(0)) || char === '/' || char === '\\' ? '_' : char;
-  return out.replace(/^\.+/, '_') || 'download';
+  return replaceUnseen(name, '_').replace(/[/\\]/g, '_').replace(/^\.+/, '_') || 'download';
 }
 function nameProblem(name, taken) {
   if (!name.trim()) return 'Type a name.';
   if (name === '.' || name === '..') return 'That name is reserved.';
   if (name.includes('/')) return 'A name cannot hold a slash.';
-  if (hasHidden(name)) return 'A name cannot hold control or direction characters.';
+  if (hasUnseen(name)) return `A name cannot hold hidden characters: ${inWords(name)}`;
   if (new TextEncoder().encode(name).length > MAX_NAME) return `A name is at most ${MAX_NAME} bytes.`;
   if (taken.has(name)) return 'Something in this folder already has that name.';
   return '';
@@ -157,8 +146,8 @@ function paintCrumbs() {
     if (last) { node.className = 'crumb-here'; node.setAttribute('aria-current', 'location'); } else { node.type = 'button'; node.addEventListener('click', () => go(part.path)); }
     if (part.home) {
       node.classList.add('crumb-home');
-      node.setAttribute('aria-label', `Home folder, ${home}`);
-      node.title = home;
+      node.setAttribute('aria-label', `Home folder, ${inWords(home)}`);
+      node.title = inWords(home);
       node.append(icon('home'), 'Home');
     } else node.append(nameNodes(part.label));
     nav.append(node);
@@ -206,7 +195,7 @@ function row(entry, index) {
   box.type = 'checkbox';
   box.checked = picked;
   box.disabled = !entry.readable;
-  box.setAttribute('aria-label', entry.readable ? `Select ${plain(entry.name)}` : 'Select');
+  box.setAttribute('aria-label', entry.readable ? `Select ${inWords(entry.name)}` : 'Select');
   box.addEventListener('change', () => { toggle(entry, box.checked); });
   pick.append(box);
 
@@ -229,14 +218,14 @@ function row(entry, index) {
     line.type = 'button';
     line.className = 'name-open link-button';
     line.tabIndex = -1;
-    line.append(nameNodes(entry.name));
+    line.append(rowName(entry.name));
     line.addEventListener('click', () => go(entry.path));
   } else {
     line = document.createElement('span');
     line.className = 'name-line';
-    line.append(nameNodes(entry.name));
+    line.append(rowName(entry.name));
   }
-  if (entry.readable) line.title = plain(entry.name);
+  if (entry.readable) line.title = inWords(entry.name);
   if (entry.kind === 'link') {
     const mark = document.createElement('span');
     mark.className = 'link-mark';
@@ -438,15 +427,15 @@ function transferItem(kind, name, total, path) {
   way.append(arrow);
   const label = document.createElement('p');
   label.className = 'transfer-name';
-  label.append(nameNodes(name));
-  label.title = plain(path);
+  label.append(rowName(name));
+  label.title = inWords(path);
   const detail = document.createElement('p');
   detail.className = 'transfer-detail';
   detail.textContent = 'Waiting';
   const cancel = document.createElement('button');
   cancel.type = 'button';
   cancel.className = 'ghost icon-button';
-  cancel.setAttribute('aria-label', kind === 'delete' ? 'Stop deleting' : `Cancel ${plain(name)}`);
+  cancel.setAttribute('aria-label', kind === 'delete' ? 'Stop deleting' : `Cancel ${inWords(name)}`);
   cancel.title = kind === 'delete' ? 'Stop' : 'Cancel';
   cancel.append(icon('cancel'));
   const bar = document.createElement('progress');

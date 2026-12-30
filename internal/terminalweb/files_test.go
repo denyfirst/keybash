@@ -425,7 +425,7 @@ func TestFileNamesAndPaths(t *testing.T) {
 			t.Errorf("%q refused", name)
 		}
 	}
-	for _, name := range []string{"", ".", "..", "a/b", strings.Repeat("a", 256), "a\x00b", "a\nb", "invoice\u202etxt.exe", "a\u200bb", "\ufeffa", "a\u2066b", "\xff"} {
+	for _, name := range []string{"", ".", "..", "a/b", strings.Repeat("a", 256), "a\x00b", "a\nb", "invoice\u202etxt.exe", "a\u200bb", "\ufeffa", "a\u2066b", "\xff", "a\u00adb", "a\u061cb", "a\u3164b", "a\u2028b", "a\ufe0fb", "a\U000E0041b"} {
 		if ValidFileName(name) {
 			t.Errorf("%q accepted", name)
 		}

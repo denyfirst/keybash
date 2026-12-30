@@ -170,7 +170,7 @@ func TestAskingGivesNothingAndWaitsForAnApprover(t *testing.T) {
 	for _, body := range []string{`{}`, `[]`, `{"account":"` + r.account + `","seconds":"3600"}`, with("extra", "1"), with("account", "x"),
 		with("seconds", "7200"), with("seconds", "03600"), with("seconds", "3600 "), with("seconds", "-1"), with("seconds", "abc"), with("seconds", ""),
 		with("reason", "ok"), with("reason", strings.Repeat("a", 201)), with("reason", " Deploy"), with("reason", "Deploy\nnow"), with("reason", "Deploy\tnow"),
-		with("reason", "Deploy\u200bnow"), with("reason", "Deploy \ufffd"), with("reason", "Deploy\u202enow")} {
+		with("reason", "Deploy\u200bnow"), with("reason", "Deploy \ufffd"), with("reason", "Deploy\u202enow"), with("reason", "Deploy\u00adnow"), with("reason", "Deploy\u3164now"), with("reason", "Deploy\U000E0041now")} {
 		r.bob.expect("POST", "/api/requests", body, 400)
 	}
 	r.bob.expect("POST", "/api/requests", with("account", strings.Repeat("0", 32)), 404)

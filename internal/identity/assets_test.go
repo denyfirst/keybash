@@ -6,9 +6,12 @@ import (
 	"context"
 	"crypto/tls"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -97,6 +100,62 @@ func TestOwnFilesAreSentOnceAndWhole(t *testing.T) {
 				t.Fatalf("%s without a session: %d, %v", path, w.Code, w.Header())
 			}
 		}
+	}
+}
+
+// A page runs only if every file it loads is served: its scripts and styles,
+// each module those import, and each file a style names. The sign-in page
+// gets its files before anybody is signed in.
+func TestEveryFileAPageLoadsIsServed(t *testing.T) {
+	l, _, c, _, _ := remoteFixture(t, "https://127.0.0.1:8443")
+	loads := map[string]*regexp.Regexp{
+		".html": regexp.MustCompile(`\b(?:src|href)="(/[^"/][^"]*\.[a-z0-9]+)"`),
+		".mjs":  regexp.MustCompile(`(?m)(?:^\s*(?:import|export)\b[^'"]*\bfrom\s*|^\s*import\s*|\bimport\s*\(\s*)['"]\.?(/[^'"]+)['"]`),
+		".css":  regexp.MustCompile(`url\(\s*['"]?(/[^'")]+)['"]?\s*\)`),
+	}
+	pages, e := fs.Glob(web.Assets, "*.html")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, page := range pages {
+		at, cookie := l, c.cookie
+		switch page {
+		case "custody-login.html":
+			cookie = nil
+		case "auth-login.html", "auth-workspace.html": // the password lab's
+			at, cookie = fixture(t), nil
+		}
+		data, e := web.Assets.ReadFile(page)
+		if e != nil {
+			t.Fatal(e)
+		}
+		seen, queue := map[string]bool{}, [][2]string{{page, string(data)}}
+		for len(queue) > 0 {
+			from, text := queue[0][0], queue[0][1]
+			queue = queue[1:]
+			pattern := loads[path.Ext(from)]
+			if pattern == nil {
+				continue
+			}
+			for _, match := range pattern.FindAllStringSubmatch(text, -1) {
+				if seen[match[1]] {
+					continue
+				}
+				seen[match[1]] = true
+				w := fetchFile(at, cookie, match[1], nil)
+				if w.Code != 200 {
+					t.Errorf("%s: %s loads %s, which answers %d", page, from, match[1], w.Code)
+					continue
+				}
+				queue = append(queue, [2]string{match[1], w.Body.String()})
+			}
+		}
+		if len(seen) < 3 {
+			t.Errorf("%s: only %d files found", page, len(seen))
+		}
+	}
+	if len(pages) < 8 {
+		t.Errorf("only %d pages found", len(pages))
 	}
 }
 

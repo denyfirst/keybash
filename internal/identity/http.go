@@ -94,7 +94,7 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username, csrf := s.username, l.csrf(id)
-	if r.Method != http.MethodGet && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Keybash-CSRF")), []byte(csrf)) != 1 {
+	if r.Method != http.MethodGet && subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(csrf)) != 1 {
 		l.mu.Unlock()
 		refuse(w, http.StatusForbidden)
 		return

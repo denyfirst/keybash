@@ -664,7 +664,7 @@ func TestNoPageAsksTheBrowserForAShortDate(t *testing.T) {
 // markup or evaluate code, and never open what they download: a file is only
 // ever saved (ADR 0011).
 func TestTheFilesPageNeverParsesMarkupOrOpensAFile(t *testing.T) {
-	for _, name := range []string{"files.mjs", "files-socket.mjs", "session-ends.mjs", "opening.mjs", "page-key.mjs"} {
+	for _, name := range []string{"files.mjs", "files-socket.mjs", "session-ends.mjs", "opening.mjs", "page-key.mjs", "unseen.mjs"} {
 		text := sheet(t, name)
 		for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "createContextualFragment", "srcdoc", "eval(", "new Function", "window.open", "location.href =", "location.assign", "setAttribute('href'", ".src ="} {
 			if strings.Contains(text, banned) {

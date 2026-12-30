@@ -1,3 +1,5 @@
+import { hasUnseen, replaceUnseen } from './unseen.mjs';
+
 export const MAX_INPUT = 32768;
 const encoder = new TextEncoder();
 
@@ -26,11 +28,13 @@ export function inspectPaste(text, measure = textBytes) {
   if (typeof text !== 'string' || text.length > 2 * MAX_INPUT || measure(text) > MAX_INPUT) {
     return { allowed: false, review: false, preview: '' };
   }
-  const review = /[\x00-\x1f\x7f\u0080-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u.test(text);
-  // Show invisible controls instead of letting them disguise the review text.
-  const preview = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu,
-    c => `\\u${c.codePointAt(0).toString(16).padStart(4, '0')}`);
-  return { allowed: true, review, preview };
+  // Show hidden characters instead of letting them disguise the review text;
+  // tabs and line ends show themselves.
+  const preview = replaceUnseen(text, c => {
+    const number = c.codePointAt(0).toString(16);
+    return '\t\n\r'.includes(c) ? c : number.length > 4 ? `\\u{${number}}` : `\\u${number.padStart(4, '0')}`;
+  });
+  return { allowed: true, review: hasUnseen(text), preview };
 }
 
 export function decodeOutput(buffer, expected) {

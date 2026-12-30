@@ -127,10 +127,40 @@ try {
   await files.locator('#crumbs button.crumb-home').click();
   await row('notes.txt').waitFor();
 
+  stage = 'names that say less than they are';
+  await row('names').locator('.name-open').click(); await row('invoice.pdf').waitFor();
+  // A character that draws nothing is a mark, and two names that differ in one
+  // alone look different. Nothing of it reaches the text or the label.
+  const texts = await files.locator('#rows .name-line, #rows .name-open').allInnerTexts();
+  for (const text of ['inU+00ADvoice.pdf', 'invoice.pdf', 'aU+3164bU+E0041.txt', 'endU+200B.txt', 'two  spaces.txt']) assert(texts.includes(text), `${text} is not among ${JSON.stringify(texts)}`);
+  assert.deepEqual(await files.locator('#rows .ctl').allTextContents(), ['U+3164', 'U+E0041', 'U+200B', 'U+00AD']);
+  const [hiding] = await Promise.all([files.waitForEvent('download'), files.locator('#rows tr', { hasText: 'U+E0041' }).locator('.act-download').click()]);
+  assert.equal(hiding.suggestedFilename(), 'a_b_.txt'); assert.equal(readFileSync(await hiding.path(), 'utf8'), 'c');
+  // A name with no room is cut in its middle: its end, which says what kind of
+  // file it is, stays in sight, on a wide page and on a phone's.
+  const wide = files.viewportSize();
+  for (const width of [wide.width, 390]) {
+    await files.setViewportSize({ width, height: wide.height });
+    for (const [start, end] of [['Long report', '.pdf.exe'], ['long-folder', '-end'], ['long-link', '-tail']]) {
+      const seen = await files.locator('#rows .name-line, #rows .name-open').filter({ hasText: start }).evaluate(line => {
+        const box = line.getBoundingClientRect(), [head, tail] = ['.name-start', '.name-end'].map(part => line.querySelector(part)), last = tail.getBoundingClientRect(), link = line.querySelector('.link-mark')?.getBoundingClientRect() ?? last;
+        return { cut: head.scrollWidth > head.clientWidth, dots: getComputedStyle(head).textOverflow, end: tail.textContent, whole: last.right <= box.right + 0.5 && link.right <= box.right + 0.5 && last.width > 20 && tail.getClientRects().length === 1 && Math.abs(last.bottom - head.getBoundingClientRect().bottom) < 4, text: head.textContent + tail.textContent, wide: document.documentElement.scrollWidth <= innerWidth };
+      });
+      assert.deepEqual([seen.cut, seen.dots, seen.whole, seen.wide], [true, 'ellipsis', true, true], `${start} at ${width}: ${JSON.stringify(seen)}`);
+      assert(seen.end.endsWith(end) && seen.text.startsWith(start), JSON.stringify(seen));
+    }
+    // A short one is whole.
+    assert(await files.locator('#rows .name-line').filter({ hasText: /^two  spaces/ }).evaluate(line => { const head = line.querySelector('.name-start'); return !head || head.scrollWidth <= head.clientWidth; }), 'a short name is cut');
+  }
+  await files.setViewportSize(wide);
+  await files.locator('#crumbs button.crumb-home').click(); await row('notes.txt').waitFor();
+
   stage = 'a new folder';
   await files.locator('#new-folder').click(); await files.locator('#name-dialog').waitFor({ state: 'visible' });
   await files.locator('#name-input').fill('a/b'); await files.locator('#name-save').click();
   assert.match(await files.locator('#name-hint').textContent(), /slash/);
+  await files.locator('#name-input').fill('re\u00adports'); await files.locator('#name-save').click();
+  assert.equal(await files.locator('#name-hint').textContent(), 'A name cannot hold hidden characters: re[U+00AD]ports');
   assert(await files.locator('#name-dialog').isVisible(), 'a refused name closed the sheet');
   // Enter makes it, as Create does.
   await files.locator('#name-input').fill('reports'); await files.locator('#name-input').press('Enter');
