@@ -17,6 +17,9 @@
 # --cpu-percent, --memory-mib and --tasks replace the aggregate limits the
 # same way; the new plan checks their range before anything changes.
 #
+# It goes on to a later release, or the same one again. An older one it refuses
+# without --back, since that brings back every fault mended since.
+#
 # The update checker's socket and service (ADR 0013) and the alert sender's
 # (ADR 0024) are kept like every unit; an install from before either gets
 # it, and if that upgrade fails it is left without it again. They add no
@@ -92,10 +95,11 @@ runtime=/usr/local/lib/keybash/rdp
 systemd=/etc/systemd/system
 database=/var/lib/keybash/custody.db
 backups=/var/backups/keybash
+needrestart=/etc/needrestart/conf.d
 
 # Everything an upgrade replaces. While it does, X.new is what comes and X.old
 # what was there, empty when there was nothing.
-places="${libexec} ${runtime}"
+places="${libexec} ${runtime} ${needrestart}/keybash.conf"
 for unit in keybash.slice keybash-gateway.service keybash-ssh-manager.service keybash-rdp-manager.service \
   keybash-updates.socket keybash-updates.service keybash-alerts.socket keybash-alerts.service; do
   places="${places} ${systemd}/${unit}"
@@ -234,7 +238,7 @@ trap 'trap "" HUP INT TERM; exit 129' HUP
 trap 'trap "" HUP INT TERM; exit 130' INT
 trap 'trap "" HUP INT TERM; exit 143' TERM
 
-stage='' networks='' cpu=keep memory=keep tasks=keep
+stage='' networks='' cpu=keep memory=keep tasks=keep older=no
 if test -e "${work}/options"; then
   while IFS= read -r argument; do
     case "${argument}" in
@@ -243,6 +247,7 @@ if test -e "${work}/options"; then
       --cpu-percent=*) cpu="${argument#*=}" ;;
       --memory-mib=*) memory="${argument#*=}" ;;
       --tasks=*) tasks="${argument#*=}" ;;
+      --back) older=yes ;;
       *) refuse "unknown option ${argument} (options take the --name=value form)" ;;
     esac
   done < "${work}/options"
@@ -348,6 +353,24 @@ for program in ${programs}; do
   test -f "${stage}/bin/${program}" && test ! -L "${stage}/bin/${program}" && test -x "${stage}/bin/${program}" ||
     refuse "stage lacks ${program}"
 done
+
+# The release a program says it is, or nothing for a build from source. A dry
+# run of a release comes before it: "~" sorts so.
+release_of() {
+  "$1" version 2>/dev/null |
+    sed -n 's/^keybash \(v[0-9]\{1,4\}\.[0-9]\{1,4\}\.[0-9]\{1,4\}\)\(-\(rc[0-9]\{1,4\}\)\)\{0,1\}[ ,].*$/\1~\3/p' | sed 's/~$//'
+}
+installed="$(release_of "${libexec}/keybash")"
+staged="$(release_of "${stage}/bin/keybash")"
+if test "${older}" = no && test -n "${installed}" && test -n "${staged}" && test "${installed}" != "${staged}" &&
+  test "$(printf '%s\n%s\n' "${installed}" "${staged}" | sort -V | head -n 1)" = "${staged}"; then
+  refuse "this stage is $(printf '%s' "${staged}" | tr '~' '-'), older than the installed $(printf '%s' "${installed}" | tr '~' '-'): it brings back every fault mended since. To go back all the same, add --back"
+fi
+# The kernel's network boundary is tried before anything is stopped: each unit
+# tries it as it starts, and does not start without it.
+held="$(systemd-run --quiet --wait --collect --pipe --property=IPAddressDeny=any \
+  "${stage}/bin/keybash-service-check" --role=network 2>&1 </dev/null)" ||
+  refuse "no service on this host could be kept to its networks. ${held}"
 
 # --- The settings install.sh chose -------------------------------------------
 # The plan wrote them into the gateway unit: integers and digests on the start
@@ -484,9 +507,9 @@ done
 "${stage}/bin/keybash-service-plan" ${settings} --worker-digest="${new_worker}" ${new_rdp} --listen="${listen}" ${exposure} \
   --target-networks="${networks}" --output="${work}/plan" >/dev/null || refuse 'the new service plan refused this installation'"'"'s settings'
 grep -qx 'IPAddressDeny=0.0.0.0/0 ::/0' "${work}/plan/keybash-gateway.service" || refuse 'the new service plan has no network boundary'
-grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/plan/keybash-updates.service" &&
+grep -qx 'IPAddressAllow=127.0.0.53/32 64:ff9b::/96' "${work}/plan/keybash-updates.service" &&
   grep -qx 'DynamicUser=yes' "${work}/plan/keybash-updates.service" || refuse 'the new service plan has no boundary for the update checker'
-grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/plan/keybash-alerts.service" &&
+grep -qx 'IPAddressAllow=127.0.0.53/32 64:ff9b::/96' "${work}/plan/keybash-alerts.service" &&
   grep -qx 'DynamicUser=yes' "${work}/plan/keybash-alerts.service" || refuse 'the new service plan has no boundary for the alert sender'
 cmp -s "${work}/plan/keybash.conf" /etc/sysusers.d/keybash.conf || refuse 'the new plan changes the service accounts; reinstall instead'
 planned=''
@@ -522,6 +545,9 @@ prepare() {
     install -o root -g root -m 0755 "${stage}/bin/${program}" "${libexec}.new/${program}" || return 1
   done
   for unit in ${units} ${added}; do install -o root -g root -m 0644 "${work}/plan/${unit}" "${systemd}/${unit}.new" || return 1; done
+  # Keeps an automatic library update from restarting the managers.
+  test -d "${needrestart}" || install -d -o root -g root -m 0755 "${needrestart%/*}" "${needrestart}" || return 1
+  install -o root -g root -m 0644 "${work}/plan/needrestart.conf" "${needrestart}/keybash.conf.new" || return 1
   # What putting the database back would take, and some.
   test "$(kib_free "${database%/*}")" -ge "$(($(stat -c %s -- "${database}") / 1024 + 32768))"
 }

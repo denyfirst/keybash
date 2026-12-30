@@ -22,6 +22,9 @@ for unit in ${units} keybash.slice; do
   rm -f -- "/etc/systemd/system/${unit}" "/etc/systemd/system/${unit}.new" "/etc/systemd/system/${unit}.old"
 done
 rm -f -- /etc/sysusers.d/keybash.conf
+for end in '' .new .old; do rm -f -- "/etc/needrestart/conf.d/keybash.conf${end}"; done
+# Where needrestart is not installed, these folders were Keybash's alone.
+rmdir -- /etc/needrestart/conf.d /etc/needrestart 2>/dev/null || true
 rm -rf -- /usr/local/libexec/keybash /usr/local/libexec/keybash.new /usr/local/libexec/keybash.old /usr/local/lib/keybash /run/keybash-updates /run/keybash-alerts /run/systemd/system.control/keybash.slice.d
 systemctl daemon-reload
 for unit in ${units}; do systemctl reset-failed "${unit}" 2>/dev/null || true; done

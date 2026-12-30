@@ -123,6 +123,8 @@ including exact intended values. Missing controllers/files, unlimited/mismatched
 values or wrong ancestry refuse before the application/socket starts. It is a
 startup check, not a monitor against later trusted-root changes. Read-only
 cgroups prevent the gateway/worker from moving themselves. Root is trusted.
+The gateway, the update checker and the alert sender also check that the kernel
+keeps them from an address their unit denies ([ADR 0041](adr/0041-what-an-update-must-not-undo.md)).
 
 CPU exhaustion throttles. Tasks exhaustion refuses process/thread creation.
 Memory exhaustion can invoke the kernel OOM killer and end active work; a hard

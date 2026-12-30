@@ -2,8 +2,8 @@
 # CI only, on a disposable runner: builds a stage, checks that the installer
 # refuses bad input before changing anything and a host that starts no session
 # before there is data, installs, checks the running
-# service end to end, upgrades it (refusals first, a new worker digest, a
-# failed upgrade put back, a closed terminal, a full disk, an upgrade cut off,
+# service end to end, upgrades it (refusals first, a new worker digest, a unit
+# without its network boundary, an older release, a failed upgrade put back, a closed terminal, a full disk, an upgrade cut off,
 # upgrader mutations), refuses a second install,
 # uninstalls (keeping data), starts on a copy of what that was, and runs
 # installer mutations in both directions.
@@ -42,7 +42,7 @@ mend_bubblewrap() {
   broken=no
 }
 trap 'mend_bubblewrap; no_forward; reset_host; sudo -n ip link del kb-lab0 2>/dev/null || true; sudo -n rm -rf -- "${work}"' EXIT
-installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-alerts.socket'
+installed_paths='/usr/local/libexec/keybash /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf /etc/systemd/system/keybash-gateway.service /etc/systemd/system/keybash-updates.socket /etc/systemd/system/keybash-alerts.socket /etc/needrestart/conf.d/keybash.conf'
 
 stage="${work}/stage"
 if test -n "${runtime}"; then
@@ -152,6 +152,21 @@ strange_address_refused() {
     --listen=192.0.2.10:8443 --allow-from=192.0.2.0/24 --server-name=keybash.lan &&
     grep -q '^install refused: this host has no address 192.0.2.10\. ' "${work}/refused.err"
 }
+# On a host whose kernel keeps no service from any address, the install stops
+# before any change. The lab's kernel does, so here the stage's own check says so.
+unheld="${work}/stage-unheld"
+cp -R "${stage}" "${unheld}"
+mv "${unheld}/bin/keybash-service-check" "${unheld}/bin/keybash-service-check-real"
+cat > "${unheld}/bin/keybash-service-check" <<END
+#!/bin/sh
+test "\$*" != --role=network || { echo 'lab: no boundary here' >&2; exit 1; }
+exec ${unheld}/bin/keybash-service-check-real "\$@"
+END
+chmod 755 "${unheld}/bin/keybash-service-check"
+no_boundary_refused() {
+  refused "$1" "$2" --stage="${unheld}" --catalog="${catalog}" --tls-cert="${work}/tls/cert.pem" --tls-key="${work}/tls/key.pem" &&
+    grep -q '^install refused: no service on this host could be kept to its networks\. .* lab: no boundary here$' "${work}/refused.err"
+}
 # An install behind a gate: people open https://keybash.lan, port 443, and the
 # gate passes them to this host's own address on 8443, one the lab gives it, so
 # that it can also take it away. curl stands in for the
@@ -211,6 +226,7 @@ fi
   refused injected-name scripts/install.sh ${base} --listen=192.0.2.10:8443 --allow-from=192.0.2.0/24 '--server-name=keybash.lan --tls-key=/tmp/x'
   root_port_refused root-port scripts/install.sh || { echo 'a port only root can take was not refused by name' >&2; cat "${work}/refused.err" >&2; exit 1; }
   strange_address_refused strange-address scripts/install.sh || { echo 'an address this host does not have was not refused by name' >&2; cat "${work}/refused.err" >&2; exit 1; }
+  no_boundary_refused no-network-boundary scripts/install.sh || { echo 'a host that keeps no service to its networks was not refused for that' >&2; cat "${work}/refused.err" >&2; exit 1; }
   refused loopback-browser-port scripts/install.sh ${base} --browser-port=443
   refused padded-browser-port scripts/install.sh ${gate} --browser-port=0443
   refused injected-browser-port scripts/install.sh ${gate} '--browser-port=443 --tls-key=/tmp/x'
@@ -292,6 +308,16 @@ bounded() {
     systemctl show --property=IPAddressAllow keybash-gateway.service | grep -qF "$(printf '%s' "$1" | cut -d , -f 1 | cut -d / -f 1)"
 }
 bounded "${hosts}" || { echo 'the install has no network boundary' >&2; exit 1; }
+# An automatic update of the host leaves the services that hold open sessions
+# alone. The file is read as needrestart reads it, and asked about each unit.
+leaves_sessions() {
+  check_owner /etc/needrestart/conf.d/keybash.conf 'root:root 644' &&
+    test "$(perl -e 'our %nrconf; eval do { local (@ARGV, $/) = shift; <> }; die $@ if $@;
+      for my $unit (@ARGV) { print "$unit\n" if grep { $unit =~ /$_/ && !$nrconf{override_rc}{$_} } keys %{$nrconf{override_rc}} }' \
+      /etc/needrestart/conf.d/keybash.conf keybash-gateway.service keybash-ssh-manager.service keybash-rdp-manager.service \
+      keybash-updates.service keybash-alerts.service ssh.service | tr '\n' ' ')" = 'keybash-gateway.service keybash-ssh-manager.service keybash-rdp-manager.service '
+}
+leaves_sessions || { echo 'an automatic update of the host would end every session' >&2; exit 1; }
 # Of the host's /run the running gateway has only the folders of what it asks:
 # not D-Bus, not the resolver's, not snapd's. systemd/incoming is one that systemd
 # gives every unit with mounts of its own, empty and closed to it.
@@ -452,6 +478,7 @@ worker_b="$(sum_of "${stage_b}/bin/keybash-ssh-worker")"
 test "${worker_a}" != "${worker_b}"
 snapshot() {
   sudo -n sha256sum /usr/local/libexec/keybash/* /etc/sysusers.d/keybash.conf /var/lib/keybash/custody.db
+  sudo -n find /etc/needrestart/conf.d -name 'keybash*' -exec sha256sum {} + | sort
   # Every Keybash unit file, and which are enabled.
   sudo -n find /etc/systemd/system -maxdepth 1 -name 'keybash*' -type f -exec sha256sum {} + | sort
   sudo -n find /etc/systemd/system -mindepth 2 -maxdepth 2 -name 'keybash*' -type l | sort
@@ -565,12 +592,36 @@ echo 'Upgrade pinned the new worker, kept the account and left a root-only backu
 # server. --target-networks names others, and later upgrades keep them; it is
 # refused before any change when it leaves a server out.
 bounded "${hosts}" || { echo 'the upgrade lost the network boundary' >&2; exit 1; }
-sudo -n sed -i -e '/^IPAddressDeny=/d' -e '/^IPAddressAllow=/d' -e 's| --target-networks=[^ ]*$||' /etc/systemd/system/keybash-gateway.service
+# A unit whose lines the kernel does not keep to does not start: here the line
+# is gone, and the unit's own check says what a kernel without it would.
+sudo -n cp -p /etc/systemd/system/keybash-gateway.service "${work}/bounded.unit"
+sudo -n sed -i '/^IPAddressDeny=/d' /etc/systemd/system/keybash-gateway.service
 sudo -n systemctl daemon-reload
-if grep -q 'IPAddress\|--target-networks' /etc/systemd/system/keybash-gateway.service; then echo 'the older unit was not reconstructed' >&2; exit 1; fi
+asked="$(date +%s)"
+if sudo -n systemctl restart keybash-gateway.service 2>/dev/null; then echo 'the gateway started without its network boundary' >&2; exit 1; fi
+sudo -n systemctl stop keybash-gateway.service
+sudo -n journalctl --sync
+sudo -n journalctl --quiet --no-pager --output=cat --since="@${asked}" -u keybash-gateway.service |
+  grep -q '^the kernel does not keep a service on this host from the addresses it must not reach' || { echo 'the gateway did not say why it does not start' >&2; exit 1; }
+sudo -n cp -p "${work}/bounded.unit" /etc/systemd/system/keybash-gateway.service
+sudo -n systemctl daemon-reload
+sudo -n systemctl reset-failed 'keybash*'
+sudo -n systemctl start keybash-gateway.service
+# systemd says "started" once the program runs; its port opens a moment later.
+for _ in $(seq 100); do if serves 2>/dev/null; then break; fi; sleep 0.1; done
+bounded "${hosts}" && serves || { echo 'the gateway did not come back with its network boundary' >&2; exit 1; }
+echo 'The gateway starts with its network boundary only'
+refused_upgrade no-network-boundary scripts/upgrade.sh --stage="${unheld}" &&
+  grep -q '^upgrade refused: no service on this host could be kept to its networks\. lab: no boundary here$' "${work}/upgrade.err" ||
+  { echo 'an upgrade on a host that keeps no service to its networks was not refused for that' >&2; exit 1; }
+sudo -n sed -i -e '/^IPAddressDeny=/d' -e '/^IPAddressAllow=/d' -e '/ --role=network$/d' -e 's| --target-networks=[^ ]*$||' /etc/systemd/system/keybash-gateway.service
+sudo -n rm -f -- /etc/needrestart/conf.d/keybash.conf
+sudo -n systemctl daemon-reload
+if grep -q 'IPAddress\|--role=network\|--target-networks' /etc/systemd/system/keybash-gateway.service; then echo 'the older unit was not reconstructed' >&2; exit 1; fi
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 bounded "${hosts}" || { echo 'an install from before the boundary did not get one' >&2; exit 1; }
 sees_only_its_own 'an install from before the boundary, upgraded'
+leaves_sessions || { echo 'an older install did not get the file for automatic updates' >&2; exit 1; }
 refused_upgrade server-outside-networks scripts/upgrade.sh --stage="${stage_b}" --target-networks=10.45.0.0/24
 next_upgrade
 sudo -n sh scripts/upgrade.sh --stage="${stage_b}" --target-networks=10.44.0.0/24 >"${work}/upgrade.out" 2>"${work}/upgrade.err" ||
@@ -581,6 +632,30 @@ bounded 10.44.0.0/24 || { echo 'the next upgrade did not keep the named networks
 serves
 signs_in
 echo 'Upgrades keep, set and add the network boundary, and refuse networks that leave a server out'
+
+# Releases, stamped as scripts/build-release.sh stamps them, go forward; an
+# older one is refused before any change until --back asks for it.
+stage_v="${work}/stage-v"
+cp -R "${stage_b}" "${stage_v}"
+as_release() {
+  at="github.com/denyfirst/keybash/internal/version"
+  CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w -X ${at}.name=$1 -X ${at}.commit=$(git rev-parse HEAD) -X ${at}.stamp=$(git log -1 --format=%ct HEAD)" -o "${stage_v}/bin/keybash" ./cmd/keybash
+  "${stage_v}/bin/keybash" version | grep -q "^keybash $1[ ,]"
+}
+runs_release() { /usr/local/libexec/keybash/keybash version | grep -q "^keybash $1[ ,]"; }
+as_release v9.10.0
+upgrade_ok scripts/upgrade.sh "${stage_v}" && runs_release v9.10.0 || { echo 'a build from source did not go on to a release' >&2; exit 1; }
+for older in v9.9.0 v9.10.0-rc2; do
+  as_release "${older}"
+  refused_upgrade "older-${older}" scripts/upgrade.sh --stage="${stage_v}" && runs_release v9.10.0 &&
+    grep -q "^upgrade refused: this stage is ${older}, older than the installed v9\.10\.0: " "${work}/upgrade.err" ||
+    { echo "an upgrade to the older ${older} was not refused for that" >&2; exit 1; }
+done
+next_upgrade
+sudo -n sh scripts/upgrade.sh --stage="${stage_v}" --back >"${work}/upgrade.out" 2>"${work}/upgrade.err" && runs_release v9.10.0-rc2 && serves && signs_in ||
+  { echo 'an upgrade told to go back did not' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+upgrade_ok scripts/upgrade.sh "${stage_b}"
+echo 'A release goes back to an older one only when asked to'
 
 # The aggregate limits are kept, an upgrade that names one replaces it, and a
 # limit the plan or the upgrader refuses changes nothing.
@@ -599,8 +674,9 @@ serves
 signs_in
 echo 'Upgrades keep and replace the aggregate limits, and refuse limits that are not plain numbers in range'
 
-# Stage C passes every check but its gateway never serves: the upgrade must put
-# the previous programs, units and database back and start them.
+# Stage C passes every check, and says which release it is, but its gateway
+# never serves: the upgrade must put the previous programs, units and database
+# back and start them.
 stage_c="${work}/stage-c"
 cp -R "${stage_b}" "${stage_c}"
 mv "${stage_c}/bin/keybash" "${stage_c}/bin/keybash-real"
@@ -608,7 +684,7 @@ mv "${stage_c}/bin/keybash" "${stage_c}/bin/keybash-real"
 # could: names that lead to a file of root's.
 cat > "${stage_c}/bin/keybash" <<END
 #!/bin/sh
-case "\$1" in check-*) exec ${stage_c}/bin/keybash-real "\$@" ;; esac
+case "\$1" in check-* | version) exec ${stage_c}/bin/keybash-real "\$@" ;; esac
 cd /var/lib/keybash && test -e plant && rm -f custody.db custody.db.back &&
   ln -s "${work}/victim" custody.db && ln -s "${work}/victim" custody.db.back && rm -f plant
 exit 1
@@ -817,7 +893,7 @@ fi
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 grep -q '^An upgrade that was cut off has been taken back' "${work}/upgrade.out"
 pinned "${worker_b}"
-test -z "$(sudo -n find /usr/local/libexec /usr/local/lib/keybash /etc/systemd/system /var/backups/keybash -maxdepth 1 \
+test -z "$(sudo -n find /usr/local/libexec /usr/local/lib/keybash /etc/systemd/system /etc/needrestart/conf.d /var/backups/keybash -maxdepth 1 \
   \( -name '*.new' -o -name '*.old' -o -name '*.part' \) -print -quit)"
 serves
 signs_in
@@ -897,6 +973,7 @@ done
 test ! -e /usr/local/libexec/keybash
 checker_absent && test ! -e /run/keybash-updates || { echo 'uninstall left the update checker' >&2; exit 1; }
 sender_absent && test ! -e /run/keybash-alerts || { echo 'uninstall left the alert sender' >&2; exit 1; }
+test ! -e /etc/needrestart/conf.d/keybash.conf || { echo 'uninstall left the file for automatic updates' >&2; exit 1; }
 sudo -n test -f /var/lib/keybash/custody.db
 sudo -n test -f /etc/keybash/keys/instance.key
 if on_terminal "${work}/again.out" "${work}/again.err" sudo -n sh scripts/install.sh ${base} || ! grep -q '^install refused: .* already exists' "${work}/again.err"; then echo 'install reused leftover data' >&2; exit 1; fi
@@ -1070,6 +1147,11 @@ reset_host
 fresh_mutant
 mutate 'test -n "$(ip -o address show to "${address}" 2>/dev/null)" ||' 'true ||'
 if strange_address_refused strange-address "${work}/mutant.sh" >/dev/null 2>&1; then escaped skip-address-check; fi
+reset_host
+# Refusing direction: so must a kernel that keeps no service to its networks.
+fresh_mutant
+mutate 'refuse "no service on this host could be kept to its networks.' ': "'
+if no_boundary_refused no-network-boundary "${work}/mutant.sh" >/dev/null 2>&1; then escaped skip-kernel-boundary-check; fi
 reset_host
 # Accepting direction: the port people open must reach the gateway.
 fresh_mutant

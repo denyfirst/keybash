@@ -57,7 +57,8 @@ if test $made = yes; then exec mkdir -p -m "$mode" "$@"; else exec /usr/bin/inst
 	"setpriv": `while test "$1" != --; do shift; done; shift; exec "$@"`,
 	// The unit of its own: its processes are a group of their own, and end
 	// with it.
-	"systemd-run": `while test "$1" != /bin/sh; do shift; done; shift; INSIDE=yes setsid --wait /bin/sh -c 'echo $$ > "$0"; exec "$@"' "$R/group" ${KEYBASH_SH-/bin/sh} "$@"; exit 0`,
+	"systemd-run": `case "$*" in *' --role=network') test -z "${UNHELD-}" || { echo 'IPAddressDeny= has no effect here'; exit 1; }; exit 0 ;; esac
+while test "$1" != /bin/sh; do shift; done; shift; INSIDE=yes setsid --wait /bin/sh -c 'echo $$ > "$0"; exec "$@"' "$R/group" ${KEYBASH_SH-/bin/sh} "$@"; exit 0`,
 	// A version runs only when all of it is there. A new one that runs writes
 	// to the database.
 	"systemctl": `case "$1" in
@@ -106,11 +107,12 @@ ExecStartPre=$R/usr/local/libexec/keybash/keybash-service-check --role=gateway$(
 ExecStart=$R/usr/local/libexec/keybash/keybash serve-ssh-lab --data=$R/var/lib/keybash --key-file=$R/etc/keybash/keys/instance.key$(pick listen) --tls-cert=$R/etc/keybash/tls/cert.pem$(pick target-networks)
 END
 for name in updates alerts; do
-  printf '%s\n' IPAddressAllow=127.0.0.53/32 DynamicUser=yes | unit keybash-$name.service
+  printf '%s\n' 'IPAddressAllow=127.0.0.53/32 64:ff9b::/96' DynamicUser=yes | unit keybash-$name.service
   : | unit keybash-$name.socket
 done
 for name in keybash.slice keybash-ssh-manager.service keybash-rdp-manager.service; do pick cpu-percent worker-digest rdp-runtime-digest | unit $name; done
 echo accounts > "$out/keybash.conf"
+: | unit needrestart.conf
 `
 
 type upgradeLab struct {
@@ -213,7 +215,7 @@ func (l *upgradeLab) version(version, bin, runtime string) {
 	rel := func(path string) string { r, _ := filepath.Rel(l.root, path); return r }
 	head := "#!/bin/sh\n# version " + version + "\nVERSION=" + version + " R=" + l.root + " PATH=/usr/bin:/bin\n"
 	for name, body := range map[string]string{
-		"keybash":             "case \"$1 $*\" in check-tls*--page-certificate=*) for a; do case \"$a\" in --page-certificate=*) cat \"${a#*=}\" > \"$R/page-certificate\" ;; esac; done ;; esac\n",
+		"keybash":             "test \"$1\" != version || cat \"$R/says-$VERSION\" 2>/dev/null\ncase \"$1 $*\" in check-tls*--page-certificate=*) for a; do case \"$a\" in --page-certificate=*) cat \"${a#*=}\" > \"$R/page-certificate\" ;; esac; done ;; esac\n",
 		"keybash-ssh-manager": "", "keybash-ssh-worker": "", "keybash-service-check": "", "keybash-rdp-manager": "", "keybash-rdp-worker": "",
 		"keybash-service-plan": upgradePlan, "keybash-rdp-inventory": "cd \"$1\" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -d ' ' -f 1\n",
 	} {
@@ -233,9 +235,14 @@ func (l *upgradeLab) stage(version string) string {
 // upgrade runs the script and says which steps it took.
 func (l *upgradeLab) upgrade(stage string, env ...string) (status int, steps []string, said string) {
 	l.t.Helper()
+	return l.upgradeWith([]string{"--stage=" + stage}, env...)
+}
+
+func (l *upgradeLab) upgradeWith(options []string, env ...string) (status int, steps []string, said string) {
+	l.t.Helper()
 	_ = os.Remove(l.path("steps"))
 	_ = os.Remove(l.path("log"))
-	command := exec.Command("/bin/sh", l.script, "--stage="+stage) // #nosec G204 -- the script under test.
+	command := exec.Command("/bin/sh", append([]string{l.script}, options...)...) // #nosec G204 -- the script under test.
 	command.Env = append([]string{"LC_ALL=C"}, env...)
 	var out bytes.Buffer
 	command.Stdout, command.Stderr = &out, &out
@@ -262,7 +269,7 @@ func (l *upgradeLab) runs() (string, error) {
 	if _, err := os.Stat(l.path("half")); err == nil {
 		return "", errors.New("started before everything was back")
 	}
-	for _, name := range []string{"usr/local/libexec/keybash", "usr/local/lib/keybash/rdp", "etc/systemd/system/keybash"} {
+	for _, name := range []string{"usr/local/libexec/keybash", "usr/local/lib/keybash/rdp", "etc/systemd/system/keybash", "etc/needrestart/conf.d/keybash"} {
 		for _, end := range []string{"*.new", "*.old"} {
 			if left, _ := filepath.Glob(l.path(name) + end); left != nil {
 				return "", fmt.Errorf("left behind: %v", left)
@@ -278,7 +285,9 @@ func (l *upgradeLab) runs() (string, error) {
 	if len(files) != 8 {
 		return "", fmt.Errorf("%d programs", len(files))
 	}
-	for _, name := range append(append(files, units...), l.path("usr/local/lib/keybash/rdp/proxy")) {
+	// The old version had none, and it is part of the new one.
+	kept, _ := filepath.Glob(l.path("etc/needrestart/conf.d/*"))
+	for _, name := range slices.Concat(files, units, kept, []string{l.path("usr/local/lib/keybash/rdp/proxy")}) {
 		raw, err := os.ReadFile(name) // #nosec G304 -- the test's own files.
 		if err != nil {
 			return "", err
@@ -306,8 +315,8 @@ func (l *upgradeLab) runs() (string, error) {
 	if version != "old" {
 		want = 8
 	}
-	if len(units) != want {
-		return "", fmt.Errorf("%s with %d units", version, len(units))
+	if len(units) != want || len(kept) != (want-4)/4 {
+		return "", fmt.Errorf("%s with %d units, and %v for needrestart", version, len(units), kept)
 	}
 	if enabled, _ := filepath.Glob(l.path("enabled/*")); len(enabled) != (want-4)/2 {
 		return "", fmt.Errorf("%s with %v enabled", version, enabled)
@@ -446,6 +455,67 @@ func TestUpgradeStepsThatFailLeaveOneVersionRunning(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A release goes on to a later one, or is installed again. An older one brings
+// back every fault mended since, so it is refused until --back asks for it; a
+// dry run comes before its release, and a build from source says no order.
+func TestUpgradeGoesBackOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+	release := func(v string) string { return "keybash " + v + " (commit " + strings.Repeat("a", 40) + ", 2026-12-30)" }
+	dry := func(v string) string {
+		return "keybash " + v + ", a dry run and not a release (commit " + strings.Repeat("a", 40) + ")"
+	}
+	source := "keybash built from source (commit " + strings.Repeat("a", 40) + ")"
+	for _, c := range []struct {
+		installed, staged string
+		back              bool
+	}{
+		{release("v0.2.0"), release("v0.1.0"), true}, {release("v0.10.0"), release("v0.9.0"), true}, {release("v1.0.0"), release("v0.9.9"), true},
+		{release("v0.1.10"), release("v0.1.9"), true}, {release("v0.2.0"), dry("v0.2.0-rc3"), true}, {dry("v0.2.0-rc10"), dry("v0.2.0-rc9"), true},
+		{dry("v0.2.0-rc1"), release("v0.1.9"), true},
+		{release("v0.1.0"), release("v0.2.0"), false}, {release("v0.9.0"), release("v0.10.0"), false}, {release("v0.1.0"), release("v0.1.0"), false},
+		{dry("v0.2.0-rc3"), release("v0.2.0"), false}, {dry("v0.2.0-rc9"), dry("v0.2.0-rc10"), false}, {release("v0.1.0"), dry("v0.2.0-rc1"), false},
+		{source, release("v0.1.0"), false}, {release("v0.2.0"), source, false}, {source, source, false}, {"", release("v0.1.0"), false}, {release("v0.2.0"), "", false},
+	} {
+		l := newUpgradeLab(t)
+		stage := l.stage("new")
+		l.file("says-old", c.installed+"\n", 0o600)
+		l.file("says-new", c.staged+"\n", 0o600)
+		if c.back {
+			status, steps, said := l.upgrade(stage)
+			version, err := l.runs()
+			if status != 1 || version != "old" || err != nil || !strings.Contains(said, "\nupgrade refused: this stage is ") || !strings.Contains(said, " To go back all the same, add --back\n") {
+				t.Errorf("%s to %s: status %d, runs %q %v: %s", c.installed, c.staged, status, version, err, said)
+			}
+			if slices.ContainsFunc(steps, func(step string) bool { return strings.Contains(step, "systemctl") }) {
+				t.Errorf("refused, and yet: %q", steps)
+			}
+		}
+		options := []string{"--stage=" + stage}
+		if c.back {
+			options = append(options, "--back")
+		}
+		if status, _, said := l.upgradeWith(options); status != 0 {
+			t.Errorf("%s to %s with %q: status %d: %s", c.installed, c.staged, options, status, said)
+		} else if version, err := l.runs(); version != "new" || err != nil {
+			t.Errorf("%s to %s: runs %q %v", c.installed, c.staged, version, err)
+		}
+	}
+}
+
+// Where the kernel does not keep a service to its networks, nothing is stopped.
+func TestUpgradeTriesTheNetworkBoundaryFirst(t *testing.T) {
+	t.Parallel()
+	l := newUpgradeLab(t)
+	status, steps, said := l.upgrade(l.stage("new"), "UNHELD=yes")
+	version, err := l.runs()
+	if status != 1 || version != "old" || err != nil || !strings.Contains(said, "\nupgrade refused: no service on this host could be kept to its networks. IPAddressDeny= has no effect here\n") {
+		t.Fatalf("status %d, runs %q %v: %s", status, version, err, said)
+	}
+	if slices.ContainsFunc(steps, func(step string) bool { return strings.Contains(step, "systemctl") }) {
+		t.Fatalf("refused, and yet: %q", steps)
 	}
 }
 

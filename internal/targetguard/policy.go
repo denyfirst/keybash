@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/denyfirst/keybash/internal/addresses"
 )
 
 var (
@@ -16,32 +18,6 @@ var (
 	ErrDenied        = errors.New("target denied")
 	ErrUnavailable   = errors.New("target unavailable")
 )
-
-// These platform endpoints are denied even if an operator approves them.
-// Loopback, link-local, multicast, unspecified, and non-unicast addresses are
-// rejected separately. Private unicast targets may be explicitly approved, so
-// a cloud's metadata service on a unique-local IPv6 address must be named
-// here: the link-local rule never sees it.
-var platformEndpoints = [...]netip.Addr{
-	netip.MustParseAddr("100.100.100.200"),    // Alibaba Cloud metadata
-	netip.MustParseAddr("168.63.129.16"),      // Azure platform (WireServer)
-	netip.MustParseAddr("fd00:ec2::254"),      // AWS instance metadata, IPv6
-	netip.MustParseAddr("fd20:ce::254"),       // Google Compute Engine metadata, IPv6-only VMs
-	netip.MustParseAddr("fd00:c1::a9fe:a9fe"), // Oracle Cloud instance metadata, IPv6
-	netip.MustParseAddr("fd00:a9fe:a9fe::1"),  // Akamai (Linode) metadata, IPv6
-}
-
-// Address translation can hide a forbidden IPv4 destination inside IPv6.
-// Supporting custom NAT64 requires an explicit translator-aware design; the
-// first guard refuses standard translation/tunneling ranges outright.
-var unsupportedRanges = [...]netip.Prefix{
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("::/96"),
-	netip.MustParsePrefix("64:ff9b::/96"),
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("2002::/16"),
-	netip.MustParsePrefix("2001::/32"),
-}
 
 // Policy is an immutable snapshot. Use a new policy when approvals change.
 // The zero value and a nil policy deny every dial.
@@ -122,16 +98,6 @@ func (p *Policy) permitted(endpoint netip.AddrPort) (netip.AddrPort, bool) {
 }
 
 func (p *Policy) isProtected(addr netip.Addr) bool {
-	for _, prefix := range unsupportedRanges {
-		if prefix.Contains(addr) {
-			return true
-		}
-	}
-	for _, endpoint := range platformEndpoints {
-		if addr == endpoint {
-			return true
-		}
-	}
 	for _, prefix := range p.protected {
 		if prefix.Contains(addr) {
 			return true
@@ -140,19 +106,11 @@ func (p *Policy) isProtected(addr netip.Addr) bool {
 	return false
 }
 
+// canonicalEndpoint writes an address one way, and refuses what no approval can
+// make a server (addresses.Server). A private one it takes.
 func canonicalEndpoint(endpoint netip.AddrPort) (netip.AddrPort, bool) {
-	addr := endpoint.Addr()
-	if !endpoint.IsValid() || endpoint.Port() == 0 || addr.Zone() != "" {
+	if !endpoint.IsValid() || endpoint.Port() == 0 || !addresses.Server(endpoint.Addr()) {
 		return netip.AddrPort{}, false
 	}
-	addr = addr.Unmap()
-	if !addr.IsGlobalUnicast() || addr.IsLoopback() || addr.IsLinkLocalUnicast() {
-		return netip.AddrPort{}, false
-	}
-	// Other 0/8 addresses are not usable destinations even though the netip
-	// unicast predicate accepts them. This is not a blanket private-IP ban.
-	if addr.Is4() && addr.As4()[0] == 0 {
-		return netip.AddrPort{}, false
-	}
-	return netip.AddrPortFrom(addr, endpoint.Port()), true
+	return netip.AddrPortFrom(endpoint.Addr().Unmap(), endpoint.Port()), true
 }

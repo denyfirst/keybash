@@ -164,7 +164,7 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 		if e != nil || string(raw) != expected {
 			t.Fatal("service CLI plan mismatch")
 		}
-		if name != "keybash.conf" {
+		if !strings.HasSuffix(name, ".conf") {
 			if os.WriteFile("/etc/systemd/system/"+name, raw, 0644) != nil {
 				t.Fatal("unit write failed")
 			}
@@ -300,6 +300,19 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	if raw, e := networkProbe("open"); e != nil || !bytes.Contains(raw, []byte("network-open")) {
 		t.Fatalf("network probe control failed: %s", raw)
 	}
+	// What each unit asks before it starts, the installed check itself: with
+	// the unit's two lines the kernel holds, and without them it does not.
+	held := func(properties ...string) bool {
+		args := append([]string{"--quiet", "--wait", "--pipe", "--collect", "--unit=keybash-held-probe", "--property=User=65533", "--property=Group=65533"}, properties...)
+		raw, e := command("/usr/bin/systemd-run", append(args, "/usr/local/libexec/keybash/keybash-service-check", "--role=network")...)
+		if e != nil && !bytes.Contains(raw, []byte("IPAddressDeny= has no effect here")) {
+			t.Fatalf("the check of the network boundary: %v: %s", e, raw)
+		}
+		return e == nil
+	}
+	if !held(boundary...) || !held("--property=IPAddressDeny=any") || held() || held(boundary[1]) {
+		t.Fatal("the check does not tell a kept network boundary from none")
+	}
 	// With the gateway's lines about files, the same account finds no socket of
 	// the host's but the gateway's own; without them it finds the system bus,
 	// through which every account may ask the host's services.
@@ -356,6 +369,9 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	}
 	if len(checkerBoundary) != 2 {
 		t.Fatal("the checker unit has no network boundary")
+	}
+	if !held(checkerBoundary...) {
+		t.Fatal("the checker's own check refuses its boundary")
 	}
 	if raw := checkerProbe("checker-denied", gatewayFixtureUID, checkerBoundary...); !bytes.Contains(raw, []byte("checker-denied")) {
 		t.Fatalf("the checker's kernel boundary is missing: %s", raw)

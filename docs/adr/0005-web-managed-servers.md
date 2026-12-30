@@ -52,7 +52,8 @@ the same power, so their reach needs a limit the gateway cannot lift.
 - systemd enforces this in the kernel (cgroup BPF), for incoming and outgoing
   traffic alike. Even a compromised gateway cannot send to, or hear from, an
   address outside those networks. What it can still ask others to do is under
-  "What a compromised gateway can still do".
+  "What a compromised gateway can still do". Where the kernel does not keep to
+  the two lines, the gateway does not start (ADR 0041).
 - **Nor the host's own services** (29 December). A system service that answers
   on a socket under `/run` can look up a name, reach the internet or change the
   host for whoever asks: D-Bus, systemd-resolved, snapd. The gateway's unit has

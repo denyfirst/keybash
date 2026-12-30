@@ -2,10 +2,14 @@ package servicepolicy
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/denyfirst/keybash/internal/updates"
+	"github.com/denyfirst/keybash/internal/addresses"
 )
 
 func fixtureConfig() Config {
@@ -20,7 +24,7 @@ func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 	c.RDPWorkerDigest = strings.Repeat("b", 64)
 	c.RDPRuntimeDigest = strings.Repeat("c", 64)
 	files, e := Render(c)
-	if e != nil || len(files) != 9 {
+	if e != nil || len(files) != 10 {
 		t.Fatal("valid RDP service plan refused")
 	}
 	for _, required := range []string{"Slice=keybash.slice", "PrivateNetwork=yes", "KillMode=control-group", "--role=rdp-manager", "--runtime-sha256=" + c.RDPRuntimeDigest, "--worker-sha256=" + c.RDPWorkerDigest, "InaccessiblePaths=-/var/lib/keybash -/etc/keybash/keys -/etc/keybash/tls"} {
@@ -85,7 +89,7 @@ func TestOnlyTheManagersMayUseOpenat2(t *testing.T) {
 func TestServicePlanFiniteIdentityAndInjection(t *testing.T) {
 	c := fixtureConfig()
 	files, err := Render(c)
-	if err != nil || len(files) != 8 || !strings.Contains(files["keybash.slice"], "MemoryMax=1024M\nMemorySwapMax=0\nTasksMax=512") {
+	if err != nil || len(files) != 9 || !strings.Contains(files["keybash.slice"], "MemoryMax=1024M\nMemorySwapMax=0\nTasksMax=512") {
 		t.Fatal("valid finite service plan refused")
 	}
 	for _, name := range []string{"keybash-gateway.service", "keybash-ssh-manager.service"} {
@@ -231,7 +235,7 @@ func TestServicePlanDeniesEveryAddressOutsideTheTargetNetworks(t *testing.T) {
 	c.TargetNetworks = "10.44.0.0/24,fd00:1::/64"
 	files, e = Render(c)
 	gateway := files["keybash-gateway.service"]
-	if e != nil || !strings.Contains(gateway, "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nIPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=127.0.0.1/32 ::1/128 10.44.0.0/24 fd00:1::/64\nMemoryDenyWriteExecute=yes\n") ||
+	if e != nil || !strings.Contains(gateway, "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nIPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=127.0.0.1/32 ::1/128 10.44.0.0/24 fd00:1::/64\n"+networkCheck+"MemoryDenyWriteExecute=yes\n") ||
 		!strings.Contains(gateway, "--ssh-manager=/run/keybash-manager/control.sock --target-networks=10.44.0.0/24,fd00:1::/64\n") {
 		t.Fatal("loopback gateway unit lacks its network boundary")
 	}
@@ -281,7 +285,7 @@ func TestTheCheckerIsBoundedLikeAStranger(t *testing.T) {
 		"ExecStart=/usr/local/libexec/keybash/keybash fetch-release-list\n", "DynamicUser=yes\n", "Slice=keybash.slice\n",
 		"NoNewPrivileges=yes\n", "ProtectSystem=strict\n", "ProtectHome=yes\n", "PrivateDevices=yes\n", "PrivateUsers=yes\n",
 		"CapabilityBoundingSet=\n", "RestrictAddressFamilies=AF_INET AF_INET6\n", "SystemCallFilter=@system-service\n",
-		"IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=127.0.0.53/32\n",
+		"IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=" + CheckerAllow + "\n",
 		"InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager\n",
 		"RuntimeMaxSec=30s\n", "MemoryMax=128M\n", "TasksMax=32\n", "Restart=no\n",
 	} {
@@ -290,7 +294,7 @@ func TestTheCheckerIsBoundedLikeAStranger(t *testing.T) {
 		}
 	}
 	// No fixed account, nothing writable, nothing passed in, no other start.
-	for _, line := range strings.Split(service, "\n") {
+	for _, line := range strings.Split(strings.Replace(service, networkCheck, "", 1), "\n") {
 		for _, forbidden := range []string{"User=", "Group=", "SupplementaryGroups=", "ReadWritePaths=", "StateDirectory=", "RuntimeDirectory=", "CacheDirectory=", "LogsDirectory=", "Environment", "ExecStartPre=", "ExecStartPost=", "BindPaths=", "BindReadOnlyPaths="} {
 			if strings.HasPrefix(line, forbidden) {
 				t.Errorf("checker service has %q", line)
@@ -388,7 +392,7 @@ func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
 			t.Errorf("the sender's socket lacks %q", required)
 		}
 	}
-	for _, required := range []string{"DynamicUser=yes\n", "IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=127.0.0.53/32\n", "RuntimeMaxSec=30s\n"} {
+	for _, required := range []string{"DynamicUser=yes\n", "IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=" + CheckerAllow + "\n", "RuntimeMaxSec=30s\n"} {
 		if !strings.Contains(files["keybash-alerts.service"], required) {
 			t.Errorf("the sender's service lacks %q", required)
 		}
@@ -404,48 +408,127 @@ func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
 	}
 }
 
-// Every range the kernel refuses the checker, the checker's code refuses too,
-// at both ends; the addresses GitHub answers from pass both.
+// What the kernel lets the checker reach is what its code dials, and besides
+// that only the stub resolver and what NAT64 carries, where the code looks at
+// the address inside. Asked at both ends of every range, and just outside it.
 func TestTheCheckerBoundaryMatchesItsCode(t *testing.T) {
-	for _, field := range strings.Fields(CheckerDeny) {
-		p, err := netip.ParsePrefix(field)
-		if err != nil || p.Masked() != p {
-			t.Fatalf("%q is not a masked prefix", field)
-		}
-		if updates.Public(p.Addr()) || updates.Public(lastAddress(p)) {
-			t.Errorf("the code would dial into %s", p)
-		}
-	}
-	// And the other way: every address the code refuses, the kernel refuses
-	// too, but the stub resolver.
-	for _, private := range []string{"10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.0.1", "192.168.255.254", "127.0.0.1", "127.255.255.254",
-		"169.254.169.254", "100.64.0.1", "100.127.255.254", "0.0.0.1", "192.0.0.8", "192.0.2.1", "198.18.0.1", "198.51.100.1", "203.0.113.1", "224.0.0.1", "239.255.255.250",
-		"240.0.0.1", "255.255.255.255", "::1", "fc00::1", "fd12:3456::1", "fe80::1", "fec0::1", "ff02::1", "2001:db8::1", "2002:c0a8:5001::1", "2001:0:4136:e378::1", "64:ff9b:1::1", "100::1"} {
-		a := netip.MustParseAddr(private)
-		if updates.Public(a) {
-			t.Fatalf("the code dials %s", a)
-		}
-		denied := false
-		for _, field := range strings.Fields(CheckerDeny) {
-			denied = denied || netip.MustParsePrefix(field).Contains(a)
-		}
-		if !denied {
-			t.Errorf("the kernel lets the checker reach %s", a)
-		}
-	}
-	allow := netip.MustParsePrefix(CheckerAllow)
-	if allow.Bits() != 32 || allow.Addr() != netip.MustParseAddr("127.0.0.53") {
-		t.Fatalf("the checker may reach %s", allow)
-	}
-	for _, public := range []string{"140.82.121.3", "185.199.108.133", "2606:50c0:8000::154"} {
-		a := netip.MustParseAddr(public)
-		if !updates.Public(a) {
-			t.Errorf("the code refuses %s", a)
-		}
-		for _, field := range strings.Fields(CheckerDeny) {
-			if netip.MustParsePrefix(field).Contains(a) {
-				t.Errorf("the kernel refuses %s (%s)", a, field)
+	parse := func(list string) (out []netip.Prefix) {
+		for _, field := range strings.Fields(list) {
+			p, err := netip.ParsePrefix(field)
+			if err != nil || p.Masked() != p || p.String() != field {
+				t.Fatalf("%q is not a prefix written whole", field)
 			}
+			out = append(out, p)
+		}
+		return out
+	}
+	deny, allow := parse(CheckerDeny), parse(CheckerAllow)
+	in := func(list []netip.Prefix, a netip.Addr) bool {
+		return slices.ContainsFunc(list, func(p netip.Prefix) bool { return p.Contains(a) })
+	}
+	if CheckerAllow != "127.0.0.53/32 64:ff9b::/96" {
+		t.Fatalf("the checker may also reach %s", CheckerAllow)
+	}
+	var asked []netip.Addr
+	for _, p := range slices.Concat(deny, allow) {
+		asked = append(asked, p.Addr(), lastAddress(p), p.Addr().Prev(), lastAddress(p).Next())
+	}
+	for _, a := range []string{"140.82.121.3", "185.199.108.133", "2606:50c0:8000::154", "168.63.129.16", "192.168.1.10", "169.254.169.254", "fd00:ec2::254", "fd12:3456::1",
+		"::169.254.169.254", "::ffff:0:a9fe:a9fe", "64:ff9b:1::1", "2001:db8::1", "2002:c0a8:101::1", "2001:0:4136:e378::1", "fec0::1", "ff02::1", "5f00::1", "100::1"} {
+		asked = append(asked, netip.MustParseAddr(a))
+	}
+	public := 0
+	for _, a := range asked {
+		if !a.IsValid() || in(allow, a) {
+			continue // past either end of all addresses, or let through on purpose
+		}
+		if addresses.Public(a) == in(deny, a) {
+			t.Errorf("%s: public to the code %v, refused by the kernel %v", a, addresses.Public(a), in(deny, a))
+		}
+		if addresses.Public(a) {
+			public++
+		}
+	}
+	if public < 20 {
+		t.Fatalf("only %d addresses to let through were asked", public)
+	}
+	if addresses.Public(netip.MustParseAddr("127.0.0.53")) || addresses.Public(netip.MustParseAddr("64:ff9b::a00:1")) || !addresses.Public(netip.MustParseAddr("64:ff9b::8c52:7903")) {
+		t.Error("the code goes by what the kernel lets through")
+	}
+}
+
+// Every unit with the two address lines first tries whether the kernel keeps to
+// them, on an address that both lines leave refused, and no other unit does.
+func TestEveryUnitWithABoundaryTriesIt(t *testing.T) {
+	c := fixtureConfig()
+	c.RDPWorkerDigest, c.RDPRuntimeDigest = strings.Repeat("b", 64), strings.Repeat("c", 64)
+	c.Listen, c.AllowFrom, c.TargetNetworks = "192.168.1.10:8443", "192.168.1.0/24", "10.44.0.0/24,fd00:1::/64"
+	files, err := Render(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if networkCheck != "ExecStartPre=/usr/local/libexec/keybash/keybash-service-check --role=network\n" {
+		t.Fatalf("a unit may start without its boundary: %q", networkCheck)
+	}
+	held := netip.MustParseAddrPort(heldAddress).Addr()
+	if !held.IsLoopback() {
+		t.Fatalf("a try at %s would leave the machine", held)
+	}
+	with := 0
+	for name, unit := range files {
+		if _, lines, found := strings.Cut(unit, "\nIPAddressDeny="); found {
+			with++
+			deny, rest, _ := strings.Cut(lines, "\nIPAddressAllow=")
+			allow, _, _ := strings.Cut(rest, "\n")
+			covers := func(list string) bool {
+				return slices.ContainsFunc(strings.Fields(list), func(p string) bool { return netip.MustParsePrefix(p).Contains(held) })
+			}
+			if !covers(deny) || covers(allow) || !strings.HasPrefix(rest, allow+"\n"+networkCheck) || strings.Count(unit, networkCheck) != 1 {
+				t.Errorf("%s does not try its boundary", name)
+			}
+		} else if strings.Contains(unit, "--role=network") {
+			t.Errorf("%s has no boundary to try", name)
+		}
+	}
+	if with != 3 {
+		t.Errorf("%d units with a boundary", with)
+	}
+	if NetworkHeld() == nil {
+		t.Error("outside of a unit the kernel refuses nothing, and it says so")
+	}
+}
+
+// needrestart leaves the services that hold open sessions alone, and every
+// script knows the file.
+func TestAnAutomaticUpdateLeavesOpenSessions(t *testing.T) {
+	c := fixtureConfig()
+	c.RDPWorkerDigest, c.RDPRuntimeDigest = strings.Repeat("b", 64), strings.Repeat("c", 64)
+	files, err := Render(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^\$nrconf\{override_rc\}\{qr\((.*)\)\} = 0;$`).FindAllStringSubmatch(files["needrestart.conf"], -1)
+	if len(m) != 1 {
+		t.Fatalf("the file: %q", files["needrestart.conf"])
+	}
+	left := regexp.MustCompile(m[0][1])
+	for name, unit := range files {
+		if holds := strings.Contains(unit, "\nExecStart=") && !strings.Contains(unit, "\nDynamicUser=yes\n"); left.MatchString(name) != holds {
+			t.Errorf("%s: left alone %v", name, !holds)
+		}
+	}
+	for _, name := range []string{"other-keybash-gateway.service", "keybash-gateway.service.d", "keybash-gatewayXservice"} {
+		if left.MatchString(name) {
+			t.Errorf("%s is left alone", name)
+		}
+	}
+	for name, line := range map[string]string{
+		"install.sh":   `install -o root -g root -m 0644 "${work}/plan/needrestart.conf" /etc/needrestart/conf.d/keybash.conf`,
+		"upgrade.sh":   `install -o root -g root -m 0644 "${work}/plan/needrestart.conf" "${needrestart}/keybash.conf.new"`,
+		"uninstall.sh": `for end in '' .new .old; do rm -f -- "/etc/needrestart/conf.d/keybash.conf${end}"; done`,
+	} {
+		if script, err := os.ReadFile(filepath.Join("..", "..", "scripts", name)); err != nil || !strings.Contains(string(script), line) {
+			t.Errorf("%s does not know the file: %v", name, err)
 		}
 	}
 }

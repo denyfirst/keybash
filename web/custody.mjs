@@ -3863,7 +3863,7 @@ function releaseWords(d) {
       if (d.newer) return ['newer', `${d.latest} available`, [latest, ' is out, signed with the release key. This copy runs ', { b: d.running }, '. Update below.']];
       if (d.running === d.latest) return ['current', 'Up to date', ['This copy runs the latest release, ', latest, '.']];
       if (!d.running || /-rc/.test(d.running)) return ['unknown', `Latest: ${d.latest}`, ['The latest release is ', latest, `. This copy is ${d.running ? 'a dry run' : 'built from source'}, so Keybash cannot tell whether it is older.`]];
-      return ['current', 'Up to date', ['This copy runs ', { b: d.running }, '; the latest release is ', latest, '.']];
+      return ['danger', 'Do not go back', ['This copy runs ', { b: d.running }, ', but the latest release GitHub names is ', latest, ', which is older. A newer one was taken down, or somebody changed what is latest. An older release brings back every fault mended since.']];
     case 'none': return ['unknown', 'No release yet', ['No release of Keybash is published yet. Update from your source checkout below.']];
     case 'unverified': return ['danger', 'Do not update', ['The release list GitHub served does not verify with the release key. Do not update until a check verifies again. This is in Activity.']];
     case 'no-name': return ['warn', 'Check failed', ['github.com could not be resolved from this server. The checker uses the local resolver at 127.0.0.53 (systemd-resolved) or a public DNS server; see the guide.']];
@@ -3883,10 +3883,12 @@ function showReleases(d) {
   $('release-check').setAttribute('aria-disabled', String(!d.available || d.checking || d.wait > 0));
   $('release-check-label').textContent = d.checking ? 'Checking…' : d.wait > 0 ? `Check again in ${d.wait} s` : 'Check now';
   $('release-daily').checked = d.daily; $('release-daily').disabled = !d.available;
-  // The update steps name the release a verified list named, and nothing else.
-  const v = d.outcome !== 'unverified' && releaseName.test(d.latest) ? d.latest : '';
+  // The update steps name the release a verified list named, and nothing else;
+  // to a copy that is a release itself, only a newer one. The signature says
+  // who made a release, and an old one with known faults is signed too.
+  const released = releaseName.test(d.running), v = d.outcome !== 'unverified' && releaseName.test(d.latest) && (d.newer || !released) ? d.latest : '';
   $('update-release-none').hidden = Boolean(v); $('update-release-steps').hidden = !v;
-  $('update-release-none').textContent = d.outcome === 'unverified' ? 'Do not update from a release until a check verifies again.' : d.outcome === 'none' ? 'No release is published yet: update from your source checkout.' : 'Check for releases above first: these steps name the release it finds.';
+  $('update-release-none').textContent = d.outcome === 'unverified' ? 'Do not update from a release until a check verifies again.' : d.outcome === 'none' ? 'No release is published yet: update from your source checkout.' : released && d.latest ? 'There is no newer release to update to.' : 'Check for releases above first: these steps name the release it finds.';
   if (v) { const [get, upgrade] = releaseCommands(v); $('update-release-name').textContent = v; $('command-release-get').textContent = get; $('command-release-upgrade').textContent = upgrade; }
   else for (const id of ['update-release-name', 'command-release-get', 'command-release-upgrade']) $(id).textContent = '';
   showUpdate(d.newer ? d.latest : '');

@@ -168,7 +168,7 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 		if e != nil || string(raw) != expected {
 			t.Fatal("service CLI plan mismatch")
 		}
-		if name != "keybash.conf" {
+		if !strings.HasSuffix(name, ".conf") {
 			if os.WriteFile("/etc/systemd/system/"+name, raw, 0644) != nil {
 				t.Fatal("unit write failed")
 			}

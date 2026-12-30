@@ -10,14 +10,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/denyfirst/keybash/internal/updates"
+	"github.com/denyfirst/keybash/internal/addresses"
 )
 
 // errNotPublic refuses a connection before it is made.
 var errNotPublic = errors.New("alerts: not a public address on the channel's port")
 
 // dialPublic connects to host on port only at a public address, by the
-// update checker's rule (updates.Public). The address judged is the one
+// update checker's rule (addresses.Public). The address judged is the one
 // really dialled, after the name was resolved, so a name that leads to a
 // private address is refused whatever DNS said. The kernel refuses the same
 // ranges to the sender's unit (servicepolicy.CheckerDeny).
@@ -33,7 +33,7 @@ func dialPublic(ctx context.Context, host string, port int) (net.Conn, error) {
 func publicOn(port int) func(network, address string, _ syscall.RawConn) error {
 	return func(_, address string, _ syscall.RawConn) error {
 		ap, err := netip.ParseAddrPort(address)
-		if err != nil || int(ap.Port()) != port || !updates.Public(ap.Addr()) {
+		if err != nil || int(ap.Port()) != port || !addresses.Public(ap.Addr()) {
 			return errNotPublic
 		}
 		return nil

@@ -609,6 +609,11 @@ and removes the download. The second, as root, runs the release's own
 `upgrade.sh` with `--stage=` set to the unpacked directory. `VERIFY.md` has the
 same lines and says what each part proves.
 
+A release goes on to a later one. `upgrade.sh` refuses one that is older than
+what is installed, since it brings back every fault mended since; `--back` does
+it all the same, for example when a new release does not work for you. A build
+from source has no number, and is not compared.
+
 `upgrade.sh --target-networks=NETS` changes the networks the gateway may reach; an
 install from before that boundary gets one host network per catalog server.
 `--cpu-percent=N`, `--memory-mib=N` and `--tasks=N` replace the aggregate
@@ -632,7 +637,8 @@ commands too, for a release or for a source checkout.
   - the new programs must accept the installed catalog and TLS pair;
   - the new plan must keep the same accounts and pass `systemd-analyze verify`;
   - the stage must keep the mode: an SSH-only install upgrades to SSH only,
-    and an RDP install to RDP.
+    and an RDP install to RDP;
+  - the kernel must keep a service to its networks, tried with a unit of its own.
 - **It does not need its terminal** (ADR 0038). It runs as a systemd unit of its
   own, `keybash-upgrade`, and the terminal only waits for it. If the terminal
   closes or the connection drops, the upgrade goes on, also when that terminal
@@ -778,11 +784,29 @@ cat /etc/apt/apt.conf.d/20auto-upgrades
 ```
 
 - **A new library** serves the next session. An open one keeps the files it
-  started with.
+  started with. Ubuntu's `needrestart` would restart Keybash's services after
+  such an update and end every session, so the installer tells it to leave them
+  alone, in `/etc/needrestart/conf.d/keybash.conf`. Each upgrade writes that
+  file again.
 - **A new kernel** needs a restart. `/var/run/reboot-required` exists when
   the system waits for one. A restart closes every session, and Keybash starts again
   by itself.
 - **Other updates** wait for you: `sudo apt update && sudo apt upgrade`.
+
+## When the gateway does not start
+
+The kernel keeps the gateway to the networks you named, and the update checker
+and the alert sender to the internet. Each of them tries that as it starts, and
+does not start without it. The journal then says "the kernel does not keep a
+service on this host from the addresses it must not reach":
+
+```sh
+sudo journalctl -u keybash-gateway -n 20
+```
+
+That happens in a container that may not load the kernel's filters, and with a
+kernel built without them. The installer and the upgrade try it too, before they
+change anything. Run Keybash on a machine of its own or in a virtual machine.
 
 ## When no session starts
 
@@ -808,7 +832,8 @@ sudo journalctl -u keybash-ssh-manager -u keybash-rdp-manager | grep 'did not st
 ## Uninstall
 
 `uninstall.sh` stops and disables the units (the update checker's and the
-alert sender's too), removes unit files, the sysusers file,
+alert sender's too), removes unit files, the sysusers file, the file for
+`needrestart`,
 `/usr/local/libexec/keybash`, `/usr/local/lib/keybash`,
 `/run/keybash-updates` and `/run/keybash-alerts`, and reloads systemd. It keeps `/var/lib/keybash`, `/etc/keybash` and both accounts; a fresh
 install needs them removed deliberately, after a backup if the data matters:
