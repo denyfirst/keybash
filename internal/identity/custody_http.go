@@ -374,7 +374,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	id, valid := tokenID(requestToken(r))
 	l.mu.Lock()
 	s := l.liveLocked(id)
-	if !valid || s == nil || needsPageKey(r) && !s.page.is(key) {
+	if !valid || s == nil || needsPageKey(r) && !s.page.is(key) || askedInAnother(r, l.csrf(id)) {
 		l.mu.Unlock()
 		// A session page opened signed out, as from a bookmark, signs in first
 		// like any page; nothing about the account is looked at.
@@ -385,7 +385,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if r.Method != "GET" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Keybash-CSRF")), []byte(l.csrf(id))) != 1 {
+	if r.Method != "GET" && subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(l.csrf(id))) != 1 {
 		l.mu.Unlock()
 		refuse(w, 403)
 		return

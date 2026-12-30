@@ -73,6 +73,17 @@ also signed over the page key, so on its own it is an unknown browser's and
 spends none of the person's attempts. A passkey's sign-in challenge (ADR 0022)
 is used up only by the page that asked for it.
 
+**A page is answered only in the session it was opened in** (since 30 December
+2026). The page key is the browser's, so it does not tell two people who use
+one browser apart. When somebody else signed in in another tab, a page the
+first person left open went on: it still showed their name, and filled up with
+what the second person may see. Now every question a page asks also names its
+session, by the CSRF token it was given, and the server answers a question of
+another session as if nobody were signed in. The page then clears itself and
+opens again for whoever is signed in now. It also asks by itself who that is,
+when it comes back into view and every half minute. A question without the
+token is answered as before, so a script that only reads needs none.
+
 ## Consequences
 
 - Nothing changes in how people sign in. After the update everyone signs in

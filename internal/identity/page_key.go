@@ -13,6 +13,10 @@ import (
 // where no other program's page can read it, and send it with every request.
 const pageKeyHeader = "X-Keybash-Page-Key"
 
+// csrfHeader carries the CSRF token of the page's session: every change needs
+// it, and a page's questions name their session by it.
+const csrfHeader = "X-Keybash-CSRF"
+
 // pageKey is the digest of a page's key, all the server keeps of it. The zero
 // value is no key.
 type pageKey [32]byte
@@ -40,6 +44,15 @@ func (k pageKey) is(other pageKey) bool {
 // server gives either only to a request with both secrets.
 func needsPageKey(r *http.Request) bool {
 	return r.Method != http.MethodGet || strings.HasPrefix(r.URL.Path, "/api/")
+}
+
+// askedInAnother: a page asks this in another session than the one its browser
+// is in now. Somebody else signed in in another tab, and the first person's
+// page would show the answer under the first one's name. Only the question who
+// is signed in is answered to any page: it is how a page finds that out.
+func askedInAnother(r *http.Request, csrf string) bool {
+	asked := r.Header.Get(csrfHeader)
+	return r.Method == http.MethodGet && r.URL.Path != "/api/session" && asked != "" && subtle.ConstantTimeCompare([]byte(asked), []byte(csrf)) != 1
 }
 
 // signInPath: the requests that start a session, which then belongs to the
