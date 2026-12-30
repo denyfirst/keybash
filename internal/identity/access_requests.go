@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
+	"github.com/denyfirst/keybash/internal/unseen"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -83,17 +83,14 @@ type accessRequest struct {
 }
 
 // reasonText is a reason or note as a person may type one: one line of
-// reasonShortest to reasonLongest characters, with no control or format
-// characters (which could hide or reorder what an approver reads), and no
-// space at either end.
+// reasonShortest to reasonLongest characters, with no hidden characters
+// (which could reorder what an approver reads), and no space at either end.
 func reasonText(text string) bool {
 	if !utf8.ValidString(text) || strings.TrimSpace(text) != text {
 		return false
 	}
 	n := utf8.RuneCountInString(text)
-	return n >= reasonShortest && n <= reasonLongest && !strings.ContainsFunc(text, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError
-	})
+	return n >= reasonShortest && n <= reasonLongest && !unseen.In(text) && !strings.ContainsRune(text, utf8.RuneError)
 }
 
 // valid checks a request's shape: its IDs, its time and reason, and fields

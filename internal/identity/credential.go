@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/denyfirst/keybash/internal/sshkey"
+	"github.com/denyfirst/keybash/internal/unseen"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -37,15 +37,7 @@ type Credential struct {
 func (Credential) Format(w fmt.State, _ rune) { _, _ = io.WriteString(w, "[credential redacted]") }
 
 func label(value string, maxBytes int, empty bool) bool {
-	if !utf8.ValidString(value) || len(value) > maxBytes || !empty && len(value) == 0 {
-		return false
-	}
-	for _, r := range value {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
-			return false
-		}
-	}
-	return true
+	return utf8.ValidString(value) && len(value) <= maxBytes && (empty || value != "") && !unseen.In(value)
 }
 func validateCredential(c *Credential) error {
 	key, e := checkCredential(c)

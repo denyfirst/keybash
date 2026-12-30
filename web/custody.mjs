@@ -4,6 +4,7 @@ import { whenAway } from '/away.mjs';
 import { comeBack, sortGiven } from '/certificate.mjs';
 import { dateText, momentText, utcDateText } from '/session-ends.mjs';
 import { pageKey, pageKeyMissing } from '/page-key.mjs';
+import { hasUnseen, replaceUnseen, withMarks } from '/unseen.mjs';
 const $ = id => document.getElementById(id);
 let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '', myName = '';
 // Who this Keybash is for (ADR 0021), told to administrators only: 'ask'
@@ -92,13 +93,17 @@ async function request(path, method = 'GET', value, retried = false) {
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const headers = { 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey() };
-    if (method !== 'GET') { headers['Content-Type'] = 'application/json'; headers['X-Keybash-CSRF'] = csrf; }
+    if (method !== 'GET') headers['Content-Type'] = 'application/json';
+    // A question says which session it is asked in too, but for the one that
+    // learns it: the server answers nothing of another person's.
+    if (method !== 'GET' || csrf && path !== '/api/session') headers['X-Keybash-CSRF'] = csrf;
     const response = await fetch(path, { method, headers, body: value === undefined ? undefined : JSON.stringify(value), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
     serverGap = clockGap(response.headers.get('Date'), Date.now());
     // 428: this action needs a factor proved in the last ten minutes, and a
     // change of the alerts one proved for it alone. Ask for the code once, then
     // send the same request again.
     if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(path.startsWith('/api/alerts/')); return request(path, method, value, true); }
+    if (csrf && (response.status === 401 && method === 'GET' || response.status === 403 && method !== 'GET' && await otherSession())) startAgain();
     if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status, wait: Number(response.headers.get('Retry-After')) });
     if (response.status === 204) return null;
     if (response.headers.get('Content-Type') !== 'application/json; charset=utf-8') throw new Error('invalid response');
@@ -113,6 +118,15 @@ async function request(path, method = 'GET', value, retried = false) {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } finally { clearTimeout(timer); }
 }
+// The session this page was opened in is over: it ended, or somebody signed in
+// in another tab. Nothing of the first person's stays, and the page opens
+// again for whoever is signed in now, or asks who it is.
+function startAgain() { clearAll(); location.replace('/'); }
+// Whether somebody else is signed in by now. A session that ended is told by
+// the question itself; no answer says nothing, unless it is wanted.
+async function otherSession(wanted = false) {
+  try { return (await request('/api/session')).csrf !== csrf; } catch (error) { if (wanted) throw error; return false; }
+}
 // A file the server sends after a change's checks (a backup's copy, ADR
 // 0015): asked like a change, with the same headers and a code first when
 // the server wants one, and taken only as bytes, up to limit.
@@ -123,6 +137,7 @@ async function requestFile(path, limit, retried = false) {
     const headers = { 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey(), 'Content-Type': 'application/json', 'X-Keybash-CSRF': csrf };
     const response = await fetch(path, { method: 'POST', headers, body: '{}', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
     if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(); return requestFile(path, limit, true); }
+    if (response.status === 403 && await otherSession()) startAgain();
     if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status });
     if (response.headers.get('Content-Type') !== 'application/octet-stream') throw new Error('invalid response');
     const reader = response.body.getReader(); const chunks = []; let size = 0;
@@ -195,7 +210,7 @@ function stepUp(once = false) {
     const dialog = $('stepup-dialog'), input = $('stepup-code'), submit = $('stepup-submit'), passkey = $('stepup-passkey');
     let sending = false;
     const finish = error => {
-      $('stepup-form').removeEventListener('submit', send); $('stepup-cancel').removeEventListener('click', cancel); dialog.removeEventListener('cancel', cancel); passkey.removeEventListener('click', usePasskey);
+      $('stepup-form').removeEventListener('submit', send); $('stepup-cancel').removeEventListener('click', cancel); dialog.removeEventListener('cancel', cancel); dialog.removeEventListener('close', cancel); passkey.removeEventListener('click', usePasskey);
       input.value = ''; input.parentElement.dataset.filled = '0'; $('stepup-error').textContent = ''; if (dialog.open) dialog.close(); stepping = null;
       if (error) reject(error); else resolve();
     };
@@ -203,7 +218,7 @@ function stepUp(once = false) {
     async function refused(error, words) {
       if (error.status === 401) {
         try { await request('/api/session'); }
-        catch { finish(Object.assign(new Error('session ended'), { status: 'ended' })); clearAll(); location.replace('/login'); return; }
+        catch { finish(Object.assign(new Error('session ended'), { status: 'ended' })); startAgain(); return; }
         $('stepup-error').textContent = words;
       } else $('stepup-error').textContent = error.status === 429 ? 'Too many attempts. Wait a minute and try again.' : 'That could not be checked. Check your connection and try again.';
     }
@@ -235,7 +250,7 @@ function stepUp(once = false) {
       if (stepping) input.focus();
     }
     function cancel(event) { event?.preventDefault(); finish(Object.assign(new Error('cancelled'), { status: 'cancelled' })); }
-    $('stepup-form').addEventListener('submit', send); $('stepup-cancel').addEventListener('click', cancel); dialog.addEventListener('cancel', cancel); passkey.addEventListener('click', usePasskey);
+    $('stepup-form').addEventListener('submit', send); $('stepup-cancel').addEventListener('click', cancel); dialog.addEventListener('cancel', cancel); dialog.addEventListener('close', cancel); passkey.addEventListener('click', usePasskey);
     $('stepup-lasts').textContent = once ? 'Each change of the alerts asks again.' : 'You won’t be asked again for 10 minutes.';
     codeMode(dialog, 'phone'); $('stepup-error').textContent = ''; submit.disabled = passkey.disabled = false; delete dialog.dataset.passkey; delete dialog.dataset.only;
     // With Passkeys only, a passkey alone confirms. Otherwise a person with
@@ -297,6 +312,7 @@ function errorMessage(error) {
   if (error.status === 'windows-name') return 'No desktop opens under that name. Type it as Windows does, for example ali, CORP\\ali or ali@corp.example. Signs such as / and * and letters such as ß and ı cannot be in it.';
   if (error.status === 'pick-none') return 'Choose at least one server.';
   if (error.status === 'proof-wrong') return 'That is not this account’s password, so nothing changed. Keybash records each wrong try.';
+  if (error.status === 'address-changed') return 'The address changed while the server was read, so what it answered was dropped. Press the button again.';
   if (error.status === 'proof-limit') return 'Too many wrong passwords for this account in the last hour. Try again later.';
   if (error.status === 'ask-waiting') return 'A request of yours for this account waits already. Withdraw it on its card to ask again.';
   if (error.status === 'ask-alone') return 'Nobody but you could approve a request for this account, so it was not sent. Ask an administrator to name an approver.';
@@ -547,9 +563,11 @@ const requestTimes = [900, 3600, 14400, 28800, 86400, 604800];
 const timeWords = { 900: '15 minutes', 3600: '1 hour', 14400: '4 hours', 28800: '8 hours', 86400: '1 day', 604800: '7 days' };
 // A reason as the gateway takes it: one line of 3 to 200 characters, no
 // space at either end, and no control or invisible formatting character.
-const reasonOK = text => typeof text === 'string' && text.trim() === text && [...text].length >= 3 && [...text].length <= 200 && !/[\p{Cc}\p{Cf}\uFFFD]/u.test(text);
+const reasonOK = text => typeof text === 'string' && text.trim() === text && [...text].length >= 3 && [...text].length <= 200 && !hasUnseen(text) && !text.includes('\uFFFD');
 // One line, as typed: runs of spaces become one.
-const oneLine = text => text.trim().replace(/\s+/g, ' ');
+// Without what draws nothing, such as the mark a phone puts after some of its
+// pictures: the server takes none of those in a name or a reason.
+const oneLine = text => replaceUnseen(text.replace(/\s+/g, ' '), '').replace(/ +/g, ' ').trim();
 // A card of an account the person needs approval for, outside an approved
 // time: what their requests say of it, and nothing it would open.
 const askOK = x => x.ask === undefined ? ['request', 'longest', 'reaches', 'denied', 'alone'].every(key => x[key] === undefined) :
@@ -1170,7 +1188,7 @@ $('new-folder')?.addEventListener('click', () => openFolder());
 $('folder-cancel')?.addEventListener('click', () => $('folder-dialog').close());
 $('folder-dialog')?.addEventListener('close', () => { folderEdit = null; });
 bind('folder-form', async () => {
-  const name = $('folder-name').value.trim(), editing = folderEdit;
+  const name = oneLine($('folder-name').value), editing = folderEdit;
   if (!name) return;
   try {
     if (editing) await request(`/api/servers/folders/${editing.id}`, 'POST', { name });
@@ -1255,14 +1273,17 @@ function paintSettings(server) {
 }
 $('server-edit')?.addEventListener('click', () => { if (shownServer) openEdit(shownServer); });
 $('server-system')?.addEventListener('click', () => { if (shownServer) openSystemPicker(shownServer); });
+let filesServer = null;
 $('server-files')?.addEventListener('click', () => {
   if (busy || !shownServer || shownServer.protocol !== 'ssh') return;
-  for (const input of document.querySelectorAll('input[name=files-mode]')) input.checked = input.value === (shownServer.files ?? 'off');
+  filesServer = shownServer; $('files-title').textContent = `File transfer on ${filesServer.name}`;
+  for (const input of document.querySelectorAll('input[name=files-mode]')) input.checked = input.value === (filesServer.files ?? 'off');
   dialogNotice(''); $('files-dialog').showModal();
 });
+$('files-dialog')?.addEventListener('close', () => { filesServer = null; });
 $('files-cancel')?.addEventListener('click', () => $('files-dialog').close());
 bind('files-form', async () => {
-  const server = shownServer, chosen = document.querySelector('input[name=files-mode]:checked')?.value;
+  const server = filesServer, chosen = document.querySelector('input[name=files-mode]:checked')?.value;
   if (!server || !['off', 'download', 'both'].includes(chosen)) return;
   if (chosen !== (server.files ?? 'off')) await request(`/api/servers/${server.id}/files`, 'POST', { files: chosen });
   $('files-dialog').close(); await refreshServer(server.id);
@@ -1577,7 +1598,9 @@ function ruleStrip(account) {
 }
 // A new rule, or the whole of one, on one sheet. The sentence at its top
 // says what it will mean as the choices change; choosing an account starts
-// from that account's rule as it is.
+// from that account's rule as it is. The sheet keeps that rule as it showed
+// it, so what is saved is what was changed on the sheet, and nothing another
+// administrator changed meanwhile is taken back.
 let ruleAt = null;
 const tickedIn = id => [...document.querySelectorAll(`#${id} input:checked`)].map(input => input.value).filter(idOK);
 // Who needs approval is chosen among the people on the account, the ones who
@@ -1589,7 +1612,7 @@ const approverPeople = () => [...people.values()].filter(person => person.role =
 const membersOf = account => (account?.people ?? []).map(id => people.get(id) ?? { id, username: nameOf(id), role: '' }).sort((a, b) => a.username.localeCompare(b.username));
 function openRule(account = null) {
   if (busy || role !== 'admin' || !accountList.length) return;
-  ruleAt = { fixed: account?.id ?? '', confirmed: new Set() }; dialogNotice(''); $('rule-form').reset();
+  ruleAt = { fixed: account?.id ?? '', confirmed: new Set(), shown: null }; dialogNotice(''); $('rule-form').reset();
   $('rule-title').textContent = !account ? 'New rule' : account.needs_approval.length ? `The rule for ${account.username}` : `Make a rule for ${account.username}`;
   const option = (value, text) => { const item = make('option', '', text); item.value = value; return item; };
   const sorted = [...accountList].sort((a, b) => a.username.localeCompare(b.username) || a.id.localeCompare(b.id));
@@ -1602,7 +1625,7 @@ function openRule(account = null) {
 }
 function paintRuleChoices() {
   const account = accountById($('rule-account').value), approvers = approverPeople(), members = membersOf(account);
-  if (ruleAt) ruleAt.confirmed = new Set();
+  if (ruleAt) { ruleAt.confirmed = new Set(); ruleAt.shown = account ? structuredClone(account) : null; }
   peopleChoices($('rule-people'), 'Needs approval', new Set(account?.needs_approval ?? []), members);
   for (const label of $('rule-people').querySelectorAll('.role-option')) {
     const id = label.querySelector('input').value;
@@ -1619,7 +1642,7 @@ function paintRuleChoices() {
   paintRulePreview();
 }
 function paintRulePreview() {
-  const account = accountById($('rule-account').value), asking = tickedIn('rule-people'), longest = Number($('rule-times').querySelector('input:checked')?.value);
+  const account = ruleAt?.shown, asking = tickedIn('rule-people'), longest = Number($('rule-times').querySelector('input:checked')?.value);
   $('rule-preview').replaceChildren(ruleSentence({ account: account?.id, username: account?.username, people: sortedNames(asking), servers: account ? placesOf(account).map(s => s.name) : [],
     longest: requestTimes.includes(longest) ? longest : 14400, approvers: sortedNames(tickedIn('rule-approvers')) }));
   const cards = account?.servers.length ?? 0, lifted = (account?.needs_approval ?? []).filter(id => !asking.includes(id));
@@ -1664,16 +1687,16 @@ $('rule-account')?.addEventListener('change', () => { dialogNotice(''); paintRul
 $('rule-form')?.addEventListener('change', event => {
   if (!ruleAt || event.target.id === 'rule-account') return;
   dialogNotice('');
-  const account = accountById($('rule-account').value), input = event.target;
+  const account = ruleAt.shown, input = event.target;
   if (account && input.closest?.('#rule-people') && input.checked && !account.needs_approval.includes(input.value) && !ruleAt.confirmed.has(input.value)) askApproval(input, account);
   paintRulePreview();
 });
 $('rule-cancel')?.addEventListener('click', () => $('rule-dialog').close());
 $('rule-dialog')?.addEventListener('close', () => { ruleAt = null; });
 bind('rule-form', async () => {
-  const at = ruleAt, account = accountById($('rule-account').value);
+  const at = ruleAt, account = at?.shown;
   if (!at) return;
-  if (!account || at.fixed && account.id !== at.fixed) { notice('Choose an account.'); return; }
+  if (!account || account.id !== $('rule-account').value || at.fixed && account.id !== at.fixed) { notice('Choose an account.'); return; }
   const asking = new Set(tickedIn('rule-people')), approving = new Set(tickedIn('rule-approvers')), longest = Number($('rule-times').querySelector('input:checked')?.value);
   if (!asking.size && !account.needs_approval.length) { notice(account.people.length ? 'Tick at least one person who needs approval.' : 'Put people on this account first, on its page.'); return; }
   if (approving.size > 16) { notice('An account names at most 16 approvers.'); return; }
@@ -2026,8 +2049,8 @@ click('key-make', () => keyChange('next', 'POST', {}, '', true));
 // The switch names the key this sheet showed, so a key made again elsewhere
 // meanwhile is never switched to unseen.
 click('key-switch', async () => {
-  const account = accountById(keyAccount?.account);
-  if (!sshPrintOK(account?.next_fingerprint)) return;
+  const account = keyShown?.account;
+  if (!keyAccount || account?.id !== keyAccount.account || !sshPrintOK(account.next_fingerprint)) return;
   const all = account.servers.length, on = all > 1 ? ` on all ${all} servers` : '';
   await keyChange('switch', 'POST', { fingerprint: account.next_fingerprint }, account.kind === 'password' ? `${account.username} uses the key now${on}. Keybash has forgotten the password.` :
     `${account.username} uses the new key now${on}. The old key is destroyed: its line can come off ${all > 1 ? 'them' : 'the server'}.`);
@@ -2242,8 +2265,9 @@ function serverStep(checking) {
   const rdp = serverProtocol === 'rdp';
   $('server-check').hidden = !checking || rdp; $('server-paste').hidden = !checking || !rdp;
   $('server-submit').textContent = checking ? 'Add server' : rdp ? 'Continue' : 'Read identity';
-  if (!checking) { scanned = null; $('server-print').textContent = ''; $('server-same').checked = false; $('server-answer').value = ''; }
-  else if (rdp) serverVerify();
+  // Each identity is compared for itself: no tick and no line for one before.
+  $('server-print').textContent = ''; $('server-same').checked = false; $('server-answer').value = ''; $('server-verify').checked = true;
+  if (!checking) scanned = null; else if (rdp) serverVerify();
 }
 // A desktop is checked on its own screen unless the administrator unticks it:
 // then the page says what that risks, and the button says what it does.
@@ -2305,7 +2329,8 @@ function editMoves() {
 // different identity at the new address needs.
 function editStep(check = '') {
   $('edit-check').hidden = check !== 'ssh'; $('edit-paste').hidden = check !== 'rdp';
-  if (!check) { scanned = null; $('edit-print').textContent = ''; $('edit-same').checked = false; $('edit-answer').value = ''; $('edit-verify').checked = true; }
+  $('edit-print').textContent = ''; $('edit-same').checked = false; $('edit-answer').value = ''; $('edit-verify').checked = true;
+  if (!check) scanned = null;
   editWords();
 }
 function editWords() {
@@ -2345,6 +2370,7 @@ async function openIdentity(server) {
   if (rdp) {
     // What was just read also settles the mark on the page.
     await refreshServer(server.id);
+    if (pendingServer !== server || !$('identity-dialog').open) return;
     if (data.same && server.certificate === 'expired') { $('identity-now').textContent = 'The same certificate, and it has ended. Restart Remote Desktop Services on the server: Windows then makes a new one.'; return; }
     if (data.same && !server.unchecked) { $('identity-now').textContent = 'The same certificate: nothing to do.'; return; }
     // A different certificate is accepted with the check, or without it if the
@@ -2392,12 +2418,14 @@ for (const id of ['server-address', 'server-port']) $(id)?.addEventListener('inp
 $('server-cancel')?.addEventListener('click', () => $('server-dialog').close());
 $('server-dialog')?.addEventListener('close', () => serverStep(false));
 bind('server-form', async () => {
-  const name = $('server-name').value.trim(), address = $('server-address').value.trim().toLowerCase(), port = $('server-port').value.trim(), protocol = serverProtocol, rdp = protocol === 'rdp';
+  const name = oneLine($('server-name').value), address = $('server-address').value.trim().toLowerCase(), port = $('server-port').value.trim(), protocol = serverProtocol, rdp = protocol === 'rdp';
   if (!scanned || scanned.address !== address || scanned.port !== port) {
     let data;
     try { data = await request('/api/servers/scan', 'POST', { protocol, address, port }); }
     catch (error) { throw serverError(error, false, protocol); }
     if (rdp ? !Number.isInteger(data?.expires) : !sshPrintOK(data?.fingerprint) || data.algorithm !== 'ssh-ed25519') throw new Error('invalid identity');
+    if (!$('server-dialog').open) return;
+    if (protocol !== serverProtocol || address !== $('server-address').value.trim().toLowerCase() || port !== $('server-port').value.trim()) throw Object.assign(new Error('address changed'), { status: 'address-changed' });
     serverStep(true); scanned = { address, port, fingerprint: data.fingerprint };
     if (rdp) $('server-answer').focus(); else $('server-print').textContent = data.fingerprint;
     return;
@@ -2446,7 +2474,7 @@ $('edit-dialog')?.addEventListener('close', () => { pendingServer = null; editSt
 for (const id of ['edit-address', 'edit-port']) $(id)?.addEventListener('input', () => { if (scanned) { notice(''); editStep(); } else editWords(); });
 $('edit-verify')?.addEventListener('change', () => { notice(''); editWords(); if ($('edit-verify').checked) $('edit-answer').focus(); });
 bind('edit-form', async () => {
-  const server = pendingServer, name = $('edit-name').value.trim();
+  const server = pendingServer, name = oneLine($('edit-name').value);
   if (!server) return;
   const rdp = server.protocol === 'rdp', address = $('edit-address').value.trim().toLowerCase(), port = $('edit-port').value.trim();
   let moved = '', changed = false;
@@ -2459,6 +2487,7 @@ bind('edit-form', async () => {
       catch (error) { throw serverError(error, false, server.protocol); }
       if (typeof data?.same !== 'boolean' || (rdp ? !Number.isInteger(data.expires) : !sshPrintOK(data.fingerprint) || data.algorithm !== 'ssh-ed25519')) throw new Error('invalid identity');
       if (pendingServer !== server || !$('edit-dialog').open) return;
+      if (address !== $('edit-address').value.trim().toLowerCase() || port !== $('edit-port').value.trim()) throw Object.assign(new Error('address changed'), { status: 'address-changed' });
       scanned = { address, port, same: data.same, check: data.same ? '' : rdp ? 'rdp' : 'ssh', fingerprint: data.fingerprint };
       if (!data.same) {
         editStep(scanned.check);
@@ -3139,26 +3168,12 @@ function dayTitle(date) {
   return activityDay.format(date);
 }
 const activityState = { more: '', lastDay: '', loaded: false };
-// A control or direction character in a path is shown as a visible mark, as
-// on the Files page, so that one path cannot read as another.
-function hiddenPoint(point) {
-  return point < 0x20 || (point >= 0x7f && point <= 0x9f) || point === 0x061c || point === 0x180e ||
-    (point >= 0x200b && point <= 0x200f) || (point >= 0x202a && point <= 0x202e) ||
-    (point >= 0x2060 && point <= 0x2064) || (point >= 0x2066 && point <= 0x2069) || point === 0xfeff;
-}
+// A hidden character in a path is shown as a visible mark, as on the Files
+// page, so that one path cannot read as another.
 function codeWithMarks(text, lines = false) {
   // Several pasted lines read best as a block of their own.
   const code = make('code', !lines ? '' : text.includes('\n') ? 'activity-lines activity-block' : 'activity-lines');
-  let run = '';
-  for (const char of text) {
-    const point = char.codePointAt(0);
-    if (!hiddenPoint(point) || lines && char === '\n') { run += char; continue; }
-    if (run) { code.append(run); run = ''; }
-    const mark = make('span', 'ctl', `U+${point.toString(16).toUpperCase().padStart(4, '0')}`);
-    mark.title = 'A hidden character';
-    code.append(mark);
-  }
-  if (run) code.append(run);
+  code.append(withMarks(text, 'A hidden character', lines ? '\n' : ''));
   return code;
 }
 function activityRow(e, oneServer = false) {
@@ -4310,10 +4325,13 @@ async function loadPage() {
   if (!['servers', 'server'].includes(page) && role === 'admin' && remoteEnabled) void checkAttention();
   if (page !== 'requests' && ['admin', 'approver'].includes(role) && remoteEnabled && !personal()) void checkRequests();
 }
+// A sheet acts on what its page showed, so it closes with the page. A one-time
+// code stays: it says whose it is, and is shown only this once.
+function leaveSheets() { document.querySelectorAll('dialog[open]:not(#code-dialog)').forEach(dialog => dialog.close()); }
 // Moving between pages keeps the document: the address changes, the page
 // shows, and its data loads.
 async function go(path) {
-  document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+  leaveSheets();
   if (location.pathname !== path) history.pushState(null, '', path);
   showPage(true); window.scrollTo(0, 0); inUse();
   await loadPage();
@@ -4326,7 +4344,7 @@ document.addEventListener('click', event => {
   event.preventDefault(); setMenu(false);
   move(() => go(url.pathname));
 });
-window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { showPage(true); inUse(); move(loadPage); } });
+window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { leaveSheets(); showPage(true); inUse(); move(loadPage); } });
 // The person opened a page, which starts the fifteen minutes again. Pages say
 // so themselves: a page load needs the cookie alone, so it counts for nothing
 // (ADR 0032), and neither do the questions pages ask on their own. A session
@@ -4591,7 +4609,7 @@ click('regenerate-recovery', async () => { showCodes(await request('/api/mfa/rec
 // password manager syncs it, when it was added and when last used. Under an
 // address the card says why there are none.
 const passkeyMost = 10;
-const passkeyNameOK = name => name.length > 0 && [...name].length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(name);
+const passkeyNameOK = name => name.length > 0 && [...name].length <= 40 && !hasUnseen(name);
 const passkeyOK = p => passkeyValueOK(p?.id, 1023) && typeof p.name === 'string' && passkeyNameOK(p.name) && typeof p.synced === 'boolean' && Number.isSafeInteger(p.added) && p.added > 0 && (p.used === undefined || Number.isSafeInteger(p.used) && p.used > 0);
 const addedWords = seconds => dateText(new Date(seconds * 1000), true);
 function passkeyRow(p) {
@@ -4671,7 +4689,7 @@ $('passkey-add')?.addEventListener('click', () => {
 });
 $('passkey-cancel')?.addEventListener('click', () => $('passkey-dialog').close());
 bind('passkey-form', async () => {
-  const name = $('passkey-name').value.trim();
+  const name = oneLine($('passkey-name').value);
   if (!passkeyNameOK(name)) throw Object.assign(new Error('name'), { status: 'passkey-named' });
   let options;
   try { options = await request('/api/passkeys/options', 'POST', {}); }
@@ -4763,10 +4781,8 @@ void run(async () => {
 });
 // The server knows no session for this page: it signs in again.
 function signedOut(error) { if (error.status !== 401) throw error; clearAll(); location.replace('/login'); }
-setInterval(() => {
-  if (busy || !csrf || document.visibilityState !== 'visible' || !$('recovery')?.hidden) return;
-  void run(async () => {
-    try { const data = await request('/api/session'); if (data.csrf !== csrf) throw new Error('session changed'); }
-    catch (error) { signedOut(error); }
-  });
-}, 30000);
+// Asked at once when the person comes back to the tab, and every half a minute:
+// they may have signed out in another one, and somebody else signed in.
+const atRest = () => !busy && csrf && document.visibilityState === 'visible' && $('recovery')?.hidden;
+document.addEventListener('visibilitychange', () => { if (atRest()) void otherSession().then(other => { if (other) startAgain(); }); });
+setInterval(() => { if (atRest()) void run(async () => { if (await otherSession(true)) startAgain(); }); }, 30000);

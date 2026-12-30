@@ -98,7 +98,8 @@ longer one is refused, never cut short.
 **Ctrl+V** pastes in a terminal (**⌘V** on a Mac), as **Ctrl+Shift+V** and
 **Paste** do. A text of several lines is shown first, and sent when you say so.
 Control characters in it, which the server would take for keys, are taken out,
-and the page says how many. Where a program wants Ctrl+V for itself, as vim
+and the page says how many. A text with a character that draws nothing is shown
+first too, with its number in place of it. Where a program wants Ctrl+V for itself, as vim
 does to mark a block, press **Ctrl+Q**: it does the same there. (Firefox on
 Linux closes itself on Ctrl+Q.)
 
@@ -415,9 +416,10 @@ Your computer's side is your own: the browser's file chooser, the files you
 drop, and your downloads folder. A page cannot look through your computer's
 folders, and Keybash does not ask it to.
 
-A name with hidden characters, such as one that reverses the text after it,
-shows each of them as a small mark (for example `U+202E`), so a name cannot
-pretend to be another kind of file. A name that is not text is listed but
+A name with hidden characters, such as one that reverses the text after it or
+one that draws nothing, shows each of them as a small mark (for example
+`U+202E`), and a name too long for its place is cut in the middle, not at its
+end. So a name cannot pretend to be another kind of file. A name that is not text is listed but
 offers no action.
 
 **Download only** shows only opening folders and downloading. The account's

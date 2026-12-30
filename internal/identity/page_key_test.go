@@ -441,3 +441,45 @@ func TestAPageLoadIsNoUseOfTheSession(t *testing.T) {
 	}
 	c.expect("POST", "/api/session/use", "{}", 401)
 }
+
+// Somebody else signs in in another tab: a page left open from the session
+// before is answered nothing of the new one's. A question that names no
+// session, or the browser's own, is answered as ever; and any page may ask who
+// is signed in, for that is how it finds out.
+func TestAPageOfAnotherSessionIsAnsweredNothing(t *testing.T) {
+	f := newPasskeyLab(t, passkeyOrigin)
+	c := f.client("192.168.1.7:5000")
+	c.signIn()
+	earlier := c.csrf
+	f.advance(time.Minute)
+	c.signIn()
+	own := c.csrf
+	if own == earlier {
+		t.Fatal("two sessions have one CSRF token")
+	}
+	asked := 0
+	for _, path := range apiPaths(t) {
+		if path == "/api/setup" || path == "/api/session" || strings.HasSuffix(path, "socket") || path == "/api/remote/desktop" {
+			continue
+		}
+		asked++
+		c.csrf = earlier
+		if w := c.call("GET", path, ""); w.Code != 401 || strings.Contains(w.Body.String(), "alice") {
+			t.Errorf("GET %s answered %d to a page of an earlier session", path, w.Code)
+		}
+		for what, csrf := range map[string]string{"no session named": "", "its own session named": own} {
+			c.csrf = csrf
+			if w := c.call("GET", path, ""); w.Code == 401 {
+				t.Errorf("GET %s, %s, answered 401", path, what)
+			}
+		}
+	}
+	if asked < 50 {
+		t.Fatalf("asked %d paths", asked)
+	}
+	c.csrf = earlier
+	c.session("ready")
+	if c.csrf != own {
+		t.Fatal("a page is not told that the session changed")
+	}
+}

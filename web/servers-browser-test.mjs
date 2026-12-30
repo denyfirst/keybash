@@ -1455,11 +1455,12 @@ try {
   assert.deepEqual(await carol.locator('#ask-times .time-option span').allTextContents(), ['15 minutes', '1 hour', '4 hours', '8 hours', '1 day']);
   assert(await carol.locator('#ask-times input[value="3600"]').isChecked(), 'the sheet does not start at an hour');
   let asks = 0; carol.on('request', request => { if (request.url() === config.Origin + '/api/requests' && request.method() === 'POST') asks++; });
-  await carol.locator('#ask-reason').fill('Check\u200b the backups'); await carol.locator('#ask-submit').click();
+  // What draws nothing is not counted, and does not reach the server.
+  await carol.locator('#ask-reason').fill('ok\u200b\u00ad\u200b'); await carol.locator('#ask-submit').click();
   await carol.locator('#ask-dialog .dialog-notice').filter({ hasText: /^Say why in 3 to 200 characters, on one line\.$/ }).waitFor();
   assert.equal(asks, 0, 'a reason the gateway refuses was sent');
   await carol.locator('#ask-times .time-option', { hasText: '8 hours' }).click();
-  await carol.locator('#ask-reason').fill('  Check   the backup job '); await carol.locator('#ask-submit').click(); await carol.locator('#ask-dialog').waitFor({ state: 'hidden' });
+  await carol.locator('#ask-reason').fill('  Check\u200b   the back\u00adup job '); await carol.locator('#ask-submit').click(); await carol.locator('#ask-dialog').waitFor({ state: 'hidden' });
   await carol.locator('#notice').filter({ hasText: /^Request sent: kbtest for 8 hours\. Connect shows on its card once it is approved\.$/ }).waitFor(); await carolSettled();
   assert.deepEqual(await askCards.locator('.trust-state').allTextContents(), ['Waiting', 'Waiting']);
   await askCards.first().getByRole('button', { name: 'Withdraw', exact: true }).click();

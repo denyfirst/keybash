@@ -41,7 +41,7 @@ func TestPasskeysAreKeptInTheAccountRecord(t *testing.T) {
 		t.Fatalf("stored passkey %+v", got)
 	}
 	// Names: 1 to 40 characters, no edge spaces, no control characters.
-	for _, name := range []string{"", " Laptop", "Laptop ", "Lap\ttop", "Lap\u202etop", strings.Repeat("ə", 41)} {
+	for _, name := range []string{"", " Laptop", "Laptop ", "Lap\ttop", "Lap\u202etop", "Lap\u00adtop", "Lap\u3164top", "Lap\U000E0041top", strings.Repeat("ə", 41)} {
 		if _, _, e := addSoftPasskey(t, s, after, handle, name, now); e == nil {
 			t.Fatalf("name %q was accepted", name)
 		}

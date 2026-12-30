@@ -41,7 +41,7 @@ func workspacePage(path string) bool {
 // workspaceAssets are the files of the sign-in page and the workspace, which
 // anybody may read. session-ends.mjs is here for how a date is written.
 var workspaceAssets = map[string]string{"/custody.mjs": "custody.mjs", "/systems.mjs": "systems.mjs", "/clock.mjs": "clock.mjs", "/away.mjs": "away.mjs", "/certificate.mjs": "certificate.mjs",
-	"/session-ends.mjs": "session-ends.mjs", "/page-key.mjs": "page-key.mjs", "/auth.css": "auth.css", "/custody.css": "custody.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
+	"/session-ends.mjs": "session-ends.mjs", "/page-key.mjs": "page-key.mjs", "/unseen.mjs": "unseen.mjs", "/auth.css": "auth.css", "/custody.css": "custody.css", "/keybash.css": "keybash.css", web.FontPath: "schibsted-grotesk.woff2"}
 
 // serveWorkspace sends the workspace already in the layout of the session's
 // stage, so moving between pages never shows the second-factor layout for a
@@ -374,7 +374,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 	id, valid := tokenID(requestToken(r))
 	l.mu.Lock()
 	s := l.liveLocked(id)
-	if !valid || s == nil || needsPageKey(r) && !s.page.is(key) {
+	if !valid || s == nil || needsPageKey(r) && !s.page.is(key) || askedInAnother(r, l.csrf(id)) {
 		l.mu.Unlock()
 		// A session page opened signed out, as from a bookmark, signs in first
 		// like any page; nothing about the account is looked at.
@@ -385,7 +385,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if r.Method != "GET" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Keybash-CSRF")), []byte(l.csrf(id))) != 1 {
+	if r.Method != "GET" && subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeader)), []byte(l.csrf(id))) != 1 {
 		l.mu.Unlock()
 		refuse(w, 403)
 		return

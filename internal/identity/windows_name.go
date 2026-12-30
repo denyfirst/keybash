@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/denyfirst/keybash/internal/unseen"
 )
 
 // WindowsName takes apart the name of an account on a Windows server, as a
@@ -37,11 +39,11 @@ func WindowsName(account string) (domain, name string, ok bool) {
 // that there is one is the caller's to check. Each fits the 128 bytes the
 // proxy's setup has for it.
 func windowsPart(part string) bool {
-	if len(part) > 128 || !utf8.ValidString(part) {
+	if len(part) > 128 || !utf8.ValidString(part) || unseen.In(part) {
 		return false
 	}
 	for _, r := range part {
-		if strings.ContainsRune(`"/\[]:;|=,*?<>`, r) || unicode.IsControl(r) || unicode.In(r, unicode.Cf, upperDiffers) {
+		if strings.ContainsRune(`"/\[]:;|=,*?<>`, r) || unicode.Is(upperDiffers, r) {
 			return false
 		}
 	}

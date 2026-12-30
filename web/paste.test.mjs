@@ -4,12 +4,13 @@ import { inspectPaste, terminalText, pasteBytes, textBytes, decodeOutput } from 
 
 test('single-line Unicode may paste; multiline/control text always needs review', () => {
   assert.equal(inspectPaste('Azərbaycan əıöüçşğ').review, false);
-  for (const value of ['one\ntwo', 'one\rtwo', '\t', '\x03', '\x1b[201~', '\x7f', '\u0085', '\u2028', '\u202e', '\ufeff']) {
+  for (const value of ['one\ntwo', 'one\rtwo', '\t', '\x03', '\x1b[201~', '\x7f', '\u0085', '\u2028', '\u202e', '\ufeff', 'a\u2060b', 'a\u00adb', 'a\u3164b', 'a\ufe0fb', 'a\u{e0041}b']) {
     const result = inspectPaste(value);
     assert.equal(result.allowed, true);
     assert.equal(result.review, true);
   }
   assert.equal(inspectPaste('\x1b[201~').preview, '\\u001b[201~');
+  assert.equal(inspectPaste('a\u00ad\u3164b\u{e0041}\tc\r\nd\u2028').preview, 'a\\u00ad\\u3164b\\u{e0041}\tc\r\nd\\u2028');
 });
 test('a terminal is given no control character but tab and line ends', () => {
   assert.deepEqual(terminalText('one\ttwo\r\nthree\n'), { text: 'one\ttwo\r\nthree\n', removed: 0 });

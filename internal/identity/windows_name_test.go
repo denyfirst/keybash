@@ -34,7 +34,7 @@ func TestWindowsNamesAreTakenApart(t *testing.T) {
 		`\ali`, `CORP\`, `CORP\ ali`, `CORP\ali `, `CORP\..`, `CO RP\ali`, `ali@corp\ali`, `CORP\sub\ali`, `.\CORP\ali`, `..\\ali`,
 		"@", "@corp.example", "ali@", "ali@one@two", `CORP\@`,
 		`a"b`, "a/b", "a[b", "a]b", "a:b", "a;b", "a|b", "a=b", "a,b", "a*b", "a?b", "a<b", "a>b", "a:b\\ali",
-		"a\x00b", "a\nb", "a\u007fb", "a\u0085b", "a\u200eb", "a\u202eb", "a\ufeffb", "a\xffb",
+		"a\x00b", "a\nb", "a\u007fb", "a\u0085b", "a\u200eb", "a\u202eb", "a\ufeffb", "a\xffb", "a\u00adb", "a\u3164b", "a\u2028b", "a\U000E0041b",
 		"Aydın", "Groß", "Ʃſ", `CORP\Aydın`, "ﬁle", "ქეთი", "\U0001F600",
 	} {
 		if domain, name, ok := WindowsName(account); ok || domain != "" || name != "" {

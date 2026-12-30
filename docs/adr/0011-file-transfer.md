@@ -140,8 +140,15 @@ What we have to build on:
 ### Remote names are untrusted
 
 - The page writes every name as text, never as markup.
-- Control and direction characters are shown as visible marks. Otherwise a
-  name like `invoice`, U+202E, `txt.exe` would display as `invoiceexe.txt`.
+- Characters that turn the text after them or draw nothing are shown as
+  visible marks. Otherwise a name like `invoice`, U+202E, `txt.exe` would
+  display as `invoiceexe.txt`, and two names that differ only in a soft hyphen
+  would look the same. One rule covers them everywhere in Keybash: Unicode's
+  control and format characters, its line and paragraph separators, and all it
+  calls default ignorable (`internal/unseen`). A new name may hold none.
+- A name too long for its row is cut in its middle: the end, which says what
+  kind of file it is, stays in sight. A name written from right to left is cut
+  at its end, since two pieces of it would change places.
 - A name that is not UTF-8 is listed as unreadable, and offers no action.
 - A path the page sends must be absolute UTF-8 without NUL, at most 4096
   bytes. The gateway checks it again. The account's own rights on the server
@@ -251,7 +258,8 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - every frame, packet, name, path, listing and size limit, malformed and
   oversized, with a fuzz target on the SFTP reply decoder;
 - `CREAT|EXCL` unless replacing was confirmed, and rename never replacing;
-- names with control and direction characters shown visibly, never as markup;
+- names with hidden characters shown visibly, never as markup, and the end of
+  a long name in sight;
 - fresh proof for the switch, and sessions ending when it changes;
 - nothing written on the Keybash server's disk.
 
