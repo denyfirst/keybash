@@ -226,6 +226,13 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 		t.Fatal("fixture factor generation failed")
 	}
 	call("POST", "/api/mfa/confirm", map[string]string{"code": otp}, 200)
+	// The factor began a new session. What still names the old one is answered
+	// nothing, so a page asks first who is signed in.
+	call("GET", "/api/remote/capacity", nil, 401)
+	if json.Unmarshal(call("GET", "/api/session", nil, 200), &session) != nil || session.CSRF == csrf {
+		t.Fatal("the factor began no new session")
+	}
+	csrf = session.CSRF
 	var capacity struct {
 		Total    int
 		PerOwner int `json:"per_owner"`
@@ -242,10 +249,9 @@ func TestOperatorCatalogCLIUnprivilegedTLS(t *testing.T) {
 		t.Fatal("a server from the file was open before it had an account")
 	}
 	var users struct{ Self string }
-	if json.Unmarshal(call("GET", "/api/session", nil, 200), &session) != nil || json.Unmarshal(call("GET", "/api/users", nil, 200), &users) != nil {
+	if json.Unmarshal(call("GET", "/api/users", nil, 200), &users) != nil {
 		t.Fatal("configured CLI account unreadable")
 	}
-	csrf = session.CSRF
 	call("POST", "/api/servers/"+server+"/accounts", map[string]string{"kind": "ssh-key", "username": "deploy", "secret": "", "people": users.Self}, 200)
 	if json.Unmarshal(call("GET", "/api/access", nil, 200), &rows) != nil || len(rows) != 1 || rows[0].Server != server || rows[0].Protocol != "ssh" || rows[0].Username != "deploy" {
 		t.Fatal("configured CLI catalog missing after MFA")
