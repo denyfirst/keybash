@@ -9,6 +9,7 @@ cat > "${work}/bin/gh" <<'GH'
 #!/bin/sh
 set -eu
 if test "$1 $2" = 'issue list'; then
+  case "$*" in *" --author github-actions[bot] "*) ;; *) echo 'asked for the issues of everybody' >&2; exit 1 ;; esac
   while test "$#" -gt 1 && test "$1" != --jq; do shift; done
   jq -r "$2" "${FAKE}/issues.json"
   exit 0
@@ -24,10 +25,13 @@ export PATH="${work}/bin:${PATH}" FAKE="${work}" RUNNER_TEMP="${work}"
 export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=example/repo GITHUB_RUN_ID=7
 echo 'the report' > "${work}/report.md"
 
-# issue AGE_IN_HOURS: the open issues gh lists, "Ours" among others.
+# issue AGE_IN_HOURS: the open issues gh lists, "Ours" among others. One of the
+# same title is a stranger's, listed first, as the newest is.
+bot='"author":{"is_bot":true,"login":"app/github-actions"}'
+others='{"number":99,"title":"Ours","createdAt":"2020-01-01T00:00:00Z","author":{"is_bot":false,"login":"app/github-actions"}},{"number":98,"title":"Ours","createdAt":"2020-01-01T00:00:00Z","author":{"is_bot":true,"login":"app/another"}},{"number":4,"title":"Ours, almost","createdAt":"2020-01-01T00:00:00Z",'"${bot}"'}'
 issue() {
   created="$(date -u -d "@$(($(date -u +%s) - $1 * 3600))" +%FT%TZ)"
-  printf '[{"number":4,"title":"Ours, almost","createdAt":"2020-01-01T00:00:00Z"},{"number":81,"title":"Ours","createdAt":"%s"}]\n' "${created}" > "${work}/issues.json"
+  printf '[%s,{"number":81,"title":"Ours","createdAt":"%s",%s}]\n' "${others}" "${created}" "${bot}" > "${work}/issues.json"
 }
 # expect NAME STATUS CALL TEXT -- ARGS...: the script's exit, the start of its
 # one call to gh and a piece of the body; an empty CALL means it asked nothing.
@@ -53,7 +57,7 @@ expect() {
     exit 1
   fi
 }
-none() { echo '[{"number":4,"title":"Ours, almost","createdAt":"2020-01-01T00:00:00Z"}]' > "${work}/issues.json"; }
+none() { printf '[%s]\n' "${others}" > "${work}/issues.json"; }
 
 none
 expect 'a first finding opens an issue' 0 'issue create --title Ours ' 'Open for 0 days; act within 14' -- open Ours "${work}/report.md" 14

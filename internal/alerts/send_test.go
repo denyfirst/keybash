@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/denyfirst/keybash/internal/updates"
 )
 
 // needsHalfClose skips, on Windows only, a test in which the gateway's
@@ -68,7 +70,7 @@ func TestTheGatewayAndTheSenderSpeakOverTheSocket(t *testing.T) {
 	ctx := context.Background()
 
 	done := serveOnce(t, socket, route.sender(ca.roots))
-	if status, err := Send(ctx, socket, telegramRequest()); status != Sent || err != nil {
+	if status, err := Send(ctx, updates.NewLine(socket), telegramRequest()); status != Sent || err != nil {
 		t.Fatalf("Send = %c %v", status, err)
 	}
 	if err := <-done; err != nil {
@@ -112,7 +114,7 @@ func TestTheGatewayAndTheSenderSpeakOverTheSocket(t *testing.T) {
 	fake.answer = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }
 	fake.mu.Unlock()
 	done = serveOnce(t, socket, route.sender(ca.roots))
-	if status, err := Send(ctx, socket, telegramRequest()); status != SignInRefused || err != nil {
+	if status, err := Send(ctx, updates.NewLine(socket), telegramRequest()); status != SignInRefused || err != nil {
 		t.Fatalf("a refused token: %c %v", status, err)
 	}
 	if err := <-done; err != nil {
@@ -122,7 +124,7 @@ func TestTheGatewayAndTheSenderSpeakOverTheSocket(t *testing.T) {
 	// The gateway checks first, and asks nobody with a bad request.
 	bad := telegramRequest()
 	bad.Chat = "ops"
-	if status, err := Send(ctx, filepath.Join(filepath.Dir(socket), "none.sock"), bad); status != Invalid || !errors.Is(err, ErrInvalid) {
+	if status, err := Send(ctx, updates.NewLine(filepath.Join(filepath.Dir(socket), "none.sock")), bad); status != Invalid || !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a bad request: %c %v", status, err)
 	}
 }
@@ -132,7 +134,7 @@ func TestTheGatewayAndTheSenderSpeakOverTheSocket(t *testing.T) {
 func TestTheGatewayReadsOnlyAStatus(t *testing.T) {
 	needsHalfClose(t)
 	dir := socketDir(t)
-	if _, err := Send(context.Background(), filepath.Join(dir, "none.sock"), telegramRequest()); !errors.Is(err, ErrUnavailable) {
+	if _, err := Send(context.Background(), updates.NewLine(filepath.Join(dir, "none.sock")), telegramRequest()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("no sender: %v", err)
 	}
 	for name, c := range map[string]struct {
@@ -150,15 +152,17 @@ func TestTheGatewayReadsOnlyAStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 		go func() {
-			conn, err := l.Accept()
-			if err != nil {
-				return
+			for {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = io.ReadAll(conn)
+				_, _ = io.WriteString(conn, c.answer)
+				conn.Close()
 			}
-			_, _ = io.ReadAll(conn)
-			_, _ = io.WriteString(conn, c.answer)
-			conn.Close()
 		}()
-		status, err := Send(context.Background(), socket, telegramRequest())
+		status, err := Send(context.Background(), updates.NewLine(socket), telegramRequest())
 		l.Close()
 		if status != 0 || !errors.Is(err, c.want) {
 			t.Errorf("%s: %c %v", name, status, err)

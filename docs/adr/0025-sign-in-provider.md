@@ -644,7 +644,8 @@ the helper or uses the checks yet: the gateway does from part 2b.
   default of five starts in ten seconds fails the socket with
   `service-start-limit-hit`, and the gateway's budget of ten a minute
   would have tripped it. The sender and the checker start too seldom to
-  need it.
+  need it. (That held for starts that work. Both have such lines since
+  30 December 2026, for starts that fail: ADR 0024.)
 - **The scripts:** `install.sh` checks the helper's boundary in the plan
   before its first change and starts its socket with the others.
   `upgrade.sh` carries the helper as a third pair, added to an install

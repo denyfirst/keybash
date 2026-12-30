@@ -2,6 +2,8 @@
 Description=Keybash alert sender: sends one alert by e-mail or Telegram for the gateway
 Requires=keybash-alerts.socket
 After=keybash-alerts.socket
+StartLimitIntervalSec=60s
+StartLimitBurst=40
 
 [Service]
 Type=exec

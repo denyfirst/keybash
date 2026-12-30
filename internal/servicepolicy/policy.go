@@ -152,6 +152,18 @@ StandardError=journal
 	// look up names, reach the internet or change this host for it. The
 	// folders are taken as the gateway starts, so it starts after what makes
 	// them; without the checker or the sender, it runs without that one.
+	//
+	// It is the program the network reaches and it holds the instance key, so
+	// it has the helpers' sandbox (checkerUnits) but for two lines. It keeps
+	// /proc/sys, where Go reads how many connections may wait to be taken: 128
+	// without it and not 4096, so few are enough to keep people out. And it
+	// has no PrivateUsers: a host where user namespaces are turned off would
+	// have no Keybash at all, and it has no right on this host that a namespace
+	// would take away. It starts no program, so none of the host's is one that
+	// it can start (NoExecPaths). ExecPaths mounts Keybash's own folder anew,
+	// and so outside ProtectSystem: that the gateway writes nothing there is
+	// root's ownership of it. Lines that would mount it read-only as well
+	// (ReadOnlyPaths) leave systemd 255 with a folder nothing can run from.
 	gateway := fmt.Sprintf(`[Unit]
 Description=Keybash SSH laboratory gateway
 BindsTo=keybash-ssh-manager.service
@@ -163,12 +175,24 @@ User=%d
 Group=%d
 %sOOMScoreAdjust=-500
 CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
 RestrictNamespaces=yes
+RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 %sMemoryDenyWriteExecute=yes
+NoExecPaths=/
+ExecPaths=/usr/local/libexec/keybash
 ReadWritePaths=/var/lib/keybash
-InaccessiblePaths=-/etc/keybash/worker-private
+InaccessiblePaths=-/etc/keybash/worker-private -/var/backups/keybash
 TemporaryFileSystem=/run:ro
 BindReadOnlyPaths=/run/keybash-manager -/run/keybash-updates -/run/keybash-alerts
 ExecStartPre=/usr/local/libexec/keybash/keybash-service-check --role=gateway %s
@@ -283,6 +307,15 @@ $nrconf{override_rc}{qr(^keybash-(gateway|ssh-manager|rdp-manager)\.service$)} =
 // checker, which answers it and exits. The checker runs as a user systemd
 // makes for the run, reads no Keybash file, reaches only public addresses
 // and the stub resolver, and is stopped after 30 seconds.
+//
+// FlushPending=yes: when it ends, a connection still waiting is closed. With
+// systemd's default it would start again for one it never took, and a checker
+// that cannot start, as while the slice is out of memory, would do so many
+// times a second, until systemd fails its socket: from then on it answers
+// nobody before root starts it again. So a start answers for one connection,
+// and the gateway asks one thing at a time (internal/updates/line.go). The
+// limit of starts is the same in the socket and in the service, whose default
+// of five in ten seconds would be the first to fail the socket.
 func checkerUnits(gatewayGID uint32) (string, string) {
 	socket := fmt.Sprintf(`[Unit]
 Description=Keybash update check socket
@@ -296,8 +329,9 @@ DirectoryMode=0755
 RemoveOnStop=yes
 Accept=no
 Backlog=4
+FlushPending=yes
 TriggerLimitIntervalSec=60s
-TriggerLimitBurst=10
+TriggerLimitBurst=20
 
 [Install]
 WantedBy=sockets.target
@@ -306,6 +340,8 @@ WantedBy=sockets.target
 Description=Keybash update check: fetches the latest release's signed list for the gateway
 Requires=keybash-updates.socket
 After=keybash-updates.socket
+StartLimitIntervalSec=60s
+StartLimitBurst=20
 
 [Service]
 Type=exec
@@ -368,7 +404,8 @@ StandardError=journal
 // is the address a message is named by and links to: it comes from here, as root
 // set it, and not from the gateway.
 // An alert at most a minute for two channels, a test and a last word at most
-// every ten seconds, stay well under the socket's 20 starts a minute.
+// every ten seconds, each asked twice at most, stay well under the socket's 40
+// starts a minute.
 func senderUnits(gatewayGID uint32, origin string) (string, string) {
 	socket := fmt.Sprintf(`[Unit]
 Description=Keybash alert socket
@@ -382,8 +419,9 @@ DirectoryMode=0755
 RemoveOnStop=yes
 Accept=no
 Backlog=4
+FlushPending=yes
 TriggerLimitIntervalSec=60s
-TriggerLimitBurst=20
+TriggerLimitBurst=40
 
 [Install]
 WantedBy=sockets.target
@@ -392,6 +430,8 @@ WantedBy=sockets.target
 Description=Keybash alert sender: sends one alert by e-mail or Telegram for the gateway
 Requires=keybash-alerts.socket
 After=keybash-alerts.socket
+StartLimitIntervalSec=60s
+StartLimitBurst=40
 
 [Service]
 Type=exec

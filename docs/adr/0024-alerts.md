@@ -172,7 +172,7 @@ Either or both. Each is optional, and each has **Send a test**.
 - **What a gateway taken over can still do here:** name a channel of its own.
   A mail server of somebody's sees the username, the password and the
   addresses it is given, up to a few kilobytes, and a bot of somebody's sees
-  counts and times; the socket starts at most twenty senders a minute. A
+  counts and times; the socket starts at most forty senders a minute. A
   channel is an administrator's to set on a page, so the gateway must be able
   to name one.
 
@@ -320,9 +320,24 @@ becomes alerts. Part 3, the Alerts page, is in `web/custody.mjs` and
 - **Within the unit's limits:** the sender sets two processors and a
   48 MiB memory goal itself, so its unit passes nothing in and stays the
   checker's line for line but for its limits.
-- **The socket starts at most 20 senders a minute,** the checker's 10 being
+- **The socket starts at most 40 senders a minute,** the checker's 20 being
   too few for two channels plus tests. The gateway's own limits keep under
-  it.
+  half of it, since each send may need a second start (next).
+- **A sender that cannot start leaves its socket open** (30 December 2026; the
+  checker too). Until then a sender that failed with a message waiting was
+  started again at once, five times in a moment. systemd then closed the socket
+  for good, and no alert went out until root started it: measured with systemd
+  255. Higher limits only put that off.
+  - `FlushPending=yes`: when a sender ends, systemd closes what still waits,
+    so one message is one start, however it goes.
+  - What waits may then be closed although the sender before it did its work.
+    So the gateway sends one message after another on each socket
+    (`updates.Line`), and when a connection ends at once without a word it
+    connects once more, a second later. A sender that has read the message
+    answers, however it went. Only one that is killed in between does not, and
+    a mail sent again then carries the same Message-ID.
+  - `StartLimitBurst=` as high as `TriggerLimitBurst=`, so that starts in a
+    row that worked do not count as a fault.
 - **Standard library only:** `net/smtp` and `net/http`.
 
 ### Tests

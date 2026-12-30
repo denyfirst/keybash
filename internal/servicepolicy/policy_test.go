@@ -288,7 +288,7 @@ func TestServicePlanDeniesEveryAddressOutsideTheTargetNetworks(t *testing.T) {
 	c.TargetNetworks = "10.44.0.0/24,fd00:1::/64"
 	files, e = Render(c)
 	gateway := files["keybash-gateway.service"]
-	if e != nil || !strings.Contains(gateway, "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nIPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=127.0.0.1/32 ::1/128 10.44.0.0/24 fd00:1::/64\n"+networkCheck+"MemoryDenyWriteExecute=yes\n") ||
+	if e != nil || !strings.Contains(gateway, "SystemCallErrorNumber=EPERM\nIPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=127.0.0.1/32 ::1/128 10.44.0.0/24 fd00:1::/64\n"+networkCheck+"MemoryDenyWriteExecute=yes\n") ||
 		!strings.Contains(gateway, "--ssh-manager=/run/keybash-manager/control.sock --target-networks=10.44.0.0/24,fd00:1::/64\n") {
 		t.Fatal("loopback gateway unit lacks its network boundary")
 	}
@@ -353,6 +353,45 @@ func TestTheCheckerIsBoundedLikeAStranger(t *testing.T) {
 				t.Errorf("checker service has %q", line)
 			}
 		}
+	}
+}
+
+// The gateway, which the network reaches and which holds the instance key, has
+// every line of the helpers' sandbox but the two that Render gives a reason
+// for, and may start no program of the host's.
+func TestTheGatewayIsSandboxedLikeItsHelpers(t *testing.T) {
+	files, err := Render(plannedConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, seen := files["keybash-gateway.service"], 0
+	for line := range strings.Lines(files["keybash-updates.service"]) {
+		key, _, _ := strings.Cut(line, "=")
+		if !slices.ContainsFunc([]string{"NoNew", "Protect", "Private", "Proc", "Restrict", "Lock", "MemoryDeny", "SystemCall", "Capability", "Ambient"}, func(p string) bool { return strings.HasPrefix(key, p) }) {
+			continue
+		}
+		seen++
+		has := strings.Contains(gateway, "\n"+line)
+		switch key {
+		case "ProcSubset", "PrivateUsers":
+			if strings.Contains(gateway, "\n"+key+"=") {
+				t.Errorf("the gateway has %q, against the reason written for it", key)
+			}
+		case "RestrictAddressFamilies":
+			if !strings.Contains(gateway, "\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n") {
+				t.Error("the gateway may use other kinds of sockets")
+			}
+		default:
+			if !has {
+				t.Errorf("the gateway lacks %q", strings.TrimSpace(line))
+			}
+		}
+	}
+	if seen != 26 {
+		t.Errorf("looked at %d lines", seen)
+	}
+	if !strings.Contains(gateway, "\nNoExecPaths=/\nExecPaths=/usr/local/libexec/keybash\n") {
+		t.Error("the gateway may start a program of the host's")
 	}
 }
 
@@ -430,18 +469,30 @@ func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
 	same("keybash-alerts.socket", files["keybash-alerts.socket"], files["keybash-updates.socket"], map[string]string{
 		"Description":       "Description=Keybash alert socket",
 		"ListenStream":      "ListenStream=/run/keybash-alerts/send.sock",
-		"TriggerLimitBurst": "TriggerLimitBurst=20",
+		"TriggerLimitBurst": "TriggerLimitBurst=40",
 	})
 	same("keybash-alerts.service", files["keybash-alerts.service"], files["keybash-updates.service"], map[string]string{
 		"Description": "Description=Keybash alert sender: sends one alert by e-mail or Telegram for the gateway",
 		"Requires":    "Requires=keybash-alerts.socket",
 		"After":       "After=keybash-alerts.socket",
-		"ExecStart":   "ExecStart=/usr/local/libexec/keybash/keybash send-alert --origin=https://127.0.0.1:8443",
-		"TasksMax":    "TasksMax=16",
-		"MemoryMax":   "MemoryMax=64M",
+		// As its socket.
+		"StartLimitBurst": "StartLimitBurst=40",
+		"ExecStart":       "ExecStart=/usr/local/libexec/keybash/keybash send-alert --origin=https://127.0.0.1:8443",
+		"TasksMax":        "TasksMax=16",
+		"MemoryMax":       "MemoryMax=64M",
 		// A mail server may take a minute to say that it took a message.
 		"RuntimeMaxSec": "RuntimeMaxSec=100s",
 	})
+	// A helper that fails takes the connection it was started for with it, and
+	// not its socket: no service may stop before its socket does.
+	for _, name := range []string{"keybash-updates", "keybash-alerts"} {
+		socket, service := files[name+".socket"], files[name+".service"]
+		_, limit, _ := strings.Cut(socket, "\nTriggerLimitIntervalSec=60s\nTriggerLimitBurst=")
+		limit, _, _ = strings.Cut(limit, "\n")
+		if limit == "" || !strings.Contains(service, "\nStartLimitIntervalSec=60s\nStartLimitBurst="+limit+"\n") || !strings.Contains(socket, "\nFlushPending=yes\n") {
+			t.Errorf("%s: a start that fails may take the socket down for good", name)
+		}
+	}
 	for _, required := range []string{"SocketUser=root\n", "SocketGroup=65533\n", "SocketMode=0660\n", "Accept=no\n"} {
 		if !strings.Contains(files["keybash-alerts.socket"], required) {
 			t.Errorf("the sender's socket lacks %q", required)

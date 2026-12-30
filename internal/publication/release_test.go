@@ -17,27 +17,33 @@ const (
 	reproduceWorkflow = ".github/workflows/reproduce.yml"
 )
 
-// ways lists, in their order, all lines by which each job that builds,
+// ways lists, in their order, all lines by which each job that checks, builds,
 // reproduces or holds a token can bring something in from outside or send
 // something out. A new one is written here on purpose, or fails. Version
 // numbers are left out: internal/freshness holds the pins equal.
-var ways = map[string][]string{
-	buildWorkflow: {
+var ways = map[string]map[string][]string{
+	buildWorkflow: {"gates": {
 		`git init -q`,
 		`git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"`,
 		`git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"`,
 		`git checkout -q --detach "refs/tags/${TAG}"`,
 		`open="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state open --base main \`,
-		`rustup toolchain install N --profile minimal`,
 		`GOBIN="${tools}" go install golang.org/x/vuln/cmd/govulncheck@vN`,
+		`run: rustup toolchain install N --profile minimal`,
 		`cargo install --locked cargo-audit --version N --root "${tools}"`,
 		`PATH="${tools}/bin:${PATH}" cargo audit --json --file rdp-proxy/Cargo.lock > "${RUNNER_TEMP}/audit.json" || true`,
+	}, "build": {
+		`git init -q`,
+		`git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"`,
+		`git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"`,
+		`git checkout -q --detach "refs/tags/${TAG}"`,
+		`rustup toolchain install N --profile minimal`,
 		`if gh release view "${TAG}" > /dev/null 2>&1; then`,
 		`if [ "$(gh release view "${TAG}" --json isDraft --jq .isDraft)" = "true" ]; then`,
 		`gh release delete "${TAG}" --yes`,
 		`gh release create "${TAG}" dist/* \`,
-	},
-	reproduceWorkflow: {
+	}},
+	reproduceWorkflow: {"reproduce": {
 		`git init -q`,
 		`git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"`,
 		`git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"`,
@@ -46,7 +52,7 @@ var ways = map[string][]string{
 		// main's release keys, compared with the tag's and never run.
 		`curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/.allowed_signers" -o "${RUNNER_TEMP}/allowed_signers.main"`,
 		`rustup toolchain install N --profile minimal`,
-	},
+	}},
 }
 
 var (
@@ -75,10 +81,10 @@ func TestOnlyATagMainVouchesForIsBuiltOrReproduced(t *testing.T) {
 		if !strings.Contains(text, "\npermissions: {}\n") {
 			t.Errorf("%s: a job that names no permissions gets some", file)
 		}
-		if len(jobs) != 2 || jobs[0].key != "tag" {
-			t.Fatalf("%s has %d jobs, want the tag job and one more", file, len(jobs))
+		if len(jobs) != 1+len(ways[file]) || jobs[0].key != "tag" {
+			t.Fatalf("%s has %d jobs, want the tag job and %d more", file, len(jobs), len(ways[file]))
 		}
-		tag, work := commands(jobs[0].body), commands(jobs[1].body)
+		tag := commands(jobs[0].body)
 		for _, line := range []string{
 			"\n    permissions: {}\n",
 			"\n      commit: ${{ steps.check.outputs.commit }}\n",
@@ -94,21 +100,41 @@ func TestOnlyATagMainVouchesForIsBuiltOrReproduced(t *testing.T) {
 		if strings.Contains(tag, "github.token") || strings.Contains(tag, "secrets.") {
 			t.Errorf("%s: the tag job holds a token", file)
 		}
-		if !strings.Contains(work, "\n    needs: tag\n") || !strings.Contains(work, "\n          CHECKED: ${{ needs.tag.outputs.commit }}\n") || !elseStop.MatchString(work) {
-			t.Errorf("%s: job %s does not stop unless it is on the commit the tag job checked", file, jobs[1].key)
-		}
-		var got []string
-		for _, line := range strings.Split(work, "\n") {
-			line = strings.TrimSpace(line)
-			if outside.MatchString(strings.ReplaceAll(line, "git rev-parse HEAD", "")) {
-				got = append(got, number.ReplaceAllString(line, "N"))
+		for i, job := range jobs[1:] {
+			work, needs := commands(job.body), "tag"
+			if i > 0 {
+				needs = "[tag, " + jobs[i].key + "]"
+			}
+			if !strings.Contains(work, "\n    needs: "+needs+"\n") || !strings.Contains(work, "\n          CHECKED: ${{ needs.tag.outputs.commit }}\n") || !elseStop.MatchString(work) {
+				t.Errorf("%s: job %s does not wait for those before it, or does not stop unless it is on the commit the tag job checked", file, job.key)
+			}
+			var got []string
+			for _, line := range strings.Split(work, "\n") {
+				line = strings.TrimSpace(line)
+				if outside.MatchString(strings.ReplaceAll(line, "git rev-parse HEAD", "")) {
+					got = append(got, number.ReplaceAllString(line, "N"))
+				}
+			}
+			if want := ways[file][job.key]; !slices.Equal(got, want) {
+				t.Errorf("%s: job %s reaches outside by\n%s\nand this test lists\n%s", file, job.key, strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 		}
-		if !slices.Equal(got, ways[file]) {
-			t.Errorf("%s: job %s reaches outside by\n%s\nand this test lists\n%s", file, jobs[1].key, strings.Join(got, "\n"), strings.Join(ways[file], "\n"))
+	}
+	text, jobs := workflow(t, buildWorkflow)
+	// What the gates compile and run is on no machine that builds or may write.
+	gates, build := commands(jobs[1].body), commands(jobs[2].body)
+	if !strings.Contains(gates, "\n    permissions:\n      contents: read\n      pull-requests: read\n\n") ||
+		!strings.Contains(build, "\n    permissions:\n      contents: write\n\n") || strings.Count(text, ": write\n") != 1 {
+		t.Error("the jobs of the release build may do more than read, but for the one that stages the draft")
+	}
+	for _, gate := range []string{"go vet ./...", "go test ", "govulncheck\" ./...", "rust-advisories.py check"} {
+		if !strings.Contains(gates, gate) || strings.Contains(build, gate) {
+			t.Errorf("%q is not run apart from the build", gate)
 		}
 	}
-	text, _ := workflow(t, buildWorkflow)
+	if strings.Contains(text, "continue-on-error") {
+		t.Error("a gate that fails does not stop the build")
+	}
 	if !strings.Contains(text, "\nconcurrency:\n  group: build-release-${{ inputs.tag || github.ref_name }}\n  cancel-in-progress: false\n") {
 		t.Error("two builds of one tag may run at once, or one that has begun is cancelled")
 	}

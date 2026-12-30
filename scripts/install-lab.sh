@@ -329,6 +329,16 @@ sees_only_its_own() {
   test "${saw}" = "keybash-alerts ${managers} keybash-updates systemd systemd/incoming " || { echo "$1: the gateway has in /run: ${saw}" >&2; exit 1; }
 }
 sees_only_its_own 'the install'
+# Its sandbox is on, not only written down: no capability, a filter on its
+# system calls, no device of the host's, and no program but Keybash's own runs
+# in it.
+sandboxed() {
+  own="$(systemctl show --property=MainPID --value keybash-gateway.service)"
+  sudo -n grep -qx 'CapBnd:	0000000000000000' "/proc/${own}/status" && sudo -n grep -qx 'Seccomp:	2' "/proc/${own}/status" &&
+    sudo -n test ! -e "/proc/${own}/root/dev/kmsg" && sudo -n test -e "/proc/${own}/root/dev/null" &&
+    sudo -n grep -Eq ' / / [^ ]*,noexec' "/proc/${own}/mountinfo" && sudo -n grep ' /usr/local/libexec/keybash ' "/proc/${own}/mountinfo" | grep -qv noexec
+}
+sandboxed || { echo 'the installed gateway runs without its sandbox' >&2; exit 1; }
 echo 'Installed service runs, serves verified HTTPS and accepted the printed bootstrap code'
 
 # Keybash takes a new certificate from its two files while it runs (ADR 0037).
@@ -376,19 +386,28 @@ fi
 # only, and each connection starts the checker, which asks GitHub and
 # answers. With no release published yet the answer is R; once there is one,
 # F with its list. Another account is refused the socket.
+# A helper answers one connection and ends, and one that came just before its
+# end is closed without a word: the gateway asks once more, and so do these.
 ask_checker() {
   sudo -n setpriv --reuid="$1" --regid="$1" --clear-groups --reset-env -- python3 -I -c '
-import socket
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(45)
-try:
-    s.connect("/run/keybash-updates/check.sock")
-except OSError:
-    print("refused")
-    raise SystemExit
+import socket, time
 data = b""
-while chunk := s.recv(65536):
-    data += chunk
+for last in False, True:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(45)
+    try:
+        s.connect("/run/keybash-updates/check.sock")
+    except OSError:
+        print("refused")
+        raise SystemExit
+    try:
+        while chunk := s.recv(65536):
+            data += chunk
+    except ConnectionError:
+        pass
+    if data or last:
+        break
+    time.sleep(1)
 head = b"keybash-release-list 1\n"
 print(chr(data[len(head)]) if data.startswith(head) and len(data) > len(head) else "malformed")
 '
@@ -415,21 +434,29 @@ echo 'The update checker answers the gateway, from GitHub, and refuses another a
 # sign-in refused. Another account is refused the socket.
 ask_sender() {
   sudo -n setpriv --reuid="$1" --regid="$1" --clear-groups --reset-env -- python3 -I -c '
-import socket, struct
+import socket, struct, time
 fields = [b"1:" + b"A" * 35, b"-1001", b"T 1 0"]
 request = b"keybash-alert 2\nT" + bytes([len(fields)]) + b"".join(struct.pack(">H", len(f)) + f for f in fields)
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(45)
-try:
-    s.connect("/run/keybash-alerts/send.sock")
-except OSError:
-    print("refused")
-    raise SystemExit
-s.sendall(request)
-s.shutdown(socket.SHUT_WR)
 data = b""
-while chunk := s.recv(65536):
-    data += chunk
+for last in False, True:
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(45)
+    try:
+        s.connect("/run/keybash-alerts/send.sock")
+    except OSError:
+        print("refused")
+        raise SystemExit
+    try:
+        s.sendall(request)
+        s.shutdown(socket.SHUT_WR)
+        while chunk := s.recv(65536):
+            data += chunk
+    except OSError as e:
+        if not isinstance(e, ConnectionError) and e.errno != 107:
+            raise
+    if data or last:
+        break
+    time.sleep(1)
 head = b"keybash-alert-status 1\n"
 print(chr(data[len(head)]) if data.startswith(head) and len(data) == len(head) + 1 else "malformed")
 '
@@ -465,6 +492,24 @@ sender_failed() {
 }
 sender_works || sender_failed 'an install has no working alert sender'
 echo 'The alert sender takes the gateway'"'"'s request to Telegram and back, and refuses another account'
+
+# A sender that cannot start for a time, on a host out of memory or in the
+# middle of a change, does not take its socket with it: alerts go out again as
+# soon as it starts again, and nobody has to notice.
+broken=/etc/systemd/system/keybash-alerts.service.d
+sudo -n mkdir "${broken}"
+printf '[Service]\nExecStart=\nExecStart=/bin/false\n' | sudo -n tee "${broken}/fails.conf" > /dev/null
+sudo -n systemctl daemon-reload
+for attempt in 1 2 3 4; do
+  test "$(ask_sender keybash-gateway)" = malformed || { echo "attempt ${attempt}: a sender that cannot start answered" >&2; exit 1; }
+done
+systemctl show --property=ExecStart keybash-alerts.service | grep -q /bin/false || { echo 'the sender was not made to fail' >&2; exit 1; }
+systemctl is-active --quiet keybash-alerts.socket || sender_failed 'a sender that cannot start took its socket with it'
+sudo -n rm -r "${broken}"
+sudo -n systemctl daemon-reload
+sudo -n systemctl reset-failed keybash-alerts.service
+sender_works || sender_failed 'the alert sender did not come back after failed starts'
+echo 'An alert sender that cannot start leaves its socket open, and works again once it can'
 
 # --- Upgrade ------------------------------------------------------------------
 # Stage B is stage A with an SSH worker that differs only in its build ID, so

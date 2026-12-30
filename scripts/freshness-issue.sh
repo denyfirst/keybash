@@ -6,15 +6,16 @@
 # DAYS is how long the issue may stay open (docs/STAYING-CURRENT.md). Past it
 # the report still goes out, and the script fails, so the run turns red.
 # Needs gh with GH_TOKEN (issues: write) and GH_REPO. Titles are fixed by the
-# workflow; the report is written by Keybash's own checks.
+# workflow; the report is written by Keybash's own checks. Anybody can open an
+# issue with the same title, so only one the workflows opened is this job's.
 set -eu
 usage() { echo 'usage: freshness-issue.sh open TITLE REPORT_FILE DAYS | close TITLE' >&2; exit 2; }
 case "$#-${1-}" in 4-open | 2-close) ;; *) usage ;; esac
 action="$1"
 title="$2"
 run="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-found="$(gh issue list --state open --limit 100 --json number,title,createdAt \
-  --jq "map(select(.title == \"${title}\")) | .[0] // empty | \"\\(.number) \\(.createdAt)\"")"
+found="$(gh issue list --state open --limit 100 --author 'github-actions[bot]' --json number,title,createdAt,author \
+  --jq "map(select(.title == \"${title}\" and .author.is_bot and .author.login == \"app/github-actions\")) | .[0] // empty | \"\\(.number) \\(.createdAt)\"")"
 number="${found%% *}"
 case "${action}" in
   open)

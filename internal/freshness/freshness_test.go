@@ -91,7 +91,7 @@ func TestEveryPlaceNamesTheSamePin(t *testing.T) {
 func repo() fstest.MapFS {
 	return fstest.MapFS{
 		"go.mod":                       {Data: []byte("module example\n\ngo 1.27.4\n\nrequire (\n\tgolang.org/x/crypto v0.59.0\n\tgolang.org/x/text v0.44.0 // indirect\n)\n")},
-		"scripts/build-ironrdp-web.sh": {Data: []byte("# IronRDP's master after its newest release, ironrdp-v0.17.0. The browser\nrust=1.94.1\n")},
+		"scripts/build-ironrdp-web.sh": {Data: []byte("# IronRDP's newest release.\nrelease=ironrdp-v0.17.0\ncommit=e174c2749df6abe00ff75e0b88e5e8f4a8ce3207\nrust=1.94.1\n")},
 		"rdp-proxy/Cargo.toml": {Data: []byte("[package]\nname = \"p\"\n\n# Why.\n[dependencies]\n" +
 			"ironrdp-core = { git = \"https://github.com/Devolutions/IronRDP.git\", rev = \"e174c2749df6abe00ff75e0b88e5e8f4a8ce3207\", features = [\"std\"] }\n" +
 			"# TLS\ntokio-rustls = { version = \"0.26\", default-features = false, features = [\"ring\"] }\nzeroize = \"1\"\n\n[profile.release]\ncodegen-units = 1\n")},
@@ -147,7 +147,13 @@ func TestPinsRefuseAFileWhoseFormatChanged(t *testing.T) {
 		},
 		"IronRDP script gone": func(f fstest.MapFS) { delete(f, "scripts/build-ironrdp-web.sh") },
 		"IronRDP release gone": func(f fstest.MapFS) {
-			f["scripts/build-ironrdp-web.sh"].Data = []byte("# master\n")
+			f["scripts/build-ironrdp-web.sh"].Data = bytes.Replace(f["scripts/build-ironrdp-web.sh"].Data, []byte("release="), []byte("# newest release, "), 1)
+		},
+		"IronRDP commit gone": func(f fstest.MapFS) {
+			f["scripts/build-ironrdp-web.sh"].Data = bytes.Replace(f["scripts/build-ironrdp-web.sh"].Data, []byte("commit="), []byte("at="), 1)
+		},
+		"IronRDP of the page and of the proxy apart": func(f fstest.MapFS) {
+			f["scripts/build-ironrdp-web.sh"].Data = bytes.Replace(f["scripts/build-ironrdp-web.sh"].Data, []byte("commit=e"), []byte("commit=f"), 1)
 		},
 		"cargo-audit gone": func(f fstest.MapFS) {
 			f[".github/workflows/ci.yml"].Data = bytes.Replace(f[".github/workflows/ci.yml"].Data, []byte("cargo-audit --version"), []byte("cargo-deny --version"), 1)
@@ -247,6 +253,7 @@ func TestCheckAgainstAFakeUpstream(t *testing.T) {
 		"/crates/to/ki/tokio":                         "{\"vers\":\"1.54.2\",\"yanked\":false}\n{\"vers\":\"1.9.9\"}\n{\"vers\":\"1.55.0\",\"yanked\":true}\n{\"vers\":\"2.0.0-rc.1\",\"yanked\":false}\n",
 		// Other products' tags and releases in the same repository are not this pin's.
 		"/gh/repos/Devolutions/IronRDP/git/matching-refs/tags/ironrdp-v": `[{"ref":"refs/tags/ironrdp-v0.9.1"},{"ref":"refs/tags/ironrdp-v0.17.0"},{"ref":"refs/tags/ironrdp-v0.18.0-rc.1"},{"ref":"refs/tags/ironrdp-vmconnect-v0.1.0"}]`,
+		"/gh/repos/Devolutions/IronRDP/commits/tags/ironrdp-v0.17.0":     `{"sha":"e174c2749df6abe00ff75e0b88e5e8f4a8ce3207"}`,
 		"/gh/repos/rustsec/rustsec/releases":                             `[{"tag_name":"rustsec/v0.99.0"},{"tag_name":"0.99.0"},{"tag_name":"cargo-audit/v0.24.0","prerelease":true},{"tag_name":"cargo-audit/v0.23.0"},{"tag_name":"cargo-lock/v11.0.0"}]`,
 	})
 	pins := []Pin{
@@ -256,7 +263,7 @@ func TestCheckAgainstAFakeUpstream(t *testing.T) {
 		{Name: "tagged", Version: "1.5.5", Source: GitHubTag, Key: "example/tagged"},
 		{Name: "Node.js", Version: "26.13.1", Source: NodeLTS},
 		{Name: "@xterm/xterm", Version: "6.0.0", Source: NPM, Key: "@xterm/xterm"},
-		{Name: "IronRDP", Version: "0.17.0", Source: GitHubTag, Key: "Devolutions/IronRDP", Prefix: "ironrdp-v"},
+		{Name: "IronRDP", Version: "0.17.0", Source: GitHubTag, Key: "Devolutions/IronRDP", Prefix: "ironrdp-v", Commit: "e174c2749df6abe00ff75e0b88e5e8f4a8ce3207"},
 		{Name: "tokio", Version: "1.54.1", Source: CratesIO, Key: "tokio"},
 		{Name: "cargo-audit", Version: "0.22.2", Source: GitHubRelease, Key: "rustsec/rustsec", Prefix: "cargo-audit/v"},
 	}
@@ -279,6 +286,32 @@ func TestCheckAgainstAFakeUpstream(t *testing.T) {
 	for p, token := range tokens {
 		if github := strings.HasPrefix(p, "/gh/"); github != (token == "Bearer t") {
 			t.Errorf("%s: Authorization %q", p, token)
+		}
+	}
+}
+
+// What is built is a commit; a release named beside it that stands on another
+// one is told, whatever is written down, and so is one that cannot be asked.
+func TestAReleaseBesideAnotherCommitIsTold(t *testing.T) {
+	const ours, other = "e174c2749df6abe00ff75e0b88e5e8f4a8ce3207", "0174c2749df6abe00ff75e0b88e5e8f4a8ce3207"
+	pin := Pin{Name: "IronRDP", File: "x", Version: "0.17.0", Source: GitHubTag, Key: "Devolutions/IronRDP", Prefix: "ironrdp-v", Commit: ours}
+	for name, c := range map[string]struct {
+		answer, state string
+		behind        bool
+	}{
+		"the same":     {`{"sha":"` + ours + `"}`, "| current |", false},
+		"another":      {`{"sha":"` + other + `"}`, "| **builds another commit than this release** |", true},
+		"not a commit": {`{"sha":"main"}`, "| lookup failed |", false},
+	} {
+		u, _ := fakeUpstream(t, map[string]string{
+			"/gh/repos/Devolutions/IronRDP/git/matching-refs/tags/ironrdp-v": `[{"ref":"refs/tags/ironrdp-v0.17.0"}]`,
+			"/gh/repos/Devolutions/IronRDP/commits/tags/ironrdp-v0.17.0":     c.answer,
+		})
+		r := Check(context.Background(), u, []Pin{pin})[0]
+		r.Held = "2099-01-01"
+		var report strings.Builder
+		if err := Report(&report, []Result{r}); err != nil || r.Behind() != c.behind || !strings.Contains(report.String(), c.state) {
+			t.Errorf("%s: behind %v, %v\n%s", name, r.Behind(), err, report.String())
 		}
 	}
 }

@@ -357,6 +357,8 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 	if raw := checkerProbe("updates", gatewayFixtureUID); !bytes.Contains(raw, []byte("updates-answered")) {
 		journal, _ := command("/usr/bin/journalctl", "--no-pager", "-n", "30", "-u", "keybash-updates.service", "-u", "keybash-updates.socket")
 		t.Fatalf("the checker did not answer the gateway: %s\n%s", raw, journal)
+	} else if again := bytes.Count(raw, []byte("updates-again")); again > 0 {
+		t.Logf("GitHub was away: the checker was asked %d times", again+1)
 	}
 	if raw := checkerProbe("updates-refused", 65531); !bytes.Contains(raw, []byte("updates-refused")) {
 		t.Fatalf("another account reached the checker: %s", raw)
@@ -630,9 +632,21 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 	case "updates", "updates-refused":
 		// As the gateway, a check ends in a release's version or, with none
 		// published yet, ErrNoRelease. As the worker, the socket is refused.
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
 		defer cancel()
-		version, err := updates.Ask(ctx, updates.Socket)
+		line := updates.NewLine(updates.Socket)
+		version, err := updates.Ask(ctx, line)
+		// GitHub, or a runner's way to it, is away now and then. The gateway
+		// says so and asks again the next day; so does this, sooner. Every
+		// other answer counts as it is.
+		for _, pause := range []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second} {
+			if !errors.Is(err, updates.ErrUnreachable) && !errors.Is(err, updates.ErrNoName) {
+				break
+			}
+			fmt.Printf("updates-again %v\n", err)
+			time.Sleep(pause)
+			version, err = updates.Ask(ctx, line)
+		}
 		if mode == "updates-refused" {
 			if !errors.Is(err, updates.ErrUnavailable) {
 				t.Fatalf("the worker reached the checker: %q %v", version, err)
@@ -653,7 +667,8 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 		defer cancel()
 		request := alerts.Request{Channel: alerts.Telegram,
 			Token: "1:" + strings.Repeat("A", 35), Chat: "-1001", Message: alerts.Message{About: alerts.AboutTest, At: time.Now().Unix()}}
-		status, err := alerts.Send(ctx, alerts.Socket, request)
+		line := updates.NewLine(alerts.Socket)
+		status, err := alerts.Send(ctx, line, request)
 		// Telegram, or a runner's way to it, is away now and then. The
 		// gateway sends such an alert again (ADR 0024); so does this, sooner.
 		// Every other answer counts as it is.
@@ -663,7 +678,7 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 			}
 			fmt.Printf("alerts-again %c\n", status)
 			time.Sleep(pause)
-			status, err = alerts.Send(ctx, alerts.Socket, request)
+			status, err = alerts.Send(ctx, line, request)
 		}
 		if mode == "alerts-refused" {
 			if !errors.Is(err, alerts.ErrUnavailable) {

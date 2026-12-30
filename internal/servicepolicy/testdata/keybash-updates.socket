@@ -10,8 +10,9 @@ DirectoryMode=0755
 RemoveOnStop=yes
 Accept=no
 Backlog=4
+FlushPending=yes
 TriggerLimitIntervalSec=60s
-TriggerLimitBurst=10
+TriggerLimitBurst=20
 
 [Install]
 WantedBy=sockets.target

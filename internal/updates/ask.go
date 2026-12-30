@@ -19,27 +19,17 @@ const askTimeout = 40 * time.Second
 
 // Ask has the checker fetch the latest release's list and returns the
 // version it names, once its signature verifies with the release key.
-func Ask(ctx context.Context, socket string) (string, error) {
-	return ask(ctx, socket, Read)
+func Ask(ctx context.Context, line *Line) (string, error) {
+	return ask(ctx, line, Read)
 }
 
 // ask is Ask with the reading given; only tests give another key.
-func ask(ctx context.Context, socket string, read func(sums, sig []byte) (string, error)) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, askTimeout)
-	defer cancel()
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", socket)
-	if err != nil {
-		return "", ErrUnavailable
-	}
-	defer conn.Close()
-	deadline, _ := ctx.Deadline()
-	if conn.SetDeadline(deadline) != nil {
-		return "", ErrUnavailable
-	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
-	defer stop()
-	sums, sig, err := ReadAnswer(conn)
+func ask(ctx context.Context, line *Line, read func(sums, sig []byte) (string, error)) (string, error) {
+	var sums, sig []byte
+	err := line.Exchange(ctx, askTimeout, func(conn net.Conn) (e error) {
+		sums, sig, e = ReadAnswer(conn)
+		return e
+	})
 	if err != nil {
 		return "", err
 	}

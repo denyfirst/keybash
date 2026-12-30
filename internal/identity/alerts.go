@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/denyfirst/keybash/internal/alerts"
+	"github.com/denyfirst/keybash/internal/updates"
 )
 
 // Alerts by e-mail and Telegram (ADR 0024), the gateway's side. The gateway
@@ -61,7 +62,8 @@ func SendAlerts(socket string) Option {
 		if socket == "" || l.alert.send != nil {
 			return errRefused
 		}
-		l.alert.send = func(ctx context.Context, r alerts.Request) (alerts.Status, error) { return alerts.Send(ctx, socket, r) }
+		line := updates.NewLine(socket)
+		l.alert.send = func(ctx context.Context, r alerts.Request) (alerts.Status, error) { return alerts.Send(ctx, line, r) }
 		return nil
 	}
 }

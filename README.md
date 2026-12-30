@@ -3,7 +3,10 @@
 A Denyfirst self-hosted SSH and RDP workspace, in development.
 
 Individuals and small teams work on their servers from a browser. The keys and
-passwords of those servers stay in one place, and nobody can read them back.
+passwords of those servers stay in one place, and no page or role shows them
+again. (An administrator, who decides which servers there are, can still have a
+password sent to a machine of their own:
+[what that means](docs/adr/0019-access-on-request.md).)
 Keybash is exclusively self-hosted, with bundled local assets and no vendor
 relay, cloud account or telemetry. Security comes before convenience;
 comfortable clipboard and keyboard behavior is designed and tested alongside the

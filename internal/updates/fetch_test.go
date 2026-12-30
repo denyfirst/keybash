@@ -299,7 +299,7 @@ func TestTheGatewayReadsOnlyASignedAnswer(t *testing.T) {
 	pub, priv := testKey(t)
 	list := []byte(strings.Repeat("ab", 32) + "  keybash_v0.5.0_linux_amd64.tar.gz\n")
 	read := func(sums, sig []byte) (string, error) { return readWith(pub, sums, sig) }
-	serve := func(t *testing.T, answer func(net.Conn)) string {
+	serve := func(t *testing.T, answer func(net.Conn)) *Line {
 		t.Helper()
 		socket := filepath.Join(t.TempDir(), "check.sock")
 		l, err := net.Listen("unix", socket)
@@ -316,7 +316,7 @@ func TestTheGatewayReadsOnlyASignedAnswer(t *testing.T) {
 				answer(conn)
 			}
 		}()
-		return socket
+		return NewLine(socket)
 	}
 	write := func(status Status, sums, sig []byte) func(net.Conn) {
 		return func(c net.Conn) { _ = WriteAnswer(c, status, sums, sig); c.Close() }
@@ -335,7 +335,7 @@ func TestTheGatewayReadsOnlyASignedAnswer(t *testing.T) {
 	if _, err := ask(ctx, serve(t, func(c net.Conn) { c.Close() }), read); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("silence: %v", err)
 	}
-	if _, err := ask(ctx, filepath.Join(t.TempDir(), "none.sock"), read); !errors.Is(err, ErrUnavailable) {
+	if _, err := ask(ctx, NewLine(filepath.Join(t.TempDir(), "none.sock")), read); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("no checker: %v", err)
 	}
 	hung := make(chan net.Conn, 1)
