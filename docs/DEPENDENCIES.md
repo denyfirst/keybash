@@ -629,6 +629,20 @@ Test and analysis tools, none of which runs in the product:
   the same code and reports nothing. The decision is in
   `scripts/pin-decisions.json`, to be looked at again on 2027-01-20.
 
+## One crate and two tools (2026-12-30)
+
+The weekly check found these behind. The licence texts are unchanged.
+
+- `tokio` 1.55.0 to 1.55.1, in the RDP proxy and the test peer. Its four
+  repairs are in places the proxy does not use: `copy_buf`, broadcast channels,
+  directories, and one blocking wait inside another on the same thread. The
+  lock files' checksum is the registry's, and nothing else in them moved.
+- pnpm 12.30.1 to 12.31.0, which brings the web tests' packages. The Linux
+  binary's SHA-256 in CI is that of the archive whose SHA-512 the registry
+  publishes. Its security repairs are in parts CI does not use: registry
+  addresses that hold a password, and programs' shims.
+- gosec 2.30.0 to 2.31.0. Its new and mended rules find nothing in Keybash.
+
 ## Toolchain security update (2026-12-11)
 
 The pin moves from Go 1.27.4 to 1.27.5. The live vulnerability gate reported
@@ -893,7 +907,7 @@ No forwarding handlers, local process or raw SSH client is exposed to callers.
   or once the GPU drops the context, the DOM renderer draws, in the same session
   (`TestBrowserTerminalOnTheGPU`).
 - Playwright/core `1.66.1`: Apache-2.0, browser-test tooling only. Node `26.15.1`
-  and pnpm `12.30.1` are CI tools; Node's official Linux archive and pnpm's
+  and pnpm `12.31.0` are CI tools; Node's official Linux archive and pnpm's
   Linux binary package are pinned by SHA-256 before extraction. Install scripts
   are disabled; browser installation is an explicit test setup step. These are
   not runtime product requirements.
