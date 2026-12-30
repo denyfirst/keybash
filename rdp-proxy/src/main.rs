@@ -79,5 +79,9 @@ fn main() -> ExitCode {
             let _ = frame::write(&mut output, Kind::Ended, &payload).await;
         }
     });
+    // Everything written is out by now. A read of the input that still waits
+    // for the gateway is not waited for: with it the proxy stayed for as long
+    // as the gateway held its end.
+    runtime.shutdown_background();
     ExitCode::SUCCESS
 }

@@ -173,7 +173,9 @@ func connect(ctx context.Context, identity string, dial func(context.Context) (n
 	if err := setup.Err(); err != nil {
 		return nil, err
 	}
-	if err := raw.SetDeadline(time.Time{}); err != nil {
+	// A shell may be over by now, as an account's that nobody may sign in to is
+	// once it has said so. That is a session with last words, not a refusal.
+	if err := raw.SetDeadline(time.Time{}); err != nil && !errors.Is(err, net.ErrClosed) {
 		return nil, ErrUnavailable
 	}
 	if err := ctx.Err(); err != nil {

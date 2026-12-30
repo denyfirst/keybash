@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/denyfirst/keybash/internal/targetguard"
 	"github.com/denyfirst/keybash/internal/terminalweb"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
 )
 
 func processFixtureKey(t *testing.T) (*sshkey.Key, []byte) {
@@ -122,6 +124,147 @@ func TestSSHProcessIsolatedAuthenticationAndRevocation(t *testing.T) {
 	if n, err := stream.Read(make([]byte, 32)); n != 0 || err == nil {
 		t.Fatal("revoked process output remained readable")
 	}
+}
+
+// endSilenceSoon shortens the kernel's limit for a server that answers nothing.
+func endSilenceSoon(t *testing.T, conn *net.TCPConn) {
+	t.Helper()
+	raw, err := conn.SyscallConn()
+	if err != nil || raw.Control(func(fd uintptr) { err = unix.SetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_USER_TIMEOUT, 1000) }) != nil || err != nil {
+		t.Fatal("the limit for silence was not taken")
+	}
+}
+
+// serverEnds has servers end their sessions, each in its own way, while nobody
+// types. The gateway hears of it at once, what was written before it arrives
+// whole, and no worker stays.
+func serverEnds(t *testing.T, open func(context.Context, string, func(context.Context) (net.Conn, error), []byte, string, sshkey.Credential) (terminalweb.Stream, error)) {
+	t.Helper()
+	user, _ := processFixtureKey(t)
+	host := syntheticSigner(t)
+	for name, c := range map[string]struct {
+		shell  func(ssh.Channel, *net.TCPConn)
+		silent bool
+	}{
+		"signs out": {shell: func(c ssh.Channel, _ *net.TCPConn) { _, _ = c.Write([]byte("logout\r\n")); _ = c.Close() }},
+		"goes away": {shell: func(c ssh.Channel, near *net.TCPConn) {
+			_, _ = c.Write([]byte("logout\r\n"))
+			time.Sleep(200 * time.Millisecond)
+			_ = near.CloseWrite()
+		}},
+		"says no more": {silent: true, shell: func(c ssh.Channel, _ *net.TCPConn) {
+			_, _ = c.Write([]byte("logout\r\n"))
+			_, _ = io.Copy(io.Discard, c)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The worker's connection goes through a pair of the test's own, which
+			// can end it, or stop taking anything.
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal("loopback listener failed")
+			}
+			defer listener.Close()
+			far, err := net.DialTimeout("tcp", listener.Addr().String(), 2*time.Second)
+			if err != nil {
+				t.Fatal("loopback dial failed")
+			}
+			defer far.Close()
+			accepted, err := listener.Accept()
+			if err != nil {
+				t.Fatal("loopback accept failed")
+			}
+			near := accepted.(*net.TCPConn)
+			defer near.Close()
+			_, _ = near.SetReadBuffer(4096), far.(*net.TCPConn).SetWriteBuffer(4096)
+			fixture := newFixture(t, fixtureOptions{host: host, user: user, shellFixture: func(channel ssh.Channel) { c.shell(channel, near) }})
+			var stopped atomic.Bool
+			go func() { _, _ = io.Copy(near, fixture.client) }()
+			go func() {
+				buffer := make([]byte, 1024)
+				for !stopped.Load() {
+					n, err := near.Read(buffer)
+					if err != nil {
+						return
+					}
+					_, _ = fixture.client.Write(buffer[:n])
+				}
+			}()
+			if c.silent {
+				endSilenceSoon(t, far.(*net.TCPConn))
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			opened, err := open(ctx, "ssh.invalid", func(context.Context) (net.Conn, error) { return far, nil }, host.PublicKey().Marshal(), "lab-user", user)
+			if err != nil {
+				t.Fatal("valid isolated worker refused")
+			}
+			stream := opened.(*processStream)
+			defer stream.Close()
+			said := make([]byte, len("logout\r\n"))
+			if _, err := io.ReadFull(stream, said); err != nil || string(said) != "logout\r\n" {
+				t.Fatalf("the server's last words came as %q, %v", said, err)
+			}
+			if c.silent {
+				stopped.Store(true)
+				for i := 0; i < 64; i++ {
+					if _, err := stream.Write(make([]byte, MaxInputBytes)); err != nil {
+						break
+					}
+				}
+			}
+			end := make(chan error, 1)
+			go func() { _, err := stream.Read(make([]byte, 1)); end <- err }()
+			select {
+			case err := <-end:
+				if err != io.EOF {
+					t.Fatalf("the end came as %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the session goes on after its server ended it")
+			}
+			select {
+			case <-stream.done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the worker stays after its server ended the session")
+			}
+			if silent := stream.Reason() == terminalweb.ReasonNotResponding; silent != c.silent {
+				t.Fatalf("the end is told as %q", stream.Reason())
+			}
+		})
+	}
+}
+
+// filesServerEnds is the same for a Files session with nothing to do.
+func filesServerEnds(t *testing.T, worker ManagerWorker) {
+	t.Helper()
+	user, _ := processFixtureKey(t)
+	host := syntheticSigner(t)
+	channels := make(chan ssh.Channel, 1)
+	server := &memorySFTP{files: map[string]*memoryFile{}}
+	fixture := newFixture(t, fixtureOptions{host: host, user: user, sftpFixture: func(c ssh.Channel) { channels <- c; server.serve(c) }})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stream, err := worker.openKind(ctx, "ssh.invalid", func(context.Context) (net.Conn, error) { return fixture.client, nil }, host.PublicKey().Marshal(), "lab-user", user, workerKind{files: true, mode: terminalweb.FilesBoth})
+	if err != nil {
+		t.Fatal("valid isolated Files worker refused")
+	}
+	defer stream.Close()
+	_ = (<-channels).Close()
+	for name, over := range map[string]<-chan struct{}{"the session goes on": stream.drained, "the worker stays": stream.done} {
+		select {
+		case <-over:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s after its server ended it", name)
+		}
+	}
+	if ctx.Err() != nil || stream.Reason() != "" {
+		t.Fatalf("the end is told as %q", stream.Reason())
+	}
+}
+
+func TestSSHProcessEndsWithItsServer(t *testing.T) {
+	serverEnds(t, processFixtureManager(t).open)
 }
 
 func TestSSHProcessChangedPinNeverAuthenticates(t *testing.T) {
