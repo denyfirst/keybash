@@ -100,7 +100,10 @@ transfers. A person who wants those reads Activity.
 - **Delivered:** a message counts as sent when at least one channel took
   it. When none did, it is tried again after 1, 5, 15 and 60 minutes, then
   every hour, and dropped after 24 hours. The page lists the last 20 sends,
-  tests included, with fixed words for what went wrong.
+  tests included, with fixed words for what went wrong. A mail sent again
+  carries the Message-ID of the first (since 30 December), which is made from
+  what it tells and to whom: when only the answer was lost, mail servers and
+  programs take the two for one.
 
 ### Channels
 
@@ -143,7 +146,10 @@ Either or both. Each is optional, and each has **Send a test**.
     sockets;
   - no capabilities, a read-only system, `@system-service` system calls,
     IPv4 and IPv6 only;
-  - at most 30 seconds, 64 MiB and 16 tasks, inside `keybash.slice`.
+  - at most 100 seconds, 64 MiB and 16 tasks, inside `keybash.slice`. A
+    message has 25 seconds to be on its way. Then a mail server has 60 to say
+    that it took it: some look at a message for a while first, and deliver it
+    whether or not anybody still waits.
 - **Its network:** the kernel denies it the update checker's list
   (`servicepolicy.CheckerDeny`): this machine, private, shared, link-local
   and the other special ranges. It cannot reach the servers or the gateway.
@@ -443,7 +449,7 @@ Choices made while building:
   able to send to a place of its choosing. It is recorded (`alerts-test`)
   in the transaction that reads the settings, before it leaves, as a
   download is. It runs after the answer, which the server cuts after ten
-  seconds while a send may take forty.
+  seconds while a send may take almost two minutes.
 - **The test message** names the copy and links to its Alerts page:
 
   > Keybash (keybash.lan): a test message from the Alerts page. Alerts
@@ -483,7 +489,10 @@ Tests:
 - `TestAFailedSendShowsUntilOneIsDelivered`: the dot for administrators
   only, cleared by a delivered send or by turning the channel off; twenty
   sends kept; every status its own word.
-- `TestNoSenderNoAlerts`, `TestTheAlertRecordsAreCheckedLikeEveryRecord`
+- `TestALateAnswerIsWaitedFor` and `TestAMailSentAgainHasTheSameID`: a mail
+  server that takes its time, and one whose answer never came.
+- `TestAlertSettingsThatDoNotReadAreShownAsThat`, `TestNoSenderNoAlerts`,
+  `TestTheAlertRecordsAreCheckedLikeEveryRecord`
   (swapped, missing, tampered, disagreeing or unknown records refused)
   and `TestOnlyAnActiveAdministratorsChangeIsSaved`.
 - On Linux, `TestTheGatewayHandsTheSenderItsRequest`: `SendAlerts` hands
@@ -663,6 +672,10 @@ page, and a role without it lands on its own first page.
   them, **What is sent** holds the three switches side by side, and **Last
   sends** lists the newest 20 with fixed words for what went wrong, then
   what a message says, with an example built from this copy's own address.
+- **Settings that do not read** (30 December 2026) are no settings that are
+  off. Then no alert is sent, both cards say **Not read** and offer nothing,
+  the menu carries the dot, and a note above them says that a copy from the
+  Backups page brings them back.
 - **One mark per channel:** `GET /api/alerts` now names each channel set up
   whose last send was not delivered (`failing`), so the card of the channel
   that failed is marked, not both. The menu's dot comes from

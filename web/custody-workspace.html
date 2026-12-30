@@ -176,6 +176,7 @@
 </section>
 <section id="alerts-panel" hidden>
 <p id="alerts-unavailable" class="alerts-unavailable" role="note" hidden>This copy has no alert sender, so nothing can be saved or sent here. On a server, <code>install.sh</code> and <code>upgrade.sh</code> set one up.</p>
+<p id="alerts-unread" class="alerts-unavailable" role="note" hidden>What was set up here does not read: a part of Keybash’s database is damaged. No alert is sent, and nothing can be changed here. A copy from the Backups page brings it back; <code>docs/BACKUP-RESTORE.md</code> says how.</p>
 <article class="install-card alert-channel" id="alerts-telegram"><div class="install-card-head"><span class="setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M20.6 4 3.4 10.8l5.9 2.3 2.3 6.4 3.3-4.2 4.5 3.2z"/><path d="M9.3 13.1 20.6 4"/></svg></span><h2>Telegram</h2><span id="telegram-pill" class="release-pill" data-state="unknown">Off</span></div>
 <p id="telegram-state" class="release-state">Checking…</p>
 <div class="release-actions"><button id="telegram-set" type="button" class="secondary">Set up</button><button id="telegram-test" type="button" class="secondary" hidden><span id="telegram-test-label">Send a test</span></button><button id="telegram-off" type="button" class="secondary destructive" hidden>Turn off</button></div>
@@ -217,7 +218,7 @@
 <div id="certificate-life" class="certificate-life" data-state="current" aria-hidden="true"><span class="life-line"></span><span id="certificate-from"></span><span id="certificate-until"></span></div>
 <p id="certificate-refused" class="certificate-refused" role="note" hidden></p>
 <dl class="facts">
-<dt>Signed by</dt><dd id="certificate-issuer"></dd>
+<dt>Signed by</dt><dd><span id="certificate-issuer"></span><span id="certificate-alone" class="hint fact-note" hidden>Keybash was given only the certificate itself. If your authority sent more with it, such as a chain, give them together: without them some devices refuse Keybash, though others open it.</span></dd>
 <dt>Fingerprint</dt><dd><code id="certificate-print" class="certificate-print"></code></dd>
 <dt>Came from</dt><dd id="certificate-source"></dd>
 </dl>

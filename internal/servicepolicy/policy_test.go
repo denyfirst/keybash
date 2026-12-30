@@ -439,13 +439,15 @@ func TestTheSenderIsBoundedLikeTheChecker(t *testing.T) {
 		"ExecStart":   "ExecStart=/usr/local/libexec/keybash/keybash send-alert --origin=https://127.0.0.1:8443",
 		"TasksMax":    "TasksMax=16",
 		"MemoryMax":   "MemoryMax=64M",
+		// A mail server may take a minute to say that it took a message.
+		"RuntimeMaxSec": "RuntimeMaxSec=100s",
 	})
 	for _, required := range []string{"SocketUser=root\n", "SocketGroup=65533\n", "SocketMode=0660\n", "Accept=no\n"} {
 		if !strings.Contains(files["keybash-alerts.socket"], required) {
 			t.Errorf("the sender's socket lacks %q", required)
 		}
 	}
-	for _, required := range []string{"DynamicUser=yes\n", "IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=" + CheckerAllow + "\n", "RuntimeMaxSec=30s\n"} {
+	for _, required := range []string{"DynamicUser=yes\n", "IPAddressDeny=" + CheckerDeny + "\n", "IPAddressAllow=" + CheckerAllow + "\n", "RuntimeMaxSec=100s\n"} {
 		if !strings.Contains(files["keybash-alerts.service"], required) {
 			t.Errorf("the sender's service lacks %q", required)
 		}

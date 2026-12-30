@@ -298,7 +298,38 @@ func TestNoSettingAddsAHeader(t *testing.T) {
 	if err != nil || strings.TrimSuffix(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") != words {
 		t.Fatalf("body %q %v", body, err)
 	}
-	if again := message(r, said, words, when); again == nil || bytes.Equal(again, raw) {
-		t.Error("two messages share a Message-ID")
+}
+
+// The same mail, sent again because no answer came, has the same Message-ID;
+// one that tells anything else, or to anybody else, has another.
+func TestAMailSentAgainHasTheSameID(t *testing.T) {
+	first := mailRequest()
+	again := mailRequest()
+	again.Message.At += 60
+	again.Message.Until = again.Message.At + 600
+	if first.mailID() != again.mailID() {
+		t.Error("a mail sent again a minute later has another Message-ID")
+	}
+	seen := map[string]string{first.mailID(): "the first"}
+	for name, change := range map[string]func(*Request){
+		"another count":     func(r *Request) { r.Message.Events[0].Count++ },
+		"another time":      func(r *Request) { r.Message.Events[0].Since-- },
+		"another kind":      func(r *Request) { r.Message.Events[0].Kind = "restored" },
+		"one more kind":     func(r *Request) { r.Message.Events = append(r.Message.Events, Event{"release-newer", 1, testTime}) },
+		"one recipient":     func(r *Request) { r.To = r.To[:1] },
+		"another recipient": func(r *Request) { r.To[0] = "other@example.test" },
+		"another sender":    func(r *Request) { r.From = "keybash@example.test" },
+		"another server":    func(r *Request) { r.Host = "mail.example.test" },
+		"a test":            func(r *Request) { r.Message = Message{About: AboutTest, At: testTime} },
+		"a later test":      func(r *Request) { r.Message = Message{About: AboutTest, At: testTime + 10} },
+		"a last word":       func(r *Request) { r.Message = Message{About: AboutOff, At: testTime} },
+	} {
+		r := mailRequest()
+		change(&r)
+		id := r.mailID()
+		if other, taken := seen[id]; taken {
+			t.Errorf("%s has the Message-ID of %s", name, other)
+		}
+		seen[id] = name
 	}
 }

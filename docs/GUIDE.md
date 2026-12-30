@@ -558,9 +558,16 @@ What is in it:
   asked and may have done it: look there.
 - **The server's console:** an account added or recovered there, a new setup
   code, a restore.
+- **Keybash itself:** when it started and when it was stopped. After a power cut
+  or a crash the next start says so: sessions that were open then have no end
+  here.
 
-Never in it: passwords, keys, codes, what a file holds, or a terminal's
-output.
+Keybash never writes into it the passwords, keys and codes it is given, what a
+file holds, or a terminal's output. But a line is recorded as the screen shows
+it, whatever is on it. So a key pasted into `cat > file`, or a password that is
+part of a command, is in the record for a year, and administrators and auditors
+can read it there. Send a key file through **Files** instead, and let a program
+ask for a password: what the screen hides is not recorded.
 
 How command lines are recorded:
 - Keybash keeps a picture of the terminal's screen. When Enter is pressed, it
@@ -576,7 +583,8 @@ How command lines are recorded:
   ran by another key than Enter, or as another line than was recorded.
 - In a full-screen program such as an editor, a pager or top, the lines are
   not recorded, because they may be a file's contents. The record says how
-  many times Enter was pressed there.
+  many times Enter was pressed there. **tmux** and **screen** are such programs
+  too: of all that is typed inside them, only that count is left.
 - One person's lines are recorded one by one while they have room in the
   record: about 3,000 ordinary lines at once, and 700 more each day. Lines past
   that are counted, and the record says how many, so that nobody can push out
@@ -592,8 +600,8 @@ lines; their sessions are recorded with who, where and how long.
 **Tabs** at the top choose what it shows: **Everything**, **Sign-ins**
 (signing in and out; passwords, codes and passkeys), **Connections**
 (sessions, command lines, files), **Requests**, **People**, **Servers**, and
-**Keybash** (the console and the record, its own certificate, updates, backups,
-alerts). The three that hold several kinds offer each as a second row. **Show
+**Keybash** (its starts and stops, the console and the record, its own
+certificate, updates, backups, alerts). The three that hold several kinds offer each as a second row. **Show
 only** narrows it further to one person, one server or one day; **Show
 everything** clears every
 choice; **Show older** goes further back. With one server chosen, the page says
@@ -720,7 +728,8 @@ name, in the link, and that Keybash runs there. Times are the server's.
 
 **When:**
 - What happens within a minute comes in one message, so an alert arrives a
-  minute or two after the event, and at most one message a minute.
+  minute or two after the event, and at most one message a minute. Refused
+  sign-ins are counted for ten minutes first, so theirs can take eleven.
 - A kind that goes on is told five times, a minute apart, then every quarter
   of an hour; the message says until when more may wait. One kind never holds
   back another.
@@ -871,7 +880,9 @@ two ways:
   to. The key is kept sealed and never shown again.
 
 Give the certificates between yours and your authority too, if it sent any:
-without them many browsers do not know who signed it. A `.pfx` or `.p7b` file
+without them many browsers do not know who signed it. The card says so when
+Keybash has only the certificate itself; that is right when the authority your
+devices trust signed it directly. A `.pfx` or `.p7b` file
 has to be turned into PEM text first (`INSTALL.md`, "Keybash's own
 certificate").
 

@@ -3,14 +3,16 @@ package alerts
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"mime"
 	"mime/quotedprintable"
 	"net/smtp"
 	"net/textproto"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,7 +22,13 @@ import (
 // sent when the server does not offer it. The certificate must verify for
 // the server's name. Only then does the username and password go, with
 // PLAIN, and the message after it.
-func (s *sender) mail(ctx context.Context, r Request, subject, words string) Status {
+func (s *sender) mail(whole context.Context, r Request, subject, words string) Status {
+	within := s.within
+	if within == 0 {
+		within = deliverTimeout
+	}
+	ctx, cancel := context.WithTimeout(whole, within)
+	defer cancel()
 	raw, err := s.connect(ctx, r.Host, r.Port)
 	if err != nil {
 		return connectStatus(err)
@@ -99,10 +107,17 @@ func (s *sender) mail(ctx context.Context, r Request, subject, words string) Sta
 	if _, err := w.Write(message(r, subject, words, time.Now())); err != nil {
 		return connectStatus(err)
 	}
+	// The message ends here, and only its answer is waited for: longer.
+	if !stop() || raw.SetDeadline(time.Now().Add(answerTimeout)) != nil {
+		return Unreachable
+	}
+	defer context.AfterFunc(whole, func() { _ = raw.SetDeadline(time.Unix(1, 0)) })()
 	if err := w.Close(); err != nil {
 		return replyStatus(err, Refused)
 	}
-	_ = c.Quit()
+	if raw.SetDeadline(time.Now().Add(readTimeout)) == nil {
+		_ = c.Quit() // it is delivered, whatever the server says to this
+	}
 	if accepted < len(r.To) {
 		return SentToSome
 	}
@@ -135,19 +150,39 @@ func hasWord(list, word string) bool {
 	return false
 }
 
+// mailID names a mail by what it tells and whom. A server that took it, and
+// whose answer never came, gets it again: under the same name, by which mail
+// servers and programs know it for one mail. Events are named by the second
+// each kind began at; anything else by when the gateway asked for it.
+func (r Request) mailID() string {
+	h := sha256.New()
+	add := func(parts ...string) {
+		for _, part := range parts {
+			_, _ = fmt.Fprintf(h, "%d:%s,", len(part), part)
+		}
+	}
+	add(string(r.Message.About), r.Host, r.From)
+	add(r.To...)
+	if r.Message.About != AboutEvents {
+		add(strconv.FormatInt(r.Message.At, 10))
+	}
+	for _, e := range r.Message.Events {
+		add(e.Kind, strconv.Itoa(e.Count), strconv.FormatInt(e.Since, 10))
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
 // message is r as a mail: bare addresses, the subject encoded, one header
 // per line and the recipients folded, the text quoted-printable. Check has
 // refused every value that could end a line, so no setting adds a header.
 func message(r Request, subject, words string, now time.Time) []byte {
-	var id [16]byte
-	_, _ = rand.Read(id[:])
 	_, domain, _ := strings.Cut(r.From, "@")
 	var b bytes.Buffer
 	b.WriteString("From: " + r.From + "\r\n")
 	b.WriteString("To: " + strings.Join(r.To, ",\r\n ") + "\r\n")
 	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
 	b.WriteString("Date: " + now.Format(time.RFC1123Z) + "\r\n")
-	b.WriteString("Message-ID: <" + hex.EncodeToString(id[:]) + "@" + domain + ">\r\n")
+	b.WriteString("Message-ID: <" + r.mailID() + "@" + domain + ">\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
 	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")

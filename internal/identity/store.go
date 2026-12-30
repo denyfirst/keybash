@@ -53,7 +53,10 @@ type storeMeta struct {
 	// ActivityBreaks what was said of each part's chain (tellBreaks).
 	ActivityAged   int64          `json:",omitempty"`
 	ActivityBreaks []recordBreaks `json:",omitempty"`
-	MAC            []byte
+	// Running is from the gateway's start to its stop, so that a start tells
+	// whether the run before it was cut off (runs).
+	Running bool `json:",omitempty"`
+	MAC     []byte
 }
 
 // Store uses an exclusive, fsynced bbolt file. Only authenticated encrypted
@@ -235,6 +238,25 @@ func (s *Store) putMeta(tx *bolt.Tx, m storeMeta) error {
 	}
 	return tx.Bucket(metaBucket).Put(metaKey, data)
 }
+
+// runs records that the gateway starts or stops, with note, and keeps which of
+// the two it was. A start after a start says that the run before was cut off.
+func (s *Store) runs(on bool, note activityEntry, now time.Time) error {
+	return s.updateWhy(func(tx *bolt.Tx) error {
+		m, e := s.meta(tx)
+		if e != nil {
+			return e
+		}
+		if on && m.Running {
+			note.Detail = map[string]string{"after": "cut-off"}
+		}
+		m.Running = on
+		if e = s.putMeta(tx, m); e != nil {
+			return e
+		}
+		return s.appendActivity(tx, now, note)
+	})
+}
 func (s *Store) nameIndex(name string) []byte {
 	h := hmac.New(sha256.New, s.indexKey[:])
 	_, _ = h.Write([]byte(name))
@@ -329,13 +351,17 @@ func createStore(dir string, key []byte) (*Store, string, error) {
 		_ = r.Close()
 		return nil, "", errRefused
 	}
-	if f.Sync() != nil {
-		_ = f.Close()
-		_ = r.Close()
-		return nil, "", errRefused
+	// The folder too: a power cut could otherwise take the file, and the
+	// setup code printed for it, away again.
+	e = f.Sync()
+	if e == nil {
+		e = syncRoot(r)
 	}
 	_ = f.Close()
 	_ = r.Close()
+	if e != nil {
+		return nil, "", errRefused
+	}
 	instance, e := randomID()
 	if e != nil {
 		return nil, "", errRefused
@@ -609,6 +635,7 @@ func (s *Store) Close() error {
 	clear(s.recoveryKey[:])
 	clear(s.backupKey[:])
 	clear(s.browserKey[:])
+	clear(s.activityKey[:])
 	s.wrap = nil
 	if e != nil {
 		return errRefused

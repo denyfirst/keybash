@@ -304,8 +304,8 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		return e
 	case "key-import":
 		// The recovery code arrives on stdin, never in arguments or environment.
-		raw, e := io.ReadAll(io.LimitReader(input, 257))
-		if e != nil || len(raw) > 256 {
+		raw, e := typed(input, os.Stderr, 256, question{ask: "Recovery code (KB1-...). It is not shown as you type or paste it: ", hidden: true})
+		if e != nil {
 			return refused
 		}
 		defer clear(raw)
@@ -341,8 +341,13 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	case "account-add", "account-recover":
 		// Fixed two-line stdin protocol: exact username then exact password. No
 		// command-line/environment secrets and no duplicate/unknown JSON fields.
-		raw, e := io.ReadAll(io.LimitReader(input, 2049))
-		if e != nil || len(raw) > 2048 {
+		// On a terminal each is asked for, and the password is not shown.
+		raw, e := typed(input, os.Stderr, 2048, question{ask: "Username: "}, question{ask: "New password. It is not shown as you type it: ", hidden: true, again: true})
+		if errors.Is(e, errNotTheSame) {
+			_, _ = fmt.Fprintln(os.Stderr, "The two passwords are not the same. Nothing was changed.")
+			return errTold
+		}
+		if e != nil {
 			return refused
 		}
 		defer clear(raw)
@@ -414,6 +419,11 @@ func run(args []string, input io.Reader, output io.Writer) error {
 		listener, e := listen(reached.Listen, exposed, os.Stderr)
 		if e != nil {
 			return refused
+		}
+		// A disk that takes no entry keeps nobody out here: signing in, and
+		// every change, is refused then on its own.
+		if lab.Started() != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "keybash: the activity record could not take that Keybash started")
 		}
 		server := newServer(lab, certificate.Show, os.Stderr, time.Now)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -521,7 +531,10 @@ func reportUnavailable(output io.Writer, e error, targets []identity.RemoteTarge
 }
 
 // listen opens the TCP listener; an exposed one admits only its networks,
-// within the connection limits for a source, for the gate and for all. After a
+// within the connection limits for a source, for the gate and for all. One on
+// loopback admits this machine alone, whose connections all come from one
+// address, so they share the limit for all: a program here cannot take every
+// file the gateway may open. After a
 // power cut the machine may be up before its network is, and nothing would
 // start the gateway again, so it does not wait for its address.
 func listen(address string, exposed ingress.Exposed, messages io.Writer) (net.Listener, error) {
@@ -533,16 +546,22 @@ func listen(address string, exposed ingress.Exposed, messages io.Writer) (net.Li
 			_, _ = fmt.Fprintf(messages, "this machine has no address %s now; Keybash answers there once it does\n", host)
 		}
 	}
-	if e != nil || exposed.Sources == nil {
-		return listener, e
+	if e != nil {
+		return nil, e
 	}
-	wrapped, e := ingress.Wrap(listener, exposed.Sources, exposed.Gate, ingress.Limits{Source: ingress.PerSource, Gate: ingress.PerGate, All: ingress.Total})
+	sources, limits := exposed.Sources, ingress.Limits{Source: ingress.PerSource, Gate: ingress.PerGate, All: ingress.Total}
+	if sources == nil {
+		sources, limits = thisMachine, ingress.Limits{Source: ingress.Total, Gate: ingress.Total, All: ingress.Total}
+	}
+	wrapped, e := ingress.Wrap(listener, sources, exposed.Gate, limits)
 	if e != nil {
 		_ = listener.Close()
 		return nil, e
 	}
 	return wrapped, nil
 }
+
+var thisMachine = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
 
 // describeBuild is the line `keybash version` prints: a release's name with
 // its commit and date, a dry run named as one, or a build from source with

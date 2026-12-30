@@ -390,8 +390,13 @@ func TestWhatPeopleAreToldOfIt(t *testing.T) {
 	cert, key := issue(t, p256(t), nil)
 	f := put(t, cert, key)
 	state, _ := open(t, f, &clock{noon}, &bytes.Buffer{}).State()
-	if state.Host != "keybash.lan" || state.Issuer != "Example CA" || state.Self || !strings.HasPrefix(state.Print, "SHA256:") || len(state.Print) != 71 {
+	if state.Host != "keybash.lan" || state.Issuer != "Example CA" || state.Self || !state.Alone || !strings.HasPrefix(state.Print, "SHA256:") || len(state.Print) != 71 {
 		t.Fatalf("told %+v", state)
+	}
+	// With the one that signed it beside it, it is not alone.
+	above, _ := issue(t, p256(t), nil)
+	if state, _ := open(t, put(t, cert+above, key), &clock{noon}, &bytes.Buffer{}).State(); state.Alone {
+		t.Fatal("a certificate with another beside it is told as alone")
 	}
 	// A name is another's text: one line, within a bound, and only what prints.
 	for text, want := range map[string]string{
@@ -413,8 +418,11 @@ func TestWhatPeopleAreToldOfIt(t *testing.T) {
 		t.Fatal(e)
 	}
 	leaf, e := x509.ParseCertificate(der)
-	if e != nil || !show(held{leaf: leaf}, "keybash.lan").state.Self {
-		t.Fatal("a certificate signed by itself is not told as that")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if told := show(held{pair: &tls.Certificate{Certificate: [][]byte{der}}, leaf: leaf}, "keybash.lan").state; !told.Self || told.Alone {
+		t.Fatalf("a certificate signed by itself is told as %+v", told)
 	}
 }
 

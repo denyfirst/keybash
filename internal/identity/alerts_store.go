@@ -208,14 +208,15 @@ func (s *Store) alertConfigNow() (alertConfig, error) {
 	return c, e
 }
 
-// alertSettingsNow is the settings alone, for the gateway's memory. A record
-// that does not read reads as nothing set up.
-func (s *Store) alertSettingsNow() alertSettings {
+// alertSettingsNow is the settings alone, for the gateway's memory. With an
+// error none are given: the page says that they do not read, and not that
+// nothing was set up.
+func (s *Store) alertSettingsNow() (alertSettings, error) {
 	c, e := s.alertConfigNow()
 	if e != nil {
-		return alertSettings{}
+		return alertSettings{}, e
 	}
-	return c.settings
+	return c.settings, nil
 }
 
 // activityHead is the number of the newest Activity entry, zero for none.

@@ -2,6 +2,7 @@ package identity
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -297,9 +298,18 @@ func TestAStartSaysThatTheFileIsDamaged(t *testing.T) {
 		t.Fatal("close failed")
 	}
 	whole := databaseFile(t, dir)
-	for name, pages := range map[string][]int64{"both pages that name a state": {0, size}, "the free pages": {free}, "the first record": {first}} {
-		if name == "the free pages" && runtime.GOOS == "windows" {
-			continue // bbolt breaks with the file still mapped, and Windows cannot remove it then
+	// The page that names the last state has the higher number of its write. The
+	// state before that one, which bbolt then falls back to, is not whole since
+	// its pages were erased (ADR 0035).
+	newest := int64(0)
+	if at := int64(16 + 48); binary.LittleEndian.Uint64(whole[size+at:]) > binary.LittleEndian.Uint64(whole[at:]) {
+		newest = size
+	}
+	for name, pages := range map[string][]int64{"both pages that name a state": {0, size}, "the page that names the last state": {newest}, "the free pages": {free}, "the first record": {first}} {
+		if strings.HasPrefix(name, "the free") || strings.HasPrefix(name, "the page") {
+			if runtime.GOOS == "windows" {
+				continue // bbolt breaks with the file still mapped, and Windows cannot remove it then
+			}
 		}
 		data := bytes.Clone(whole)
 		for _, at := range pages {

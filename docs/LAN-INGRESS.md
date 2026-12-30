@@ -53,7 +53,14 @@ there (ADR 0038).
   networks before reading a byte. It admits at most 64 connections at once
   per source and 1024 in total; beyond that, it closes new connections. A
   source is an IPv4 address or an IPv6 /64. A named gate may hold 768, and then
-  each person behind it has at most 64 requests open at once.
+  each person behind it has at most 64 requests open at once. A listener on
+  loopback admits this machine alone, and 1024 connections in total.
+- **No body in pieces.** A request whose body comes in pieces
+  (`Transfer-Encoding: chunked`) is answered 411 and its connection closed. No
+  browser sends one to Keybash; a gate and a server that see its end in
+  different places could take one person's request for another's. A gate that
+  passes requests on so has to send their length instead, as gates do unless
+  they are told otherwise.
 - **Every request.** The lab checks the client address against the same
   networks and the `Host` header against the exact origin, so a different name
   for the same address (DNS rebinding) is refused. The existing TLS 1.3,
@@ -176,6 +183,7 @@ beside the gate, are counted by their own connection as before.
 `TestTheGatewayStartsOnlyWithACertificateForItsAddress`,
 `TestTheGatewayListensBeforeItsAddressIsThere`,
 `TestTheGatewayAnswersOnceItsAddressIsThere` and
-`TestExposedListenerAdmitsOnlyItsNetworks`. `TestBrowserPasskeys` and
+`TestExposedListenerAdmitsOnlyItsNetworks`, `TestAListenerOnLoopbackIsBoundedToo`,
+`TestABodyInPiecesIsRefused`. `TestBrowserPasskeys` and
 `TestBrowserFilesPage` open `https://keybash.test`, with no port, in a real
 browser, and `scripts/install-lab.sh` installs behind a gate and upgrades it.

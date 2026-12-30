@@ -201,9 +201,16 @@ const (
 )
 
 // trimmed starts the entry that says count entries left part, the newest of
-// them written at until; forRoom says it was to make room.
-func trimmed(m *storeMeta, part *activityPart, count int, until int64, forRoom bool, now time.Time) activityEntry {
-	e := activityEntry{Time: now.Unix(), Kind: "record-trimmed", Detail: map[string]string{"count": strconv.Itoa(count), "until": strconv.FormatInt(until, 10)}}
+// them written at until, and unread blocks nobody can count; forRoom says it
+// was to make room.
+func trimmed(m *storeMeta, part *activityPart, count, unread int, until int64, forRoom bool, now time.Time) activityEntry {
+	e := activityEntry{Time: now.Unix(), Kind: "record-trimmed", Detail: map[string]string{"count": strconv.Itoa(count)}}
+	if count > 0 {
+		e.Detail["until"] = strconv.FormatInt(until, 10)
+	}
+	if unread > 0 {
+		e.Detail["unread"] = strconv.Itoa(unread)
+	}
 	switch part {
 	case recordWork:
 		e.Detail["of"] = "work"

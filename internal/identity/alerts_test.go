@@ -698,6 +698,35 @@ func TestNoSenderNoAlerts(t *testing.T) {
 	}
 }
 
+// Settings that do not read are not shown as nothing set up: an administrator
+// would take it for a choice, while no alert goes out.
+func TestAlertSettingsThatDoNotReadAreShownAsThat(t *testing.T) {
+	f := adminFixture(t)
+	withSender(f, &fakeSender{})
+	f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+	shown := func(l *Lab) (v alertsView) {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.alertsViewLocked()
+	}
+	if v := shown(f.l); v.Unread || v.Failed || v.Telegram == nil {
+		t.Fatalf("settings that read are shown as %+v", v)
+	}
+	if f.store.update(func(tx *bolt.Tx) error {
+		return tx.Bucket(installationBucket).Put(alertsKey, []byte("not a sealed record"))
+	}) != nil {
+		t.Fatal("fixture write failed")
+	}
+	next, e := NewPersistent("https://127.0.0.1:8443", f.store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer next.Close()
+	if v := shown(next); !v.Unread || !v.Failed || v.Telegram != nil {
+		t.Fatalf("settings that do not read are shown as %+v", v)
+	}
+}
+
 // The three records are checked like every record: each must read, they
 // must agree, and none reads in another's place.
 func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
@@ -736,8 +765,8 @@ func TestTheAlertRecordsAreCheckedLikeEveryRecord(t *testing.T) {
 		if verify() == nil {
 			t.Errorf("%s verified", why)
 		}
-		if s := f.store.alertSettingsNow(); s.Telegram != nil || s.Mail != nil {
-			t.Errorf("%s read as set up", why)
+		if s, e := f.store.alertSettingsNow(); e == nil || s.Telegram != nil || s.Mail != nil {
+			t.Errorf("%s read as set up, or as nothing set up", why)
 		}
 	}
 	restore := func() { put(alertsKey, settings); put(alertSecretsKey, secrets); put(alertCursorKey, cursor) }

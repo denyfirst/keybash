@@ -171,6 +171,8 @@ type fakeMail struct {
 	// Replies a test sets in place of the usual.
 	greeting, authReply, senderReply, dataReply string
 	recipientReplies                            map[string]string
+	// thinks is how long it looks at a message before it says anything.
+	thinks time.Duration
 
 	mu          sync.Mutex
 	connections int
@@ -326,6 +328,7 @@ func (f *fakeMail) serve(conn net.Conn) {
 			f.mu.Lock()
 			f.data = string(data)
 			f.mu.Unlock()
+			time.Sleep(f.thinks)
 			if f.dataReply != "" {
 				reply(f.dataReply)
 			} else {

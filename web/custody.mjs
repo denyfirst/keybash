@@ -318,6 +318,7 @@ function errorMessage(error) {
   if (error.status === 'ask-alone') return 'Nobody but you could approve a request for this account, so it was not sent. Ask an administrator to name an approver.';
   if (error.status === 'ask-limit') return 'You have sent the most requests for now: eight may wait at once, and twenty go out in an hour. Withdraw one, or try later.';
   if (error.status === 'ask-gone') return 'You no longer need approval for this account, or an approved time runs already. Reload the page.';
+  if (error.status === 'answer-clock') return 'Not approved: the server’s clock stands before the time this was asked, so Keybash cannot tell until when the access would last. Set the server’s clock right, then approve it again.';
   if (error.status === 'answer-stale') return 'This request no longer applies: it was answered, withdrawn or expired, or the person or the account changed. The list shows it as it is now.';
   if (error.status === 'alert-telegram') return 'Telegram would not take that. The chat is its number (a group’s or a channel’s starts with -100) or a public channel’s @name, and the token is the whole line @BotFather gave.';
   if (error.status === 'alert-password') return 'The saved password is for another mail server, port or username, so it was not sent. Type the password for this one.';
@@ -2855,7 +2856,7 @@ const activityKinds = new Set(['first-admin', 'signed-in', 'sign-in-refused', 'c
   'password-reset', 'person-restarted', 'person-deleted', 'mode-chosen', 'mode-changed', 'server-added', 'server-renamed', 'server-picture', 'server-files', 'server-identity', 'server-address', 'server-removed', 'server-certificate-changed', 'server-certificate-ended',
   'account-added', 'account-person-added', 'account-person-removed', 'account-password', 'account-key-made', 'account-key-dropped', 'account-key-switched', 'account-kind-password',
   'account-key-used', 'account-removed', 'account-put-on', 'account-taken-off', 'account-proof-wrong', 'access-blocked', 'access-unblocked', 'access-until', 'access-expired', 'server-folder-made', 'server-folder-renamed', 'server-folder-removed', 'server-moved', 'session-started', 'session-ended', 'session-stopped', 'file-downloaded', 'file-uploaded', 'file-replaced', 'folder-made', 'renamed',
-  'file-deleted', 'folder-deleted', 'files-not-listed', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'record-trimmed', 'record-limit', 'record-broken',
+  'file-deleted', 'folder-deleted', 'files-not-listed', 'command', 'commands-not-shown', 'console-account-added', 'console-account-recovered', 'console-setup-code', 'restored', 'keybash-started', 'keybash-stopped', 'record-trimmed', 'record-limit', 'record-broken',
   'updates-daily', 'release-unverified', 'release-newer', 'web-certificate-taken', 'web-certificate-refused', 'web-certificate-ends', 'web-certificate-ended', 'web-certificate-undone', 'web-certificate-asked', 'web-certificate-dropped', 'web-certificate-replaced', 'backup-made', 'backup-failed', 'backup-downloaded', 'backups-changed', 'may-ask-added', 'may-ask-removed', 'approver-added', 'approver-removed',
   'approval-required', 'approval-lifted', 'approved-time-ended',
   'longest-changed', 'access-requested', 'request-withdrawn', 'request-approved', 'request-denied', 'request-expired', 'request-ended',
@@ -3036,9 +3037,17 @@ function sentence(e, oneServer = false) {
     case 'console-account-recovered': return ['On the server’s console, ', person, `’s password was replaced${(d.what ?? '').includes('phone') ? ' and their authenticator reset' : ''}${(d.what ?? '').includes('admin') ? ', and they were made an administrator' : ''}`];
     case 'console-setup-code': return ['On the server’s console, a new setup code was made'];
     case 'restored': return ['Keybash was restored from a backup'];
+    case 'keybash-started': return [`Keybash started${d.after ? '. It was cut off before, by a power cut or a crash: the sessions that were open then have no end in this record' : ''}`];
+    case 'keybash-stopped': {
+      const n = Number(d.sessions) || 0;
+      return [`Keybash was stopped, and with it every open session${n ? `. ${n === 1 ? 'One of them has' : `${n} of them have`} no end in this record` : ''}`];
+    }
     case 'record-trimmed': {
       const what = { work: 'older entries about files and command lines', refused: 'older refused sign-ins' }[d.of] ?? 'older entries';
-      return [`${d.count ?? 'Some'} ${what}, up to ${d.until ? dateText(new Date(Number(d.until) * 1000), true) : 'then'}, left the record: it keeps a year and about 90,000 entries${d.young ? '. That is less than 30 days ago: much was recorded since' : ''}`];
+      // Blocks that did not read, whose entries nobody can count.
+      const n = Number(d.unread) || 0, unread = n ? `. ${n === 1 ? 'A piece of it that does not read left' : `${n} pieces of it that do not read left`} too, with entries nobody can count` : '';
+      if (d.count === '0') return [`A piece of the record that does not read, with entries nobody can count, left it among ${what}: it keeps a year and about 90,000 entries`];
+      return [`${d.count ?? 'Some'} ${what}, up to ${d.until ? dateText(new Date(Number(d.until) * 1000), true) : 'then'}, left the record: it keeps a year and about 90,000 entries${d.young ? '. That is less than 30 days ago: much was recorded since' : ''}${unread}`];
     }
     case 'record-limit': return d.of === 'work' ? [who, ' filled their share of this record: what they do on servers is counted, not listed, until there is room again'] :
       [who, ' filled their share of this record: their changes and new sessions are refused until there is room again'];
@@ -3554,6 +3563,7 @@ bind('answer-form', async () => {
   if (note && !reasonOK(note)) { notice('A reason is 3 to 200 characters on one line, or none.'); return; }
   try { await request(`/api/requests/${at.id}/${at.approve ? 'approve' : 'deny'}`, 'POST', at.approve ? {} : { reason: note }); }
   catch (error) {
+    if (at.approve && error?.status === 422) throw Object.assign(new Error('clock'), { status: 'answer-clock' });
     if (![404, 409].includes(error?.status)) throw error;
     $('answer-dialog').close(); await loadRequests();
     throw Object.assign(new Error('stale'), { status: 'answer-stale' });
@@ -3614,7 +3624,7 @@ const secondsOK = value => Number.isSafeInteger(value) && Math.abs(value) < 1e12
 const certificateRequestOK = r => r === null || typeof r === 'object' && Object.hasOwn(certificateKinds, r.kind) && secondsOK(r.made) &&
   typeof r.text === 'string' && r.text.length <= 8192 && /^-----BEGIN CERTIFICATE REQUEST-----\n[A-Za-z0-9+/=\n]+\n-----END CERTIFICATE REQUEST-----\n$/.test(r.text);
 const certificateOK = d => typeof d === 'object' && d !== null && (d.available === false || d.available === true && typeof d.host === 'string' && d.host.length >= 1 && d.host.length <= 253 &&
-  typeof d.issuer === 'string' && d.issuer.length <= 260 && typeof d.self === 'boolean' && [d.from, d.until, d.now].every(secondsOK) && d.from < d.until &&
+  typeof d.issuer === 'string' && d.issuer.length <= 260 && typeof d.self === 'boolean' && typeof d.alone === 'boolean' && [d.from, d.until, d.now].every(secondsOK) && d.from < d.until &&
   /^SHA256:[0-9a-f]{64}$/.test(d.print) && certificateStates.includes(d.state) && (d.refused === '' || Object.hasOwn(certificateWhy, d.refused)) && (d.notice === '' || certificateNotices.includes(d.notice)) &&
   typeof d.page === 'boolean' && secondsOK(d.trying) && certificateRequestOK(d.request));
 function certificateWords(d) {
@@ -3645,6 +3655,7 @@ async function loadCertificate() {
   $('certificate-refused').hidden = !data.refused;
   $('certificate-refused').textContent = data.refused ? `The new files on the server were not taken: ${certificateWhy[data.refused]}. Keybash goes on with the certificate it has${data.page ? '' : ' until it restarts'}.` : '';
   $('certificate-issuer').textContent = data.self ? 'Itself: each device has to be told to trust it.' : data.issuer || 'An authority it does not name';
+  $('certificate-alone').hidden = !data.alone;
   $('certificate-print').textContent = data.print;
   $('certificate-source').textContent = data.page ? 'This page: an administrator put it in place.' : 'The files on its server, in /etc/keybash/tls.';
   const waits = data.request;
@@ -3748,7 +3759,7 @@ async function tryCertificate(seconds) {
   finally { clearInterval(ticking); }
   if (how === 'kept') {
     await loadCertificate();
-    show('kept', 'The new certificate is in place', `This browser took it, and open sessions go on. It ends on ${dayOf(certificateView.until)}. If your own organization signed it, open Keybash on another device too, to see that it knows the authority.`);
+    show('kept', 'The new certificate is in place', `This browser took it, and open sessions go on. It ends on ${dayOf(certificateView.until)}. ${certificateView.alone ? 'Only the certificate itself was given: if your authority sent more with it, such as a chain, put them in place together, or other devices may refuse Keybash.' : 'If your own organization signed it, open Keybash on another device too, to see that it knows the authority.'}`);
   } else if (how === 'undone') {
     await loadCertificate();
     show('undone', 'This browser did not take it', 'So the certificate from before is back, and nobody was locked out. Most often this device does not know the authority that signed the new one, or a certificate between the two was not given.');
@@ -4074,7 +4085,7 @@ let alertTimer = 0, alertView = null, alertTesting = null, alertsFailed = false;
 const alertChatOK = value => typeof value === 'string' && /^(-?[1-9][0-9]{0,19}|@[A-Za-z][A-Za-z0-9_]{4,31})$/.test(value);
 const alertTextOK = (value, limit) => typeof value === 'string' && value.length > 0 && value.length <= limit;
 function alertsOK(d) {
-  return typeof d === 'object' && d !== null && typeof d.available === 'boolean' && typeof d.testing === 'boolean' && typeof d.failed === 'boolean' &&
+  return typeof d === 'object' && d !== null && typeof d.available === 'boolean' && typeof d.unread === 'boolean' && typeof d.testing === 'boolean' && typeof d.failed === 'boolean' &&
     (d.telegram === null || typeof d.telegram === 'object' && alertChatOK(d.telegram.chat)) &&
     (d.mail === null || typeof d.mail === 'object' && alertTextOK(d.mail.server, 253) && [465, 587].includes(d.mail.port) && alertTextOK(d.mail.username, 256) &&
       alertTextOK(d.mail.from, 254) && Array.isArray(d.mail.to) && d.mail.to.length >= 1 && d.mail.to.length <= 10 && d.mail.to.every(to => alertTextOK(to, 254))) &&
@@ -4098,7 +4109,7 @@ function sendRow(send) {
 // A channel's card: its mark, where alerts go, and what can be done.
 function showChannel(d, channel) {
   const set = d[channel], failing = d.failing.includes(channel), last = d.sends.find(s => s.channel === channel);
-  const [state, pill] = !set ? ['unknown', 'Off'] : failing ? ['warn', 'Last send failed'] : ['current', 'On'];
+  const [state, pill] = d.unread ? ['warn', 'Not read'] : !set ? ['unknown', 'Off'] : failing ? ['warn', 'Last send failed'] : ['current', 'On'];
   $(`${channel}-pill`).dataset.state = state; $(`${channel}-pill`).textContent = pill;
   let words = channel === 'telegram' ? 'Alerts can go to a chat, a group or a channel, through a bot you make.' : 'Alerts can go to one to ten addresses, through a mail server you name.';
   if (set) words = channel === 'telegram' ? `Alerts go to the chat ${set.chat}.` : `Alerts go to ${set.to.join(', ')}, from ${set.from}, through ${set.server} on port ${set.port}.`;
@@ -4111,12 +4122,12 @@ function showChannel(d, channel) {
   const waiting = d.testing || d.wait > 0;
   $(`${channel}-test`).setAttribute('aria-disabled', String(waiting));
   $(`${channel}-test-label`).textContent = d.testing && alertTesting?.channel === channel ? 'Sending…' : d.wait > 0 && !d.testing ? `Test again in ${d.wait > 60 ? waitWords(d.wait) : `${d.wait} s`}` : 'Send a test';
-  for (const id of [`${channel}-set`, `${channel}-off`]) $(id).setAttribute('aria-disabled', String(!d.available));
+  for (const id of [`${channel}-set`, `${channel}-off`]) $(id).setAttribute('aria-disabled', String(!d.available || d.unread));
 }
 function showAlerts(d) {
-  $('alerts-unavailable').hidden = d.available;
+  $('alerts-unavailable').hidden = d.available; $('alerts-unread').hidden = !d.unread;
   showChannel(d, 'telegram'); showChannel(d, 'mail');
-  for (const group of alertGroupWords) { $(`group-${group}`).checked = d.groups[group]; $(`group-${group}`).disabled = !d.available; }
+  for (const group of alertGroupWords) { $(`group-${group}`).checked = d.groups[group]; $(`group-${group}`).disabled = !d.available || d.unread; }
   // Just me (ADR 0021) has nobody to ask for access.
   $('group-requests-row').hidden = personal();
   $('alert-sends').replaceChildren(...d.sends.map(sendRow));

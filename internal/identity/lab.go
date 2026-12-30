@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -130,6 +131,11 @@ type Lab struct {
 	// Keybash's own certificate (ADR 0037); see WebCertificate.
 	certificate webCertificateState
 	background  sync.WaitGroup
+	// Sessions whose start is recorded and whose end is not yet, and what a
+	// stop waits on for the last of them; see Close. running: see Started.
+	recorded int
+	ended    chan struct{}
+	running  bool
 	// Where a refused desktop's line goes; see Journal. nil: nowhere.
 	journal   io.Writer
 	journalMu sync.Mutex
@@ -279,18 +285,69 @@ func (l *Lab) everySecondLocked() {
 
 func (l *Lab) Close() error {
 	l.mu.Lock()
-	if !l.closed {
+	first, wait := !l.closed, (chan struct{})(nil)
+	if first {
 		l.closed = true
 		close(l.stop)
 		for id := range l.sessions {
 			l.endLocked(id, nil) // the gateway is stopping: no reason to give
 		}
 		l.flushRefusalsLocked(true)
+		if l.recorded > 0 {
+			l.ended = make(chan struct{})
+			wait = l.ended
+		}
 	}
 	l.mu.Unlock()
+	if wait != nil {
+		// Every terminal, desktop and Files session writes its own end, before
+		// the store closes under it.
+		limit := time.NewTimer(endsWithin)
+		select {
+		case <-wait:
+		case <-limit.C:
+		}
+		limit.Stop()
+	}
 	<-l.done
 	l.background.Wait()
+	if first {
+		l.stopped()
+	}
 	return nil
+}
+
+// endsWithin is how long a stop waits for the ends of the open sessions; the
+// gateway's unit gives a stop ten seconds in all.
+const endsWithin = 4 * time.Second
+
+// Started records that Keybash runs from now on, and Close that it stopped.
+// The program says it once it is about to serve people.
+func (l *Lab) Started() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.store == nil || l.closed || l.running {
+		return errRefused
+	}
+	now := l.now()
+	e := l.store.runs(true, activityEntry{Time: now.Unix(), Kind: "keybash-started"}, now)
+	l.running = e == nil
+	return e
+}
+
+func (l *Lab) stopped() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.running {
+		return
+	}
+	l.running = false
+	now := l.now()
+	note := activityEntry{Time: now.Unix(), Kind: "keybash-stopped"}
+	if l.recorded > 0 {
+		note.Detail = map[string]string{"sessions": strconv.Itoa(l.recorded)}
+	}
+	_ = l.store.runs(false, note, now)
 }
 
 func (l *Lab) forgetLocked(id [32]byte) { l.endLocked(id, terminalweb.ReasonSignedOut) }

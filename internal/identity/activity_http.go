@@ -23,7 +23,7 @@ var activityGroups = map[string][]string{
 	"sessions":    {"session-started", "session-ended", "session-stopped"},
 	"commands":    {"command", "commands-not-shown"},
 	"files":       {"file-downloaded", "file-uploaded", "file-replaced", "folder-made", "renamed", "file-deleted", "folder-deleted", "files-not-listed"},
-	"console":     {"console-account-added", "console-account-recovered", "console-setup-code", "console-two-admins-off", "restored", "record-trimmed", "record-limit", "record-broken"},
+	"console":     {"console-account-added", "console-account-recovered", "console-setup-code", "console-two-admins-off", "restored", "keybash-started", "keybash-stopped", "record-trimmed", "record-limit", "record-broken"},
 	"updates":     {"updates-daily", "release-unverified", "release-newer"},
 	"certificate": {"web-certificate-taken", "web-certificate-refused", "web-certificate-ends", "web-certificate-ended", "web-certificate-undone", "web-certificate-asked", "web-certificate-dropped", "web-certificate-replaced"},
 	"backups":     {"backup-made", "backup-failed", "backup-downloaded", "backups-changed"},

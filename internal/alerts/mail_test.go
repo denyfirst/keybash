@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const mailHost = "smtp.example.test"
@@ -129,6 +130,30 @@ func TestMailSaysHowItFailed(t *testing.T) {
 		if !c.want.Delivered() && c.want != Refused && c.want != Busy && data != "" {
 			t.Errorf("%s: the message went anyway", name)
 		}
+	}
+}
+
+// A mail server may look at a message for longer than the whole way there may
+// take. Its answer is waited for, since it delivers the message either way; a
+// stop of the sender ends the wait.
+func TestALateAnswerIsWaitedFor(t *testing.T) {
+	ca := newAuthority(t)
+	fake := newFakeMail(t, ca.issue(t, mailHost), false, func(f *fakeMail) { f.thinks = 1200 * time.Millisecond })
+	s := mailTo(fake, 587).sender(ca.roots)
+	s.within = time.Second
+	if got := s.deliver(context.Background(), mailRequest()); got != Sent {
+		t.Errorf("a server that answers late: %c", got)
+	}
+	slow := newFakeMail(t, ca.issue(t, mailHost), false, func(f *fakeMail) { f.thinks = 5 * time.Second })
+	s = mailTo(slow, 587).sender(ca.roots)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	began := time.Now()
+	if got := s.deliver(ctx, mailRequest()); got != Unreachable {
+		t.Errorf("a server that does not answer: %c", got)
+	}
+	if took := time.Since(began); took > 4*time.Second {
+		t.Errorf("a stop was waited out for %s", took)
 	}
 }
 

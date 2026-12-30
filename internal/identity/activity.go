@@ -193,11 +193,17 @@ var activityKinds = map[string][]string{
 	"console-setup-code":        nil,
 	"console-two-admins-off":    nil, // the host turned Two administrators off (an earlier version)
 	"restored":                  nil,
+	// Keybash itself started, "after" says that the run before was cut off, so
+	// what was open then has no end here; and it was stopped, with how many
+	// sessions had not ended by then, if any.
+	"keybash-started": {"after"},
+	"keybash-stopped": {"sessions"},
 	// Old entries left a part of the record ("of": work or refused, else the
-	// main one), "young" when that was too soon; and a person whose entries
-	// took all the room one person has ("of": work or changes). And a part whose
-	// chain does not hold ("of" as for the first), "from" which number on.
-	"record-trimmed": {"count", "until", "of", "young"},
+	// main one), "young" when that was too soon, "unread" how many blocks of
+	// them did not read; and a person whose entries took all the room one
+	// person has ("of": work or changes). And a part whose chain does not hold
+	// ("of" as for the first), "from" which number on.
+	"record-trimmed": {"count", "until", "of", "young", "unread"},
 	"record-limit":   {"of"},
 	"record-broken":  {"from", "of"},
 	// The update check (ADR 0013): the daily check turned on or off, a
@@ -551,7 +557,7 @@ func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time, old
 	if b == nil {
 		return false, nil
 	}
-	removed, until, forRoom := 0, int64(0), false
+	removed, unread, until, forRoom := 0, 0, int64(0), false
 	blocks, before := uint64(0), uint64(0) // how many there are, once counted, and the first one taken out
 	for {
 		first, e := s.edge(b, false)
@@ -579,7 +585,8 @@ func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time, old
 		}
 		// An oldest block that does not read stays while the part has room,
 		// and leaves when it is over its size, so the part never grows past
-		// it; the check shows the break either way.
+		// it. Once the block after it has left too, the chain is whole again,
+		// so the entry below says that it was there.
 		over := blocks > part.blocks
 		if !over && !tooOld {
 			break
@@ -596,6 +603,8 @@ func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time, old
 				return false, e
 			}
 			removed, until, forRoom = removed+len(block.Entries), newest.Time, forRoom || over
+		} else {
+			unread++
 		}
 		if !over {
 			old, aged = old-1, true
@@ -605,7 +614,7 @@ func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time, old
 		}
 		blocks, before = blocks-1, first
 	}
-	if removed == 0 {
+	if removed == 0 && unread == 0 {
 		return aged, nil
 	}
 	m, e := s.meta(tx)
@@ -614,7 +623,7 @@ func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time, old
 	}
 	// The entry stays in the part it is about: a flood there writes nothing
 	// into another.
-	note := trimmed(&m, part, removed, until, forRoom, now)
+	note := trimmed(&m, part, removed, unread, until, forRoom, now)
 	if e = s.putMeta(tx, m); e != nil {
 		return false, e
 	}
