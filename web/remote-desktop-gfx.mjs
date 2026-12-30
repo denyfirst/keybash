@@ -31,6 +31,10 @@ export const limits = Object.freeze({
   // What waits to be drawn: H.264 pictures, and bytes, with commandBytes for
   // each command. The session waits past bytes; past these the desktop ends.
   pictures: 32, held: 256 * 1024 * 1024, commandBytes: 64,
+  // From here on the session waits for the drawing itself, so that an
+  // ordinary Windows never comes to those: for so long, and then the desktop
+  // ends.
+  picturesFar: 20, heldFar: 128 * 1024 * 1024, stuckMs: 20000,
   // Changed rectangles kept one by one; past these, the box around them all.
   rects: 48,
   // The longest the page draws before it looks at its keys and buttons.
@@ -109,7 +113,7 @@ export function createRenderer() {
   // queue holds the batches not drawn yet, in order, each with its own place.
   const surfaces = new Map(), cache = new Map(), decoders = new Map(), retired = new Set(), queue = [];
   let output = null, octx = null, pumping = false, framesQueued = 0, picturesQueued = 0, held = 0, waiters = [], closed = false;
-  const stats = { codec: '', frames: 0, decoded: 0, skipped: 0, errors: 0, stalls: 0, notes: 0 };
+  const stats = { codec: '', frames: 0, decoded: 0, skipped: 0, errors: 0, stalls: 0, notes: 0, stuck: false };
 
   // Ends a decoder; the pictures it still owes are drawn by nobody.
   function shut(d) {
@@ -509,8 +513,15 @@ export function createRenderer() {
       void pump();
       // Behind: the session waits. Windows sends only so many frames that were
       // not answered, so it slows down; one that goes on sending meets the
-      // limits above. A decoder holding a picture back must not stop the
-      // desktop, hence the time limit.
+      // limits above. A decoder may hold a picture or two back until the next
+      // comes, hence the time limit. One that stands still, as while a graphics
+      // driver starts again, is waited for: Windows then sends nothing either.
+      if (picturesQueued >= limits.picturesFar || held > limits.heldFar) {
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { stats.stuck = true; reject(new Error('nothing was drawn')); }, limits.stuckMs);
+          waiters.push(() => { clearTimeout(timer); resolve(); });
+        });
+      }
       if (framesQueued > limits.framesAhead || held > limits.bytes) {
         return new Promise(resolve => {
           const timer = setTimeout(() => { stats.stalls++; resolve(); }, limits.waitMs);

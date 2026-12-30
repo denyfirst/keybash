@@ -173,6 +173,12 @@ export function progressive(id, w, h) {
   const data = cat(block(0xccc0, cat(u32(0xcaccacca), u16(0x100))), block(0xccc3, [0, 64, 0, 0]), block(0xccc1, cat(u32(0), u16(1))), block(0xccc4, region), block(0xccc2, []));
   return command(0x02, cat(u16(id), u16(9), u32(1), [0x20], u32(data.length), data));
 }
+// A picture in H.264 (AVC420) for a whole surface: the parameters and the head
+// of a slice, enough for the page, and nothing a decoder could draw.
+export function video(id, w, h) {
+  const data = cat(u32(1), u16(0), u16(0), u16(w), u16(h), [22, 100], [0, 0, 0, 1, 0x67, 0x64, 0, 0x28, 0, 0, 0, 1, 0x68, 0xee, 0, 0, 0, 1, 0x65, 0x88]);
+  return command(0x01, cat(u16(id), u16(0x0b), [0x20], u16(0), u16(0), u16(w), u16(h), u32(data.length), data));
+}
 
 // ---- how the pipeline's messages are packed (ZGFX, MS-RDPEGFX 3.1.9.1) ----
 export const plain = message => cat([0xe0, 0x04], message);

@@ -65,6 +65,73 @@ func TestTheBridgeTellsSilenceToAQuietProxy(t *testing.T) {
 	}
 }
 
+// A browser on a slow line takes long for what the server sent last. The proxy
+// is still told an end, after all of that, however much it sends meanwhile, and
+// wherever the bridge holds the rest: with the proxy's side, or not read yet.
+func TestAnEndReachesAProxyThatIsFarBehind(t *testing.T) {
+	for name, room := range map[string]int{"passed on": 1 << 20, "not read yet": 4096} {
+		t.Run(name, func(t *testing.T) {
+			proxy, local := bridgePair(t)
+			target, far := bridgePair(t)
+			if proxy.SetReadBuffer(4096) != nil || local.SetWriteBuffer(room) != nil || target.SetReadBuffer(1<<20) != nil {
+				t.Fatal("no buffers")
+			}
+			done := make(chan struct{})
+			go func() { relayRDP(local, target); close(done) }()
+			// The bridge has the first half in hand when the second comes.
+			words := make([]byte, 192*1024)
+			_ = far.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			for _, half := range [][]byte{words[:96*1024], words[96*1024:]} {
+				if _, err := far.Write(half); err != nil {
+					t.Fatal("no last words", err)
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+			_ = far.Close()
+			for start := time.Now(); time.Since(start) < bridgeDrain+time.Second/2; time.Sleep(50 * time.Millisecond) {
+				if _, err := proxy.Write([]byte("a key")); err != nil {
+					t.Fatalf("the proxy writes: %v", err)
+				}
+			}
+			_ = proxy.SetReadDeadline(time.Now().Add(10 * time.Second))
+			if n, err := io.Copy(io.Discard, proxy); n != int64(len(words)) || err != nil {
+				t.Fatalf("the proxy reads %d of %d bytes, %v", n, len(words), err)
+			}
+			_ = proxy.Close()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the bridge goes on")
+			}
+		})
+	}
+}
+
+// A proxy that is gone ends the bridge at once, also when the server is quiet.
+func TestTheBridgeEndsWithABrokenProxy(t *testing.T) {
+	proxy, local := bridgePair(t)
+	target, far := bridgePair(t)
+	done := make(chan struct{})
+	go func() { relayRDP(local, target); close(done) }()
+	if _, err := proxy.Write([]byte("a key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(far, make([]byte, 5)); err != nil {
+		t.Fatal(err)
+	}
+	_ = proxy.SetLinger(0)
+	_ = proxy.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the bridge goes on")
+	}
+	_ = far.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, err := far.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatalf("the server reads %d, %v", n, err)
+	}
+}
+
 func bridgePair(t *testing.T) (near, far *net.TCPConn) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")

@@ -75,6 +75,7 @@ Object.defineProperty(globalThis, '__keybashGfx', {
 
 const connectionLost = 'The connection to the desktop was lost.';
 const stoppedAnswering = 'The desktop stopped answering, so it was closed.';
+const drewNothing = 'This browser stopped drawing the desktop, so it was closed. Open it again.';
 let session = null, live = false, stopped = false, retired = false, userEnded = false, pictureTimer = 0;
 let scale = 1, screen = 'fit', lastAsked = '', sizeTimer = 0;
 // The zoom, 100% to 200%, from the bar's − and +: Fit asks Windows for the
@@ -597,7 +598,7 @@ async function begin() {
   // never arrive.
   session.run().then(
     () => void finish(endingMessage('remote-ended'), 'remote-ended'),
-    () => void finish(connectionLost)
+    () => void finish(renderer.stats.stuck ? drewNothing : connectionLost)
   );
 }
 
