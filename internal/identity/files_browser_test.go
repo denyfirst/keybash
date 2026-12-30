@@ -105,6 +105,16 @@ func newMemoryFolder() *memoryFolder {
 		"/srv/deploy/notes.txt":       {data: []byte("synthetic notes\n"), time: now},
 		"/srv/deploy/invoice‮txt.exe": {data: []byte("MZ"), time: now},
 		"/srv/deploy/\xff\xfe":        {data: []byte("?"), time: now},
+		// Names that say less than they are.
+		"/srv/deploy/names":                                                    {dir: true, time: now},
+		"/srv/deploy/names/in\u00advoice.pdf":                                  {data: []byte("a"), time: now},
+		"/srv/deploy/names/invoice.pdf":                                        {data: []byte("b"), time: now},
+		"/srv/deploy/names/a\u3164b\U000E0041.txt":                             {data: []byte("c"), time: now},
+		"/srv/deploy/names/end\u200b.txt":                                      {data: []byte("d"), time: now},
+		"/srv/deploy/names/two  spaces.txt":                                    {data: []byte("e"), time: now},
+		"/srv/deploy/names/" + strings.Repeat("Long report ", 14) + ".pdf.exe": {data: []byte("f"), time: now},
+		"/srv/deploy/names/" + strings.Repeat("long-folder-", 14) + "-end":     {dir: true, time: now},
+		"/srv/deploy/names/" + strings.Repeat("long-link-", 14) + "-tail":      {link: true, time: now},
 	}}
 }
 

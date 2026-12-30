@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
+	"github.com/denyfirst/keybash/internal/unseen"
 )
 
 // Files moves files between the browser and a server's account over SFTP
@@ -175,26 +176,12 @@ func ValidFilePath(p string) bool {
 }
 
 // ValidFileName is a name a person may give a new folder or file here. It
-// refuses control and direction characters, which a person never means to
-// type and which can make one name look like another.
+// refuses hidden characters, which can make one name look like another.
 func ValidFileName(name string) bool {
 	if name == "" || name == "." || name == ".." || len(name) > MaxFileName || !utf8.ValidString(name) || strings.ContainsRune(name, '/') {
 		return false
 	}
-	for _, r := range name {
-		if HiddenRune(r) {
-			return false
-		}
-	}
-	return true
-}
-
-// HiddenRune is a control or direction character: the same list the page
-// shows as visible marks (web/files.mjs).
-func HiddenRune(r rune) bool {
-	return r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == 0x061c || r == 0x180e ||
-		(r >= 0x200b && r <= 0x200f) || (r >= 0x202a && r <= 0x202e) ||
-		(r >= 0x2060 && r <= 0x2064) || (r >= 0x2066 && r <= 0x2069) || r == 0xfeff
+	return !unseen.In(name)
 }
 
 type fileMessage struct {

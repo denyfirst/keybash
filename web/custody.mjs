@@ -4,6 +4,7 @@ import { whenAway } from '/away.mjs';
 import { comeBack, sortGiven } from '/certificate.mjs';
 import { dateText, momentText, utcDateText } from '/session-ends.mjs';
 import { pageKey, pageKeyMissing } from '/page-key.mjs';
+import { hasUnseen, replaceUnseen, withMarks } from '/unseen.mjs';
 const $ = id => document.getElementById(id);
 let csrf = '', busy = false, pendingDelete = null, remoteEnabled = false, setupRequired = false, role = 'user', pendingPerson = null, pendingServer = null, scanned = null, self = '', myName = '';
 // Who this Keybash is for (ADR 0021), told to administrators only: 'ask'
@@ -547,9 +548,11 @@ const requestTimes = [900, 3600, 14400, 28800, 86400, 604800];
 const timeWords = { 900: '15 minutes', 3600: '1 hour', 14400: '4 hours', 28800: '8 hours', 86400: '1 day', 604800: '7 days' };
 // A reason as the gateway takes it: one line of 3 to 200 characters, no
 // space at either end, and no control or invisible formatting character.
-const reasonOK = text => typeof text === 'string' && text.trim() === text && [...text].length >= 3 && [...text].length <= 200 && !/[\p{Cc}\p{Cf}\uFFFD]/u.test(text);
+const reasonOK = text => typeof text === 'string' && text.trim() === text && [...text].length >= 3 && [...text].length <= 200 && !hasUnseen(text) && !text.includes('\uFFFD');
 // One line, as typed: runs of spaces become one.
-const oneLine = text => text.trim().replace(/\s+/g, ' ');
+// Without what draws nothing, such as the mark a phone puts after some of its
+// pictures: the server takes none of those in a name or a reason.
+const oneLine = text => replaceUnseen(text.replace(/\s+/g, ' '), '').replace(/ +/g, ' ').trim();
 // A card of an account the person needs approval for, outside an approved
 // time: what their requests say of it, and nothing it would open.
 const askOK = x => x.ask === undefined ? ['request', 'longest', 'reaches', 'denied', 'alone'].every(key => x[key] === undefined) :
@@ -1170,7 +1173,7 @@ $('new-folder')?.addEventListener('click', () => openFolder());
 $('folder-cancel')?.addEventListener('click', () => $('folder-dialog').close());
 $('folder-dialog')?.addEventListener('close', () => { folderEdit = null; });
 bind('folder-form', async () => {
-  const name = $('folder-name').value.trim(), editing = folderEdit;
+  const name = oneLine($('folder-name').value), editing = folderEdit;
   if (!name) return;
   try {
     if (editing) await request(`/api/servers/folders/${editing.id}`, 'POST', { name });
@@ -2392,7 +2395,7 @@ for (const id of ['server-address', 'server-port']) $(id)?.addEventListener('inp
 $('server-cancel')?.addEventListener('click', () => $('server-dialog').close());
 $('server-dialog')?.addEventListener('close', () => serverStep(false));
 bind('server-form', async () => {
-  const name = $('server-name').value.trim(), address = $('server-address').value.trim().toLowerCase(), port = $('server-port').value.trim(), protocol = serverProtocol, rdp = protocol === 'rdp';
+  const name = oneLine($('server-name').value), address = $('server-address').value.trim().toLowerCase(), port = $('server-port').value.trim(), protocol = serverProtocol, rdp = protocol === 'rdp';
   if (!scanned || scanned.address !== address || scanned.port !== port) {
     let data;
     try { data = await request('/api/servers/scan', 'POST', { protocol, address, port }); }
@@ -2446,7 +2449,7 @@ $('edit-dialog')?.addEventListener('close', () => { pendingServer = null; editSt
 for (const id of ['edit-address', 'edit-port']) $(id)?.addEventListener('input', () => { if (scanned) { notice(''); editStep(); } else editWords(); });
 $('edit-verify')?.addEventListener('change', () => { notice(''); editWords(); if ($('edit-verify').checked) $('edit-answer').focus(); });
 bind('edit-form', async () => {
-  const server = pendingServer, name = $('edit-name').value.trim();
+  const server = pendingServer, name = oneLine($('edit-name').value);
   if (!server) return;
   const rdp = server.protocol === 'rdp', address = $('edit-address').value.trim().toLowerCase(), port = $('edit-port').value.trim();
   let moved = '', changed = false;
@@ -3139,26 +3142,12 @@ function dayTitle(date) {
   return activityDay.format(date);
 }
 const activityState = { more: '', lastDay: '', loaded: false };
-// A control or direction character in a path is shown as a visible mark, as
-// on the Files page, so that one path cannot read as another.
-function hiddenPoint(point) {
-  return point < 0x20 || (point >= 0x7f && point <= 0x9f) || point === 0x061c || point === 0x180e ||
-    (point >= 0x200b && point <= 0x200f) || (point >= 0x202a && point <= 0x202e) ||
-    (point >= 0x2060 && point <= 0x2064) || (point >= 0x2066 && point <= 0x2069) || point === 0xfeff;
-}
+// A hidden character in a path is shown as a visible mark, as on the Files
+// page, so that one path cannot read as another.
 function codeWithMarks(text, lines = false) {
   // Several pasted lines read best as a block of their own.
   const code = make('code', !lines ? '' : text.includes('\n') ? 'activity-lines activity-block' : 'activity-lines');
-  let run = '';
-  for (const char of text) {
-    const point = char.codePointAt(0);
-    if (!hiddenPoint(point) || lines && char === '\n') { run += char; continue; }
-    if (run) { code.append(run); run = ''; }
-    const mark = make('span', 'ctl', `U+${point.toString(16).toUpperCase().padStart(4, '0')}`);
-    mark.title = 'A hidden character';
-    code.append(mark);
-  }
-  if (run) code.append(run);
+  code.append(withMarks(text, 'A hidden character', lines ? '\n' : ''));
   return code;
 }
 function activityRow(e, oneServer = false) {
@@ -4591,7 +4580,7 @@ click('regenerate-recovery', async () => { showCodes(await request('/api/mfa/rec
 // password manager syncs it, when it was added and when last used. Under an
 // address the card says why there are none.
 const passkeyMost = 10;
-const passkeyNameOK = name => name.length > 0 && [...name].length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(name);
+const passkeyNameOK = name => name.length > 0 && [...name].length <= 40 && !hasUnseen(name);
 const passkeyOK = p => passkeyValueOK(p?.id, 1023) && typeof p.name === 'string' && passkeyNameOK(p.name) && typeof p.synced === 'boolean' && Number.isSafeInteger(p.added) && p.added > 0 && (p.used === undefined || Number.isSafeInteger(p.used) && p.used > 0);
 const addedWords = seconds => dateText(new Date(seconds * 1000), true);
 function passkeyRow(p) {
@@ -4671,7 +4660,7 @@ $('passkey-add')?.addEventListener('click', () => {
 });
 $('passkey-cancel')?.addEventListener('click', () => $('passkey-dialog').close());
 bind('passkey-form', async () => {
-  const name = $('passkey-name').value.trim();
+  const name = oneLine($('passkey-name').value);
   if (!passkeyNameOK(name)) throw Object.assign(new Error('name'), { status: 'passkey-named' });
   let options;
   try { options = await request('/api/passkeys/options', 'POST', {}); }

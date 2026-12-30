@@ -11,13 +11,13 @@ import (
 	"io"
 	"net/netip"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/denyfirst/keybash/internal/identity"
 	"github.com/denyfirst/keybash/internal/rdplab"
 	"github.com/denyfirst/keybash/internal/sessionlimits"
 	"github.com/denyfirst/keybash/internal/targetguard"
+	"github.com/denyfirst/keybash/internal/unseen"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -226,15 +226,7 @@ func parseTarget(raw []byte, protected []netip.Prefix) (identity.RemoteTarget, e
 }
 
 func validName(name string) bool {
-	if len(name) == 0 || len(name) > 160 || strings.TrimSpace(name) != name {
-		return false
-	}
-	for _, r := range name {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return false
-		}
-	}
-	return true
+	return name != "" && len(name) <= 160 && strings.TrimSpace(name) == name && !unseen.In(name)
 }
 
 func text(raw []byte) (string, error) {

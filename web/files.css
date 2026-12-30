@@ -1,7 +1,7 @@
 /*
   The Files page: one folder of a server at a time, in the workspace's light
   and dark. Remote names are untrusted, so the page writes them as text and
-  shows a control or direction character as a visible mark (files.mjs).
+  shows a hidden character as a visible mark (files.mjs).
   Tiles and icons are flat lines, like everywhere else (web/assets_test.go).
 */
 
@@ -291,8 +291,12 @@ th.col-size, td.col-size { text-align: right; }
 .name-cell { display: flex; align-items: center; gap: 0.7rem; min-width: 0; }
 .row-glyph { flex: none; width: 1.3rem; height: 1.3rem; fill: none; stroke: var(--ink-faint); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .row-glyph.glyph-folder { stroke: var(--tool); fill: color-mix(in srgb, var(--tool) 14%, transparent); transition: fill 0.15s; }
-.name-text { min-width: 0; }
-.name-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 500; }
+.name-text { flex: 1; min-width: 0; container-type: inline-size; }
+.name-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--ink); font-weight: 500; }
+/* A long name is cut before its end, which keeps the room it needs; a link's
+   mark needs some too (files.mjs, rowName). */
+.name-start { display: inline-block; max-width: calc(100cqw - 10ch); overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.name-start:has(~ .link-mark) { max-width: calc(100cqw - 10ch - 3.2rem); }
 .name-meta { display: none; font-size: 0.78rem; color: var(--ink-faint); }
 button.name-open {
   display: block;
@@ -309,7 +313,7 @@ button.name-open {
   text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 /* A folder's name reads as a link: it turns the link colour, underlined,
    and never lifts or steps like a button. */
@@ -327,7 +331,7 @@ button.name-open:active:not(:disabled) { transform: none; }
   vertical-align: 0.1em;
 }
 .name-unreadable { font-style: italic; color: var(--ink-faint); }
-/* A control or direction character in a remote name, shown for what it is. */
+/* A hidden character in a remote name, shown for what it is. */
 .ctl {
   display: inline-block;
   margin: 0 0.1rem;
@@ -433,7 +437,7 @@ a.files-back:hover { background: var(--paper-sunk); border-color: var(--ink-fain
   padding: 0.5rem 0.5rem 0.55rem 1rem;
 }
 .transfer .row-glyph { width: 1.15rem; height: 1.15rem; stroke: var(--tool); }
-.transfer-name { margin: 0; overflow: hidden; font-size: 0.88rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.transfer-name { margin: 0; overflow: hidden; container-type: inline-size; font-size: 0.88rem; font-weight: 500; text-overflow: ellipsis; white-space: pre; }
 .transfer-detail { grid-column: 2; margin: 0; font-size: 0.76rem; color: var(--ink-faint); }
 .transfer .icon-button { grid-row: 1 / span 2; grid-column: 3; width: 1.9rem; height: 1.9rem; }
 .transfer progress {
