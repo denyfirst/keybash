@@ -1,0 +1,53 @@
+[Unit]
+Description=Keybash alert sender: sends one alert by e-mail or Telegram for the gateway
+Requires=keybash-alerts.socket
+After=keybash-alerts.socket
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/keybash/keybash send-alert --origin=https://keybash.lan
+Slice=keybash.slice
+DynamicUser=yes
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateUsers=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=168.63.129.16/32 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/3 ::/3 2001::/23 2001:db8::/32 2002::/16 3fff::/20 4000::/2 8000::/1
+IPAddressAllow=127.0.0.53/32 64:ff9b::/96
+ExecStartPre=/usr/local/libexec/keybash/keybash-service-check --role=network
+InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager
+LimitCORE=0
+LimitNOFILE=64
+TasksMax=16
+MemoryMax=64M
+MemorySwapMax=0
+RuntimeMaxSec=30s
+TimeoutStopSec=5s
+KillMode=control-group
+Restart=no
+StandardInput=null
+StandardOutput=null
+StandardError=journal

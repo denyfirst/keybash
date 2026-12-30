@@ -360,6 +360,54 @@ func TestServersPageIsForFreshAdministrators(t *testing.T) {
 	}
 }
 
+// What a scan reads counts only while its administrator may still ask: when
+// the ten minutes since the last code end during it, or the session does, the
+// answer is thrown away and nothing changes.
+func TestAScanOutlivesNoProof(t *testing.T) {
+	for name, during := range map[string]func(*adminLab){
+		"the code is ten minutes old":     func(f *adminLab) { f.advance(freshProof) },
+		"the administrator signs out":     func(f *adminLab) { f.alice.expect("DELETE", "/api/session", "", 204) },
+		"the administrator is a user now": func(f *adminLab) { setRole(f.t, f.store, "alice", roleUser) },
+	} {
+		for _, action := range []string{"scan", "add", "key", "address-scan", "address"} {
+			f, _ := serversFixture(t)
+			key := hostKeyFixture(t)
+			scanned := 0
+			f.l.mu.Lock()
+			f.l.remote.scan = func(context.Context, *targetguard.NamedTarget) (ssh.PublicKey, error) {
+				scanned++
+				during(f)
+				return key, nil
+			}
+			f.l.mu.Unlock()
+			fields := map[string]string{"address": "10.20.0.7", "port": "22"}
+			path := "/api/servers/" + f.target.ID + "/" + action
+			switch action {
+			case "scan":
+				path, fields["protocol"] = "/api/servers/scan", "ssh"
+			case "add":
+				path = "/api/servers"
+				fields["protocol"], fields["name"], fields["folder"], fields["fingerprint"] = "ssh", "Late", "", ssh.FingerprintSHA256(key)
+			case "key":
+				fields = map[string]string{"fingerprint": ssh.FingerprintSHA256(key)}
+			case "address":
+				fields["fingerprint"] = ssh.FingerprintSHA256(key)
+			}
+			w := f.alice.call("POST", path, inputJSON(fields))
+			if scanned != 1 {
+				t.Fatalf("%s while %s: %d scans, answered %d", action, name, scanned, w.Code)
+			}
+			if w.Code != 401 || strings.Contains(w.Body.String(), ssh.FingerprintSHA256(key)) {
+				t.Errorf("%s while %s: %d %q", action, name, w.Code, w.Body)
+			}
+			list, e := f.store.listServers()
+			if e != nil || len(list) != 1 || !bytes.Equal(list[0].HostKey, f.target.Identity) || list[0].Address != "10.20.0.5" {
+				t.Errorf("%s while %s changed the servers: %+v, %v", action, name, list, e)
+			}
+		}
+	}
+}
+
 func TestServerScansStayInsideTheTargetNetworks(t *testing.T) {
 	f, scans := serversFixture(t)
 	scan := func(address, port string, status int) {

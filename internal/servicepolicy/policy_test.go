@@ -19,6 +19,59 @@ func fixtureConfig() Config {
 	return c
 }
 
+// plannedConfig is a gateway in a local network, behind a gate, with desktops:
+// the one plan that has every unit and every line.
+func plannedConfig() Config {
+	c := fixtureConfig()
+	c.RDPWorkerDigest, c.RDPRuntimeDigest = strings.Repeat("b", 64), strings.Repeat("c", 64)
+	c.Listen, c.AllowFrom, c.ServerName, c.BrowserPort, c.Gate = "192.168.1.10:8443", "192.168.1.0/24", "keybash.lan", "443", "192.168.1.2"
+	c.TargetNetworks = "10.20.0.0/16,192.168.50.0/24"
+	return c
+}
+
+// Every file the installer writes is compared with its text in testdata, line
+// by line, so that no line of a boundary goes missing or gets wider unseen.
+// Whoever means to change a unit changes the text there by hand as well.
+func TestEveryPlannedFileIsAsWritten(t *testing.T) {
+	files, e := Render(plannedConfig())
+	if e != nil {
+		t.Fatal(e)
+	}
+	kept, e := os.ReadDir("testdata")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, file := range kept {
+		if _, ok := files[file.Name()]; !ok {
+			t.Errorf("testdata has %s, which is no longer planned", file.Name())
+		}
+	}
+	for name, text := range files {
+		written, e := os.ReadFile(filepath.Join("testdata", name))
+		if e != nil {
+			t.Errorf("%s has no text in testdata", name)
+			continue
+		}
+		if text == string(written) {
+			continue
+		}
+		have, want := strings.Split(text, "\n"), strings.Split(string(written), "\n")
+		for i := range max(len(have), len(want)) {
+			h, w := "(nothing)", "(nothing)"
+			if i < len(have) {
+				h = have[i]
+			}
+			if i < len(want) {
+				w = want[i]
+			}
+			if h != w {
+				t.Errorf("%s, line %d:\n is        %s\n should be %s", name, i+1, h, w)
+				break
+			}
+		}
+	}
+}
+
 func TestServiceRDPPlanAndSharedKernelBoundary(t *testing.T) {
 	c := fixtureConfig()
 	c.RDPWorkerDigest = strings.Repeat("b", 64)

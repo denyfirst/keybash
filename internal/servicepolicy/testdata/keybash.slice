@@ -1,0 +1,12 @@
+[Unit]
+Description=Keybash aggregate resource boundary
+
+[Slice]
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+CPUQuota=200%
+CPUQuotaPeriodSec=100ms
+MemoryMax=1024M
+MemorySwapMax=0
+TasksMax=512

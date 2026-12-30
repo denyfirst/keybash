@@ -104,6 +104,101 @@ func TestExposedListenerAdmitsOnlyItsNetworks(t *testing.T) {
 	}
 }
 
+// visitors is the network under a listener: connections from any address a
+// test names, in place of the ones that come in.
+type visitors struct {
+	net.Listener
+	come chan net.Conn
+}
+
+func (v *visitors) Accept() (net.Conn, error) {
+	c, ok := <-v.come
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	return c, nil
+}
+
+type visitor struct {
+	net.Conn
+	from   net.Addr
+	closed chan struct{}
+}
+
+func (v *visitor) RemoteAddr() net.Addr { return v.from }
+func (v *visitor) Close() error         { close(v.closed); return nil }
+
+// The listener the gateway opens keeps its limits (ADR 0029), 64 connections
+// for one address, 768 for the gate and 1,024 in all, so that nobody takes
+// every place. The numbers stand here and not by their names.
+func TestTheGatewaysListenerKeepsItsLimits(t *testing.T) {
+	opened, e := listen("127.0.0.1:0", ingress.Exposed{
+		Sources: []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("10.8.0.0/24")},
+		Gate:    netip.MustParseAddr("10.8.0.1"),
+	}, io.Discard)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer opened.Close()
+	l, wrapped := opened.(*ingress.Listener)
+	if !wrapped {
+		t.Fatalf("the gateway's listener is a %T, with no limits", opened)
+	}
+	network := &visitors{Listener: l.Listener, come: make(chan net.Conn)}
+	l.Listener = network
+	defer close(network.come)
+	in := make(chan net.Conn)
+	go func() {
+		for {
+			c, e := l.Accept()
+			if e != nil {
+				return
+			}
+			in <- c
+		}
+	}()
+	enter := func(from string) net.Conn {
+		v := &visitor{from: net.TCPAddrFromAddrPort(netip.AddrPortFrom(netip.MustParseAddr(from), 50000)), closed: make(chan struct{})}
+		network.come <- v
+		select {
+		case c := <-in:
+			return c
+		case <-v.closed:
+			return nil
+		}
+	}
+	fill := func(from string, places int) (last net.Conn) {
+		t.Helper()
+		for i := range places {
+			if last = enter(from); last == nil {
+				t.Fatalf("%s holds %d connections, not %d", from, i, places)
+			}
+		}
+		return last
+	}
+	fill("192.168.1.20", 64)
+	if enter("192.168.1.20") != nil {
+		t.Fatal("one address holds more than 64 connections")
+	}
+	fill("10.8.0.1", 768)
+	if enter("10.8.0.1") != nil {
+		t.Fatal("the gate holds more than 768 connections")
+	}
+	fill("192.168.1.21", 64)
+	fill("192.168.1.22", 64)
+	last := fill("192.168.1.23", 64)
+	if enter("192.168.1.24") != nil {
+		t.Fatal("the gateway holds more than 1,024 connections")
+	}
+	_ = last.Close()
+	if enter("192.168.1.24") == nil {
+		t.Fatal("a place given back is not taken again")
+	}
+	if enter("172.16.0.9") != nil {
+		t.Fatal("an address outside the networks was let in")
+	}
+}
+
 // pemFiles writes a pair as check-tls and the gateway read it.
 func pemFiles(t *testing.T, pair tls.Certificate) (string, string) {
 	t.Helper()

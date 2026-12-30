@@ -1,0 +1,17 @@
+[Unit]
+Description=Keybash update check socket
+
+[Socket]
+ListenStream=/run/keybash-updates/check.sock
+SocketUser=root
+SocketGroup=65533
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+Accept=no
+Backlog=4
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=10
+
+[Install]
+WantedBy=sockets.target

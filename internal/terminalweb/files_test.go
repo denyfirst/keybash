@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path"
@@ -390,6 +391,50 @@ func TestFilesRelayDropsAFailedUploadsBytes(t *testing.T) {
 	_ = conn.Write(ctx, websocket.MessageBinary, bytes.Repeat([]byte("b"), 21))
 	if word := ended(t, conn); word != string(ReasonRefused) {
 		t.Fatalf("more than announced ended with %q", word)
+	}
+}
+
+// An upload takes the bytes it announced and not one more, in chunks no larger
+// than a page sends. What goes past that ends the session and never reaches
+// the worker.
+func TestFilesRelayTakesNoMoreThanAnnounced(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		size          int
+		chunks        []int
+		worker, pages int // how many bytes the worker gets, and how the page is told
+	}{
+		{"one byte more at once", 30, []int{31}, 0, 0},
+		{"one byte more at the end", 30, []int{20, 11}, 20, 0},
+		{"a chunk larger than any page sends", 3 * FileChunk, []int{FileChunk, FileChunk + 1}, FileChunk, 0},
+		{"no bytes at all", 30, []int{20, 0}, 20, 0},
+		{"exactly what it announced", FileChunk + 1, []int{FileChunk, 1}, FileChunk + 1, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, op := range []string{"put", "replace"} {
+				stream := newFakeFiles()
+				conn := filesClient(t, stream, FilesBoth, live)
+				sendJSON(t, conn, fmt.Sprintf(`{"type":"%s","id":1,"path":"/srv/kb/a","size":%d}`, op, c.size))
+				if m, _ := next(t, conn); m.Type != "accept" {
+					t.Fatalf("accept = %+v", m)
+				}
+				for _, n := range c.chunks {
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					_ = conn.Write(ctx, websocket.MessageBinary, bytes.Repeat([]byte("a"), n))
+					cancel()
+				}
+				if c.pages == 1 {
+					if m, _ := next(t, conn); m.Type != "done" || m.Size != uint64(c.size) {
+						t.Fatalf("%s: the page is told %+v", op, m)
+					}
+				} else if word := ended(t, conn); word != string(ReasonRefused) {
+					t.Fatalf("%s: ended with %q", op, word)
+				}
+				if got := len(stream.received()); got != c.worker {
+					t.Fatalf("%s: the worker got %d bytes, want %d", op, got, c.worker)
+				}
+			}
+		})
 	}
 }
 

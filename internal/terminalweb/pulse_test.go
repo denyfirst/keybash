@@ -488,6 +488,50 @@ func TestEveryEndingIsSaid(t *testing.T) {
 	}
 }
 
+// A page that sends and never reads is not lost, and holds up everything the
+// server says: it is let go as soon as a lost one, with nothing left running.
+func TestADesktopThatIsNeverReadEnds(t *testing.T) {
+	stream := newMessageStream()
+	w := startWatched(t, func() bool { return isDone(stream.done) }, func(ctx context.Context, conn *websocket.Conn) Reason {
+		why, _ := relayMessages(ctx, conn, stream, admitAll, testBeat, testLost)
+		return why
+	})
+	go func() { // Windows draws without end
+		for picture := make([]byte, MaxMessage); ; {
+			select {
+			case stream.out <- picture:
+			case <-stream.done:
+				return
+			}
+		}
+	}()
+	go func() { // and somebody moves the mouse
+		for {
+			select {
+			case <-stream.in:
+			case <-stream.done:
+				return
+			}
+		}
+	}()
+	deadline := time.After(20 * testLost)
+	move := time.NewTicker(testBeat)
+	defer move.Stop()
+	for {
+		select {
+		case why := <-w.why:
+			if why != ReasonClosed || !w.stopped() {
+				t.Fatalf("a desktop nobody reads ended as %q, its server's side closed: %v", why, w.stopped())
+			}
+			return
+		case <-move.C:
+			_ = w.conn.Write(context.Background(), websocket.MessageBinary, []byte{1})
+		case <-deadline:
+			t.Fatal("a desktop nobody reads goes on")
+		}
+	}
+}
+
 // The page counts the same silence, from the gateway's beats: it says that no
 // answer comes only after more than one is missing, and gives up with the
 // gateway, not before it.

@@ -725,6 +725,57 @@ func TestFilesPastTheRoomAreCounted(t *testing.T) {
 	}
 }
 
+// An oldest block that does not read stays while its part has room, so that the
+// check goes on showing the break; over its size the part lets it go like any
+// other, or it would grow without an end.
+func TestAnOldestBlockThatDoesNotRead(t *testing.T) {
+	s, alice := activityStore(t)
+	line := activityEntry{Kind: "command", Actor: alice, Detail: map[string]string{"line": strings.Repeat("x", 4000)}}
+	write := func(n int) {
+		t.Helper()
+		if s.record(time.Now(), slices.Repeat([]activityEntry{line}, n)...) != nil {
+			t.Fatal("entry refused")
+		}
+	}
+	write(40)
+	had := blocksOf(t, s, recordWork)
+	if had < 3 {
+		t.Fatalf("%d blocks", had)
+	}
+	first := func() (number uint64, reads bool) {
+		t.Helper()
+		if s.view(func(tx *bolt.Tx) error {
+			b := tx.Bucket(recordWork.bucket)
+			k, _ := b.Cursor().First()
+			number = binary.BigEndian.Uint64(k)
+			_, _, e := s.readBlock(b, recordWork, number)
+			reads = e == nil
+			return nil
+		}) != nil {
+			t.Fatal("the store did not read")
+		}
+		return number, reads
+	}
+	oldest, _ := first()
+	if s.update(func(tx *bolt.Tx) error {
+		return tx.Bucket(recordWork.bucket).Put(blockKey(oldest), []byte("not a sealed block"))
+	}) != nil {
+		t.Fatal("the store did not take it")
+	}
+	write(1)
+	if number, reads := first(); number != oldest || reads {
+		t.Fatalf("with room it left: the oldest is %d now, and was %d", number, oldest)
+	}
+	lowerBlocks(t, recordWork, had-1)
+	write(1) // which first takes out what is too much
+	if number, reads := first(); number <= oldest || !reads {
+		t.Fatalf("over its size it stayed: the oldest is %d", number)
+	}
+	if n := blocksOf(t, s, recordWork); n != had-1 {
+		t.Fatalf("%d blocks are left where %d may be", n, had-1)
+	}
+}
+
 // There may be no more blocks in a copy than the parts hold together, and one
 // that does not read is counted.
 func TestABackupBoundsTheParts(t *testing.T) {

@@ -2,13 +2,18 @@ package identity
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/denyfirst/keybash/internal/targetguard"
+	"github.com/denyfirst/keybash/internal/terminalweb"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -200,6 +205,39 @@ func TestActivitySessionsAreRecordedFirst(t *testing.T) {
 	}
 	if f.worker.files.Load() != 0 {
 		t.Fatal("a session that was not recorded opened its worker")
+	}
+}
+
+// So does a desktop: neither its proxy starts nor its server is dialled.
+func TestADesktopIsRecordedFirst(t *testing.T) {
+	server, origin := tlsFixture(t)
+	l, _, c, account, worker := remoteFixture(t, origin)
+	startTLS(t, server, l)
+	var dialled atomic.Int32
+	l.mu.Lock()
+	for _, s := range l.sessions {
+		s.source = strings.Repeat("9", 100) // no entry holds this address
+	}
+	l.remote.scanRDP = func(context.Context, *targetguard.NamedTarget) (*x509.Certificate, error) {
+		dialled.Add(1)
+		return nil, errRefused
+	}
+	l.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw := grantFixture(t, c, account)
+	socket, e := dialDesktop(ctx, server, origin, http.Header{"Origin": []string{origin}, "Cookie": []string{c.cookie.String()}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer socket.CloseNow()
+	_ = socket.Write(ctx, websocket.MessageBinary, desktopRequest(t, c.csrf+"."+raw))
+	_, _, e = socket.Read(ctx)
+	if websocket.CloseStatus(e) != terminalweb.CloseUnrecorded {
+		t.Fatalf("an unrecorded desktop ended with %v", e)
+	}
+	if worker.calls.Load() != 0 || dialled.Load() != 0 {
+		t.Fatalf("an unrecorded desktop started %d proxies and read %d certificates", worker.calls.Load(), dialled.Load())
 	}
 }
 

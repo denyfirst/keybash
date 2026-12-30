@@ -1,0 +1,49 @@
+[Unit]
+Description=Keybash SSH laboratory gateway
+BindsTo=keybash-ssh-manager.service keybash-rdp-manager.service
+After=keybash-ssh-manager.service keybash-rdp-manager.service keybash-updates.socket keybash-alerts.socket
+PartOf=keybash-ssh-manager.service keybash-rdp-manager.service
+
+[Service]
+User=65533
+Group=65533
+Slice=keybash.slice
+Type=exec
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+LockPersonality=yes
+LimitCORE=0
+LimitNOFILE=4096
+KillMode=control-group
+TimeoutStopSec=10s
+SendSIGKILL=yes
+OOMPolicy=continue
+Restart=no
+StandardInput=null
+StandardOutput=null
+StandardError=journal
+OOMScoreAdjust=-500
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=0.0.0.0/0 ::/0
+IPAddressAllow=127.0.0.1/32 ::1/128 192.168.1.0/24 10.20.0.0/16 192.168.50.0/24
+ExecStartPre=/usr/local/libexec/keybash/keybash-service-check --role=network
+MemoryDenyWriteExecute=yes
+ReadWritePaths=/var/lib/keybash
+InaccessiblePaths=-/etc/keybash/worker-private
+TemporaryFileSystem=/run:ro
+BindReadOnlyPaths=/run/keybash-manager /run/keybash-rdp-manager -/run/keybash-updates -/run/keybash-alerts
+ExecStartPre=/usr/local/libexec/keybash/keybash-service-check --role=gateway --gateway-uid=65533 --gateway-gid=65533 --worker-uid=65531 --worker-gid=65531 --worker-digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --cpu-percent=200 --memory-mib=1024 --tasks=512 --rdp-worker-digest=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --rdp-runtime-digest=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ExecStart=/usr/local/libexec/keybash/keybash serve-remote-lab --data=/var/lib/keybash --key-file=/etc/keybash/keys/instance.key --listen=192.168.1.10:8443 --tls-cert=/etc/keybash/tls/cert.pem --tls-key=/etc/keybash/tls/key.pem --config=/etc/keybash/targets.json --ssh-manager=/run/keybash-manager/control.sock --rdp-manager=/run/keybash-rdp-manager/control.sock --allow-from=192.168.1.0/24 --server-name=keybash.lan --browser-port=443 --gate=192.168.1.2 --target-networks=10.20.0.0/16,192.168.50.0/24
+
+[Install]
+WantedBy=multi-user.target
