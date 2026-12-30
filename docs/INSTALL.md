@@ -97,8 +97,10 @@ The browser then shows no warning.
 
 Servers are added after the install, on the Servers page. At the install you
 name only the networks they are in, with `--target-networks`, for example
-`192.168.1.0/24`. The gateway can reach nothing else: the kernel refuses it
-every other address, and the page adds servers inside these networks only.
+`192.168.1.0/24`. Beside them the gateway reaches this host itself and the
+networks people open Keybash from (`--allow-from`), and nothing else: the
+kernel refuses it every other address. The page adds servers inside
+`--target-networks` only.
 No website setting can widen them; that takes `upgrade.sh` on the server.
 When you leave them out, the installer stops and suggests this host's own
 network.
@@ -235,7 +237,7 @@ change, or its terminal closes there, it stops, says so, and rolls nothing back;
 | `--allow-from=NETS`, `--server-name=NAME` | exposed listener only |
 | `--browser-port=PORT` | exposed listener only: the port people open, when a gate in front takes another than `--listen`, such as 443. Kept by `upgrade.sh` |
 | `--gate=ADDRESS` | exposed listener only: the one address of a gate that says in `X-Forwarded-For` who each request is from (`LAN-INGRESS.md`, "A gate that says who asks"). Without a gate, leave it out. Kept by `upgrade.sh` |
-| `--target-networks=NETS` | the networks the gateway may reach, such as `192.168.1.0/24`; the kernel denies every other address to its unit. Required without `--catalog`; with one, the default is one host network per server in it. Each must hold every server in the file and touch no protected network, loopback, link-local or metadata address |
+| `--target-networks=NETS` | the networks the gateway may reach, such as `192.168.1.0/24`; the kernel denies its unit every other address but this host's own and those of `--allow-from`. Required without `--catalog`; with one, the default is one host network per server in it. Each must hold every server in the file and touch no protected network, loopback, link-local or metadata address |
 | `--cpu-percent`, `--memory-mib`, `--tasks` | aggregate limits for every Keybash service together. CPU defaults to every processor but one, at least 200% (a desktop at 200% scale keeps more than two busy while it scrolls); memory to half the machine's memory, at least 1024 MiB (such a desktop peaks near 700 MB with the graphics pipeline); tasks 512. `upgrade.sh` can change them later |
 | `--gateway-id`, `--worker-id` | otherwise picked |
 | `--restore=/abs/file.backup` | start on a copy of an earlier Keybash instead of an empty one. It asks for that one's recovery code (`BACKUP-RESTORE.md`, "Restoring a copy") |
@@ -833,14 +835,19 @@ sudo journalctl -u keybash-ssh-manager -u keybash-rdp-manager | grep 'did not st
 
 `uninstall.sh` stops and disables the units (the update checker's and the
 alert sender's too), removes unit files, the sysusers file, the file for
-`needrestart`,
-`/usr/local/libexec/keybash`, `/usr/local/lib/keybash`,
-`/run/keybash-updates` and `/run/keybash-alerts`, and reloads systemd. It keeps `/var/lib/keybash`, `/etc/keybash` and both accounts; a fresh
-install needs them removed deliberately, after a backup if the data matters:
+`needrestart`, `/usr/local/libexec/keybash`, `/usr/local/lib/keybash`,
+`/run/keybash-updates` and `/run/keybash-alerts`, and reloads systemd.
+
+It keeps `/var/lib/keybash`, `/etc/keybash`, `/var/backups/keybash` and both
+accounts. A fresh install needs the first two and the accounts removed
+deliberately, after a backup if the data matters. `/var/backups/keybash` holds
+the database as it was before each upgrade: the instance key opens it, and so
+does the recovery code, on any machine. So a Keybash that is to be gone needs
+that folder removed too, and every backup file you downloaded:
 
 ```sh
 sudo sh scripts/uninstall.sh
-sudo rm -rf /var/lib/keybash /etc/keybash
+sudo rm -rf /var/lib/keybash /etc/keybash /var/backups/keybash
 sudo userdel keybash-gateway; sudo userdel keybash-worker
 sudo groupdel keybash-gateway; sudo groupdel keybash-worker
 ```

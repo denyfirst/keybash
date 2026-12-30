@@ -2,6 +2,8 @@
 Description=Keybash update check: fetches the latest release's signed list for the gateway
 Requires=keybash-updates.socket
 After=keybash-updates.socket
+StartLimitIntervalSec=60s
+StartLimitBurst=20
 
 [Service]
 Type=exec

@@ -3,7 +3,7 @@ package alerts
 import (
 	"context"
 	"crypto/x509"
-	"errors"
+	"fmt"
 	"net"
 	"time"
 
@@ -29,37 +29,32 @@ const (
 )
 
 // ErrUnavailable: the sender is not installed, refused the gateway, or
-// ended without an answer.
-var ErrUnavailable = errors.New("alerts: the sender did not answer")
+// ended without an answer. The checker's says the same of the checker, and a
+// Line knows them by it.
+var ErrUnavailable = fmt.Errorf("alerts: the sender did not answer: %w", updates.ErrUnavailable)
 
 // Send has the sender deliver r, and returns how that ended. An error means
 // no status came back: the sender could not be asked, or answered in
 // another shape.
-func Send(ctx context.Context, socket string, r Request) (Status, error) {
+func Send(ctx context.Context, line *updates.Line, r Request) (Status, error) {
 	if r.Check() != nil {
 		return Invalid, ErrInvalid
 	}
-	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
-	defer cancel()
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", socket)
+	var status Status
+	err := line.Exchange(ctx, sendTimeout, func(conn net.Conn) (e error) {
+		if WriteRequest(conn, r) != nil {
+			return ErrUnavailable
+		}
+		if u, ok := conn.(*net.UnixConn); !ok || u.CloseWrite() != nil {
+			return ErrUnavailable
+		}
+		status, e = ReadAnswer(conn)
+		return e
+	})
 	if err != nil {
-		return 0, ErrUnavailable
+		return 0, err
 	}
-	defer conn.Close()
-	deadline, _ := ctx.Deadline()
-	if conn.SetDeadline(deadline) != nil {
-		return 0, ErrUnavailable
-	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
-	defer stop()
-	if WriteRequest(conn, r) != nil {
-		return 0, ErrUnavailable
-	}
-	if u, ok := conn.(*net.UnixConn); !ok || u.CloseWrite() != nil {
-		return 0, ErrUnavailable
-	}
-	return ReadAnswer(conn)
+	return status, nil
 }
 
 // Activated is the listening socket systemd started the sender with, and

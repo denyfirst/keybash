@@ -49,6 +49,9 @@ type Pin struct {
 	// Prefix comes before the version in a repository that tags several
 	// products, as "ironrdp-v" in "ironrdp-v0.17.0"; other tags are ignored.
 	Prefix string
+	// Commit is what is really built, where a commit is pinned and Version only
+	// names it: the release has to be that commit.
+	Commit string
 }
 
 var versionPattern = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6}){1,3}$`)
@@ -104,17 +107,18 @@ var (
 	nodeURL     = regexp.MustCompile(`nodejs\.org/dist/v([^/\s]+)/`)
 	pnpmURL     = regexp.MustCompile(`(?:/pnpm|exe\.linux-x64)-([^/\s]+)\.tgz`)
 	goInstall   = regexp.MustCompile(`(?m)^[ \t]*go install (\S+)@(v\S+)[ \t]*$`) // commands, not comments
-	// The newest IronRDP release the pinned commit contains, and cargo-audit
-	// as CI installs it. wasm-bindgen-cli is not watched: it must equal the
-	// version in IronRDP's Cargo.lock, which the build script checks.
-	ironrdpRelease = regexp.MustCompile(`newest release, ironrdp-v([0-9][0-9.]*[0-9])`)
+	// The IronRDP release whose commit is pinned, and cargo-audit as CI
+	// installs it. wasm-bindgen-cli is not watched: it must equal the version
+	// in IronRDP's Cargo.lock, which the build script checks.
+	ironrdpRelease = regexp.MustCompile(`(?m)^release=ironrdp-v([0-9][0-9.]*[0-9])$`)
+	ironrdpCommit  = regexp.MustCompile(`(?m)^commit=([0-9a-f]{40})$`)
 	cargoAudit     = regexp.MustCompile(`cargo install --locked cargo-audit --version (\S+)`)
 	rustToolchain  = regexp.MustCompile(`(?m)^rust=(\S+)$`)
 	// One line of a manifest's [dependencies]: a plain requirement, or a table
-	// that starts with one. IronRDP's own crates name its repository instead;
-	// the IronRDP pin above watches them.
+	// that starts with one. IronRDP's own crates name its repository instead,
+	// at the commit of the IronRDP pin above, which watches them.
 	crateLine   = regexp.MustCompile(`^([a-z0-9_-]+) = (?:"([0-9.]+)"|\{ version = "([0-9.]+)"[^}]*\})$`)
-	ironrdpLine = regexp.MustCompile(`^ironrdp-[a-z0-9-]+ = \{ git = "https://github\.com/Devolutions/IronRDP\.git", rev = "[0-9a-f]{40}"[^}]*\}$`)
+	ironrdpLine = regexp.MustCompile(`^ironrdp-[a-z0-9-]+ = \{ git = "https://github\.com/Devolutions/IronRDP\.git", rev = "([0-9a-f]{40})"[^}]*\}$`)
 	lockedCrate = regexp.MustCompile(`(?m)^name = "([a-z0-9_-]+)"\nversion = "([^"\n]+)"$`)
 )
 
@@ -171,7 +175,12 @@ func Pins(root fs.FS) ([]Pin, error) {
 	if err := agreed(ironrdpFile, ironrdp, ironrdpRelease, "IronRDP", GitHubTag, "Devolutions/IronRDP"); err != nil {
 		return nil, err
 	}
-	pins[len(pins)-1].Prefix = "ironrdp-v"
+	commits := ironrdpCommit.FindAllStringSubmatch(ironrdp, -1)
+	if len(commits) != 1 {
+		return nil, fmt.Errorf("%s: no single IronRDP commit found; update the freshness check with the file", ironrdpFile)
+	}
+	commit := commits[0][1]
+	pins[len(pins)-1].Prefix, pins[len(pins)-1].Commit = "ironrdp-v", commit
 	if err := agreed(ironrdpFile, ironrdp, rustToolchain, "Rust", GitHubRelease, "rust-lang/rust"); err != nil {
 		return nil, err
 	}
@@ -184,7 +193,7 @@ func Pins(root fs.FS) ([]Pin, error) {
 	if err != nil {
 		return nil, err
 	}
-	crates, err := directCrates(manifest, lock)
+	crates, err := directCrates(manifest, lock, commit)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +268,7 @@ func Pins(root fs.FS) ([]Pin, error) {
 // directCrates lists the crates.io crates the RDP proxy's manifest asks for, at
 // the versions its lock holds. A line it cannot read is an error: a crate
 // written another way must not drop out of the watch.
-func directCrates(manifest, lock string) ([]Pin, error) {
+func directCrates(manifest, lock, commit string) ([]Pin, error) {
 	_, section, ok := strings.Cut(manifest, "\n[dependencies]\n")
 	if !ok {
 		return nil, fmt.Errorf("%s: no [dependencies] section", crateManifest)
@@ -274,7 +283,13 @@ func directCrates(manifest, lock string) ([]Pin, error) {
 		if strings.HasPrefix(line, "[") {
 			break
 		}
-		if line == "" || strings.HasPrefix(line, "#") || ironrdpLine.MatchString(line) {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if ours := ironrdpLine.FindStringSubmatch(line); ours != nil {
+			if ours[1] != commit {
+				return nil, fmt.Errorf("%s: a crate of IronRDP's at another commit than %s builds", crateManifest, ironrdpFile)
+			}
 			continue
 		}
 		m := crateLine.FindStringSubmatch(line)
@@ -535,17 +550,37 @@ func (u Upstream) Newest(ctx context.Context, pin Pin) (string, error) {
 	return "", fmt.Errorf("unknown source %q", pin.Source)
 }
 
+// commitOf is the commit the pin's release stands on upstream.
+func (u Upstream) commitOf(ctx context.Context, pin Pin) (string, error) {
+	var at struct {
+		SHA string `json:"sha"`
+	}
+	if err := u.getJSON(ctx, u.GitHub+"/repos/"+pin.Key+"/commits/tags/"+url.PathEscape(pin.Prefix+pin.Version), true, &at); err != nil {
+		return "", err
+	}
+	if !fullCommit.MatchString(at.SHA) {
+		return "", errors.New("not a commit")
+	}
+	return at.SHA, nil
+}
+
+var fullCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
 // Result is one pin with its newest upstream release, or why that is unknown.
 type Result struct {
 	Pin
 	Newest string
 	Err    error
 	Held   Date // until when a written decision keeps the pin where it is
+	// Apart: the release the pin names is not the commit it builds, so what is
+	// said of the release is not about what Keybash ships.
+	Apart bool
 }
 
 // Behind reports whether a newer upstream release exists and nothing written
-// down says why the pin stays.
-func (r Result) Behind() bool { return r.older() && r.Held == "" }
+// down says why the pin stays, or that the pin names another release than it
+// builds, which nothing written down excuses.
+func (r Result) Behind() bool { return r.Apart || r.older() && r.Held == "" }
 
 func (r Result) older() bool { return r.Err == nil && Older(r.Version, r.Newest) }
 
@@ -554,7 +589,13 @@ func Check(ctx context.Context, u Upstream, pins []Pin) []Result {
 	results := make([]Result, 0, len(pins))
 	for _, pin := range pins {
 		newest, err := u.Newest(ctx, pin)
-		results = append(results, Result{Pin: pin, Newest: newest, Err: err})
+		apart := false
+		if err == nil && pin.Commit != "" {
+			var at string
+			at, err = u.commitOf(ctx, pin)
+			apart = err == nil && at != pin.Commit
+		}
+		results = append(results, Result{Pin: pin, Newest: newest, Err: err, Apart: apart})
 	}
 	return results
 }
@@ -570,6 +611,8 @@ func Report(w io.Writer, results []Result) error {
 		switch {
 		case r.Err != nil:
 			newest, state = "?", "lookup failed"
+		case r.Apart:
+			state = "**builds another commit than this release**"
 		case r.Behind():
 			state = "**behind**"
 		case r.older():

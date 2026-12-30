@@ -82,19 +82,20 @@ jobs:
           # The commit this answer is about, for the job that builds from it.
           printf 'commit=%s\n' "$(git rev-parse "refs/tags/${TAG}^{commit}")" >> "${GITHUB_OUTPUT}"
 
-  build:
-    name: Build
+  # A tag can be put on any commit, so the release runs its own gates. In a job
+  # of their own, before the build: what they compile and run, this source's
+  # tests, the tools and the crates' build scripts among it, shares no machine
+  # with the bytes that are built and holds no token that can write.
+  gates:
+    name: Check the tagged source
     needs: tag
-    # The system the tests and installations run on.
     runs-on: ubuntu-24.04
-    # Three builds of the RDP proxy (two compared, one audited) and the tests.
-    timeout-minutes: 90
+    # The tests, and one build of the RDP proxy, which is audited.
+    timeout-minutes: 60
 
-    # Write, because this creates a draft release; the release API has no
-    # narrower way to stage assets. Pull requests, read, to see whether one
-    # still waits on main.
+    # Read alone, to see whether a pull request still waits on main.
     permissions:
-      contents: write
+      contents: read
       pull-requests: read
 
     env:
@@ -152,6 +153,82 @@ jobs:
             exit 1
           fi
           echo "no pull request waits on main"
+
+      - name: Refuse a source that does not pass its own tests
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -count=1 -timeout=10m ./...
+
+      # Known vulnerabilities block a release, and the answer changes without
+      # this repository changing. The same pin as CI.
+      - name: Refuse a source with a known vulnerability
+        run: |
+          set -euo pipefail
+          tools="${RUNNER_TEMP}/keybash-release-tools"
+          GOBIN="${tools}" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          "${tools}/govulncheck" ./...
+
+      - name: Install the pinned Rust toolchain outside the repository
+        run: rustup toolchain install 1.94.1 --profile minimal
+
+      - name: Refuse a runtime whose crates carry a known advisory
+        run: |
+          set -euo pipefail
+          tools="${RUNNER_TEMP}/keybash-rust-tools"
+          export RUSTUP_TOOLCHAIN=1.94.1
+          cargo install --locked cargo-audit --version 0.23.0 --root "${tools}"
+          sh scripts/build-rdp-proxy.sh "${RUNNER_TEMP}/audited"
+          PATH="${tools}/bin:${PATH}" cargo audit --json --file rdp-proxy/Cargo.lock > "${RUNNER_TEMP}/audit.json" || true
+          python3 scripts/rust-advisories.py check --built "${RUNNER_TEMP}/audited/BUILT.txt" "${RUNNER_TEMP}/audit.json"
+
+  build:
+    name: Build
+    needs: [tag, gates]
+    # The system the tests and installations run on.
+    runs-on: ubuntu-24.04
+    # Two builds, compared.
+    timeout-minutes: 60
+
+    # Write, because this creates a draft release; the release API has no
+    # narrower way to stage assets. Nothing runs here but the build itself.
+    permissions:
+      contents: write
+
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+
+    steps:
+      - name: Check out the tagged source
+        env:
+          CHECKED: ${{ needs.tag.outputs.commit }}
+        run: |
+          set -euo pipefail
+          # The tag job has checked the name; this job does not lean on another
+          # for what reaches its own commands.
+          case "${TAG}" in
+          '' | *[!A-Za-z0-9.-]*)
+            echo "::error::A release tag holds only letters, digits, dots and hyphens." >&2
+            exit 1
+            ;;
+          esac
+          if ! printf '%s\n' "${TAG}" | grep -Eqx 'v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-rc[0-9]{1,4})?'; then
+            echo "::error::'${TAG}' is neither vX.Y.Z nor vX.Y.Z-rcN." >&2
+            exit 1
+          fi
+          git init -q
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          git checkout -q --detach "refs/tags/${TAG}"
+          echo "commit $(git rev-parse HEAD)"
+          # The tag is read again here. One that moved in between is not used.
+          if [ "$(git rev-parse HEAD)" != "${CHECKED}" ]; then
+            echo "::error::${TAG} is not on the commit the tag job checked." >&2
+            exit 1
+          fi
+          # Every Go step uses the toolchain go.mod names, never a newer one of
+          # the runner's.
+          echo "GOTOOLCHAIN=go$(sed -n 's/^go //p' go.mod)" >> "${GITHUB_ENV}"
 
       # The tag's own build script, and no other: a script fetched from a
       # branch anybody with write access can move would decide what the signed
@@ -217,33 +294,6 @@ jobs:
           cat SHA256SUMS
           echo "── BUILD ──"
           cat BUILD
-
-      # A tag can be put on any commit, so the release runs its own gates.
-      # After the build, so nothing a gate compiles can touch the bytes.
-      - name: Refuse to stage a build that does not pass its own tests
-        run: |
-          set -euo pipefail
-          go vet ./...
-          go test -count=1 -timeout=10m ./...
-
-      # Known vulnerabilities block a release, and the answer changes without
-      # this repository changing. The same pin as CI.
-      - name: Refuse to stage a build with a known vulnerability
-        run: |
-          set -euo pipefail
-          tools="${RUNNER_TEMP}/keybash-release-tools"
-          GOBIN="${tools}" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          "${tools}/govulncheck" ./...
-
-      - name: Refuse to stage a runtime whose crates carry a known advisory
-        run: |
-          set -euo pipefail
-          tools="${RUNNER_TEMP}/keybash-rust-tools"
-          export RUSTUP_TOOLCHAIN=1.94.1
-          cargo install --locked cargo-audit --version 0.23.0 --root "${tools}"
-          sh scripts/build-rdp-proxy.sh "${RUNNER_TEMP}/audited"
-          PATH="${tools}/bin:${PATH}" cargo audit --json --file rdp-proxy/Cargo.lock > "${RUNNER_TEMP}/audit.json" || true
-          python3 scripts/rust-advisories.py check --built "${RUNNER_TEMP}/audited/BUILT.txt" "${RUNNER_TEMP}/audit.json"
 
       - name: Stage a draft release
         env:

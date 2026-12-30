@@ -67,7 +67,8 @@ func CheckReleases(socket string) Option {
 		if socket == "" || l.release.ask != nil {
 			return errRefused
 		}
-		l.release.ask = func(ctx context.Context) (string, error) { return updates.Ask(ctx, socket) }
+		line := updates.NewLine(socket)
+		l.release.ask = func(ctx context.Context) (string, error) { return updates.Ask(ctx, line) }
 		return nil
 	}
 }

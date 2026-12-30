@@ -31,5 +31,6 @@ for unit in ${units}; do systemctl reset-failed "${unit}" 2>/dev/null || true; d
 printf '%s\n' 'Keybash programs and units are removed. Kept, until you delete them yourself:' \
   '  /var/lib/keybash   the database' \
   '  /etc/keybash       instance key, TLS pair and server catalog' \
+  '  /var/backups/keybash  what each upgrade replaced, with the database of that day' \
   '  accounts keybash-gateway and keybash-worker' \
   'Back up first if you may need the data. A fresh install needs all of them gone.'

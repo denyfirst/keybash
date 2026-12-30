@@ -2,9 +2,12 @@
 # Installs Keybash from a stage made by scripts/build-stage.sh onto a fresh
 # Linux x86-64 host with systemd and cgroup v2. Run as root.
 #
-# It never replaces an existing file, unit or account: every check, including
-# the catalog, the TLS pair, the target networks and the service plan, runs
-# before the first change.
+# It never replaces an existing file, unit or account: the checks, including
+# those of the catalog, the TLS pair, the target networks and the service plan,
+# run before the first change. Two can only run after it, on what was
+# installed: that systemd takes the units, and that a session can start. Where
+# one of them fails it stops there, before there is any data, and says how to
+# take the programs off again.
 # The bootstrap code and the instance key's recovery code go to this terminal
 # only: without one it refuses. See docs/INSTALL.md.
 #

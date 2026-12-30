@@ -8,8 +8,11 @@
 # wasm-bindgen-cli at the version below, built by `cargo install --locked` as
 # CI builds it (a prebuilt binary is refused, see below), and python3.
 set -eu
-# IronRDP at its newest release, ironrdp-v0.19.0 (19 December 2026), which
-# has the graphics pipeline the browser build needs.
+# IronRDP's newest release (19 December 2026), which has the graphics pipeline
+# the browser build needs, and that release's commit: the build goes by the
+# commit alone. That the two belong together is asked every week
+# (internal/freshness), and that rdp-proxy/Cargo.toml names the same commit.
+release=ironrdp-v0.19.0
 commit=de18d6d59a6f13f2d0f56f8ddd92bf0f4a6fc680
 # The toolchain IronRDP's own rust-toolchain.toml names at that commit, and
 # the wasm-bindgen its Cargo.lock holds: the CLI must match the library.
@@ -45,7 +48,7 @@ src="${work}/ironrdp"
 git init -q "${src}"
 git -C "${src}" fetch -q --depth 1 https://github.com/Devolutions/IronRDP.git "${commit}"
 git -C "${src}" -c advice.detachedHead=false checkout -q FETCH_HEAD
-test "$(git -C "${src}" rev-parse HEAD)" = "${commit}" || { echo "IronRDP did not check out at ${commit}" >&2; exit 1; }
+test "$(git -C "${src}" rev-parse HEAD)" = "${commit}" || { echo "IronRDP did not check out at ${commit} (${release})" >&2; exit 1; }
 grep -qx "channel = \"${rust}\"" "${src}/rust-toolchain.toml" || { echo "IronRDP at this commit does not name Rust ${rust}" >&2; exit 1; }
 for patch in ${patches}; do
   git -C "${src}" apply --check "${repo}/${patch}"

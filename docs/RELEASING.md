@@ -243,7 +243,7 @@ release and its tag never change.
 | Signed tag | Which commit is being released, and by whom |
 | Public build | The archives correspond to that commit, in a log anyone can read |
 | Two builds on the runner | Neither archive depends on where it was built |
-| Gates in the workflow | That commit passes its own tests and carries no known vulnerability |
+| Gates in the workflow | That commit passes its own tests and carries no known vulnerability. They run before the build, on a machine of their own that can change nothing |
 | `release.ps1` checks | It runs only the tag's own files, from a checkout with nothing changed or added; the tag is the maintainer's; the build record names this tag, this commit and the tag's own build script; the list says exactly what the draft holds |
 | The two rebuilds | Machines of the maintainer's own build the same bytes: Linux the RDP runtime, Windows the programs |
 | The signature | The list of hashes came from the key in `.allowed_signers` |

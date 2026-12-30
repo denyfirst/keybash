@@ -52,11 +52,14 @@ decision, with its own ADR.
   as `v0.1.0-rc1` is a dry run; nothing ever takes it for a release.
 - **Two parties.** Neither can ship a release alone.
   - **The build workflow** (`build-release.yml`) runs on the maintainer's
-    signed tag. It checks the tag out, refuses while a pull request waits on
-    `main`, and builds with `scripts/build-release.sh`, the only copy of the
-    build. It writes `BUILD` and `SHA256SUMS`. It refuses a build that fails
-    its own tests or carries a known vulnerability. It leaves a **draft**
-    release that says it has no signature yet. It holds no key.
+    signed tag. It checks the tag, refuses while a pull request waits on
+    `main`, and refuses a source that fails its own tests or carries a known
+    vulnerability. Then it builds with `scripts/build-release.sh`, the only
+    copy of the build, and writes `BUILD` and `SHA256SUMS`. It leaves a
+    **draft** release that says it has no signature yet. It holds no key.
+    (Since 30 December 2026 the tests and scans run before the build, on a
+    machine of their own with a token that only reads. Until then they ran
+    after it, beside the finished files and with the token that stages them.)
   - **The maintainer**, on their own computer, runs `scripts/release.ps1 -Tag
     vX.Y.Z`. It downloads the draft and checks `BUILD` against the
     tag and the build script. It rebuilds the programs, requires those bytes to
@@ -126,7 +129,11 @@ decision, with its own ADR.
     no other address family than IPv4 and IPv6;
   - at most 30 seconds, 128 MiB and 32 tasks, inside `keybash.slice`.
 
-  `systemd-analyze security` rates it 1.3 on Ubuntu 24.04.
+  `systemd-analyze security` rates it 1.3 on Ubuntu 24.04. One that cannot
+  start leaves its socket open, and the gateway asks it one thing at a time
+  (ADR 0024, "Within the unit's limits"). Since 30 December 2026 the gateway
+  itself has the same sandbox, but for two lines (`internal/servicepolicy`
+  says why), and is rated 1.4; it was 3.6.
 - **Its network.**
   - **The kernel** denies it this network, loopback (except the system's DNS
     stub, `127.0.0.53`), private, shared, link-local, protocol, documentation,

@@ -632,7 +632,7 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 		// published yet, ErrNoRelease. As the worker, the socket is refused.
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 		defer cancel()
-		version, err := updates.Ask(ctx, updates.Socket)
+		version, err := updates.Ask(ctx, updates.NewLine(updates.Socket))
 		if mode == "updates-refused" {
 			if !errors.Is(err, updates.ErrUnavailable) {
 				t.Fatalf("the worker reached the checker: %q %v", version, err)
@@ -653,7 +653,8 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 		defer cancel()
 		request := alerts.Request{Channel: alerts.Telegram,
 			Token: "1:" + strings.Repeat("A", 35), Chat: "-1001", Message: alerts.Message{About: alerts.AboutTest, At: time.Now().Unix()}}
-		status, err := alerts.Send(ctx, alerts.Socket, request)
+		line := updates.NewLine(alerts.Socket)
+		status, err := alerts.Send(ctx, line, request)
 		// Telegram, or a runner's way to it, is away now and then. The
 		// gateway sends such an alert again (ADR 0024); so does this, sooner.
 		// Every other answer counts as it is.
@@ -663,7 +664,7 @@ func TestKeybashServiceResourceProbeChild(t *testing.T) {
 			}
 			fmt.Printf("alerts-again %c\n", status)
 			time.Sleep(pause)
-			status, err = alerts.Send(ctx, alerts.Socket, request)
+			status, err = alerts.Send(ctx, line, request)
 		}
 		if mode == "alerts-refused" {
 			if !errors.Is(err, alerts.ErrUnavailable) {
