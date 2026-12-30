@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/denyfirst/keybash/internal/sshkey"
@@ -36,8 +37,23 @@ type Credential struct {
 
 func (Credential) Format(w fmt.State, _ rune) { _, _ = io.WriteString(w, "[credential redacted]") }
 
+// label is a text as it is taken now, with no hidden character. What a record
+// holds is judged by kept instead: which characters are hidden grows with
+// Unicode, and a name from before it grew must not make its record a damaged
+// one. The pages mark what is hidden in it.
 func label(value string, maxBytes int, empty bool) bool {
-	return utf8.ValidString(value) && len(value) <= maxBytes && (empty || value != "") && !unseen.In(value)
+	return (empty && value == "" || kept(value, maxBytes)) && !unseen.In(value)
+}
+
+// kept is a text as a record may hold it: some, in bounds, and no control
+// character, which no version took.
+func kept(value string, maxBytes int) bool {
+	return value != "" && utf8.ValidString(value) && len(value) <= maxBytes && !strings.ContainsFunc(value, unicode.IsControl)
+}
+
+// keptName is a name as a record may hold it.
+func keptName(name string, maxBytes int) bool {
+	return kept(name, maxBytes) && strings.TrimSpace(name) == name
 }
 func validateCredential(c *Credential) error {
 	key, e := checkCredential(c)
@@ -51,7 +67,7 @@ func validateCredential(c *Credential) error {
 // it opened; the caller closes it. A key is an unencrypted OpenSSH key, as
 // newGeneratedKey writes one: the record that holds it is sealed.
 func checkCredential(c *Credential) (*sshkey.Key, error) {
-	if !label(c.Username, 128, false) || len(c.Secret) == 0 || len(c.Secret) > 64*1024 || !utf8.ValidString(c.Secret) {
+	if !kept(c.Username, 128) || len(c.Secret) == 0 || len(c.Secret) > 64*1024 || !utf8.ValidString(c.Secret) {
 		return nil, errRefused
 	}
 	if c.Kind == "password" {

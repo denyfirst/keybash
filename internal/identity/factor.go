@@ -186,8 +186,11 @@ func spendPhone(a *durableAccount, code string, now time.Time) bool {
 	return true
 }
 
+// recoveryCodeLength is what tells a recovery code from a phone's.
+const recoveryCodeLength = 22
+
 func (s *Store) spendRecovery(a *durableAccount, code string) bool {
-	if a.PasskeysOnly || len(code) != 22 {
+	if a.PasskeysOnly || len(code) != recoveryCodeLength {
 		return false
 	}
 	digest := s.recoveryDigest(a.ID, code)
@@ -274,7 +277,7 @@ func factorNotes(notes []activityEntry, accepted bool, code, id string) []activi
 	n.Actor = id
 	if accepted && contains(activityKinds[n.Kind], "factor") {
 		factor := "phone"
-		if len(code) == 22 {
+		if len(code) == recoveryCodeLength {
 			factor = "recovery"
 		}
 		n.Detail = map[string]string{"factor": factor}

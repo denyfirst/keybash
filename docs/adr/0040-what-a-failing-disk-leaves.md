@@ -40,9 +40,9 @@ have been stopped at such a moment.
 the change was made, and is said to be. When it does not, nobody is told that
 a change was made that a power cut could still take back.
 
-**After such a write the next one waits for the reads that are open.** They are
-on pages that bbolt counts as free already. Later writes wait for nobody, as
-before.
+**After such a write a change is refused while reads from before it are open.**
+They are on pages that bbolt counts as free already. Once they are over,
+writes wait for nobody, as before.
 
 **A page that does not read costs what needs it, and nothing else.** Whatever
 reads or writes pages is guarded: a page that is wrong, or that the disk does

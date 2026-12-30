@@ -88,8 +88,8 @@ function codeRefused(error, code) {
   return error;
 }
 const withClock = (words, error) => error?.clock ? [words, clockWords(serverGap)].filter(Boolean).join(' ') : words;
-async function request(path, method = 'GET', value, retried = false) {
-  const controller = new AbortController();
+async function request(path, method = 'GET', value, proved = false, again = false) {
+  const controller = new AbortController(), asked = csrf;
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const headers = { 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey() };
@@ -99,11 +99,11 @@ async function request(path, method = 'GET', value, retried = false) {
     if (method !== 'GET' || csrf && path !== '/api/session') headers['X-Keybash-CSRF'] = csrf;
     const response = await fetch(path, { method, headers, body: value === undefined ? undefined : JSON.stringify(value), credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
     serverGap = clockGap(response.headers.get('Date'), Date.now());
-    // 428: this action needs a factor proved in the last ten minutes, and a
-    // change of the alerts one proved for it alone. Ask for the code once, then
-    // send the same request again.
-    if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(path.startsWith('/api/alerts/')); return request(path, method, value, true); }
-    if (csrf && (response.status === 401 && method === 'GET' || response.status === 403 && method !== 'GET' && await otherSession())) startAgain();
+    // 428: this action needs a factor proved in the last ten minutes, and some
+    // one proved for them alone. Ask for the code once, then send the same
+    // request again.
+    if (response.status === 428 && !proved) { clearTimeout(timer); await stepUp(provedAlone(path)); return request(path, method, value, true, again); }
+    if (!again && csrf && (response.status === 401 && method === 'GET' || response.status === 403 && method !== 'GET') && await goesOn(path, asked, method === 'GET')) { clearTimeout(timer); return request(path, method, value, proved, true); }
     if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status, wait: Number(response.headers.get('Retry-After')) });
     if (response.status === 204) return null;
     if (response.headers.get('Content-Type') !== 'application/json; charset=utf-8') throw new Error('invalid response');
@@ -118,26 +118,52 @@ async function request(path, method = 'GET', value, retried = false) {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } finally { clearTimeout(timer); }
 }
+// What changes where alerts go, and what gives this account another way to sign
+// in: a proof given for something else allows neither (ADR 0024, ADR 0022).
+const provedAlone = path => path.startsWith('/api/alerts/') || ['/api/mfa/recovery', '/api/mfa/reset', '/api/passkeys/options'].includes(path);
 // The session this page was opened in is over: it ended, or somebody signed in
 // in another tab. Nothing of the first person's stays, and the page opens
 // again for whoever is signed in now, or asks who it is.
 function startAgain() { clearAll(); location.replace('/'); }
-// Whether somebody else is signed in by now. A session that ended is told by
-// the question itself; no answer says nothing, unless it is wanted.
-async function otherSession(wanted = false) {
-  try { return (await request('/api/session')).csrf !== csrf; } catch (error) { if (wanted) throw error; return false; }
+// Whose session this browser holds by now: the one this page knows ('same'), a
+// newer one of the same person's ('renewed'), which the page goes on in, or
+// somebody else's ('other'). New recovery codes, another phone and a new
+// sign-in each give a person a new session, in all their tabs: nothing they
+// have typed, or are shown only once, is lost to that. One that ended is told
+// by the question itself.
+async function sessionNow() {
+  const now = await request('/api/session');
+  if (!/^[A-Za-z0-9_-]{43}$/.test(now?.csrf ?? '')) throw new Error('invalid session');
+  if (now.csrf === csrf) return 'same';
+  if (now.username !== myName || now.role !== role || now.stage !== 'ready' || document.body.dataset.stage !== 'ready' && $('recovery').hidden) return 'other';
+  csrf = now.csrf; return 'renewed';
+}
+// After a refusal: whether to ask again, because the same person goes on in a
+// newer session than the one the question was asked in. If not, the page starts
+// again for somebody else, or when the session is over, which is what ended
+// says such a refusal means.
+async function goesOn(path, asked, ended) {
+  let over = ended;
+  // The question that learns the session is not asked again; signing out is.
+  if (path !== '/api/session' || !ended) {
+    // Two questions may learn it at once: what counts is the word by now.
+    const now = csrf === asked ? await sessionNow().catch(() => '') : '';
+    over = now === 'other' || ended && csrf === asked;
+  }
+  if (over && csrf) startAgain();
+  return !over && csrf !== '' && csrf !== asked;
 }
 // A file the server sends after a change's checks (a backup's copy, ADR
 // 0015): asked like a change, with the same headers and a code first when
 // the server wants one, and taken only as bytes, up to limit.
-async function requestFile(path, limit, retried = false) {
-  const controller = new AbortController();
+async function requestFile(path, limit, proved = false, again = false) {
+  const controller = new AbortController(), asked = csrf;
   const timer = setTimeout(() => controller.abort(), 120000);
   try {
     const headers = { 'X-Keybash-Request': '1', 'X-Keybash-Page-Key': pageKey(), 'Content-Type': 'application/json', 'X-Keybash-CSRF': csrf };
     const response = await fetch(path, { method: 'POST', headers, body: '{}', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal });
-    if (response.status === 428 && !retried) { clearTimeout(timer); await stepUp(); return requestFile(path, limit, true); }
-    if (response.status === 403 && await otherSession()) startAgain();
+    if (response.status === 428 && !proved) { clearTimeout(timer); await stepUp(); return requestFile(path, limit, true, again); }
+    if (response.status === 403 && !again && await goesOn(path, asked, false)) { clearTimeout(timer); return requestFile(path, limit, proved, true); }
     if (!response.ok) throw Object.assign(new Error('request refused'), { status: response.status });
     if (response.headers.get('Content-Type') !== 'application/octet-stream') throw new Error('invalid response');
     const reader = response.body.getReader(); const chunks = []; let size = 0;
@@ -201,8 +227,7 @@ async function havePasskeys() {
 // settles the waiting action's request: resolved after the server accepts a
 // code or a passkey, rejected on cancel or when the session has ended (five
 // refusals end it, and the person signs in again). With once, what is typed is
-// for the change that waits and no other, so a session somebody took cannot
-// silence the alerts (ADR 0024).
+// for the change that waits and no other (provedAlone).
 let stepping = null;
 function stepUp(once = false) {
   if (stepping) return stepping;
@@ -228,7 +253,7 @@ function stepUp(once = false) {
       const only = dialog.dataset.only !== undefined, orCode = only ? '' : ', or enter the code';
       try {
         const options = await request('/api/reauth/passkey/options', 'POST', {});
-        await request(once ? '/api/reauth/passkey/alerts' : '/api/reauth/passkey', 'POST', await passkeySign(options, options?.allow));
+        await request(once ? '/api/reauth/passkey/once' : '/api/reauth/passkey', 'POST', await passkeySign(options, options?.allow));
         finish(); return;
       } catch (error) {
         if (error.status === 'passkey-unused') $('stepup-error').textContent = `No passkey was used. Try again${orCode}.`;
@@ -244,14 +269,14 @@ function stepUp(once = false) {
       const code = input.value.trim(); input.value = ''; input.parentElement.dataset.filled = '0';
       if (sending || !code) return;
       sending = true; submit.disabled = true; $('stepup-error').textContent = '';
-      try { await request(once ? '/api/reauth/alerts' : '/api/reauth', 'POST', { code }); finish(); return; }
+      try { await request(once ? '/api/reauth/once' : '/api/reauth', 'POST', { code }); finish(); return; }
       catch (error) { await refused(error, withClock('That code was not accepted. Enter the current code from the app: a code works only once.', codeRefused(error, code))); }
       finally { sending = false; submit.disabled = false; }
       if (stepping) input.focus();
     }
     function cancel(event) { event?.preventDefault(); finish(Object.assign(new Error('cancelled'), { status: 'cancelled' })); }
     $('stepup-form').addEventListener('submit', send); $('stepup-cancel').addEventListener('click', cancel); dialog.addEventListener('cancel', cancel); dialog.addEventListener('close', cancel); passkey.addEventListener('click', usePasskey);
-    $('stepup-lasts').textContent = once ? 'Each change of the alerts asks again.' : 'You won’t be asked again for 10 minutes.';
+    $('stepup-lasts').textContent = once ? 'Changes like this one ask every time.' : 'You won’t be asked again for 10 minutes.';
     codeMode(dialog, 'phone'); $('stepup-error').textContent = ''; submit.disabled = passkey.disabled = false; delete dialog.dataset.passkey; delete dialog.dataset.only;
     // With Passkeys only, a passkey alone confirms. Otherwise a person with
     // a passkey may confirm with it: the dialog says so once it knows.
@@ -376,13 +401,18 @@ document.addEventListener('click', event => {
   const chip = event.target.closest?.('.copy-chip'), command = chip?.closest('.command-box')?.querySelector('output');
   if (command) void run(() => copy(command, chip));
 });
-function showCodes(data) {
+// The codes are shown once, and those from before are gone by then: until the
+// person has saved them, the menu and Back lead nowhere.
+async function showCodes(data) {
   if (!Array.isArray(data?.codes) || data.codes.length !== 10 || !data.codes.every(code => typeof code === 'string' && /^[A-Za-z0-9_-]{22}$/.test(code))) throw new Error('invalid codes');
   clearInputs(); hideSeed();
   sections.forEach(id => { $(id).hidden = id !== 'recovery'; });
   $('heading').textContent = 'Your recovery codes are ready';
   $('recovery-codes').value = data.codes.join('\n');
+  await sessionNow().catch(() => {}); // the change gave this person a new session
 }
+const codesShown = () => $('recovery')?.hidden === false;
+const codesFirst = () => notice('Save your recovery codes first. They are not shown again.');
 
 // ── Pictures ─────────────────────────────────────────────────────────────
 // Icons are drawn with DOM calls, like everything else the page builds.
@@ -4358,9 +4388,10 @@ document.addEventListener('click', event => {
   const url = new URL(link.href, location.href);
   if (url.origin !== location.origin || document.body.dataset.stage !== 'ready') return;
   event.preventDefault(); setMenu(false);
+  if (codesShown()) { codesFirst(); return; }
   move(() => go(url.pathname));
 });
-window.addEventListener('popstate', () => { if (document.body.dataset.stage === 'ready') { leaveSheets(); showPage(true); inUse(); move(loadPage); } });
+window.addEventListener('popstate', () => { if (codesShown()) codesFirst(); else if (document.body.dataset.stage === 'ready') { leaveSheets(); showPage(true); inUse(); move(loadPage); } });
 // The person opened a page, which starts the fifteen minutes again. Pages say
 // so themselves: a page load needs the cookie alone, so it counts for nothing
 // (ADR 0032), and neither do the questions pages ask on their own. A session
@@ -4601,7 +4632,7 @@ click('begin-enroll', async () => {
 bind('enrollment', async () => {
   const code = $('enrollment-code').value; clearInputs(); let codes;
   try { codes = await request('/api/mfa/confirm', 'POST', { code }); } catch (error) { throw codeRefused(noPlace(error), code); }
-  showCodes(codes);
+  await showCodes(codes);
 });
 bind('factor', async () => {
   const code = $('factor-code').value.trim(); clearInputs();
@@ -4618,7 +4649,7 @@ bind('password-change', async () => {
   await request('/api/password', 'POST', { password, next }); clearAll(); location.replace('/login');
 });
 click('reset-mfa', async () => { await request('/api/mfa/reset', 'POST', {}); await loadAccount(); });
-click('regenerate-recovery', async () => { showCodes(await request('/api/mfa/recovery', 'POST', {})); });
+click('regenerate-recovery', async () => { await showCodes(await request('/api/mfa/recovery', 'POST', {})); });
 
 // ── Your passkeys (ADR 0022) ─────────────────────────────────────────────
 // The list says what the server keeps: each passkey's name, whether a
@@ -4799,6 +4830,6 @@ void run(async () => {
 function signedOut(error) { if (error.status !== 401) throw error; clearAll(); location.replace('/login'); }
 // Asked at once when the person comes back to the tab, and every half a minute:
 // they may have signed out in another one, and somebody else signed in.
-const atRest = () => !busy && csrf && document.visibilityState === 'visible' && $('recovery')?.hidden;
-document.addEventListener('visibilitychange', () => { if (atRest()) void otherSession().then(other => { if (other) startAgain(); }); });
-setInterval(() => { if (atRest()) void run(async () => { if (await otherSession(true)) startAgain(); }); }, 30000);
+const atRest = () => !busy && csrf && document.visibilityState === 'visible' && !codesShown();
+document.addEventListener('visibilitychange', () => { if (atRest()) void sessionNow().then(now => { if (now === 'other') startAgain(); }, () => {}); });
+setInterval(() => { if (atRest()) void run(async () => { if (await sessionNow() === 'other') startAgain(); }); }, 30000);

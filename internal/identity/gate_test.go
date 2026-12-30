@@ -254,6 +254,7 @@ func TestEverySessionKnowsWhereItBegan(t *testing.T) {
 	began("the first account", alice)
 	f.seed = phone(alice)
 	began("a first phone", alice)
+	alice.provedOnce()
 	alice.expect("POST", "/api/mfa/recovery", "{}", 200)
 	began("new recovery codes", alice)
 	alice.session("ready")

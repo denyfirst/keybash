@@ -328,6 +328,7 @@ func TestANewCookieKeepsItsPageKey(t *testing.T) {
 		t.Fatalf("the passkey answered %d", code)
 	}
 	renewed("a passkey", "ready")
+	c.provedOnce()
 	c.expect("POST", "/api/mfa/recovery", "{}", 200)
 	renewed("new recovery codes", "ready")
 

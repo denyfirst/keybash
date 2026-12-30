@@ -48,7 +48,7 @@ func validPasskeys(a durableAccount) bool {
 	}
 	seen := make(map[string]bool, len(a.Passkeys))
 	for _, p := range a.Passkeys {
-		if len(p.ID) == 0 || len(p.ID) > passkeyIDMax || seen[string(p.ID)] || len(p.Key) == 0 || len(p.Key) > passkeyKeyMax || !passkeyAlg(p.Alg) || !passkeyName(p.Name) || p.Added <= 0 || p.Used < 0 {
+		if len(p.ID) == 0 || len(p.ID) > passkeyIDMax || seen[string(p.ID)] || len(p.Key) == 0 || len(p.Key) > passkeyKeyMax || !passkeyAlg(p.Alg) || !keptPasskeyName(p.Name) || p.Added <= 0 || p.Used < 0 {
 			return false
 		}
 		seen[string(p.ID)] = true

@@ -148,6 +148,7 @@ func unText(t *testing.T, s string) []byte {
 
 func (c *passkeyClient) addOptions() addOptions {
 	c.f.t.Helper()
+	c.provedOnce()
 	var o addOptions
 	if json.Unmarshal(c.expect("POST", "/api/passkeys/options", "{}", 200).Body.Bytes(), &o) != nil {
 		c.f.t.Fatal("options did not read")
@@ -222,9 +223,11 @@ func kindOf(t *testing.T, s *Store, kind string) []activityEntry {
 	return entries(t, s, activityFilter{Kinds: map[string]bool{kind: true}})
 }
 
-// freshOnly is a request that needs a factor proved within freshProof and
-// changes nothing: 428 when stale, 200 when fresh.
-const freshOnly = "/api/passkeys/options"
+// freshOnly is a request that needs a factor proved within freshProof and, for
+// unknownPasskey, changes nothing: 428 when stale, 404 when fresh.
+const freshOnly = "/api/passkeys/remove"
+
+var unknownPasskey = inputJSON(map[string]string{"id": passkeyText(bytes.Repeat([]byte{7}, 16))})
 
 func TestAPasskeyIsAddedAndSignsIn(t *testing.T) {
 	f := newPasskeyLab(t, passkeyOrigin)
@@ -292,7 +295,7 @@ func TestAPasskeyIsAddedAndSignsIn(t *testing.T) {
 			t.Fatalf("%s: passkey sign-in got %d", names[alg], w.Code)
 		}
 		d.session("ready")
-		d.expect("POST", freshOnly, "{}", 200)
+		d.expect("POST", freshOnly, unknownPasskey, 404)
 		signedIn := kindOf(t, f.s, "signed-in")
 		if signedIn[0].Detail["factor"] != "passkey" || signedIn[0].Detail["passkey"] != names[alg] || signedIn[0].Source != "192.168.1.8" {
 			t.Fatalf("signed-in entry %+v", signedIn[0])
@@ -538,17 +541,17 @@ func TestAPasskeyConfirmsAChange(t *testing.T) {
 	}
 
 	f.advance(freshProof)
-	c.expect("POST", freshOnly, "{}", 428)
+	c.expect("POST", freshOnly, unknownPasskey, 428)
 	confirm(c, p.next(t, c.confirmOptions(), handle), 204)
-	c.expect("POST", freshOnly, "{}", 200)
+	c.expect("POST", freshOnly, unknownPasskey, 404)
 	if got := kindOf(t, f.s, "confirmed"); len(got) != 1 || got[0].Detail["factor"] != "passkey" || got[0].Detail["passkey"] != "Work laptop" {
 		t.Fatalf("confirmed entries %+v", got)
 	}
 	// The ten minutes start at the confirmation.
 	f.advance(freshProof - time.Second)
-	c.expect("POST", freshOnly, "{}", 200)
+	c.expect("POST", freshOnly, unknownPasskey, 404)
 	f.advance(time.Second)
-	c.expect("POST", freshOnly, "{}", 428)
+	c.expect("POST", freshOnly, unknownPasskey, 428)
 
 	// Malformed input is refused as input and spends nothing.
 	for range stepUpFailures + 1 {
@@ -627,7 +630,7 @@ func TestRemovingAPasskeyKeepsOnlyThisSession(t *testing.T) {
 	c.expect("POST", "/api/passkeys/remove", inputJSON(map[string]string{"id": passkeyText(lost.id)}), 204)
 	// This session goes on, with the fresh proof it had; every other ends.
 	c.session("ready")
-	c.expect("POST", freshOnly, "{}", 200)
+	c.expect("POST", freshOnly, unknownPasskey, 404)
 	other.expect("GET", "/api/session", "", 401)
 	if got := kindOf(t, f.s, "passkey-removed"); len(got) != 1 || got[0].Detail["passkey"] != "Lost phone" || got[0].ActorName != "alice" {
 		t.Fatalf("passkey-removed entries %+v", got)
@@ -704,6 +707,7 @@ func TestEachAdditionRefusesWhatItShould(t *testing.T) {
 		}
 		c.add(newSoftPasskey(t, passkeyEdDSA, true), fmt.Sprintf("Key %d", i+2))
 	}
+	c.provedOnce()
 	c.expect("POST", "/api/passkeys/options", "{}", 409)
 	if n := len(mustLookup(t, f.s, "alice").Passkeys); n != passkeyMax {
 		t.Fatalf("alice has %d passkeys", n)
@@ -714,5 +718,6 @@ func TestEachAdditionRefusesWhatItShould(t *testing.T) {
 	for range passkeyAttempts {
 		c.expect("POST", "/api/passkeys/remove", inputJSON(map[string]string{"id": passkeyText(randomBytes(t, 16))}), 404)
 	}
+	c.provedOnce()
 	c.expect("POST", "/api/passkeys/options", "{}", 429)
 }

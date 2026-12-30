@@ -629,6 +629,7 @@ func TestOwnedRemoteMFADowngradeStopsOutputAuthority(t *testing.T) {
 	if e != nil {
 		t.Fatal("downgrade fixture lease refused")
 	}
+	c.provedOnce()
 	c.expect("POST", "/api/mfa/reset", "{}", 204)
 	c.session("enroll")
 	select {

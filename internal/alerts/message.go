@@ -43,8 +43,8 @@ type Event struct {
 const (
 	// MaxCount is the largest number a message says.
 	MaxCount = 999_999
-	// maxWait is how far ahead of At a message may say that more waits.
-	maxWait = 24 * 60 * 60
+	// MaxWait is how far ahead of At a message may say that more waits.
+	MaxWait = 24 * 60 * 60
 	// maxTime is the end of the year 9999, in unix seconds.
 	maxTime = 253_402_300_799
 )
@@ -123,7 +123,7 @@ func (m Message) check() bool {
 	default:
 		return false
 	}
-	if len(m.Events) == 0 || m.Until != 0 && (m.Until <= m.At || m.Until > m.At+maxWait) {
+	if len(m.Events) == 0 || m.Until != 0 && (m.Until <= m.At || m.Until > m.At+MaxWait) {
 		return false
 	}
 	last := -1

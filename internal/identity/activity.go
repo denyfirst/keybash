@@ -382,9 +382,14 @@ func (s *Store) appendEntries(tx *bolt.Tx, now time.Time, paid bool, entries []a
 			return e
 		}
 	}
+	beside := 0 // the bytes of the counts written with what comes after them
 	for _, entry := range entries {
-		if e := s.chainEntry(tx, partOf(entry), s.named(tx, entry, now), now, paid); e != nil {
+		size, e := s.chainEntry(tx, partOf(entry), s.named(tx, entry, now), now, beside, paid)
+		if e != nil {
 			return e
+		}
+		if beside += size; entry.Kind != "commands-not-shown" {
+			beside = 0
 		}
 	}
 	return nil
@@ -490,14 +495,16 @@ func (s *Store) fitted(part *activityPart, previous []byte, entry activityEntry)
 	return entry, nil, errRefused
 }
 
-func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry, now time.Time, paid bool) error {
+// chainEntry writes one entry and returns its size. Unless it is paid, it
+// takes that much of its person's room, and beside more.
+func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry, now time.Time, beside int, paid bool) (int, error) {
 	b, e := tx.CreateBucketIfNotExists(part.bucket)
 	if e != nil {
-		return errRefused
+		return 0, errRefused
 	}
 	m, e := s.meta(tx)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	entry.Seq = m.ActivityNext
 	if entry.Seq == 0 {
@@ -505,10 +512,10 @@ func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry,
 	}
 	entry, size, e := s.fitted(part, m.head(part).MAC, entry)
 	if e != nil {
-		return e
+		return 0, e
 	}
-	if !paid && !s.takeRoom(part, entry, len(size), now) {
-		return errRecordLimit
+	if !paid && !s.takeRoom(part, entry, len(size)+beside, now) {
+		return 0, errRecordLimit
 	}
 	// The newest block takes the entry while it has room; otherwise a new
 	// block starts. A newest block that does not read is left as it is and a
@@ -517,7 +524,7 @@ func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry,
 	n, revision, block := uint64(1), uint64(1), activityBlock{First: entry.Seq}
 	last, e := s.edge(b, true)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	if last != 0 {
 		n = last
@@ -530,11 +537,11 @@ func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry,
 	}
 	block.Entries = append(block.Entries, entry)
 	if e = s.writeBlock(tx, b, part, n, revision, block); e != nil {
-		return e
+		return 0, e
 	}
 	// Sealing counted a seal in the metadata; the head moves on that copy.
 	if m, e = s.meta(tx); e != nil {
-		return e
+		return 0, e
 	}
 	h := m.head(part)
 	if h.First == 0 {
@@ -543,7 +550,7 @@ func (s *Store) chainEntry(tx *bolt.Tx, part *activityPart, entry activityEntry,
 	h.MAC = entry.MAC
 	m.ActivityNext = entry.Seq + 1
 	m.setHead(part, h)
-	return s.putMeta(tx, m)
+	return len(size), s.putMeta(tx, m)
 }
 
 // trimActivity removes the oldest whole blocks of part while it is over its
@@ -591,20 +598,21 @@ func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time, old
 		if !over && !tooOld {
 			break
 		}
+		m, me := s.meta(tx)
+		if me != nil {
+			return false, me
+		}
+		h := m.head(part)
 		if e == nil {
-			m, e := s.meta(tx)
-			if e != nil {
-				return false, e
-			}
-			h := m.head(part)
-			h.First, h.Anchor = newest.Seq+1, newest.MAC
-			m.setHead(part, h)
-			if e = s.putMeta(tx, m); e != nil {
-				return false, e
-			}
+			h.First, h.Anchor, h.Dropped = newest.Seq+1, newest.MAC, false
 			removed, until, forRoom = removed+len(block.Entries), newest.Time, forRoom || over
 		} else {
+			h.Dropped = true
 			unread++
+		}
+		m.setHead(part, h)
+		if e = s.putMeta(tx, m); e != nil {
+			return false, e
 		}
 		if !over {
 			old, aged = old-1, true
@@ -627,7 +635,8 @@ func (s *Store) trimActivity(tx *bolt.Tx, part *activityPart, now time.Time, old
 	if e = s.putMeta(tx, m); e != nil {
 		return false, e
 	}
-	return aged, s.chainEntry(tx, part, note, now, true)
+	_, e = s.chainEntry(tx, part, note, now, 0, true)
+	return aged, e
 }
 
 // record writes entries in their own transaction: for what changes nothing

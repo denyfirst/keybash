@@ -89,19 +89,19 @@ type accessRequest struct {
 // reasonText is a reason or note as a person may type one: one line of
 // reasonShortest to reasonLongest characters, with no hidden characters
 // (which could reorder what an approver reads), and no space at either end.
-func reasonText(text string) bool {
-	if !utf8.ValidString(text) || strings.TrimSpace(text) != text {
-		return false
-	}
+func reasonText(text string) bool { return keptReason(text) && !unseen.In(text) }
+
+// keptReason is one as a record may hold it (see label).
+func keptReason(text string) bool {
 	n := utf8.RuneCountInString(text)
-	return n >= reasonShortest && n <= reasonLongest && !unseen.In(text) && !strings.ContainsRune(text, utf8.RuneError)
+	return keptName(text, 4*reasonLongest) && n >= reasonShortest && n <= reasonLongest && !strings.ContainsRune(text, utf8.RuneError)
 }
 
 // valid checks a request's shape: its IDs, its time and reason, and fields
 // that fit its state.
 func (q accessRequest) valid() bool {
-	if !validID(q.ID) || !validID(q.Account) || !validID(q.Person) || !slices.Contains(requestTimes, q.Seconds) || !reasonText(q.Reason) || q.Asked <= 0 || q.Asked >= 1<<40 ||
-		q.Note != "" && !reasonText(q.Note) || q.Answered != 0 && q.Answered < q.Asked {
+	if !validID(q.ID) || !validID(q.Account) || !validID(q.Person) || !slices.Contains(requestTimes, q.Seconds) || !keptReason(q.Reason) || q.Asked <= 0 || q.Asked >= 1<<40 ||
+		q.Note != "" && !keptReason(q.Note) || q.Answered != 0 && q.Answered < q.Asked {
 		return false
 	}
 	answered := validID(q.By) && q.Answered > 0

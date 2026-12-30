@@ -26,7 +26,7 @@ var routeRoles = []struct {
 	// Everyone's own account: how it looks, its password, phone and passkeys.
 	{"user approver admin auditor", []string{
 		"POST /api/preferences", "POST /api/preferences/picture", "POST /api/preferences/servers", "POST /api/preferences/text", "POST /api/preferences/zoom",
-		"POST /api/reauth", "POST /api/reauth/alerts", "POST /api/reauth/passkey/options", "POST /api/reauth/passkey", "POST /api/reauth/passkey/alerts",
+		"POST /api/reauth", "POST /api/reauth/once", "POST /api/reauth/passkey/options", "POST /api/reauth/passkey", "POST /api/reauth/passkey/once",
 		"GET /api/passkeys", "POST /api/passkeys", "POST /api/passkeys/options", "POST /api/passkeys/remove", "POST /api/passkeys/only",
 		"POST /api/password", "POST /api/mfa/recovery", "POST /api/mfa/reset",
 		// Only one's own request is found.

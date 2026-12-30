@@ -160,7 +160,7 @@ func TestCustodyHTTPBootstrapAndMFA(t *testing.T) {
 	if stillFresh() {
 		t.Fatal("the step-up window stayed open")
 	}
-	c.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": recovery.Codes[0]}), 204)
+	c.expect("POST", "/api/reauth/once", inputJSON(map[string]string{"code": recovery.Codes[0]}), 204)
 	// Reset enters enrollment but leaves old MFA active until confirmation.
 	c.expect("POST", "/api/mfa/reset", "{}", 204)
 	c.session("enroll")

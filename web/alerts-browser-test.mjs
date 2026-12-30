@@ -46,7 +46,7 @@ async function api(path, data, method = 'POST') {
 async function code() { await fixture('code'); return otp(undefined, seed); }
 async function confirmed() {
   await page.locator('#stepup-dialog').waitFor({ state: 'visible' });
-  assert.equal(await text('stepup-lasts'), 'Each change of the alerts asks again.');
+  assert.equal(await text('stepup-lasts'), 'Changes like this one ask every time.');
   await page.keyboard.type(await code()); await page.locator('#stepup-dialog').waitFor({ state: 'hidden' });
 }
 const menu = () => page.locator('.rail-item:visible').evaluateAll(items => items.map(item => item.dataset.page));
@@ -196,7 +196,7 @@ try {
   const mail = { server: 'smtp.example.com', port: '465', username: 'alerts', password: config.MailPassword, from: 'keybash@example.com', to: 'ops@example.com second@example.com' };
   await page.locator('#mail-set').click(); await page.locator('#mail-dialog').waitFor({ state: 'visible' });
   assert.equal((await api('/api/alerts/mail', { ...mail, server: 'smtp.example.org' })).status(), 428, 'a second change went with the first one’s code');
-  assert.equal((await api('/api/reauth/alerts', { code: await code() })).status(), 204);
+  assert.equal((await api('/api/reauth/once', { code: await code() })).status(), 204);
   assert.equal((await api('/api/alerts/mail', { ...mail, server: 'smtp.example.org' })).status(), 204);
   await page.locator('#mail-submit').click();
   await page.locator('#mail-dialog .dialog-notice').filter({ hasText: 'The saved password is for another mail server, port or username, so it was not sent. Type the password for this one.' }).waitFor(); await settled();

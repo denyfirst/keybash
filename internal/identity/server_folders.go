@@ -38,8 +38,11 @@ type folderList struct {
 
 // folderName is a folder's name as an administrator types it: a server's
 // name rules, at most 60 characters.
-func folderName(name string) bool {
-	return serverName(name) && utf8.RuneCountInString(name) <= maxFolderName
+func folderName(name string) bool { return serverName(name) && keptFolderName(name) }
+
+// keptFolderName is one as a record may hold it (see label).
+func keptFolderName(name string) bool {
+	return keptName(name, maxServerName) && utf8.RuneCountInString(name) <= maxFolderName
 }
 
 // valid: at most 64, each with an ID and a name of its own, ignoring case.
@@ -50,7 +53,7 @@ func (l folderList) valid() bool {
 	ids, names := make(map[string]bool, len(l.Folders)), make(map[string]bool, len(l.Folders))
 	for _, f := range l.Folders {
 		key := strings.ToLower(f.Name)
-		if !validID(f.ID) || !folderName(f.Name) || !validID(f.SetBy) || f.Set <= 0 || ids[f.ID] || names[key] {
+		if !validID(f.ID) || !keptFolderName(f.Name) || !validID(f.SetBy) || f.Set <= 0 || ids[f.ID] || names[key] {
 			return false
 		}
 		ids[f.ID], names[key] = true, true

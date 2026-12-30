@@ -311,8 +311,10 @@ func alertMessage(pending map[string]alertCount, paces alertPaces, now time.Time
 			until = next
 		}
 	}
-	if until.Sub(now) > alertGather {
-		m.Until = until.Unix()
+	// Counted from now: the pace does not follow the server's clock, which may
+	// have been set since, and the sender takes no time before the message's.
+	if wait := until.Sub(now); wait > alertGather {
+		m.Until = m.At + min(int64(wait/time.Second), alerts.MaxWait)
 	}
 	return m
 }

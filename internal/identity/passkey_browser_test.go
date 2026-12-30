@@ -112,7 +112,7 @@ func TestBrowserPasskeys(t *testing.T) {
 		n                int
 	}{
 		{"passkey-added", "passkey", "Work laptop", 1}, {"passkey-added", "passkey", "Phone", 1}, {"passkey-removed", "passkey", "Phone", 1},
-		{"signed-in", "passkey", "Work laptop", 2}, {"confirmed", "passkey", "Work laptop", 6}, {"sign-in-refused", "step", "passkey", 1},
+		{"signed-in", "passkey", "Work laptop", 2}, {"confirmed", "passkey", "Work laptop", 8}, {"sign-in-refused", "step", "passkey", 1},
 		{"passkey-added", "passkey", "Tablet", 1}, {"signed-in", "passkey", "Tablet", 1}, {"sign-in-refused", "step", "passkeys-only", 1},
 		{"passkeys-only-on", "", "", 1}, {"passkeys-only-off", "", "", 1}, {"phone-reset", "", "", 1},
 	} {

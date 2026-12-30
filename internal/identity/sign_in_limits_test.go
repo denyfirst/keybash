@@ -310,6 +310,7 @@ func TestNoSignInStepChangesAnythingWithoutAPlace(t *testing.T) {
 	t.Run("a phone replaced inside a sign-in has its place", func(t *testing.T) {
 		f := adminFixture(t)
 		_ = takePlaces(t, f.l)
+		f.alice.provedOnce()
 		f.alice.expect("POST", "/api/mfa/reset", "{}", 204)
 		_ = takePlaces(t, f.l)
 		f.alice.session("enroll")

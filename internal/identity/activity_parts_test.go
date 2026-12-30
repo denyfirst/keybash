@@ -3,6 +3,7 @@ package identity
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -722,6 +723,50 @@ func TestFilesPastTheRoomAreCounted(t *testing.T) {
 	}
 	if left := s.rooms[roomKey{entry.Actor, recordWork}].left; took >= personBurst || left != took {
 		t.Errorf("room for %.0f bytes once it was asked for, %.0f after its entry", took, left)
+	}
+}
+
+// Counts are never refused, and take the room of the line they are written
+// with. Lines written together take their own each, and no more.
+func TestCountsTakeTheRoomOfTheLineTheyComeWith(t *testing.T) {
+	written := func(more terminalweb.CommandNote) (lines, bytes int) {
+		f := filesFixture(t)
+		bob := mustLookup(t, f.store, "bob").ID
+		log := &commandLog{l: f.l, started: sessionRecord{entry: activityEntry{Kind: "session-started", Actor: bob, Server: build}, at: f.now}}
+		leaveRoom(t, f.store, bob, recordWork, 64*1024, f.now)
+		for ; log.many == 0; lines++ {
+			for _, n := range []terminalweb.CommandNote{more, {Line: "x"}} {
+				if log.note(n) != nil {
+					t.Fatal("the session ended")
+				}
+			}
+		}
+		for _, e := range entries(t, f.store, only("command", "commands-not-shown")) {
+			e.MAC = make([]byte, 32)
+			data, _ := json.Marshal(e)
+			bytes += len(data)
+		}
+		// What had no room took none: the line after some hours has it.
+		f.advance(2 * time.Hour)
+		if log.note(terminalweb.CommandNote{Line: "later"}) != nil || log.many != 0 {
+			t.Error("a line without room took what was left")
+		}
+		return lines - 1, bytes
+	}
+	alone, _ := written(terminalweb.CommandNote{})
+	beside, size := written(terminalweb.CommandNote{FullScreen: 1, Blank: 1, Pasted: 1})
+	if size > 64*1024 || size < 60*1024 || beside < 40 || alone < 3*beside {
+		t.Errorf("64 KiB of room took %d lines alone, and %d with three counts each, %d bytes", alone, beside, size)
+	}
+
+	s, alice := activityStore(t)
+	line, now := activityEntry{Kind: "command", Actor: alice, Detail: map[string]string{"line": strings.Repeat("x", 1000)}}, time.Now()
+	leaveRoom(t, s, alice, recordWork, 6000, now)
+	if e := s.record(now, line, line, line, line); e != nil {
+		t.Errorf("four lines of 1,200 bytes had no room in 6,000: %v", e)
+	}
+	if e := s.record(now, line, line); !errors.Is(e, errRecordLimit) {
+		t.Errorf("and two more had: %v", e)
 	}
 }
 

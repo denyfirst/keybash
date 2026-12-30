@@ -103,8 +103,11 @@ func passkeyAlg(alg int) bool {
 }
 
 // passkeyName is what the person calls a passkey ("Work laptop").
-func passkeyName(name string) bool {
-	return serverName(name) && utf8.RuneCountInString(name) <= passkeyNameMax
+func passkeyName(name string) bool { return serverName(name) && keptPasskeyName(name) }
+
+// keptPasskeyName is one as a record may hold it (see label).
+func keptPasskeyName(name string) bool {
+	return keptName(name, maxServerName) && utf8.RuneCountInString(name) <= passkeyNameMax
 }
 
 // checkClientData: the browser's own record of the request. Unknown fields

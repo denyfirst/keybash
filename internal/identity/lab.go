@@ -73,7 +73,8 @@ type session struct {
 	replacing     bool
 	setupProved   bool // bootstrap or operator setup code shown for first enrollment
 	reauthUntil   time.Time
-	alertProof    time.Time // until when a factor proved for a change of the alerts allows one
+	onceUntil     time.Time // until when a factor proved for one change alone allows it; see mayChangeFactors
+	lastCode      bool      // it began with the person's last recovery code; see mayChangeFactors
 	stepFailures  int       // wrong step-up codes in this session; see stepUpFailures
 	source        string    // where the sign-in came from (Lab.source), for the activity record
 	page          pageKey   // the browser page's own key, needed beside the cookie (ADR 0032)
@@ -652,6 +653,7 @@ type newSession struct {
 	// (knownBrowser.key), or whether the setup code was proved.
 	browser     string
 	setupProved bool
+	lastCode    bool // session.lastCode
 }
 
 const (
@@ -751,7 +753,7 @@ func (l *Lab) issueLocked(n newSession) (string, error) {
 	switch {
 	case l.store == nil:
 	case n.complete:
-		s.stage, s.reauthUntil = "ready", n.fresh
+		s.stage, s.reauthUntil, s.lastCode = "ready", n.fresh, n.lastCode
 		if !n.began.IsZero() {
 			s.created = n.began
 		}

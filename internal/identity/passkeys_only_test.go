@@ -80,7 +80,7 @@ func TestPasskeysOnlyNeedsTwoPasskeysAndOneOfThem(t *testing.T) {
 	// password; this one is issued again, fresh from the signature.
 	other.expect("GET", "/api/session", "", 401)
 	c.session("ready")
-	c.expect("POST", freshOnly, "{}", 200)
+	c.expect("POST", freshOnly, unknownPasskey, 404)
 	if _, only := c.sessionSays(); !only {
 		t.Fatal("the session did not say Passkeys only")
 	}
@@ -150,10 +150,10 @@ func TestPasskeysOnlyStopsThePasswordAndTheCodes(t *testing.T) {
 	if mustLookup(t, f.s, "alice").Recovery == nil || len(mustLookup(t, f.s, "alice").Recovery) != recovery {
 		t.Fatal("a recovery code was spent under Passkeys only")
 	}
-	c.expect("POST", freshOnly, "{}", 428)
+	c.expect("POST", freshOnly, unknownPasskey, 428)
 	// A passkey confirms, and signs in.
 	c.expect("POST", "/api/reauth/passkey", signedJSON(second.next(t, c.confirmOptions(), handle)), 204)
-	c.expect("POST", freshOnly, "{}", 200)
+	c.expect("POST", freshOnly, unknownPasskey, 404)
 	if f.client("192.168.1.22:5000").passkeySignIn(first, handle).Code != 204 {
 		t.Fatal("a passkey did not sign in under Passkeys only")
 	}

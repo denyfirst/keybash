@@ -550,12 +550,14 @@ func TestAChangeNeverMakesASignInLonger(t *testing.T) {
 	const late = 7 * time.Hour
 	changes := map[string]func(*passkeyLab, *passkeyClient) *http.Response{
 		"new recovery codes": func(f *passkeyLab, c *passkeyClient) *http.Response {
+			c.provedOnce()
 			response := c.expect("POST", "/api/mfa/recovery", "{}", 200).Result()
 			c.session("ready")
 			c.expect("POST", "/api/mfa/recovery", "{}", 428) // the next change asks for a code again
 			return response
 		},
 		"a new phone": func(f *passkeyLab, c *passkeyClient) *http.Response {
+			c.provedOnce()
 			c.expect("POST", "/api/mfa/reset", "{}", 204)
 			var seed struct{ Secret string }
 			if json.Unmarshal(c.expect("POST", "/api/mfa/enrollment", "{}", 200).Body.Bytes(), &seed) != nil {

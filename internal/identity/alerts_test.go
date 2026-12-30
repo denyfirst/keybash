@@ -131,7 +131,7 @@ func (f *adminLab) setAlert(path, body string) {
 	f.l.mu.Lock()
 	for _, s := range f.l.sessions {
 		if s.username == "alice" {
-			s.alertProof = f.now.Add(freshProof)
+			s.onceUntil = f.now.Add(freshProof)
 		}
 	}
 	f.l.mu.Unlock()

@@ -335,10 +335,19 @@ func TestCustodySSHImportBoundsAndPasswordBlocklist(t *testing.T) {
 		t.Fatal("fixture key encoding failed")
 	}
 	for _, c := range []Credential{{Kind: "ssh-key", Username: "deploy", Secret: "not a private key"}, {Kind: "ssh-key", Username: "deploy", Secret: string(pem.EncodeToMemory(locked))},
-		{Kind: "password", Username: "deploy\u202e", Secret: "ok"}, {Kind: "password", Username: "", Secret: "ok"}, {Kind: "password", Username: "deploy", Secret: "o\x00k"},
+		{Kind: "password", Username: "deploy\u0085", Secret: "ok"}, {Kind: "password", Username: "", Secret: "ok"}, {Kind: "password", Username: "deploy", Secret: "o\x00k"},
 		{Kind: "password", Username: "deploy", Secret: ""}, {Kind: "other", Username: "deploy", Secret: "ok"}} {
 		if validateCredential(&c) == nil {
 			t.Fatal("invalid credential accepted")
+		}
+	}
+	for _, kind := range []string{"password", "ssh-key"} {
+		secret := map[string]string{"password": "ok"}[kind]
+		if _, e := newAccountSecret(kind, "deploy", secret); e != nil {
+			t.Fatalf("a new %s was refused", kind)
+		}
+		if _, e := newAccountSecret(kind, "deploy\u202e", secret); e == nil {
+			t.Fatalf("a new %s was made for a name with a hidden character", kind)
 		}
 	}
 	for _, password := range []string{"passwordpassword", "correcthorsebatterystaple", strings.Repeat("ş", 15)} {

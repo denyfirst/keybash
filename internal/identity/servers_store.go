@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/denyfirst/keybash/internal/rdpcert"
@@ -71,8 +70,12 @@ var systemNames = map[string]bool{"ubuntu": true, "debian": true, "fedora": true
 	"centos": true, "archlinux": true, "alpinelinux": true, "opensuse": true, "linuxmint": true, "kalilinux": true, "gentoo": true,
 	"nixos": true, "raspberrypi": true, "freebsd": true, "apple": true, "linux": true, "windows": true, "server": true}
 
+const maxServerName = 160 // bytes
+
 // serverName is a name people see, as the operator catalog accepts one.
-func serverName(name string) bool { return label(name, 160, false) && strings.TrimSpace(name) == name }
+func serverName(name string) bool {
+	return label(name, maxServerName, false) && keptName(name, maxServerName)
+}
 
 // serverAddress reads a canonical literal address: no zone, no IPv4 written
 // inside IPv6. The target guard refuses what no server can be.
@@ -103,7 +106,7 @@ func (w webServer) endpoints() []netip.AddrPort {
 }
 
 func (w webServer) valid() bool {
-	if !validID(w.ID) || !serverName(w.Name) || w.Port == 0 || w.Added <= 0 || len(w.Access) > 256 || w.System != "" && !systemNames[w.System] || !validFilesSetting(w.Protocol, w.Files) ||
+	if !validID(w.ID) || !keptName(w.Name, maxServerName) || w.Port == 0 || w.Added <= 0 || len(w.Access) > 256 || w.System != "" && !systemNames[w.System] || !validFilesSetting(w.Protocol, w.Files) ||
 		w.FromFile != (w.AddedBy == "") || w.AddedBy != "" && !validID(w.AddedBy) || w.Removed && (!w.FromFile || len(w.Access) != 0) ||
 		w.Folder != "" && (!validID(w.Folder) || w.Removed) {
 		return false
@@ -301,7 +304,7 @@ func (s *Store) addWebServer(actor string, w webServer, now time.Time, notes ...
 		return "", e
 	}
 	w.ID, w.AddedBy, w.Added = id, actor, now.Unix()
-	if !w.valid() {
+	if !w.valid() || !serverName(w.Name) {
 		return "", errRefused
 	}
 	e = s.changeServers(actor, func(tx *bolt.Tx) error {
