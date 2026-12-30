@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/addresses"
 	"github.com/denyfirst/keybash/internal/sshsig"
 )
 
@@ -124,52 +125,10 @@ var errNotPublic = errors.New("updates: not a public address on port 443")
 // it judges the address really dialled, whatever DNS said.
 func publicOnly(_, address string, _ syscall.RawConn) error {
 	ap, err := netip.ParseAddrPort(address)
-	if err != nil || ap.Port() != 443 || !Public(ap.Addr()) {
+	if err != nil || ap.Port() != 443 || !addresses.Public(ap.Addr()) {
 		return errNotPublic
 	}
 	return nil
-}
-
-// reserved are ranges no public server is in, beyond what netip names.
-var reserved = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),       // this network
-	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space (carrier NAT)
-	netip.MustParsePrefix("192.0.0.0/24"),    // protocol assignments
-	netip.MustParsePrefix("192.0.2.0/24"),    // documentation
-	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
-	netip.MustParsePrefix("198.51.100.0/24"), // documentation
-	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
-	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, and broadcast
-	netip.MustParsePrefix("100::/64"),        // discard
-	netip.MustParsePrefix("2001::/32"),       // Teredo, which carries an IPv4 address
-	netip.MustParsePrefix("2001:db8::/32"),   // documentation
-	netip.MustParsePrefix("2002::/16"),       // 6to4, which carries an IPv4 address
-	netip.MustParsePrefix("64:ff9b:1::/48"),  // local NAT64
-	netip.MustParsePrefix("fec0::/10"),       // site-local, deprecated
-}
-
-// nat64 is the well-known NAT64 prefix. An address in it is judged by the
-// IPv4 address it carries, so an IPv6-only host can still reach GitHub and
-// nothing private.
-var nat64 = netip.MustParsePrefix("64:ff9b::/96")
-
-// Public reports whether a is a global unicast address that is not private,
-// loopback, link-local, shared, reserved or documentation space.
-func Public(a netip.Addr) bool {
-	a = a.Unmap()
-	if a.Is6() && nat64.Contains(a) {
-		b := a.As16()
-		a = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
-	}
-	if !a.IsValid() || a.Zone() != "" || !a.IsGlobalUnicast() || a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsMulticast() || a.IsUnspecified() {
-		return false
-	}
-	for _, p := range reserved {
-		if p.Contains(a) {
-			return false
-		}
-	}
-	return true
 }
 
 // get reads one file, refusing anything over limit rather than cutting it: a

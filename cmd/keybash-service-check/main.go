@@ -12,7 +12,7 @@ import (
 func main() {
 	c := servicepolicy.Default()
 	var gu, gg, wu, wg uint64
-	role := flag.String("role", "", "gateway or manager")
+	role := flag.String("role", "", "gateway, manager, rdp-manager, or network alone")
 	flag.Uint64Var(&gu, "gateway-uid", 0, "gateway UID")
 	flag.Uint64Var(&gg, "gateway-gid", 0, "gateway GID")
 	flag.Uint64Var(&wu, "worker-uid", 0, "worker UID")
@@ -26,6 +26,13 @@ func main() {
 	flag.Parse()
 	if flag.NArg() != 0 || gu > 2147483647 || gg > 2147483647 || wu > 2147483647 || wg > 2147483647 {
 		fail()
+	}
+	if *role == "network" {
+		if flag.NFlag() != 1 || servicepolicy.NetworkHeld() != nil {
+			fmt.Fprintln(os.Stderr, "the kernel does not keep a service on this host from the addresses it must not reach: IPAddressDeny= has no effect here")
+			os.Exit(1)
+		}
+		return
 	}
 	c.GatewayUID, c.GatewayGID, c.WorkerUID, c.WorkerGID = uint32(gu), uint32(gg), uint32(wu), uint32(wg)
 	if servicepolicy.Check(c, *role) != nil {

@@ -4,21 +4,12 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/denyfirst/keybash/internal/addresses"
 )
 
 // MaxNetworks bounds the target networks one gateway may reach.
 const MaxNetworks = 64
-
-// Ranges no target network may touch: an address here is never a server.
-var nonTargetRanges = [...]netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("224.0.0.0/4"),
-	netip.MustParsePrefix("::1/128"),
-	netip.MustParsePrefix("fe80::/10"),
-	netip.MustParsePrefix("ff00::/8"),
-}
 
 // ParseNetworks reads the comma-separated networks a gateway may reach, such
 // as "192.168.1.0/24,fd00:1::/64", as root set them at install. The kernel
@@ -31,13 +22,11 @@ func ParseNetworks(list string, protected []netip.Prefix) ([]netip.Prefix, error
 	if list == "" || len(list) > 4096 {
 		return nil, ErrInvalidPolicy
 	}
-	refused := slices.Concat(nonTargetRanges[:], unsupportedRanges[:], protected)
 	var networks []netip.Prefix
 	for _, item := range strings.Split(list, ",") {
 		prefix, e := netip.ParsePrefix(item)
-		if e != nil || prefix.Masked() != prefix || prefix.String() != item || prefix.Addr().Is4In6() ||
-			slices.Contains(networks, prefix) || len(networks) >= MaxNetworks ||
-			slices.ContainsFunc(refused, prefix.Overlaps) || slices.ContainsFunc(platformEndpoints[:], prefix.Contains) {
+		if e != nil || prefix.Masked() != prefix || prefix.String() != item || !addresses.ServerNetwork(prefix) ||
+			slices.Contains(networks, prefix) || len(networks) >= MaxNetworks || slices.ContainsFunc(protected, prefix.Overlaps) {
 			return nil, ErrInvalidPolicy
 		}
 		networks = append(networks, prefix)

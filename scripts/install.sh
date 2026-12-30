@@ -51,7 +51,7 @@ test "$(id -u)" = 0 || refuse 'run as root'
 test "$(uname -sm)" = 'Linux x86_64' || refuse 'Linux x86-64 only'
 test "$(cat /proc/1/comm)" = systemd || refuse 'systemd must be PID 1'
 test -f /sys/fs/cgroup/cgroup.controllers || refuse 'cgroup v2 is required'
-for tool in systemctl systemd-sysusers systemd-analyze getent sha256sum install find setpriv prlimit ip ss nproc; do
+for tool in systemctl systemd-run systemd-sysusers systemd-analyze getent sha256sum install find setpriv prlimit ip ss nproc; do
   command -v "${tool}" >/dev/null 2>&1 || refuse "missing ${tool}"
 done
 # The aggregate CPU limit leaves one processor to the host and gives Keybash the
@@ -99,6 +99,14 @@ for program in ${programs}; do
   test -f "${stage}/bin/${program}" && test ! -L "${stage}/bin/${program}" && test -x "${stage}/bin/${program}" ||
     refuse "stage lacks ${program}"
 done
+
+# --- The kernel's network boundary ---------------------------------------------
+# The kernel keeps the gateway, the update checker and the alert sender from
+# every address they must not reach. Where it cannot, as in some containers,
+# systemd says nothing of it, so it is tried here, and by each unit as it starts.
+held="$(systemd-run --quiet --wait --collect --pipe --property=IPAddressDeny=any \
+  "${stage}/bin/keybash-service-check" --role=network 2>&1 </dev/null)" ||
+  refuse "no service on this host could be kept to its networks. Install Keybash on a machine of its own, or in a virtual machine. ${held}"
 
 # --- Fresh host: nothing of Keybash may exist ---------------------------------
 for path in "${libexec}" /usr/local/lib/keybash /etc/keybash /var/lib/keybash /etc/sysusers.d/keybash.conf \
@@ -237,10 +245,10 @@ plan_args="--gateway-uid=${gateway_id} --gateway-gid=${gateway_id} --worker-uid=
 grep -qx 'IPAddressDeny=0.0.0.0/0 ::/0' "${work}/preview/keybash-gateway.service" || refuse 'the service plan has no network boundary'
 # The update checker (ADR 0013) runs as a user of its own and may reach no
 # private address but the stub resolver.
-grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/preview/keybash-updates.service" &&
+grep -qx 'IPAddressAllow=127.0.0.53/32 64:ff9b::/96' "${work}/preview/keybash-updates.service" &&
   grep -qx 'DynamicUser=yes' "${work}/preview/keybash-updates.service" || refuse 'the service plan has no boundary for the update checker'
 # So does the alert sender (ADR 0024), which reaches mail servers and Telegram.
-grep -qx 'IPAddressAllow=127.0.0.53/32' "${work}/preview/keybash-alerts.service" &&
+grep -qx 'IPAddressAllow=127.0.0.53/32 64:ff9b::/96' "${work}/preview/keybash-alerts.service" &&
   grep -qx 'DynamicUser=yes' "${work}/preview/keybash-alerts.service" || refuse 'the service plan has no boundary for the alert sender'
 
 # At the end it shows two codes, once. In a file or a log they would stay, and
@@ -308,6 +316,10 @@ install -o root -g root -m 0644 "${work}/plan/keybash.conf" /etc/sysusers.d/keyb
 for unit in ${units}; do
   if test -f "${work}/plan/${unit}"; then install -o root -g root -m 0644 "${work}/plan/${unit}" "/etc/systemd/system/${unit}"; fi
 done
+# An automatic library update must not restart the managers: that would end
+# every open session. The file waits here for a needrestart installed later.
+test -d /etc/needrestart/conf.d || install -d -o root -g root -m 0755 /etc/needrestart /etc/needrestart/conf.d
+install -o root -g root -m 0644 "${work}/plan/needrestart.conf" /etc/needrestart/conf.d/keybash.conf
 systemd-sysusers /etc/sysusers.d/keybash.conf
 for account in keybash-gateway:"${gateway_id}" keybash-worker:"${worker_id}"; do
   test "$(id -u "${account%%:*}")" = "${account#*:}" && test "$(id -g "${account%%:*}")" = "${account#*:}" ||

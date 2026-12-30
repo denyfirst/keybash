@@ -941,6 +941,9 @@ press **Check now**, or once a day if you turn on **Check daily**.
 - **Check now** runs at most once a minute. **Check daily** is off until an
   administrator turns it on; turning it on or off asks for your phone, and
   Activity records who did it.
+- **Do not go back** in red: the latest release GitHub names is older than the
+  one you run. A newer one was taken down, or somebody changed what is latest.
+  The page gives no steps for it.
 - What a check found is forgotten when Keybash restarts, until the next one.
 
 ### Update

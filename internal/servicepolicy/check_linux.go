@@ -3,13 +3,33 @@
 package servicepolicy
 
 import (
+	"errors"
 	"io"
+	"net"
 	"os"
 	"os/user"
 	"strconv"
 
 	"golang.org/x/sys/unix"
 )
+
+// NetworkHeld says whether the kernel keeps this process from the addresses its
+// unit denies. systemd leaves that to a small program in the kernel, and where
+// it cannot load one, as in some containers, IPAddressDeny= does nothing and
+// nothing says so. One datagram goes to an address of this machine's own that
+// every such unit denies: it never leaves the machine, and only the kernel's
+// "not permitted" counts.
+func NetworkHeld() error {
+	conn, err := net.Dial("udp4", heldAddress)
+	if err != nil {
+		return ErrPolicy
+	}
+	defer conn.Close()
+	if _, err = conn.Write([]byte{0}); !errors.Is(err, unix.EPERM) {
+		return ErrPolicy
+	}
+	return nil
+}
 
 func Check(c Config, role string) error {
 	if !c.Valid() || role != "gateway" && role != "manager" && role != "rdp-manager" {

@@ -183,6 +183,25 @@ try {
   await page.locator('#command-release-get').filter({ hasText: 'keybash-rdp-runtime' }).waitFor();
   assert.deepEqual(await releaseLines(), [documented('as they are, with RDP.'), documented('after each of the two above.')], 'the release steps with RDP are not the lines of docs/VERIFY.md');
   await page.unroute(config.Origin + '/api/installation');
+  // Steps only to a newer release. This copy's own needs none; an older one,
+  // signed too, is said to be odd and never offered; a copy that is no release
+  // cannot tell, and says so beside the steps.
+  const releases = await (await page.request.get(config.Origin + '/api/updates', { headers: await withKey(page) })).json();
+  const shown = async (change, pill) => {
+    await page.route(config.Origin + '/api/updates', route => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, body: JSON.stringify({ ...releases, wait: 0, ...change }) }));
+    await page.locator('.rail-item[data-page=account]').click(); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
+    await page.locator('.rail-item[data-page=installation]').click(); await page.locator('#release-pill').filter({ hasText: pill }).waitFor(); await settled();
+    await page.unroute(config.Origin + '/api/updates');
+    const steps = await page.locator('#update-release-steps').isVisible();
+    assert.equal(await page.locator('#update-release-none').isVisible(), !steps); assert.equal((await releaseLines()).every(line => line !== ''), steps, 'lines are kept for steps that do not show');
+    return [await page.locator('#release-pill').getAttribute('data-state'), steps, await page.locator(steps ? '#update-release-name' : '#update-release-none').textContent(), await page.locator('#rail-update').isVisible()];
+  };
+  assert.deepEqual(await shown({ running: 'v0.2.0', latest: 'v0.1.0', newer: false }, 'Do not go back'), ['danger', false, 'There is no newer release to update to.', false]);
+  assert.equal(await page.locator('#release-state').textContent(), 'This copy runs v0.2.0, but the latest release GitHub names is v0.1.0, which is older. A newer one was taken down, or somebody changed what is latest. An older release brings back every fault mended since.');
+  assert.deepEqual(await shown({ running: 'v0.2.0', latest: 'v0.2.0', newer: false }, 'Up to date'), ['current', false, 'There is no newer release to update to.', false]);
+  assert.deepEqual(await shown({ running: 'v0.2.0-rc1', latest: 'v0.2.0', newer: false }, 'Latest: v0.2.0'), ['unknown', true, 'v0.2.0', false]);
+  assert.deepEqual(await shown({ running: '', latest: 'v0.2.0', newer: false }, 'Latest: v0.2.0'), ['unknown', true, 'v0.2.0', false]);
+  assert.deepEqual(await shown({ running: 'v0.1.0', latest: 'v0.2.0', newer: true }, 'v0.2.0 available'), ['newer', true, 'v0.2.0', true]);
   await page.locator('#update-way .segment[data-way=source]').click();
   await page.locator('label[for=release-daily] .switch').click(); await page.locator('#notice').filter({ hasText: 'The daily check is on' }).waitFor(); await settled();
   assert(await page.locator('#release-daily').isChecked(), 'the daily check did not turn on');

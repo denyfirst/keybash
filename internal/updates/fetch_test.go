@@ -66,9 +66,6 @@ func TestOnlyPublicAddressesAreDialled(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := Public(a); got != public {
-			t.Errorf("Public(%s) = %v", address, got)
-		}
 		err = publicOnly("tcp", netip.AddrPortFrom(a, 443).String(), nil)
 		if (err == nil) != public {
 			t.Errorf("publicOnly(%s:443) = %v", address, err)

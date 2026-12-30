@@ -35,7 +35,8 @@ left before a release is at the end of this page and in `ROADMAP.md`.
   does not take goes back by itself within a minute (ADR 0037).
 - The gateway reaches only loopback, its listener's networks and the target
   networks root set at install. The kernel denies every other address to its
-  unit, even if the gateway is compromised. By default those are exactly the
+  unit, even if the gateway is compromised, and the gateway does not start on a
+  host whose kernel does not (ADR 0041). By default those are exactly the
   catalog's server addresses (`INSTALL.md`, `adr/0005-web-managed-servers.md`).
   Of the host's own services it sees only Keybash's, and it looks up no name.
 

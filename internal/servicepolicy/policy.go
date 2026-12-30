@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/denyfirst/keybash/internal/addresses"
 	"github.com/denyfirst/keybash/internal/ingress"
 	"github.com/denyfirst/keybash/internal/targetguard"
 )
@@ -113,7 +114,7 @@ func Render(c Config) (map[string]string, error) {
 		if c.AllowFrom != "" {
 			allowed = append(allowed, strings.Split(c.AllowFrom, ",")...)
 		}
-		network = "IPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=" + strings.Join(append(allowed, strings.Split(c.TargetNetworks, ",")...), " ") + "\n"
+		network = "IPAddressDeny=0.0.0.0/0 ::/0\nIPAddressAllow=" + strings.Join(append(allowed, strings.Split(c.TargetNetworks, ",")...), " ") + "\n" + networkCheck
 	}
 	// OOMPolicy=continue: when the slice runs out of memory the kernel kills
 	// the largest process, which is one desktop's proxy or one SSH worker, and
@@ -215,6 +216,7 @@ TasksMax=%d
 `, c.CPUPercent, c.MemoryMiB, c.Tasks),
 		"keybash-gateway.service":     gateway,
 		"keybash-ssh-manager.service": manager,
+		"needrestart.conf":            needrestart,
 		"keybash.conf":                fmt.Sprintf("g keybash-gateway %d\ng keybash-worker %d\nu keybash-gateway %d:%d \"Keybash gateway\" /nonexistent /usr/sbin/nologin\nu keybash-worker %d:%d \"Keybash SSH worker\" /nonexistent /usr/sbin/nologin\n", c.GatewayGID, c.WorkerGID, c.GatewayUID, c.GatewayGID, c.WorkerUID, c.WorkerGID),
 	}
 	files["keybash-updates.socket"], files["keybash-updates.service"] = checkerUnits(c.GatewayGID)
@@ -239,17 +241,42 @@ TasksMax=%d
 	return files, nil
 }
 
+// heldAddress is denied to every unit that has the two address lines.
+const heldAddress = "127.0.0.2:9"
+
+// networkCheck comes with every unit that has the two address lines: where the
+// kernel does not keep to them, the unit does not start (NetworkHeld).
+const networkCheck = "ExecStartPre=/usr/local/libexec/keybash/keybash-service-check --role=network\n"
+
 // CheckerDeny is every address the update checker's kernel boundary refuses:
-// this network, private, shared, loopback, link-local, protocol,
-// documentation, benchmarking, multicast and reserved space, and the IPv6
-// ranges that carry such an address. CheckerAllow is the one address let
-// through, systemd-resolved's stub resolver. The checker's code refuses the
-// same before it dials (updates.Public), so neither stands alone. The alert
-// sender (ADR 0024) has the same two lines and the same rule in its code.
-const (
-	CheckerDeny  = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/3 ::/127 ::ffff:0:0/96 64:ff9b:1::/48 100::/64 2001::/32 2001:db8::/32 2002::/16 fc00::/7 fe80::/10 fec0::/10 ff00::/8"
-	CheckerAllow = "127.0.0.53/32"
-)
+// all that is not on the internet (addresses.NotPublic). CheckerAllow is what
+// it lets through all the same: systemd-resolved's stub resolver, and NAT64,
+// where the kernel cannot judge the address inside. The checker's code goes by
+// the same list before it dials (addresses.Public), so neither stands alone.
+// The alert sender (ADR 0024) has the same two lines and the same rule.
+var CheckerDeny, CheckerAllow = checkerBoundary()
+
+func checkerBoundary() (string, string) {
+	list, nat64 := addresses.NotPublic()
+	words := make([]string, len(list))
+	for i, p := range list {
+		words[i] = p.String()
+	}
+	return strings.Join(words, " "), "127.0.0.53/32 " + nat64.String()
+}
+
+// needrestart keeps Ubuntu from ending every open session when it updates
+// itself. needrestart restarts each service that has a process on a library
+// that was replaced, and every session's sandbox, which is in its manager's
+// service, is such a process; the gateway stops with the manager. Leaving them
+// out leaves nothing old running for long: Keybash's own programs use no
+// library of the host, and a session that starts later takes the new ones.
+const needrestart = `# Written by Keybash, and again by every upgrade.
+# Without this, an automatic update of a library restarts Keybash's managers,
+# and that ends every open session. Sessions that start later use the new
+# library; one that is open keeps the old one until it ends.
+$nrconf{override_rc}{qr(^keybash-(gateway|ssh-manager|rdp-manager)\.service$)} = 0;
+`
 
 // checkerUnits are the update checker's socket and service (ADR 0013). The
 // gateway's group may connect to the socket; each connection starts the
@@ -314,7 +341,7 @@ AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 IPAddressDeny=` + CheckerDeny + `
 IPAddressAllow=` + CheckerAllow + `
-InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager
+` + networkCheck + `InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager
 LimitCORE=0
 LimitNOFILE=64
 TasksMax=32
@@ -400,7 +427,7 @@ AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6
 IPAddressDeny=` + CheckerDeny + `
 IPAddressAllow=` + CheckerAllow + `
-InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager
+` + networkCheck + `InaccessiblePaths=-/var/lib/keybash -/etc/keybash -/var/backups/keybash -/run/keybash-manager -/run/keybash-rdp-manager
 LimitCORE=0
 LimitNOFILE=64
 TasksMax=16

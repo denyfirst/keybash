@@ -130,18 +130,20 @@ decision, with its own ADR.
 - **Its network.**
   - **The kernel** denies it this network, loopback (except the system's DNS
     stub, `127.0.0.53`), private, shared, link-local, protocol, documentation,
-    benchmarking, multicast and reserved addresses, and the IPv6 ranges that
-    carry an IPv4 address (`servicepolicy.CheckerDeny`). It cannot reach the
-    servers or the gateway.
+    benchmarking, multicast and reserved addresses, the clouds' own services,
+    and the IPv6 ranges that carry an IPv4 address, except NAT64's
+    (`servicepolicy.CheckerDeny`, `CheckerAllow`). It cannot reach the servers
+    or the gateway, and does not start where the kernel does not keep to this
+    (ADR 0041).
   - **In code** it dials only public addresses, on port 443, judged after the
-    name is resolved, on the address really dialled (`updates.Public`). An
+    name is resolved, on the address really dialled (`addresses.Public`). An
     address in the well-known NAT64 prefix is judged by the IPv4 address it
     carries. No proxy, TLS 1.2 or newer, and the system's certificate
     authorities. It follows at most five redirects, and only to
     `github.com`, `objects.githubusercontent.com` and
     `release-assets.githubusercontent.com`. These are Porch's rules.
-  - Every range the kernel denies, the code refuses too, at both ends; a test
-    holds the two lists together.
+  - Both come from one list (`internal/addresses`), and a test asks them about
+    both ends of every range.
 - **What it fetches.** Two files of the latest release, from
   `https://github.com/denyfirst/keybash/releases/latest/download/`:
   - `SHA256SUMS`, at most 16 KiB;
@@ -276,8 +278,9 @@ Each is sabotaged both ways before it merges.
 - **No proxy.** A host that reaches the internet only through an HTTP proxy
   cannot check.
 - **"Nothing newer" is not "up to date".** A release taken down, or a
-  "latest" moved back, shows as nothing newer. It is never offered as an
-  update.
+  "latest" moved back, brings no word of the newer one. When that leaves an
+  older one than this copy, the page says so and offers no steps, and
+  `upgrade.sh` refuses it without `--back` (ADR 0041).
 - **The first install trusts its own source.** A copy installed from a
   tampered download trusts that download's key. `docs/VERIFY.md` shows how to
   check the first archive by hand.
