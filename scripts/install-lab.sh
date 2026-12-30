@@ -674,8 +674,9 @@ serves
 signs_in
 echo 'Upgrades keep and replace the aggregate limits, and refuse limits that are not plain numbers in range'
 
-# Stage C passes every check but its gateway never serves: the upgrade must put
-# the previous programs, units and database back and start them.
+# Stage C passes every check, and says which release it is, but its gateway
+# never serves: the upgrade must put the previous programs, units and database
+# back and start them.
 stage_c="${work}/stage-c"
 cp -R "${stage_b}" "${stage_c}"
 mv "${stage_c}/bin/keybash" "${stage_c}/bin/keybash-real"
@@ -683,7 +684,7 @@ mv "${stage_c}/bin/keybash" "${stage_c}/bin/keybash-real"
 # could: names that lead to a file of root's.
 cat > "${stage_c}/bin/keybash" <<END
 #!/bin/sh
-case "\$1" in check-*) exec ${stage_c}/bin/keybash-real "\$@" ;; esac
+case "\$1" in check-* | version) exec ${stage_c}/bin/keybash-real "\$@" ;; esac
 cd /var/lib/keybash && test -e plant && rm -f custody.db custody.db.back &&
   ln -s "${work}/victim" custody.db && ln -s "${work}/victim" custody.db.back && rm -f plant
 exit 1
@@ -892,7 +893,7 @@ fi
 upgrade_ok scripts/upgrade.sh "${stage_b}"
 grep -q '^An upgrade that was cut off has been taken back' "${work}/upgrade.out"
 pinned "${worker_b}"
-test -z "$(sudo -n find /usr/local/libexec /usr/local/lib/keybash /etc/systemd/system /var/backups/keybash -maxdepth 1 \
+test -z "$(sudo -n find /usr/local/libexec /usr/local/lib/keybash /etc/systemd/system /etc/needrestart/conf.d /var/backups/keybash -maxdepth 1 \
   \( -name '*.new' -o -name '*.old' -o -name '*.part' \) -print -quit)"
 serves
 signs_in
