@@ -264,8 +264,21 @@ step 3, and every release carries it.
       from Windows' answer to the picture, 2.0 to 2.7 ms. The same bytes fed
       to both modules do not show that, and its cause is not established.
   - On v0.19.0 the file no longer applied, as intended, and was removed.
-- Keybash's patch, `ironrdp/graphics-pipeline.diff`, is the change measured in
-  ADR 0008's step 2:
+- Keybash's first patch, `ironrdp/memory-bounds.diff` (139 lines added, 28
+  removed), bounds what a server's bytes may make IronRDP keep, which upstream
+  left to the server:
+  - a decompressed graphics message is at most 64 MiB instead of 256, and its
+    commands are handled one at a time, not read into a list first; at most
+    1,024 answers come of one message;
+  - a pointer is at most 384 by 384, Windows' largest, its lengths are added
+    without wrapping round, and only the 32 places a client offers are kept;
+  - each has its tests in IronRDP's own crates, and `web/ironrdp.test.mjs` plays
+    a hostile Windows against the vendored module: seven ways to make it grow,
+    each within its bound.
+- The module may never have more than 768 MiB (`--max-memory` in
+  `scripts/build-ironrdp-web.sh`): past that the desktop ends, not the tab.
+- Keybash's second patch, `ironrdp/graphics-pipeline.diff`, is the change
+  measured in ADR 0008's step 2:
   - `ironrdp-egfx` gains a handler-rendering mode. Its CPU compositor keeps no
     pixels, and H.264 and alpha updates go to the handler undecoded;
   - `ironrdp-web` gains a renderer that hands each frame's surface commands to
@@ -292,6 +305,16 @@ step 3, and every release carries it.
     holds no decoder. Each of the three fails when its part of the patch is
     undone. IronRDP's rustfmt passes, and its clippy lints for
     `ironrdp-egfx` with its tests and for the browser target.
+  - Since 30 December 2026, 986 lines added and 6 removed. In
+    handler-rendering mode nothing bounded the surfaces the handler was given,
+    nor the tiles kept to refine a picture: both are bounded now, by size and by
+    number, and a batch of records to the page is at most 64 MiB. Memory is also
+    taken ahead for a large surface. Measured in Node, whose engine is
+    Edge's, with the module before and after, on the same pictures: the first
+    one of 3840 by 2160 takes 0.6 s instead of 2.3, of 1920 by 1080 0.17 s
+    instead of 0.25; later pictures, and 10,000 small ones, take the same. The
+    module holds 70 MiB instead of 64 at 1920 by 1080, and 227 instead of 226 at
+    3840 by 2160.
   - On `abfc97b`, 621 lines added, 28 removed (597 and 7 before the move to
     `abfc97b`, where the web session's dynamic channels also take
     upstream's camera channels; in the lock, two of each move

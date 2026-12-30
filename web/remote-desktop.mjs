@@ -57,7 +57,11 @@ class DesktopSocket extends BrowserSocket {
       watch?.heard(event.data);
       if (typeof event.data === 'string') event.stopImmediatePropagation();
     });
-    this.addEventListener('close', event => { sockets.delete(this); ending ??= { code: event.code, reason: event.reason }; closeSeen(); });
+    this.addEventListener('close', event => {
+      sockets.delete(this); ending ??= { code: event.code, reason: event.reason }; closeSeen();
+      // IronRDP hears it too and ends the session. Should it not, the page does.
+      if (live) setTimeout(() => void finish(connectionLost), 1000);
+    });
   }
 }
 Object.defineProperty(globalThis, 'WebSocket', { value: DesktopSocket, writable: false, configurable: false });
@@ -69,6 +73,8 @@ Object.defineProperty(globalThis, '__keybashGfx', {
   writable: false, configurable: false
 });
 
+const connectionLost = 'The connection to the desktop was lost.';
+const stoppedAnswering = 'The desktop stopped answering, so it was closed.';
 let session = null, live = false, stopped = false, retired = false, userEnded = false, pictureTimer = 0;
 let scale = 1, screen = 'fit', lastAsked = '', sizeTimer = 0;
 // The zoom, 100% to 200%, from the bar's − and +: Fit asks Windows for the
@@ -84,8 +90,16 @@ function send(...events) {
   if (!live || !session) return;
   const transaction = new InputTransaction();
   for (const event of events) transaction.addEvent(event);
-  try { session.applyInputs(transaction); } catch { void finish('The desktop stopped answering, so it was closed.'); }
+  try { session.applyInputs(transaction); } catch { void finish(stoppedAnswering); }
 }
+// When the module itself stops, by a fault or at the most memory it may have,
+// its session never ends, and no call of the page's need fail: the browser
+// tells the window alone. The last picture must not stay as if it were live.
+function moduleStopped(error) {
+  if (error instanceof WebAssembly.RuntimeError) void finish(live ? stoppedAnswering : notOpened);
+}
+window.addEventListener('error', event => moduleStopped(event.error));
+window.addEventListener('unhandledrejection', event => moduleStopped(event.reason));
 
 // Keys. Windows gets each key's scan code; a held modifier or lock key once.
 const down = new Set();
@@ -583,7 +597,7 @@ async function begin() {
   // never arrive.
   session.run().then(
     () => void finish(endingMessage('remote-ended'), 'remote-ended'),
-    () => void finish('The connection to the desktop was lost.')
+    () => void finish(connectionLost)
   );
 }
 

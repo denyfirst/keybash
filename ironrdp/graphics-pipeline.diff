@@ -1,8 +1,23 @@
 diff --git a/crates/ironrdp-egfx/src/client/mod.rs b/crates/ironrdp-egfx/src/client/mod.rs
-index 9e211d6922dffe3293f1ab9c9a83e1f3198c0e62..137eafb9a005066bf21667c25169bf65b00ef0ee 100644
+index 07dbc2b658c240972f8edf9d3517eb6a38c46d3f..e690789ae665288d380f23d45aeefbca70ba9d75 100644
 --- a/crates/ironrdp-egfx/src/client/mod.rs
 +++ b/crates/ironrdp-egfx/src/client/mod.rs
-@@ -535,6 +535,9 @@ pub struct GraphicsPipelineClient {
+@@ -118,6 +118,14 @@ const MAX_DECOMPRESSED_BUFFER_CAPACITY: usize = 16384; // 16 KiB
+ /// [MS-RDPBCGR 2.2.1.3.6]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/a8029f8e-01e1-4f19-af67-bcad5bdef624
+ const MAX_SURFACE_H264_DECODERS: usize = 32;
+ 
++/// Most tiles and references the Progressive decoder keeps while the handler renders: both of every tile
++/// of two surfaces of 3840 by 2160, and the surfaces' grids.
++const MAX_HANDLER_TILES: usize = 2 * 2 * 60 * 34 + 16;
++
++/// What a surface's first Progressive picture takes for each of its tiles: the tile's state and
++/// reference, which are kept, and its pixels on the way to the page.
++const TILE_MEMORY: usize = 96 * 1024;
++
+ /// Most answers one message may ask for. Windows ends a frame or two in a message.
+ const MAX_RESPONSES: usize = 1024;
+ 
+@@ -538,6 +546,9 @@ pub struct GraphicsPipelineClient {
      /// A held command is being applied, so an AVC420 picture it submits is held ahead of the others.
      releasing: bool,
      decode_timeouts: DecodeTimeouts,
@@ -12,7 +27,7 @@ index 9e211d6922dffe3293f1ab9c9a83e1f3198c0e62..137eafb9a005066bf21667c25169bf65
  }
  
  impl GraphicsPipelineClient {
-@@ -578,9 +581,21 @@ impl GraphicsPipelineClient {
+@@ -581,9 +592,21 @@ impl GraphicsPipelineClient {
              held: HeldQueue::default(),
              releasing: false,
              decode_timeouts: DecodeTimeouts::default(),
@@ -34,7 +49,31 @@ index 9e211d6922dffe3293f1ab9c9a83e1f3198c0e62..137eafb9a005066bf21667c25169bf65
      /// Keep the bitmap cache across sessions in `store` ([MS-RDPEGFX] [3.3.1.5]).
      ///
      /// Once the server confirms capabilities, the client offers the stored entries in a
-@@ -1472,6 +1487,12 @@ impl GraphicsPipelineClient {
+@@ -1294,6 +1317,23 @@ impl GraphicsPipelineClient {
+         }
+     }
+ 
++    /// Drops the Progressive state of surfaces the handler no longer has once more than `most` tiles are
++    /// kept, and then, if need be, that of every surface but the one being drawn.
++    fn bound_progressive_tiles(&mut self, surface_id: u16, most: usize) {
++        let Self {
++            progressive_decoder,
++            compositor,
++            ..
++        } = self;
++        if progressive_decoder.retained() <= most {
++            return;
++        }
++        progressive_decoder.retain_surfaces(|id| compositor.has_surface(id));
++        if progressive_decoder.retained() > most {
++            progressive_decoder.retain_surfaces(|id| id == surface_id);
++        }
++    }
++
+     fn handle_create_surface(&mut self, surface_id: u16, width: u16, height: u16, pixel_format: PixelFormat) {
+         if width == 0 || height == 0 {
+             warn!(surface_id, width, height, "Ignoring CreateSurface with zero dimensions");
+@@ -1480,6 +1520,12 @@ impl GraphicsPipelineClient {
          }
  
          let result = match pdu.codec_id {
@@ -47,7 +86,23 @@ index 9e211d6922dffe3293f1ab9c9a83e1f3198c0e62..137eafb9a005066bf21667c25169bf65
              Codec1Type::Avc420 => self.decode_avc420(pdu.surface_id, &pdu.destination_rectangle, &pdu.bitmap_data),
              Codec1Type::ClearCodec => {
                  self.decode_clearcodec(pdu.surface_id, &pdu.destination_rectangle, &pdu.bitmap_data)
-@@ -2601,8 +2622,9 @@ impl DvcProcessor for GraphicsPipelineClient {
+@@ -1525,6 +1571,15 @@ impl GraphicsPipelineClient {
+             return Ok(());
+         }
+ 
++        if self.handler_rendering.is_some() {
++            self.bound_progressive_tiles(pdu.surface_id, MAX_HANDLER_TILES);
++            if !self.progressive_decoder.holds(pdu.surface_id) {
++                grow_ahead(
++                    usize::from(surface_width.div_ceil(TILE_DIM)) * usize::from(surface_height.div_ceil(TILE_DIM)),
++                );
++            }
++        }
++
+         let tiles = match self.progressive_decoder.decode_bitmap(
+             pdu.surface_id,
+             pdu.codec_context_id,
+@@ -2609,8 +2664,9 @@ impl DvcProcessor for GraphicsPipelineClient {
  
          // Keep only the sets this client can honor: AVC420 needs a decoder, and AVC444
          // needs one returning the YUV planes the two views are combined from.
@@ -59,7 +114,33 @@ index 9e211d6922dffe3293f1ab9c9a83e1f3198c0e62..137eafb9a005066bf21667c25169bf65
          let honored = |cap: &CapabilitySet| {
              let codecs = CodecCapabilities::from_capability_set(cap);
              (avc420 || !codecs.avc420) && (avc444 || !codecs.avc444)
-@@ -4137,6 +4159,109 @@ mod tests {
+@@ -2665,6 +2721,25 @@ fn bitmap_cache_limits(caps: &CodecCapabilities) -> (u16, usize) {
+     }
+ }
+ 
++/// Has the allocator take the memory of this many tiles in a few large steps, before the first of them.
++///
++/// WebAssembly's memory only grows, and a browser on Windows goes through all of it at each growth. Tile by
++/// tile the first picture of 3840 by 2160 spent seconds on that. The blocks are given back at once, for the
++/// tiles to come out of; where there is no more memory, the decoder meets that itself.
++fn grow_ahead(tiles: usize) {
++    const STEP: usize = 8 * 1024 * 1024;
++    let mut blocks: Vec<Vec<u8>> = Vec::new();
++    for _ in 0..tiles * TILE_MEMORY / STEP {
++        let mut block = Vec::new();
++        if block.try_reserve_exact(STEP).is_err() {
++            break;
++        }
++        blocks.push(block);
++    }
++    // Or the compiler sees that nothing is done with them.
++    core::hint::black_box(&blocks);
++}
++
+ // ============================================================================
+ // Frame Cropping
+ // ============================================================================
+@@ -4184,6 +4259,292 @@ mod tests {
          assert!(updates.lock().unwrap().is_empty());
      }
  
@@ -107,6 +188,189 @@ index 9e211d6922dffe3293f1ab9c9a83e1f3198c0e62..137eafb9a005066bf21667c25169bf65
 +        assert_eq!(client.dropped_updates(), 0);
 +        assert_eq!(updates.lock().unwrap().len(), 1);
 +        assert_eq!(*unhandled.lock().unwrap(), 0);
++    }
++
++    /// With the handler rendering, tiles are decoded for the surfaces the handler has and no others: not past
++    /// its bounds, not for a deleted one, and not for one from before a reset, which starts the handler anew.
++    // oracle: mutants counting every surface, or keeping surfaces over a reset or a deletion
++    #[test]
++    fn handler_rendering_decodes_for_the_handlers_surfaces_alone() {
++        let (mut client, updates, _) = handler_rendering_client(false, false);
++        // Surface 1 is 64 by 64, and there is room for one largest desktop beside it, not for two.
++        create_surface(&mut client, 2, 3840, 2160);
++        create_surface(&mut client, 3, 3840, 2160);
++        assert!(client.compositor.has_surface(1) && client.compositor.has_surface(2));
++        assert!(!client.compositor.has_surface(3));
++        client
++            .handle_pdu(GfxPdu::DeleteSurface(crate::pdu::DeleteSurfacePdu { surface_id: 1 }))
++            .unwrap();
++        create_surface(&mut client, 3, 3840, 2160);
++        assert!(
++            client.compositor.has_surface(3),
++            "room for two once the small one is gone"
++        );
++        create_surface(&mut client, 1, 64, 64);
++        assert!(wire_progressive(&mut client, progressive_tile_stream(0, 0, rect(0, 0, 64, 64), 0)).is_ok());
++        assert_eq!((updates.lock().unwrap().len(), client.dropped_updates()), (0, 0));
++        create_surface(&mut client, 3, 64, 64);
++        create_surface(&mut client, 1, 64, 64);
++        assert!(wire_progressive(&mut client, progressive_tile_stream(0, 0, rect(0, 0, 64, 64), 0)).is_ok());
++        assert_eq!(updates.lock().unwrap().len(), 1, "one made smaller leaves room");
++
++        // None from before a reset, however large; then as many as the handler takes, however small.
++        reset_graphics(&mut client);
++        assert!((1..=3).all(|surface_id| !client.compositor.has_surface(surface_id)));
++        create_surface(&mut client, 20, 3841, 1);
++        create_surface(&mut client, 21, 1, 2161);
++        assert!(!client.compositor.has_surface(20) && !client.compositor.has_surface(21));
++        for surface_id in 1..=17 {
++            create_surface(&mut client, surface_id, 1, 1);
++        }
++        assert!(client.compositor.has_surface(16) && !client.compositor.has_surface(17));
++    }
++
++    /// Windows goes on refining a surface's tiles after a reset, so they are kept. Only past the bound do those
++    /// go that the handler has no surface for, and then all but those of the surface being drawn.
++    // oracle: mutants dropping tiles below the bound, or none, or the wrong surface's
++    #[test]
++    fn handler_rendering_bounds_the_tiles_it_keeps() {
++        let refines = |client: &mut GraphicsPipelineClient, surface_id: u16| {
++            let dropped = client.dropped_updates();
++            wire_progressive_to(
++                client,
++                surface_id,
++                progressive_tile_stream(0, 0, rect(0, 0, 64, 64), TILE_FLAG_DIFFERENCE),
++            )
++            .unwrap();
++            client.dropped_updates() == dropped
++        };
++        let with_tiles = || {
++            let (mut client, _, _) = handler_rendering_client(false, false);
++            for surface_id in 1..=3 {
++                create_surface(&mut client, surface_id, 64, 64);
++                wire_progressive_to(
++                    &mut client,
++                    surface_id,
++                    progressive_tile_stream(0, 0, rect(0, 0, 64, 64), 0),
++                )
++                .unwrap();
++            }
++            reset_graphics(&mut client);
++            for surface_id in 1..=2 {
++                create_surface(&mut client, surface_id, 64, 64);
++            }
++            client
++        };
++        // Each of the three keeps a grid, a tile and its reference.
++        let mut client = with_tiles();
++        assert_eq!(client.progressive_decoder.retained(), 9);
++        client.bound_progressive_tiles(1, 9);
++        assert_eq!(client.progressive_decoder.retained(), 9);
++        client.bound_progressive_tiles(1, 8);
++        assert_eq!(
++            client.progressive_decoder.retained(),
++            6,
++            "surface 3 is none of the handler's"
++        );
++        assert!(refines(&mut client, 1) && refines(&mut client, 2));
++        client.bound_progressive_tiles(1, 5);
++        assert_eq!(client.progressive_decoder.retained(), 3);
++        assert!(refines(&mut client, 1) && !refines(&mut client, 2));
++
++        // The bound holds on the way: whatever Windows refines, nothing is kept past two largest desktops.
++        let mut client = with_tiles();
++        for surface_id in 1..=2 {
++            create_surface(&mut client, surface_id, 3840, 2160);
++        }
++        let every_tile: Vec<_> = (0..34u16).flat_map(|y| (0..60u16).map(move |x| (x, y))).collect();
++        for surface_id in [1, 2, 1, 2] {
++            wire_progressive_to(&mut client, surface_id, upgrades_of(&every_tile)).unwrap();
++        }
++        // A grid, 2040 tiles and the one reference from before for each, beside surface 3.
++        assert_eq!(client.progressive_decoder.retained(), 2 * 2042 + 3);
++        for surface_id in 4..=9 {
++            reset_graphics(&mut client);
++            create_surface(&mut client, surface_id, 3840, 2160);
++            wire_progressive_to(&mut client, surface_id, upgrades_of(&every_tile)).unwrap();
++            assert!(client.progressive_decoder.retained() <= MAX_HANDLER_TILES + 2041);
++        }
++        assert!(client.progressive_decoder.retained() >= 2041);
++    }
++
++    fn create_surface(client: &mut GraphicsPipelineClient, surface_id: u16, width: u16, height: u16) {
++        let pixel_format = PixelFormat::XRgb;
++        client
++            .handle_pdu(GfxPdu::CreateSurface(crate::pdu::CreateSurfacePdu {
++                surface_id,
++                width,
++                height,
++                pixel_format,
++            }))
++            .unwrap();
++    }
++
++    fn reset_graphics(client: &mut GraphicsPipelineClient) {
++        client
++            .handle_pdu(GfxPdu::ResetGraphics(crate::pdu::ResetGraphicsPdu {
++                width: 64,
++                height: 64,
++                monitors: vec![],
++            }))
++            .unwrap();
++    }
++
++    fn wire_progressive_to(
++        client: &mut GraphicsPipelineClient,
++        surface_id: u16,
++        bitmap_data: Vec<u8>,
++    ) -> PduResult<Vec<DvcMessage>> {
++        client.handle_pdu(GfxPdu::WireToSurface2(WireToSurface2Pdu {
++            surface_id,
++            codec_id: crate::pdu::Codec2Type::RemoteFxProgressive,
++            codec_context_id: 7,
++            pixel_format: PixelFormat::XRgb,
++            bitmap_data,
++        }))
++    }
++
++    /// Upgrades of these tiles, which had no first pass: each makes the decoder keep a tile, and draws nothing.
++    fn upgrades_of(tiles: &[(u16, u16)]) -> Vec<u8> {
++        use ironrdp_pdu::codecs::rfx::progressive::{
++            ComponentCodecQuant, ProgressiveBlock, ProgressiveFrameBeginPdu, ProgressiveFrameEndPdu, ProgressiveRegion,
++            ProgressiveTile, TileUpgrade, encode_progressive_stream,
++        };
++        let upgrade = |&(x_idx, y_idx): &(u16, u16)| {
++            ProgressiveTile::Upgrade(TileUpgrade {
++                quant_idx_y: 0,
++                quant_idx_cb: 0,
++                quant_idx_cr: 0,
++                x_idx,
++                y_idx,
++                quality: 0xFF,
++                y_srl_data: &[],
++                y_raw_data: &[],
++                cb_srl_data: &[],
++                cb_raw_data: &[],
++                cr_srl_data: &[],
++                cr_raw_data: &[],
++            })
++        };
++        encode_progressive_stream(&[
++            ProgressiveBlock::FrameBegin(ProgressiveFrameBeginPdu {
++                frame_index: 0,
++                region_count: 1,
++            }),
++            ProgressiveBlock::Region(ProgressiveRegion {
++                tile_size: 0x40,
++                flags: 0,
++                rects: vec![rect(0, 0, 64, 64)],
++                quant_vals: vec![ComponentCodecQuant::LOSSLESS],
++                quant_prog_vals: vec![],
++                tiles: tiles.iter().map(upgrade).collect(),
++            }),
++            ProgressiveBlock::FrameEnd(ProgressiveFrameEndPdu),
++        ])
++        .unwrap()
 +    }
 +
 +    /// With the handler rendering, H.264 and Alpha updates reach the handler undecoded, and nothing waits on a decoder.
@@ -170,19 +434,36 @@ index 9e211d6922dffe3293f1ab9c9a83e1f3198c0e62..137eafb9a005066bf21667c25169bf65
      // oracle: mutant keeping a surface's previous canvas when its re-creation is past the edge limit
      #[test]
 diff --git a/crates/ironrdp-egfx/src/compositor.rs b/crates/ironrdp-egfx/src/compositor.rs
-index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322326f030c 100644
+index e6233c35241874127ccc61317820e59202a59431..6ec6cfad5f0ccf782753fae405a8bded8e524ba2 100644
 --- a/crates/ironrdp-egfx/src/compositor.rs
 +++ b/crates/ironrdp-egfx/src/compositor.rs
-@@ -265,6 +265,8 @@ pub(crate) struct Compositor {
+@@ -50,6 +50,13 @@ const MAX_OUTPUT_DIM: u16 = 32766;
+ /// single-surface case (16384*16384*4) impossible to reach.
+ const MAX_COMPOSITOR_BYTES: usize = 256 * 1024 * 1024;
+ 
++// What a rendering handler takes, as `limits` in web/remote-desktop-gfx.mjs: surfaces up to the largest
++// desktop Keybash opens, and the pixels of two such in all.
++const MAX_HANDLER_WIDTH: u16 = 3840;
++const MAX_HANDLER_HEIGHT: u16 = 2160;
++const MAX_HANDLER_PIXELS: usize = 2 * 3840 * 2160;
++const MAX_HANDLER_SURFACES: usize = 16;
++
+ /// A rectangular region of the graphics output whose pixels changed within a frame.
+ ///
+ /// `region` is in output space (after a surface-to-output mapping), using the
+@@ -265,6 +272,11 @@ pub(crate) struct Compositor {
      small_bitmap_cache: bool,
      /// Window deltas from completed frames, awaiting drain.
      ready_windows: Vec<WindowUpdate>,
 +    /// The handler renders every surface command itself, so no pixels are kept here.
 +    disabled: bool,
++    /// The surfaces a rendering handler has, and the pixels of each. A codec keeps state for these
++    /// alone.
++    handler_surfaces: BTreeMap<u16, usize>,
  }
  
  impl Compositor {
-@@ -273,6 +275,15 @@ impl Compositor {
+@@ -273,6 +285,15 @@ impl Compositor {
          *self = Self {
              output_width: self.output_width,
              output_height: self.output_height,
@@ -198,17 +479,18 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
              ..Self::default()
          };
      }
-@@ -325,6 +336,9 @@ impl Compositor {
+@@ -325,6 +346,10 @@ impl Compositor {
      /// [3.3.1.4]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/d1c1540f-9bc7-4344-81e0-3cce6b845f86
      /// [3.3.5.14]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/f39e0c2d-004e-400e-8ef2-7f52d1f62d49
      pub(crate) fn reset(&mut self, width: u32, height: u32) {
 +        if self.disabled {
++            self.handler_surfaces.clear();
 +            return;
 +        }
          self.output_width = u16::try_from(width).unwrap_or(u16::MAX);
          self.output_height = u16::try_from(height).unwrap_or(u16::MAX);
          self.ready.clear();
-@@ -383,6 +397,9 @@ impl Compositor {
+@@ -383,6 +408,9 @@ impl Compositor {
  
      /// Release a charge taken by [`Self::charge`].
      fn release(&mut self, len: usize) {
@@ -218,7 +500,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          // Saturating rather than wrapping: an accounting slip must not underflow
          // into a huge budget that disables the limit entirely.
          self.allocated_bytes = self.allocated_bytes.saturating_sub(len);
-@@ -395,6 +412,9 @@ impl Compositor {
+@@ -395,6 +423,9 @@ impl Compositor {
      /// keeps the surface, and a protocol reset releases every reservation, so the owner drops these
      /// buffers then; otherwise it returns the bytes with [`Self::release_reservation`].
      pub(crate) fn reserve_for_surface(&mut self, id: u16, len: usize) -> bool {
@@ -228,7 +510,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let reserved = self.surfaces.contains_key(&id) && self.charge(len);
          if reserved {
              self.reserved_bytes += len;
-@@ -404,6 +424,9 @@ impl Compositor {
+@@ -404,6 +435,9 @@ impl Compositor {
  
      /// Return bytes reserved with [`Self::reserve_for_surface`].
      pub(crate) fn release_reservation(&mut self, len: usize) {
@@ -238,35 +520,45 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          self.reserved_bytes = self.reserved_bytes.saturating_sub(len);
          self.release(len);
      }
-@@ -424,6 +447,9 @@ impl Compositor {
+@@ -424,6 +458,18 @@ impl Compositor {
      /// [2.2.1.4]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/80afb419-0cd5-49f8-8256-f77cc1787ec9
      /// [3.3.5.1]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/3fdfcd8d-ec4f-4b7a-8e0d-0385a840ec81
      pub(crate) fn create_surface(&mut self, id: u16, width: u16, height: u16, pixel_format: PixelFormat) {
 +        if self.disabled {
++            self.handler_surfaces.remove(&id);
++            let pixels = usize::from(width) * usize::from(height);
++            if width <= MAX_HANDLER_WIDTH
++                && height <= MAX_HANDLER_HEIGHT
++                && self.handler_surfaces.len() < MAX_HANDLER_SURFACES
++                && self.handler_surfaces.values().sum::<usize>() + pixels <= MAX_HANDLER_PIXELS
++            {
++                self.handler_surfaces.insert(id, pixels);
++            }
 +            return;
 +        }
          // Release first: `BTreeMap::insert` drops any surface already under this id,
          // so re-creating one must not charge twice for the same slot.
          // A refused re-creation also drops the previous canvas, so its commands become no-ops.
-@@ -454,12 +480,16 @@ impl Compositor {
+@@ -454,12 +500,17 @@ impl Compositor {
      }
  
      /// Whether surface `id` has pixels: it was created and not refused.
-+    /// With the compositor disabled the handler keeps the pixels, so every surface counts.
++    /// With the compositor disabled the handler keeps the pixels, of as many as it takes.
      pub(crate) fn has_surface(&self, id: u16) -> bool {
 -        self.surfaces.contains_key(&id)
-+        self.disabled || self.surfaces.contains_key(&id)
++        self.handler_surfaces.contains_key(&id) || self.surfaces.contains_key(&id)
      }
  
      /// Handle `DeleteSurface`.
      pub(crate) fn delete_surface(&mut self, id: u16) {
 +        if self.disabled {
++            self.handler_surfaces.remove(&id);
 +            return;
 +        }
          if let Some(surface) = self.surfaces.remove(&id) {
              self.release(surface.data.len());
          }
-@@ -468,6 +498,9 @@ impl Compositor {
+@@ -468,6 +519,9 @@ impl Compositor {
      /// Handle `MapSurfaceToOutput`: record the mapping and make the surface's
      /// current contents visible at `(origin_x, origin_y)`.
      pub(crate) fn map_surface(&mut self, id: u16, origin_x: u32, origin_y: u32) {
@@ -276,7 +568,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let Some((width, height)) = self.surfaces.get(&id).map(|surface| (surface.width, surface.height)) else {
              return;
          };
-@@ -485,6 +518,9 @@ impl Compositor {
+@@ -485,6 +539,9 @@ impl Compositor {
          target_width: u32,
          target_height: u32,
      ) {
@@ -286,7 +578,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let mapping = OutputMapping {
              origin: (origin_x, origin_y),
              target_width,
-@@ -511,6 +547,9 @@ impl Compositor {
+@@ -511,6 +568,9 @@ impl Compositor {
      /// the earlier association, as FreeRDP's client does when it refuses an oversized
      /// mapping, leaves the surface visible until the server maps it again.
      pub(crate) fn map_surface_to_window(&mut self, id: u16, window_id: u64, mapped: (u32, u32), target: (u32, u32)) {
@@ -296,7 +588,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let Some(surface) = self.surfaces.get_mut(&id) else {
              return;
          };
-@@ -536,6 +575,9 @@ impl Compositor {
+@@ -536,6 +596,9 @@ impl Compositor {
      /// `rgba` is expected to be `dest.width() * dest.height() * 4` bytes; short or
      /// long buffers are handled defensively by the row-wise blit.
      pub(crate) fn apply_bitmap(&mut self, surface_id: u16, dest: &ExclusiveRectangle, rgba: &[u8]) {
@@ -306,7 +598,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let x = dest.left;
          let y = dest.top;
          let w = dest.right.saturating_sub(dest.left);
-@@ -567,6 +609,9 @@ impl Compositor {
+@@ -567,6 +630,9 @@ impl Compositor {
          dest: &ExclusiveRectangle,
          stream: &[u8],
      ) -> Result<Option<(ExclusiveRectangle, Vec<u8>)>, AlphaDecodeError> {
@@ -316,7 +608,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let x = dest.left;
          let y = dest.top;
          let w = dest.right.saturating_sub(dest.left);
-@@ -604,6 +649,9 @@ impl Compositor {
+@@ -604,6 +670,9 @@ impl Compositor {
  
      /// Fill each rectangle of a surface with a solid, opaque color (`SolidFill`).
      pub(crate) fn solid_fill(&mut self, surface_id: u16, color: &Color, rects: &[ExclusiveRectangle]) {
@@ -326,7 +618,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let px = [color.r, color.g, color.b, 0xFF];
          for rect in rects {
              let x = rect.left;
-@@ -628,6 +676,9 @@ impl Compositor {
+@@ -628,6 +697,9 @@ impl Compositor {
          src_rect: &ExclusiveRectangle,
          dst_points: &[Point],
      ) {
@@ -336,7 +628,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          // Read the source region into an owned tile first, so a scroll within one
          // surface (src_id == dst_id) reads pre-move pixels and never aliases.
          let Some(src) = self.surfaces.get(&src_id) else {
-@@ -674,6 +725,9 @@ impl Compositor {
+@@ -674,6 +746,9 @@ impl Compositor {
          cache_key: u64,
          src_rect: &ExclusiveRectangle,
      ) {
@@ -346,7 +638,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          // Size the tile in a scope that ends the surface borrow, so the budget calls
          // below can take `&mut self` while the charge still precedes the allocation.
          let (w, h) = {
-@@ -734,6 +788,9 @@ impl Compositor {
+@@ -734,6 +809,9 @@ impl Compositor {
          height: u16,
          data: Vec<u8>,
      ) -> bool {
@@ -356,7 +648,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          if width == 0 || height == 0 || pixel_data_len(width, height) != Some(data.len()) {
              return false;
          }
-@@ -774,6 +831,9 @@ impl Compositor {
+@@ -774,6 +852,9 @@ impl Compositor {
  
      /// Every cached tile, most recently used first, for saving to the persistent cache.
      pub(crate) fn cache_entries(&self) -> Vec<CachedBitmap<'_>> {
@@ -366,7 +658,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let mut tiles: Vec<&CachedTile> = self.cache.values().collect();
          tiles.sort_by_key(|tile| core::cmp::Reverse(tile.last_used));
          tiles
-@@ -795,6 +855,9 @@ impl Compositor {
+@@ -795,6 +876,9 @@ impl Compositor {
      /// Render a cached tile onto a surface at each destination point
      /// (`CacheToSurface`).
      pub(crate) fn cache_to_surface(&mut self, cache_slot: u16, surface_id: u16, dst_points: &[Point]) {
@@ -376,7 +668,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let now = self.tick();
          let Some(tile) = self.cache.get_mut(&cache_slot) else {
              return;
-@@ -821,6 +884,9 @@ impl Compositor {
+@@ -821,6 +905,9 @@ impl Compositor {
  
      /// Evict a cache slot (`EvictCacheEntry`).
      pub(crate) fn evict_cache_entry(&mut self, cache_slot: u16) {
@@ -386,7 +678,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          if let Some(tile) = self.cache.remove(&cache_slot) {
              self.release(tile.data.len());
          }
-@@ -832,6 +898,9 @@ impl Compositor {
+@@ -832,6 +919,9 @@ impl Compositor {
      /// deleted or remapped mid-frame contributes nothing: its output region is
      /// repainted by whatever maps there next.
      pub(crate) fn end_frame(&mut self) {
@@ -396,7 +688,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let frame = core::mem::take(&mut self.frame);
          // Released before materializing so the pixel copies can spend the budget the
          // metadata was holding.
-@@ -843,6 +912,9 @@ impl Compositor {
+@@ -843,6 +933,9 @@ impl Compositor {
  
      /// Take all committed output updates, leaving the pending set empty.
      pub(crate) fn drain_output(&mut self) -> Vec<OutputUpdate> {
@@ -406,7 +698,7 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let drained = core::mem::take(&mut self.ready);
          let released = drained.iter().map(|update| update.data.len()).sum();
          self.release(released);
-@@ -851,6 +923,9 @@ impl Compositor {
+@@ -851,6 +944,9 @@ impl Compositor {
  
      /// Take all committed window updates, leaving the pending set empty.
      pub(crate) fn drain_window_updates(&mut self) -> Vec<WindowUpdate> {
@@ -416,12 +708,41 @@ index e6233c35241874127ccc61317820e59202a59431..a2483751c8921aa276d5e06558c1e322
          let drained = core::mem::take(&mut self.ready_windows);
          let released = drained.iter().map(|update| update.data.len()).sum();
          self.release(released);
+diff --git a/crates/ironrdp-graphics/src/progressive.rs b/crates/ironrdp-graphics/src/progressive.rs
+index f581c28ae0defb328cdc179e7fe387d0883b25d1..4b0adb0daecdfd8db69cbf9ae7a9d4503540d238 100644
+--- a/crates/ironrdp-graphics/src/progressive.rs
++++ b/crates/ironrdp-graphics/src/progressive.rs
+@@ -1743,6 +1743,24 @@ impl ProgressiveDecoder {
+         self.frame_tiles.remove(&surface_id);
+     }
+ 
++    /// How much may be kept: every surface's grid with all its tiles, and every reference there is.
++    pub fn retained(&self) -> usize {
++        let tiles = |surface: &SurfaceTiles| 1 + surface.tiles.len();
++        self.surfaces.values().map(tiles).sum::<usize>() + self.references.len()
++    }
++
++    /// Whether anything is kept for this surface.
++    pub fn holds(&self, surface_id: u16) -> bool {
++        self.surfaces.contains_key(&surface_id)
++    }
++
++    /// Discard the state of every surface `keep` does not name.
++    pub fn retain_surfaces(&mut self, mut keep: impl FnMut(u16) -> bool) {
++        self.surfaces.retain(|&surface_id, _| keep(surface_id));
++        self.references.retain(|&(surface_id, _, _), _| keep(surface_id));
++        self.frame_tiles.retain(|&surface_id, _| keep(surface_id));
++    }
++
+     /// Reset tile state while retaining surface sub-band references and executor.
+     pub fn reset(&mut self) {
+         self.surfaces.clear();
 diff --git a/crates/ironrdp-web/src/gfx.rs b/crates/ironrdp-web/src/gfx.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..63b8d265410a593c56ecef839fa313e4ee9a05d8
+index 0000000000000000000000000000000000000000..9c4075999c91efc804575700bdb383dde08c4648
 --- /dev/null
 +++ b/crates/ironrdp-web/src/gfx.rs
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,464 @@
 +//! Keybash: the graphics pipeline, drawn by the page on the GPU.
 +//!
 +//! The pipeline client parses and decompresses the channel and decodes the bitmap codecs
@@ -463,6 +784,11 @@ index 0000000000000000000000000000000000000000..63b8d265410a593c56ecef839fa313e4
 +const OP_NOTE: u8 = 15;
 +const OP_CLOSE: u8 = 16;
 +const OP_ALPHA: u8 = 17;
++
++/// The records of one message: more than the page takes in a batch (`bytes` in
++/// web/remote-desktop-gfx.mjs). A few bytes from Windows can stand for pictures without end, so past
++/// this nothing more is written, and the page ends the desktop over what it is given.
++const MAX_RECORDS: usize = 64 * 1024 * 1024;
 +
 +/// Which H.264 the client offers Windows.
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -527,7 +853,9 @@ index 0000000000000000000000000000000000000000..63b8d265410a593c56ecef839fa313e4
 +
 +    fn write(&self, f: impl FnOnce(&mut Writer<'_>)) {
 +        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
-+        f(&mut Writer(&mut queue.records));
++        if queue.records.len() <= MAX_RECORDS {
++            f(&mut Writer(&mut queue.records));
++        }
 +    }
 +
 +    fn note(&self, text: &str) {

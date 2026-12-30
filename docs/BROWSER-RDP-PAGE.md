@@ -44,8 +44,10 @@ the desktop on the GPU. H.264 is decoded by the browser's own decoder
 
 - `scripts/build-ironrdp-web.sh` builds it from IronRDP's pinned commit with
   the patches in `ironrdp/`, in the order the script lists them: any fix
-  IronRDP merged after the release, then Keybash's change
-  (`graphics-pipeline.diff`). On v0.19.0 there is only Keybash's. It uses
+  IronRDP merged after the release, then Keybash's two. On v0.19.0 there are
+  only Keybash's: `memory-bounds.diff` bounds what a server's bytes may make
+  IronRDP keep, and `graphics-pipeline.diff` is the pipeline the page draws.
+  The module's memory has a ceiling of 768 MiB (`DEPENDENCIES.md`). It uses
   Rust 1.94.1 and wasm-bindgen 0.2.129, and makes `ironrdp_web.js` and
   `ironrdp_web_bg.wasm`. CI already builds it twice and compares the bytes,
   and checks licences and advisories on what it compiles.
@@ -117,6 +119,12 @@ an address whose certificate they do not trust: there it crosses each time.)
 Until the first picture the
 tab shows the opening screen (`web/opening.mjs`), and once the desktop ended,
 or could not start, its drawing is back over the reason.
+
+IronRDP tells the page when its session ends, but not when the module itself
+stops, by a fault or at its memory's ceiling. The page then ends the desktop on
+the browser's word of it ("The desktop stopped answering, so it was closed."),
+or a second after the socket closes, so the last picture never stays as if it
+were live.
 
 Windows sometimes connects a desktop and does not show it. Its own log says
 why: the session manager stalls on the new connection (TerminalServices-
