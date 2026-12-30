@@ -165,6 +165,8 @@ try {
   assert.equal(await page.locator('#release-pill').textContent(), 'Not checked');
   assert(await page.locator('#rail-update').isHidden(), 'a release was told before any check');
   assert(await page.locator('#update-source').isVisible() && await page.locator('#update-release').isHidden(), 'a build from source does not update from its checkout first');
+  const asking = new Set(), aboutReleases = change => asked => { if (asked.url().endsWith('/api/updates')) asking[change](asked); };
+  page.on('request', aboutReleases('add')); page.on('requestfinished', aboutReleases('delete')); page.on('requestfailed', aboutReleases('delete'));
   await page.locator('#release-check').click();
   await page.locator('#release-pill').filter({ hasText: 'v0.2.0 available' }).waitFor();
   assert.equal(await page.locator('#release-state').textContent(), 'v0.2.0 is out, signed with the release key. This copy runs v0.1.0. Update below.');
@@ -190,6 +192,7 @@ try {
   const shown = async (change, pill) => {
     await page.route(config.Origin + '/api/updates', route => route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, body: JSON.stringify({ ...releases, wait: 0, ...change }) }));
     await page.locator('.rail-item[data-page=account]').click(); await page.locator('#account-panel').waitFor({ state: 'visible' }); await settled();
+    while (asking.size) await page.waitForTimeout(50); // the card follows Check now each second: a late answer to that would cover this one
     await page.locator('.rail-item[data-page=installation]').click(); await page.locator('#release-pill').filter({ hasText: pill }).waitFor(); await settled();
     await page.unroute(config.Origin + '/api/updates');
     const steps = await page.locator('#update-release-steps').isVisible();
