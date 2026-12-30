@@ -19,8 +19,10 @@ pub struct Setup {
     pub clipboard: bool,
 }
 
-/// A password: never printed, and overwritten when dropped. Copies made inside
-/// IronRDP for CredSSP are outside its reach; the process ends with the session.
+/// A password: never printed, and overwritten when dropped. So are the frame it
+/// came in (main.rs) and the connector's copy (session.rs). Copies made inside
+/// IronRDP for CredSSP and in tokio's input buffer are out of reach; the
+/// process ends with the session.
 pub struct Secret(String);
 
 impl Secret {

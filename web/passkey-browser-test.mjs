@@ -62,7 +62,7 @@ async function device(synced = false) {
   const one = { context, page, cdp, authenticatorId, held, sent }; devices.push(one);
   return one;
 }
-const settled = page => page.waitForFunction(() => !document.getElementById('logout')?.disabled && document.body.dataset.loaded !== undefined);
+const settled = page => page.waitForFunction(() => !document.body.hasAttribute('data-busy') && document.body.dataset.loaded !== undefined);
 const buttonOnly = (page, on) => page.evaluate(on => localStorage.setItem('fixture-button-only', on ? '1' : '0'), on);
 // Pictures of the pages, only when asked for, to look at their design.
 const shot = async (page, name) => { if (process.env.KEYBASH_PASSKEY_SHOTS) await page.screenshot({ path: `${process.env.KEYBASH_PASSKEY_SHOTS}/${name}.png` }); };

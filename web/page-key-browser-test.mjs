@@ -15,7 +15,7 @@ async function open(setup = async () => {}) {
   page.on('request', request => { if (request.url().startsWith(config.Origin + '/api/')) asked.push(`${request.method()} ${new URL(request.url()).pathname}`); });
   return { context, page, asked };
 }
-const settled = page => page.waitForFunction(() => !document.getElementById('logout')?.disabled && !document.body.hasAttribute('data-busy'));
+const settled = page => page.waitForFunction(() => !document.body.hasAttribute('data-busy'));
 async function signIn(page, code) {
   await page.locator('#username').fill(config.Username); await page.locator('#password').fill(config.Password); await page.locator('#signin button[type=submit]').click();
   await page.waitForURL(config.Origin + '/'); await page.locator('#challenge').waitFor({ state: 'visible' }); await settled(page);

@@ -11,8 +11,9 @@ import (
 // Optional additive namespace, like connections: an account's first saved
 // choice creates it. A preference is how that account's pages look. It is
 // not a secret and authorizes nothing, so a missing one means the pages follow
-// the system. It is kept here, sealed like every record, because Keybash
-// pages store nothing in the browser.
+// the system. It is kept here, sealed like every record, so it is the same in
+// every browser; a browser itself keeps only its page key and which folders are
+// closed on it.
 var preferenceBucket = []byte("preferences-v1")
 
 type preferences struct {

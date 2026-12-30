@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/denyfirst/keybash/internal/sshkey"
@@ -78,7 +79,18 @@ type processStream struct {
 	drained chan struct{}
 	// Closing in tells the worker the link ended (Close).
 	closeIn sync.Once
+	silent  atomic.Bool // the worker said that the server stopped answering
 }
+
+// Reason says that the server stopped answering, when the worker did; any other
+// end has no word of the worker's.
+func (s *processStream) Reason() terminalweb.Reason {
+	if s.silent.Load() {
+		return terminalweb.ReasonNotResponding
+	}
+	return ""
+}
+
 type processOutput struct {
 	mu    sync.Mutex
 	queue chan []byte
@@ -195,6 +207,10 @@ func (s *processStream) demux() {
 			_ = s.out.Close()
 			return // clean EOF drains output; explicit revocation drops queues.
 		}
+		if err == nil && kind == frameSilent {
+			s.silent.Store(true)
+			continue
+		}
 		if err != nil || len(data) == 0 {
 			s.cancel()
 			return
@@ -252,6 +268,10 @@ func (s *processStream) filesDemux() {
 			_ = s.in.Close()
 			_ = s.out.Close()
 			return
+		}
+		if err == nil && kind == frameSilent {
+			s.silent.Store(true)
+			continue
 		}
 		if err != nil {
 			s.cancel()

@@ -30,7 +30,7 @@ function otp(seed, counter) {
   const h = createHmac('sha1', key).update(b).digest();
   return ((h.readUInt32BE(h[19] & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
-const settle = () => account.waitForFunction(() => !document.getElementById('logout')?.disabled);
+const settle = () => account.waitForFunction(() => !document.body.hasAttribute('data-busy'));
 // The middle of the desktop as the browser shows it, read from a screenshot in
 // a page of its own, so the desktop page's policy is untouched.
 async function middle() {

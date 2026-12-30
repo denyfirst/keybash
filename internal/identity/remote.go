@@ -467,14 +467,23 @@ type remoteActivity struct {
 	id [32]byte
 }
 
-func (s *remoteActivity) Write(p []byte) (int, error) {
+func (s *remoteActivity) Write(p []byte) (int, error) { return s.WriteUntil(p, nil) }
+
+// WriteUntil gives up what the terminal holds back once given is closed.
+func (s *remoteActivity) WriteUntil(p []byte, given <-chan struct{}) (int, error) {
 	s.l.mu.Lock()
 	live := s.ctx.Err() == nil && s.l.readyLocked(s.id, false) != nil
 	s.l.mu.Unlock()
 	if !live {
 		return 0, errRefused
 	}
-	n, e := s.Stream.Write(p)
+	var n int
+	var e error
+	if holding, ok := s.Stream.(terminalweb.HoldingStream); ok {
+		n, e = holding.WriteUntil(p, given)
+	} else {
+		n, e = s.Stream.Write(p)
+	}
 	// A terminal's input is the person's own, an opaque stream; only what the
 	// terminal took counts. A desktop's activity is its fast-path input alone
 	// (fastPathInput).

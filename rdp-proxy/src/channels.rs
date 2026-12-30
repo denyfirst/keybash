@@ -211,10 +211,15 @@ impl Channels {
         if action == Action::FastPath {
             return Ok(Pass::Unchanged); // input events
         }
-        match decode::<X224<mcs::McsMessage<'_>>>(pdu)
-            .map_err(|_| Refusal::McsFromBrowser)?
-            .0
-        {
+        let message = decode::<X224<mcs::McsMessage<'_>>>(pdu).map_err(|_| Refusal::McsFromBrowser)?;
+        // What was read here must be what Windows reads. The decoder passes
+        // over what it does not use: bytes after the message, a longer X.224
+        // header, the marks of a message in parts. The page's IronRDP writes
+        // with this very encoder, so anything else is not from it.
+        if ironrdp_core::encode_vec(&message).map_err(|_| Refusal::Encode)? != pdu {
+            return Err(Refusal::MessageForm);
+        }
+        match message.0 {
             mcs::McsMessage::ErectDomainRequest(_)
             | mcs::McsMessage::AttachUserRequest(_)
             | mcs::McsMessage::DisconnectProviderUltimatum(_) => Ok(Pass::Unchanged),
@@ -230,6 +235,9 @@ impl Channels {
                 if Some(data.channel_id) == self.io && !self.client_info {
                     self.client_info(data.initiator_id, data.channel_id, &data.user_data)
                 } else if Some(data.channel_id) == self.io || Some(data.channel_id) == self.user {
+                    if is_client_info(&data.user_data) {
+                        return Err(Refusal::SecondClientInfo);
+                    }
                     Ok(Pass::Unchanged)
                 } else if Some(data.channel_id) == self.drdynvc {
                     self.svc(false, &data.user_data).map(|()| Pass::Unchanged)
@@ -439,6 +447,15 @@ impl Channels {
             _ => Err(Refusal::DynamicChannelCommand),
         }
     }
+}
+
+/// Whether a message on the I/O or user channel begins as a Client Info: with
+/// a security header (MS-RDPBCGR 2.2.8.1.1.2.1) that names one. A Share Control
+/// PDU, which has no such header, never has a zero in its second field, its
+/// type (2.2.8.1.1.1.1).
+fn is_client_info(data: &[u8]) -> bool {
+    const SEC_INFO_PKT: u8 = 0x40;
+    matches!(data, [flags, _, 0, 0, ..] if flags & SEC_INFO_PKT != 0)
 }
 
 /// What goes to the browser of a message on the I/O or user channel, as
@@ -1117,6 +1134,92 @@ pub(crate) mod tests {
         };
         assert_eq!((data.initiator_id, data.channel_id), (1002, 1003));
         decode::<ironrdp_pdu::rdp::ClientInfoPdu>(&data.user_data).expect("client info")
+    }
+
+    /// Windows gets a message only as the proxy read it: nothing after it,
+    /// nothing before it that the decoder passes over, no part of a message.
+    #[test]
+    fn a_browser_message_has_one_form() {
+        let whole = |mut pdu: Vec<u8>| {
+            let len = u16::try_from(pdu.len()).expect("short").to_be_bytes();
+            pdu[2..4].copy_from_slice(&len);
+            pdu
+        };
+        let join = encode_vec(&X224(mcs::McsMessage::ChannelJoinRequest(mcs::ChannelJoinRequest {
+            initiator_id: 1002,
+            channel_id: 1003,
+        })))
+        .expect("join");
+        let mut c = connected().for_account("kb-user", "");
+        c.client_info = true;
+        for message in [
+            join,
+            send_data(false, 1003, vec![1, 2, 3]),
+            send_data(false, 1003, vec![7; 200]),
+        ] {
+            assert_eq!(c.browser_pdu(Action::X224, &message), Ok(Pass::Unchanged));
+            // Bytes after it.
+            let mut more = message.clone();
+            more.extend_from_slice(&[0; 9]);
+            assert_eq!(c.browser_pdu(Action::X224, &whole(more)), Err(Refusal::MessageForm));
+            // A longer X.224 header: a reader that goes by its length begins
+            // at the bytes after this message.
+            let mut longer = message.clone();
+            longer[4] += 9;
+            longer.extend_from_slice(&[0; 9]);
+            assert_eq!(c.browser_pdu(Action::X224, &whole(longer)), Err(Refusal::MessageForm));
+            // The X.224 header says that more of it follows.
+            let mut part = message.clone();
+            part[6] = 0;
+            assert_eq!(c.browser_pdu(Action::X224, &part), Err(Refusal::MessageForm));
+        }
+        // The MCS header says so: the byte after the two numbers.
+        let mut part = send_data(false, 1003, vec![1, 2, 3]);
+        assert_eq!(part[12], 0x70);
+        part[12] = 0x40;
+        assert_eq!(c.browser_pdu(Action::X224, &part), Err(Refusal::MessageForm));
+        // All else a browser may say passes as IronRDP writes it.
+        for message in [
+            mcs::McsMessage::ErectDomainRequest(mcs::ErectDomainPdu {
+                sub_height: 0,
+                sub_interval: 0,
+            }),
+            mcs::McsMessage::AttachUserRequest(mcs::AttachUserRequest),
+            mcs::McsMessage::DisconnectProviderUltimatum(mcs::DisconnectProviderUltimatum::from_reason(
+                mcs::DisconnectReason::UserRequested,
+            )),
+        ] {
+            let pdu = encode_vec(&X224(message)).expect("message");
+            assert_eq!(c.browser_pdu(Action::X224, &pdu), Ok(Pass::Unchanged));
+        }
+    }
+
+    /// The account was written into the first Client Info; no other follows.
+    #[test]
+    fn a_second_client_info_is_refused() {
+        use ironrdp_pdu::rdp::client_info::ClientInfoFlags;
+        let info = || client_info("", "", ClientInfoFlags::UNICODE, true);
+        let mut c = connected().for_account("kb-user", "");
+        assert!(matches!(
+            c.browser_pdu(Action::X224, &send_data(false, 1003, info())),
+            Ok(Pass::Instead(_))
+        ));
+        for channel in [c.io.expect("numbered"), c.user.expect("numbered")] {
+            assert_eq!(
+                c.browser_pdu(Action::X224, &send_data(false, channel, info())),
+                Err(Refusal::SecondClientInfo)
+            );
+            // A licence has the same header and another mark; a Share Control
+            // PDU of 64 bytes begins with the same number and has a type.
+            let mut share = vec![0; 64];
+            share[..4].copy_from_slice(&[0x40, 0, 0x17, 0]);
+            for other in [vec![0x80, 0, 0, 0, 1, 2], share, vec![0x40, 0]] {
+                assert_eq!(
+                    c.browser_pdu(Action::X224, &send_data(false, channel, other)),
+                    Ok(Pass::Unchanged)
+                );
+            }
+        }
     }
 
     #[test]

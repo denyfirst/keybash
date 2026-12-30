@@ -785,6 +785,65 @@ func TestCommandsCutLongLines(t *testing.T) {
 	}
 }
 
+// A key that interrupts ends the Enter that waits: the rest of a paste is
+// neither sent nor recorded.
+func TestCommandsGiveUpWhatAnInterruptFinds(t *testing.T) {
+	const delay = 100 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		lab := newCommandLab(t, delay, "$ ")
+		paste, given := []byte(strings.Repeat("echo one\r", 50)), make(chan struct{})
+		type end struct {
+			n   int
+			err error
+		}
+		done := make(chan end, 1)
+		go func() { n, err := lab.stream.WriteUntil(paste, given); done <- end{n, err} }()
+		time.Sleep(time.Second)
+		if ran := len(lab.shell.lines()); ran < 3 || ran > 20 {
+			t.Fatalf("%d lines ran in a second", ran)
+		}
+		close(given)
+		synctest.Wait()
+		select {
+		case got := <-done:
+			if !errors.Is(got.err, ErrGivenUp) || got.n >= len(paste) {
+				t.Fatalf("it ended with %d bytes and %v", got.n, got.err)
+			}
+		default:
+			t.Fatal("the paste goes on after an interrupt")
+		}
+		ran := lab.shell.lines()
+		lab.wait()
+		if again := lab.shell.lines(); len(again) != len(ran) || len(lab.lines()) != len(ran) {
+			t.Fatalf("%d lines ran, then %d; %d recorded", len(ran), len(again), len(lab.lines()))
+		}
+		// The key itself goes through, and so does the next line.
+		if n, err := lab.stream.WriteUntil([]byte{3}, make(chan struct{})); n != 1 || err != nil || !strings.HasSuffix(lab.shell.sent(), "\x03") {
+			t.Fatalf("the interrupt was not sent: %d %v", n, err)
+		}
+	})
+	// Without an Enter that waits nothing is given up, in a full-screen
+	// program neither.
+	for name, screen := range map[string]string{"a line": "", "a full-screen program": "\x1b[?1049h"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				lab := newCommandLab(t, delay, "$ ")
+				keys := "one two"
+				if screen != "" {
+					lab.shell.say(screen)
+					lab.wait()
+					keys = "one\rtwo\rthree"
+				}
+				given := make(chan struct{})
+				close(given)
+				if n, err := lab.stream.WriteUntil([]byte(keys), given); n != len(keys) || err != nil || lab.shell.sent() != keys {
+					t.Fatalf("sent %q: %d %v", lab.shell.sent(), n, err)
+				}
+			})
+		})
+	}
+}
+
 // Closing the stream ends an Enter still waiting for its echo.
 func TestCommandsStopWaitingWhenClosed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

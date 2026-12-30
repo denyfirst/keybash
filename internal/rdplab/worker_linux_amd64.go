@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/denyfirst/keybash/internal/targetguard"
 	"golang.org/x/sys/unix"
 )
 
@@ -168,13 +169,14 @@ func RunNativeWorker(parentNS string, uid, gid uint32) error {
 		unix.CloseOnExec(fd)
 	}
 	targetFile := os.NewFile(3, "guarded-rdp-target")
-	target, e := net.FileConn(targetFile)
+	inherited, e := net.FileConn(targetFile)
 	_ = targetFile.Close()
 	if e != nil {
 		return errNative
 	}
-	defer target.Close()
-	if _, ok := target.(*net.TCPConn); !ok {
+	defer inherited.Close()
+	target, ok := inherited.(*net.TCPConn)
+	if !ok {
 		return errNative
 	}
 	if _, e = io.WriteString(os.Stdout, rdpWorkerHello); e != nil {
@@ -203,7 +205,7 @@ func RunNativeWorker(parentNS string, uid, gid uint32) error {
 // environment; the readiness mark is written before the gateway sends it
 // anything, so the proxy never writes before it. The private PID namespace and
 // the manager's kill own anything it leaves.
-func runProxy(bridge net.Listener, target net.Conn) error {
+func runProxy(bridge net.Listener, target *net.TCPConn) error {
 	proxy := exec.Command("/opt/keybash-rdp/bin/keybash-rdp-proxy")
 	proxy.Env = []string{}
 	proxy.Stdin, proxy.Stdout, proxy.Stderr = os.Stdin, os.Stdout, io.Discard
@@ -214,13 +216,16 @@ func runProxy(bridge net.Listener, target net.Conn) error {
 	done := make(chan struct{})
 	go func() { _ = proxy.Wait(); close(done) }()
 	defer func() { _ = proxy.Process.Kill(); <-done }()
+	if unix.Prlimit(proxy.Process.Pid, unix.RLIMIT_AS, &unix.Rlimit{Cur: proxyMemory, Max: proxyMemory}, nil) != nil {
+		return errNative
+	}
 	relayed := make(chan struct{})
 	go func() {
 		defer close(relayed)
 		local, e := bridge.Accept()
 		_ = bridge.Close()
-		if e == nil {
-			relayRDP(local, target)
+		if near, ok := local.(*net.TCPConn); e == nil && ok {
+			relayRDP(near, target)
 		}
 	}()
 	if _, e := io.WriteString(os.Stdout, rdpWorkerReady); e != nil {
@@ -234,6 +239,12 @@ func runProxy(bridge net.Listener, target net.Conn) error {
 	awaitRelay(relayed, bridgeDrain)
 	return nil
 }
+
+// proxyMemory bounds one desktop's proxy below what desktops and terminals have
+// together (keybash.slice), so a server that sends an endless sign-in answer
+// ends its own desktop and not the one the kernel would choose. The proxy's own
+// tests pass with an eighth of it.
+const proxyMemory = 512 << 20
 
 // bridgeDrain bounds how long a worker waits for its bridge after the proxy
 // has exited.
@@ -255,12 +266,44 @@ func awaitRelay(relayed <-chan struct{}, most time.Duration) bool {
 // A raw RDP byte pipe has no lifetime total: TCP flow control and the bounded
 // copy buffer bound memory, and session revocation/lifetime bound duration.
 // The former 16 MiB per direction ended ordinary desktops within minutes.
-func relayRDP(a, b net.Conn) {
-	copyOne := func(dst, src net.Conn) {
-		_, _ = io.CopyBuffer(dst, src, make([]byte, 32*1024))
-		_ = dst.Close()
-		_ = src.Close()
+//
+// When the server stopped answering, the proxy's side is reset: that is how the
+// proxy learns it (rdp-proxy/src/session.rs, `lost`). Every other end of the
+// server's, also a reset, reaches the proxy as a close, after all the server
+// sent. To close a side with something unread in it would reset it too, so what
+// the proxy still sends then is read and dropped until it has gone.
+func relayRDP(local, target *net.TCPConn) {
+	defer local.Close()
+	defer target.Close()
+	pass := func(dst, src net.Conn) <-chan error {
+		ended := make(chan error, 1)
+		go func() {
+			_, err := io.CopyBuffer(dst, src, make([]byte, 32*1024))
+			ended <- err
+		}()
+		return ended
 	}
-	go copyOne(a, b)
-	copyOne(b, a)
+	toServer, toProxy := pass(target, local), pass(local, target)
+	var sent, received error
+	select {
+	case sent = <-toServer:
+		if sent == nil {
+			return // the proxy closed its side: all it wrote has gone
+		}
+		// The server's side is over, or the proxy's: the other way ends now,
+		// or is ended.
+		_ = target.SetReadDeadline(time.Now().Add(bridgeDrain))
+		received = <-toProxy
+	case received = <-toProxy:
+		_ = target.SetWriteDeadline(time.Now())
+		_ = local.SetReadDeadline(time.Now())
+		sent = <-toServer
+	}
+	if targetguard.Unanswered(target, received) || targetguard.Unanswered(target, sent) {
+		_ = local.SetLinger(0)
+		return
+	}
+	_ = local.CloseWrite()
+	_ = local.SetReadDeadline(time.Now().Add(bridgeDrain))
+	_, _ = io.Copy(io.Discard, local)
 }

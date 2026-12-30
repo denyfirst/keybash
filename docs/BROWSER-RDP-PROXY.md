@@ -39,7 +39,8 @@ most 64 KiB:
   message.
 - **Ended**, proxy to gateway: one fixed code: credentials refused (1, which
   for now also covers an account Windows refuses), unreachable (3), remote
-  ended (6); or, for a refusal, exactly three bytes: 5, the side that sent
+  ended (6), Windows stopped answering (7); or, for a refusal, exactly three
+  bytes: 5, the side that sent
   what was refused, and what it was, as codes from a fixed list (below, "Why
   a desktop was refused"). 4, once a certificate change, is not sent: that is
   a refusal by Windows now. The gateway maps the end to the end-reason words
@@ -101,6 +102,10 @@ The proxy relays both ways and checks what it passes on
   browser asked for. Only the I/O and user channels, `drdynvc` and, when the
   account allows the clipboard, `cliprdr` carry data; the browser may join no
   other.
+- A browser's message on a channel is encoded again and must be the very bytes
+  that came. IronRDP writes a message in one way, so nothing honest is refused,
+  and nothing can follow a message, or stand in its header, that Windows would
+  read and the proxy did not.
 - Every channel has a number of its own. A message meets the rules of the
   channel whose number it has, so Windows may give no number twice, and names
   the user channel once: not the I/O channel's, nor one of the browser's
@@ -122,7 +127,7 @@ The proxy relays both ways and checks what it passes on
   - So a Windows server that is part of a farm with a connection broker opens
     no desktop when the broker sends the person to another member.
 - The browser's Client Info, its first message on the I/O channel, is written
-  again before it reaches Windows:
+  again before it reaches Windows. A second one ends the session.
   - it names the account the proxy signed in with, with no password and no
     redirection cookie in the password's place, so the page cannot sign in
     as anyone else through Keybash;
@@ -186,6 +191,15 @@ The proxy relays both ways and checks what it passes on
       desktop, and the next connection opens the clipboard again.
 - Revocation, the idle limit and sign-out end the session as they do now.
   The gateway closes the pipes, and the manager ends the worker.
+- Windows can stop answering without a word: no power, no network. The kernel
+  ends its connection after 150 seconds without an answer
+  (`internal/targetguard/silence.go`), the bridge resets the proxy's side, and
+  the page says that the remote side stopped responding. Measured on 2026-12-30
+  with the server's network taken away: a quiet connection ended after 152 s,
+  one with an unanswered keystroke after 150 s.
+- The proxy has at most 512 MiB of memory, and its worker sets that before the
+  gateway sends it anything. A server that sends an endless sign-in answer ends
+  its own desktop and no other.
 - A desktop that ends on Keybash's side tells Windows so, as a client ends a
   session. That covers a closed tab, a reload, Disconnect, and a browser
   message the proxy refuses. The proxy sends the MCS Disconnect Provider

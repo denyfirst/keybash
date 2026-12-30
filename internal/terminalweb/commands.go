@@ -1,6 +1,7 @@
 package terminalweb
 
 import (
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -233,9 +234,26 @@ func (c *CommandStream) note(n CommandNote) error {
 	return nil
 }
 
+// ErrGivenUp says that input was held back when the person interrupted: from
+// the Enter that waited on, nothing of it was sent, nor recorded.
+var ErrGivenUp = errors.New("interrupted while an Enter was held back")
+
+// A HoldingStream may hold input back, as an Enter that waits for its line.
+// WriteUntil is Write, but once given is closed what is still held back is
+// not sent: then it returns ErrGivenUp.
+type HoldingStream interface {
+	Stream
+	WriteUntil(p []byte, given <-chan struct{}) (int, error)
+}
+
 // Write sends the person's input. Each Enter that no paste holds waits until
 // its line is recorded.
-func (c *CommandStream) Write(p []byte) (int, error) {
+func (c *CommandStream) Write(p []byte) (int, error) { return c.WriteUntil(p, nil) }
+
+// WriteUntil is Write until the person interrupts. What was typed or pasted
+// before that and waits here is given up, as a terminal gives up what no
+// program has read when it is interrupted.
+func (c *CommandStream) WriteUntil(p []byte, given <-chan struct{}) (int, error) {
 	if c.failed.Load() {
 		return 0, ReasonUnrecorded
 	}
@@ -249,7 +267,7 @@ func (c *CommandStream) Write(p []byte) (int, error) {
 		if err := c.send(p[start:i]); err != nil {
 			return start, err
 		}
-		if err := c.record(p[i]); err != nil {
+		if err := c.record(p[i], given); err != nil {
 			return i, err
 		}
 		if err := c.send(p[i : i+1]); err != nil {
@@ -540,10 +558,15 @@ func (c *CommandStream) delay() time.Duration {
 
 // wait holds an Enter until the screen shows what was typed. It says whether
 // it did; when nothing came back at all, the server hides what is typed, and
-// there is nothing to miss.
-func (c *CommandStream) wait() (shown bool, err error) {
+// there is nothing to miss. Once given is closed the Enter is not to be sent.
+func (c *CommandStream) wait(given <-chan struct{}) (shown bool, err error) {
 	limit := min(c.slowest, max(c.longest, c.delay()*3/2))
 	for {
+		select {
+		case <-given:
+			return false, ErrGivenUp
+		default:
+		}
 		in, now := &c.typing, time.Now()
 		sent := now.Sub(c.sentAt)
 		left := limit - sent
@@ -572,6 +595,7 @@ func (c *CommandStream) wait() (shown bool, err error) {
 		select {
 		case <-c.output:
 		case <-timer.C:
+		case <-given: // said above
 		case <-c.closed:
 			err = io.ErrClosedPipe
 		}
@@ -599,7 +623,7 @@ func (c *CommandStream) whole() bool {
 // record waits for the screen to show what was typed, then has it recorded.
 // A bare Enter (nothing typed since the last one) records nothing; an Enter in
 // a full-screen program, or where the screen shows nothing, is only counted.
-func (c *CommandStream) record(key byte) error {
+func (c *CommandStream) record(key byte, given <-chan struct{}) error {
 	c.mu.Lock()
 	if c.screen.fullScreen() {
 		c.full++
@@ -613,7 +637,7 @@ func (c *CommandStream) record(key byte) error {
 		c.mu.Unlock()
 		return nil
 	}
-	shown, err := c.wait()
+	shown, err := c.wait(given)
 	if err != nil {
 		c.mu.Unlock()
 		return err

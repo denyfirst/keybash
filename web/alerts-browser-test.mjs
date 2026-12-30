@@ -35,7 +35,7 @@ function otp(counter = Math.floor(seconds / 30), seed) {
   return ((digest.readUInt32BE(digest[19] & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
 async function fixture(action) { const response = await page.request.post(config.Origin + '/__fixture/' + action, { headers: { 'X-Fixture-Control': config.Control } }); assert.equal(response.status(), 200, action); seconds = (await response.json()).Unix; }
-async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled && !document.body.hasAttribute('data-busy')); }
+async function settled() { await page.waitForFunction(() => !document.body.hasAttribute('data-busy')); }
 async function session() { return (await page.request.get(config.Origin + '/api/session', { headers: await withKey(page) })).json(); }
 async function api(path, data, method = 'POST') {
   const state = await session();

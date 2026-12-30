@@ -91,8 +91,9 @@ The worker checks a different network namespace, fixed hostname, reduced UID/
 groups/capabilities, no-new-privileges, absent host paths and a behavioral EPERM
 socket probe before reading credentials. Unsupported sandbox conditions refuse.
 
-Core/file output is limited to zero; descriptors to 64, CPU to 60 seconds and
-process/thread RLIMIT_NPROC to 1024 for that real UID, which desktops share
+Core/file output is limited to zero; descriptors to 64, CPU to an hour of
+processor time for a session (once 60 seconds, which ended a terminal that
+printed a log within the hour) and process/thread RLIMIT_NPROC to 1024 for that real UID, which desktops share
 (the slice's TasksMax is the tighter bound). Runtime GOMAXPROCS=2 and
 GOMEMLIMIT=64MiB are hints, not a hard process-memory ceiling. The installed units
 add aggregate cgroup limits and an identity of the worker's own

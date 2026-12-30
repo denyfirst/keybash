@@ -122,12 +122,15 @@ func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, str
 	type inputFrame struct {
 		data          []byte
 		columns, rows uint32
+		given         chan struct{} // closed when the person interrupts after it
 	}
 	input := make(chan inputFrame, 2*inputFramesPerSecond)
 	var waiting atomic.Int64 // bytes in input
 	workers.Go(func() { socket.keep(ctx, func() { cancel(ReasonLost) }) })
 	workers.Go(func() {
 		defer cancel(nil)
+		holding, _ := stream.(HoldingStream)
+		var dropped chan struct{} // the frames with it came before a key that interrupts
 		for {
 			select {
 			case <-ctx.Done():
@@ -135,7 +138,20 @@ func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, str
 			case frame := <-input:
 				if frame.data != nil {
 					waiting.Add(-int64(len(frame.data)))
-					n, e := stream.Write(frame.data)
+					if dropped != nil && frame.given == dropped {
+						continue
+					}
+					var n int
+					var e error
+					if holding != nil {
+						n, e = holding.WriteUntil(frame.data, frame.given)
+					} else {
+						n, e = stream.Write(frame.data)
+					}
+					if errors.Is(e, ErrGivenUp) {
+						dropped = frame.given
+						continue
+					}
 					if e != nil || n != len(frame.data) {
 						return
 					}
@@ -223,6 +239,7 @@ func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, str
 	defer func() { cancel(nil); _ = stream.Close(); workers.Wait() }()
 	reading := context.WithoutCancel(ctx)
 	start, frames, inputBytes := time.Now(), 0, 0
+	given := make(chan struct{})
 	for {
 		kind, data, err := socket.read(reading)
 		if err != nil {
@@ -256,7 +273,13 @@ func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, str
 			if len(data) == 0 {
 				continue
 			}
-			next = inputFrame{data: data}
+			if interrupts(data) {
+				// Only what an Enter holds back is given up, so that this key
+				// does not wait behind the rest of a long paste.
+				close(given)
+				given = make(chan struct{})
+			}
+			next = inputFrame{data: data, given: given}
 			if waiting.Add(int64(len(data))) > 2*inputBytesPerSecond {
 				return
 			}
@@ -269,6 +292,12 @@ func run(ctx context.Context, cancel context.CancelCauseFunc, socket *pulse, str
 			return
 		}
 	}
+}
+
+// interrupts says a frame is one key that interrupts what runs in a terminal:
+// ^C, ^Z or ^\, alone. A paste holds none, the page takes them out of it.
+func interrupts(data []byte) bool {
+	return len(data) == 1 && (data[0] == 0x03 || data[0] == 0x1a || data[0] == 0x1c)
 }
 
 type stderrSource struct{ Stream }

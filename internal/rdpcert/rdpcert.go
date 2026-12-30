@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
@@ -137,7 +138,9 @@ func CheckServer(cert *x509.Certificate) error {
 			return ErrIdentity
 		}
 	case *ecdsa.PublicKey:
-		if key == nil || key.Curve == nil || key.Curve.Params().BitSize < 256 {
+		// The proxy checks signatures of these two curves and of no larger one:
+		// a server with P-521 could be approved, and no desktop would open.
+		if key == nil || key.Curve != elliptic.P256() && key.Curve != elliptic.P384() {
 			return ErrIdentity
 		}
 	default:

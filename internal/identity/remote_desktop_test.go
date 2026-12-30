@@ -39,6 +39,11 @@ func newFixtureMessages() *fixtureMessages {
 }
 
 func (m *fixtureMessages) WriteMessage(p []byte) error {
+	select {
+	case <-m.done:
+		return io.EOF
+	default:
+	}
 	if m.count.Add(1) == 1 {
 		m.first <- append([]byte(nil), p...)
 		return nil
@@ -211,10 +216,19 @@ func TestADesktopThatCannotBeReachedSaysSo(t *testing.T) {
 // A desktop whose worker Keybash itself could not start says that, and so does
 // the record; the server is not blamed.
 func TestADesktopKeybashCouldNotStartSaysSo(t *testing.T) {
+	t.Run("the worker does not start", func(t *testing.T) {
+		desktopDoesNotStart(t, func(w *fixtureRDPWorker) { w.fails = terminalweb.ReasonNotStarted })
+	})
+	t.Run("the proxy is gone at once", func(t *testing.T) {
+		desktopDoesNotStart(t, func(w *fixtureRDPWorker) { w.gone = true })
+	})
+}
+
+func desktopDoesNotStart(t *testing.T, how func(*fixtureRDPWorker)) {
 	server, origin := tlsFixture(t)
 	l, _, c, record, worker := remoteFixture(t, origin)
 	startTLS(t, server, l)
-	worker.fails = terminalweb.ReasonNotStarted
+	how(worker)
 	raw := grantFixture(t, c, record)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

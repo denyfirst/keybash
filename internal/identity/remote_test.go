@@ -45,6 +45,7 @@ type fixtureRDPWorker struct {
 	messages chan *fixtureMessages // each desktop opened, for the test to inspect
 	expected string
 	fails    error // what opening a desktop ends with, whatever it is asked
+	gone     bool  // the desktop's proxy is gone as soon as it has started
 }
 
 func (f *fixtureRDPWorker) OpenBrowserRDP(ctx context.Context, r RDPRequest) (terminalweb.MessageStream, error) {
@@ -62,6 +63,9 @@ func (f *fixtureRDPWorker) OpenBrowserRDP(ctx context.Context, r RDPRequest) (te
 		<-f.release
 	}
 	m := newFixtureMessages()
+	if f.gone {
+		_ = m.Close()
+	}
 	go func() {
 		<-ctx.Done()
 		_ = m.Close()
@@ -678,6 +682,29 @@ func TestOwnedTerminalInputExtendsIdleOnlyWhenTaken(t *testing.T) {
 	}
 	if !last().Equal(now) {
 		t.Fatal("valid user activity did not refresh idle")
+	}
+}
+
+// givingProbe is a terminal whose write waits until what it holds is given up.
+type givingProbe struct{ activityProbe }
+
+func (givingProbe) WriteUntil(_ []byte, given <-chan struct{}) (int, error) {
+	<-given
+	return 3, terminalweb.ErrGivenUp
+}
+
+// Ctrl+C reaches what the terminal holds back, through the watch on activity.
+func TestAnInterruptReachesTheTerminalThroughTheWatch(t *testing.T) {
+	l, c, _ := terminalFixture(t, "https://127.0.0.1:8443", &terminalWorker{closed: make(chan struct{})})
+	id, _ := tokenID(c.cookie.Value)
+	l.mu.Lock()
+	ctx := l.sessions[id].ctx
+	l.mu.Unlock()
+	var stream terminalweb.HoldingStream = &remoteActivity{Stream: givingProbe{}, l: l, id: id, ctx: ctx}
+	given := make(chan struct{})
+	close(given)
+	if n, err := stream.WriteUntil([]byte("ls\rls\r"), given); n != 3 || !errors.Is(err, terminalweb.ErrGivenUp) {
+		t.Fatalf("the watch answered %d, %v", n, err)
 	}
 }
 

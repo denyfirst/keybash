@@ -256,6 +256,10 @@ func TestCheckTakesWindowsOwnCertificateAndNothingWeaker(t *testing.T) {
 	if e != nil {
 		t.Fatal("fixture key failed")
 	}
+	unread, e := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if e != nil {
+		t.Fatal("fixture key failed")
+	}
 	for name, cert := range map[string]*x509.Certificate{
 		"a CA":                parsed(t, sign(t, windowsShaped(func(c *x509.Certificate) { c.IsCA, c.BasicConstraintsValid = true, true }), key)),
 		"certificate signing": parsed(t, sign(t, windowsShaped(func(c *x509.Certificate) { c.KeyUsage |= x509.KeyUsageCertSign }), key)),
@@ -266,6 +270,7 @@ func TestCheckTakesWindowsOwnCertificateAndNothingWeaker(t *testing.T) {
 		"any usage":           parsed(t, sign(t, windowsShaped(func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageAny} }), key)),
 		"a small RSA key":     parsed(t, sign(t, windowsShaped(nil), small)),
 		"a small curve":       parsed(t, sign(t, windowsShaped(nil), curve)),
+		"a curve too large":   parsed(t, sign(t, windowsShaped(nil), unread)),
 		"an unknown critical extension": parsed(t, sign(t, windowsShaped(func(c *x509.Certificate) {
 			c.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 2, 3, 4, 5}, Critical: true, Value: []byte{5, 0}}}
 		}), key)),

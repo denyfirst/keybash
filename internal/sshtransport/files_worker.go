@@ -62,8 +62,7 @@ func openFiles(ctx context.Context, terminal *Terminal) (*sftpclient.Client, err
 
 // serveFiles runs after the worker said ready. The gateway sends requests,
 // cancels and upload bytes; anything out of place ends the session.
-func serveFiles(ctx context.Context, cancel context.CancelFunc, client *sftpclient.Client, input io.ReadCloser, output io.WriteCloser, mode terminalweb.FilesMode) error {
-	defer cancel()
+func serveFiles(ctx context.Context, cancel context.CancelFunc, gone <-chan struct{}, client *sftpclient.Client, input io.ReadCloser, output io.WriteCloser, mode terminalweb.FilesMode) error {
 	frames := make(chan fileFrame, 2)
 	go func() {
 		defer close(frames)
@@ -89,6 +88,10 @@ func serveFiles(ctx context.Context, cancel context.CancelFunc, client *sftpclie
 	for {
 		select {
 		case <-ctx.Done():
+			return nil
+		case <-gone:
+			// The connection to the server ended while nothing ran; an
+			// operation in hand would have failed by it.
 			return nil
 		case frame, open := <-frames:
 			if !open {

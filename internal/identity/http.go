@@ -18,6 +18,11 @@ import (
 	"github.com/denyfirst/keybash/web"
 )
 
+// noMarkup ends every page's policy: no script of Keybash's writes HTML, so a
+// browser that knows Trusted Types refuses any text that would become markup or
+// a script's address, whatever put it there.
+const noMarkup = "require-trusted-types-for 'script'; trusted-types 'none'"
+
 func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -25,7 +30,7 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; "+noMarkup)
 	// Browsers ignore HSTS for an address origin; a named one stays HTTPS-only.
 	w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	if l == nil || !l.admitted(r) || r.Host != l.host || r.TLS == nil || r.TLS.Version < tls.VersionTLS13 || r.URL.RawQuery != "" || r.URL.Path != r.URL.EscapedPath() {

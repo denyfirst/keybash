@@ -45,7 +45,7 @@ func TestProxyStreamNamesTheProxysRefusal(t *testing.T) {
 			t.Errorf("%v: %q %+v %v, want %+v", c.payload, reason, refusal, refused, c.want)
 		}
 	}
-	for code, want := range map[byte]terminalweb.Reason{1: terminalweb.ReasonCredentials, 3: terminalweb.ReasonUnreachable, 6: terminalweb.ReasonRemoteEnded} {
+	for code, want := range map[byte]terminalweb.Reason{1: terminalweb.ReasonCredentials, 3: terminalweb.ReasonUnreachable, 6: terminalweb.ReasonRemoteEnded, 7: terminalweb.ReasonNotResponding} {
 		reason, refusal, refused := proxyEndOf(t, []byte{code})
 		if reason != want || refused || refusal != (terminalweb.Refusal{}) {
 			t.Errorf("end %d: %q %+v %v", code, reason, refusal, refused)

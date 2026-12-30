@@ -32,7 +32,7 @@ function otp(seed, counter) {
   const hash = createHmac('sha1', key).update(raw).digest();
   return ((hash.readUInt32BE(hash[19] & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
-async function settle() { await account.waitForFunction(() => !document.getElementById('logout')?.disabled); }
+async function settle() { await account.waitForFunction(() => !document.body.hasAttribute('data-busy')); }
 try {
   await account.goto(config.Origin + '/login');
   await account.locator('#setup-code').fill(config.Code);

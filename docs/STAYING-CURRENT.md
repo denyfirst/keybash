@@ -152,6 +152,13 @@ from Launchpad, as the script does, check it against that SHA-512, and write
 its SHA-256 into the script. The RDP proxy's bytes change with it; its tests in
 CI decide.
 
+xterm.js sends what a key means to the shell. Keybash's record of command lines
+reads Enter as one byte, and gives a held paste up at Ctrl+C, Ctrl+Z and Ctrl+\,
+one byte each. 6.0.0 always sends them so. Before moving it, look whether a
+program can switch the new version to another way of writing keys (the kitty
+keyboard protocol, xterm's `modifyOtherKeys`): such lines would run unrecorded.
+Either that stays off, or `internal/terminalweb/commands.go` learns it first.
+
 IronRDP moves alone. Measure the picture's quality and the speed of the old and
 the new module on the same recorded session, and put the numbers in the pull
 request. Neither may get worse. A fix IronRDP merged after the pinned release

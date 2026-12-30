@@ -17,7 +17,7 @@ context.on('request',r=>{if(!r.url().startsWith(config.Origin+'/')&&!r.url().sta
 // Every answer the API gives, searched for the account's password at the end.
 const answers=[];account.on('response',r=>{if(r.url().startsWith(config.Origin+'/api/'))answers.push(r.text().catch(()=>''));});
 function otp(seed,counter){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';let bits='';for(const c of seed)bits+=alphabet.indexOf(c).toString(2).padStart(5,'0');const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)));const b=Buffer.alloc(8);b.writeBigUInt64BE(BigInt(counter));const h=createHmac('sha1',key).update(b).digest();return ((h.readUInt32BE(h[19]&15)&0x7fffffff)%1000000).toString().padStart(6,'0');}
-async function settle(){await account.waitForFunction(()=>!document.getElementById('logout')?.disabled);}
+async function settle(){await account.waitForFunction(()=>!document.body.hasAttribute('data-busy'));}
 const serverName='Owned remote',username='synthetic-user';
 let stage="bootstrap";
 try{

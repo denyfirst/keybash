@@ -23,7 +23,7 @@ function otp(seed) {
   const digest = createHmac('sha1', key).update(input).digest();
   return ((digest.readUInt32BE(digest[19] & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
-async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled && !document.body.hasAttribute('data-busy')); }
+async function settled() { await page.waitForFunction(() => !document.body.hasAttribute('data-busy')); }
 async function put(pair) { assert.equal((await page.request.post(config.Origin + '/__fixture/' + pair, { headers: { 'X-Fixture-Control': config.Control } })).status(), 204, pair); }
 const text = async id => (await page.locator('#' + id).textContent()).trim();
 const shown = id => page.locator('#' + id).isVisible();
