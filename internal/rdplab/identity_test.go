@@ -144,14 +144,14 @@ func TestRDPPinCertificateKeyAndCriticalExtensionConstraints(t *testing.T) {
 	if verifyLeaf(leaf, pin, now) != nil {
 		t.Fatal("valid leaf refused")
 	}
-	for _, key := range []any{nil, (*rsa.PublicKey)(nil), &rsa.PublicKey{N: big.NewInt(7), E: 65537}, (*ecdsa.PublicKey)(nil), &ecdsa.PublicKey{Curve: elliptic.P224()}, ed25519.PublicKey{1}, "unsupported"} {
+	for _, key := range []any{nil, (*rsa.PublicKey)(nil), &rsa.PublicKey{N: big.NewInt(7), E: 65537}, (*ecdsa.PublicKey)(nil), &ecdsa.PublicKey{Curve: elliptic.P224()}, &ecdsa.PublicKey{Curve: elliptic.P521()}, ed25519.PublicKey{1}, "unsupported"} {
 		candidate := *leaf
 		candidate.PublicKey = key
 		if verifyLeaf(&candidate, pin, now) != ErrIdentity {
 			t.Fatal("weak/unknown key accepted")
 		}
 	}
-	for _, key := range []any{&rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 2047), E: 65537}, &ecdsa.PublicKey{Curve: elliptic.P256()}} {
+	for _, key := range []any{&rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), 2047), E: 65537}, &ecdsa.PublicKey{Curve: elliptic.P256()}, &ecdsa.PublicKey{Curve: elliptic.P384()}} {
 		candidate := *leaf
 		candidate.PublicKey = key
 		if verifyLeaf(&candidate, pin, now) != nil {

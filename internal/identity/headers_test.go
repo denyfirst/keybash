@@ -21,7 +21,7 @@ func TestEveryAnswerCarriesItsHeaders(t *testing.T) {
 		"Strict-Transport-Security":    "max-age=31536000",
 		"Cache-Control":                "no-store",
 		"Permissions-Policy":           "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(self)",
-		"Content-Security-Policy":      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'",
+		"Content-Security-Policy":      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
 	}
 	with := func(changes ...string) map[string]string {
 		all := maps.Clone(common)
@@ -44,10 +44,11 @@ func TestEveryAnswerCarriesItsHeaders(t *testing.T) {
 			}
 		}
 	}
-	// The policy of a session's page; script is what else its scripts may do.
-	session := func(origin, script string) string {
-		return "default-src 'none'; script-src 'self'" + script + "; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src " + origin + " " + strings.Replace(origin, "https:", "wss:", 1) +
-			"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; img-src blob:"
+	// The policy of a session's page: script is what else its scripts may do,
+	// and style what else its styles may.
+	session := func(origin, script, style string) string {
+		return "default-src 'none'; script-src 'self'" + script + "; style-src 'self'" + style + "; font-src 'self'; connect-src " + origin + " " + strings.Replace(origin, "https:", "wss:", 1) +
+			"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; img-src blob:; require-trusted-types-for 'script'; trusted-types 'none'"
 	}
 	const kept, clipboard = "private, no-cache", "camera=(), microphone=(), geolocation=(), clipboard-read=(self), clipboard-write=(self)"
 
@@ -65,16 +66,16 @@ func TestEveryAnswerCarriesItsHeaders(t *testing.T) {
 	}
 	// Only a terminal's and a desktop's page read the clipboard, and only a
 	// desktop's compiles WebAssembly.
-	check(f.bob, "GET", "/remote/ssh/"+f.account, 200, with("Content-Security-Policy", session(f.origin, ""), "Permissions-Policy", clipboard))
-	check(f.bob, "GET", "/remote/files/"+f.account, 200, with("Content-Security-Policy", session(f.origin, "")))
-	check(f.bob, "GET", "/files.mjs", 200, with("Content-Security-Policy", session(f.origin, ""), "Cache-Control", kept))
+	check(f.bob, "GET", "/remote/ssh/"+f.account, 200, with("Content-Security-Policy", session(f.origin, "", " 'unsafe-inline'"), "Permissions-Policy", clipboard))
+	check(f.bob, "GET", "/remote/files/"+f.account, 200, with("Content-Security-Policy", session(f.origin, "", "")))
+	check(f.bob, "GET", "/files.mjs", 200, with("Content-Security-Policy", session(f.origin, "", ""), "Cache-Control", kept))
 	check(f.bob, "GET", "/remote/ssh/"+anyID, 404, common)
 
 	d, reads, _ := desktopFixture(t)
 	bob, b := d.person("bob", roleUser)
 	server, _ := addDesktop(t, d, reads, "Desk", "10.20.0.8:3389")
 	desk := desktopConnection(t, d, bob, b, server)
-	check(bob, "GET", "/remote/rdp/"+desk, 200, with("Content-Security-Policy", session(d.l.origin, " 'wasm-unsafe-eval'"), "Permissions-Policy", clipboard))
+	check(bob, "GET", "/remote/rdp/"+desk, 200, with("Content-Security-Policy", session(d.l.origin, " 'wasm-unsafe-eval'", ""), "Permissions-Policy", clipboard))
 
 	// What does not come from Keybash's own address gets them as well, and
 	// may write nothing to the clipboard either.

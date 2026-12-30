@@ -62,8 +62,10 @@ try {
   // may have. IronRDP says nothing then, and the page ends the desktop by
   // itself: when the browser tells it of the fault, and else when the gateway
   // closes the socket, whose word it still gives. No picture stays.
-  for (const told of [true, false]) {
-    stage = told ? 'a module that stops' : 'a module that stops unheard';
+  // And a desktop that Windows ends right after its first picture was shown:
+  // it is over, and is not opened again as one that never drew.
+  for (const told of [true, false, 'ended']) {
+    stage = told === 'ended' ? 'an end right after the first picture' : told ? 'a module that stops' : 'a module that stops unheard';
     const alone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } }); await signedIn(alone, config);
     await alone.addInitScript(told => {
       const start = WebAssembly.instantiateStreaming;
@@ -84,6 +86,12 @@ try {
     windows.send(7, plain(cat(resetGraphics(1280, 800), createSurface(1, 1280, 800), mapSurface(1), startFrame(1), progressive(1, 1280, 800), endFrame(1))));
     await still.waitForFunction(() => document.querySelector('.opening').hidden || !document.querySelector('.opening').checkVisibility());
     assert.deepEqual(await still.evaluate(() => { const c = document.getElementById('screen-canvas'); return [c.width, c.height, document.getElementById('status').textContent]; }), [1280, 800, 'Connected']);
+    if (told === 'ended') {
+      await socket.close({ code: 4008, reason: 'remote-ended' });
+      await still.locator('#status').filter({ hasText: /Session ended|Opening again/ }).waitFor({ timeout: 10000 });
+      assert.deepEqual([await still.locator('#status').textContent(), (await still.locator('#notice').textContent()).split(':')[0], new URL(still.url()).hash], ['Session ended', 'The remote computer ended the session', '']);
+      await alone.close(); continue;
+    }
     // A page can ask for its module's whole memory; the next large message then finds none.
     await still.evaluate(() => { const pages = 768 * 16; moduleMemory.grow(pages - moduleMemory.buffer.byteLength / 65536); });
     windows.send(7, repeated(deleteContext(1, 1), 14 * 4_000_000));

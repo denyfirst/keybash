@@ -245,6 +245,14 @@ character. At an Enter `terminalweb.CommandStream`:
    recorded, the Enter is never sent and the terminal ends as
    `unrecorded`.
 
+A text of many lines pasted where the program did not ask for marked pastes is
+held at each of its Enters, and once every key after it waited behind them: 50
+lines over a link of 100 ms kept Ctrl+C for 5.9 seconds. Now ^C, ^Z and ^\,
+each sent alone, end the Enter that waits at once: neither it nor what came
+after it before that key is sent, and nothing of it is recorded, since none of
+it ran. A terminal gives up in the same way what no program has read. Where no
+Enter is held, nothing is given up.
+
 **Held to what the shell took.** bash and zsh end bracketed paste when they take
 a line. The line on the screen at that moment is compared with what its Enter
 recorded. One that differs (found by a search, completed at the last moment),

@@ -608,15 +608,16 @@ function pictured() { return blitted || renderer.stats.frames > 0; }
 // desktop under it is live already, and nothing looks again after that.
 function uncover() {
   if (stopped) return;
-  if (pictured()) { opening.ready(); return; }
+  if (pictured()) { if (!waiting) drewLive = true; opening.ready(); return; }
   requestAnimationFrame(uncover);
 }
 // Windows sometimes connects a desktop and does not show it while its session
 // manager is stalled (endWithoutPicture). Ending it would not help, so the page
 // says it is waiting; Windows ends a stalled one itself within a minute, and
 // finish opens it again. Past pictureLimit the page gives up and says so.
-// drewLive: a picture was seen while the desktop was open, not anything
-// drawn as it ends.
+// drewLive: a picture was seen while the desktop was open. A desktop that
+// draws without a wait is open from its first picture on; after a wait the
+// picture has to stand for a moment, as Windows may draw something as it ends.
 let waiting = false, drewLive = false;
 const waitingWords = 'Waiting for Windows';
 const noPictureMessage = 'Windows did not show the desktop. Wait a minute, then connect again.';

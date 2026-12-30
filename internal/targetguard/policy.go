@@ -80,6 +80,7 @@ func (p *Policy) DialContext(ctx context.Context, endpoint netip.AddrPort) (net.
 		_ = conn.Close()
 		return nil, cancelErr
 	}
+	endSilence(conn)
 	return conn, nil
 }
 

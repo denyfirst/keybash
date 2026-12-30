@@ -42,6 +42,8 @@ pub enum Ended {
     Unreachable = 3,
     /// Windows ended the session.
     Remote = 6,
+    /// Windows stopped answering, or the way to it is gone.
+    Silent = 7,
 }
 
 /// The first byte of a refusal's Ended frame: something crossed the proxy

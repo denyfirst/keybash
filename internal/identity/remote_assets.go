@@ -87,7 +87,13 @@ func (l *Lab) remoteAsset(w http.ResponseWriter, r *http.Request, s *session) bo
 		// has it.
 		scripts = "'self' 'wasm-unsafe-eval'"
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src "+scripts+"; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src "+l.origin+" "+strings.Replace(l.origin, "https:", "wss:", 1)+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; img-src blob:")
+	// xterm.js writes a terminal's colours and sizes into style elements of its
+	// own. No other page does.
+	styles := "'self'"
+	if protocol == "ssh" {
+		styles = "'self' 'unsafe-inline'"
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src "+scripts+"; style-src "+styles+"; font-src 'self'; connect-src "+l.origin+" "+strings.Replace(l.origin, "https:", "wss:", 1)+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; img-src blob:; "+noMarkup)
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), clipboard-read=(self), clipboard-write=(self)")
 	if protocol != "ssh" && protocol != "rdp" {
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(self)")

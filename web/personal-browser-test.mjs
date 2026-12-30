@@ -21,7 +21,7 @@ function otp(seed, counter) {
   const digest = createHmac('sha1', key).update(input).digest();
   return ((digest.readUInt32BE(digest[19] & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
-async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled); }
+async function settled() { await page.waitForFunction(() => !document.body.hasAttribute('data-busy')); }
 async function session() { return (await page.request.get(config.Origin + '/api/session', { headers: await withKey(page) })).json(); }
 async function api(path, data, method = 'POST') {
   const state = await session();

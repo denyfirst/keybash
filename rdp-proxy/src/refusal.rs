@@ -110,6 +110,8 @@ refusals! {
     FastPathTooLarge = 64 => "fast-path update too large",
     LogonInformation = 65 => "logon information",
     Redirection = 66 => "redirection to another server",
+    MessageForm = 67 => "message form",
+    SecondClientInfo = 68 => "a second Client Info",
 }
 
 #[cfg(test)]

@@ -288,6 +288,7 @@ Following `ENGINEERING.md`, with sabotage both ways:
   is kept up to where it was read. A file on the person's computer that
   changes before or while it is sent is not uploaded, and the page says so.
 - **CPU.** The worker's limit on CPU time also ends a Files session. The page
-  then offers to connect again.
+  then offers to connect again. It was 60 seconds, about 5 GiB of files;
+  since 30 December 2026 it is an hour, more than 200 GiB.
 - **Windows** servers need OpenSSH with its SFTP subsystem, which Windows
   Server ships but does not start by default.

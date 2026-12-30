@@ -25,7 +25,7 @@ function otp(counter = Math.floor(seconds / 30), key32 = seed) {
   return ((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
 async function fixture(action) { const response = await page.request.post(config.Origin + '/__fixture/' + action, { headers: { 'X-Fixture-Control': config.Control } }); assert.equal(response.status(), 200); seconds = (await response.json()).Unix; }
-async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled); }
+async function settled() { await page.waitForFunction(() => !document.body.hasAttribute('data-busy')); }
 async function session() { return (await page.request.get(config.Origin + '/api/session', { headers: await withKey(page) })).json(); }
 async function api(path, data, method = 'POST') { const state = await session(); return page.request.fetch(config.Origin + path, { method, headers: await withKey(page, { Origin: config.Origin, 'X-Keybash-CSRF': state.csrf, 'Content-Type': 'application/json' }), data }); }
 async function login() { await page.locator('#username').fill(config.Username); await page.locator('#password').fill(config.Password); await page.locator('#signin button[type=submit]').click(); await page.waitForURL(config.Origin + '/'); await settled(); }
@@ -456,7 +456,16 @@ try {
   assert.match(await page.locator('#notice').textContent(), /^That did not match\./); assert.equal(await clockSays(), '3 hours behind'); await skew(null);
   await fixture('tick'); await recover(otp(Math.floor(seconds / 30), resetSeed));
   await page.waitForURL(config.Origin + '/'); await page.locator('#vault').waitFor({ state: 'visible' }); await settled(); assert.equal(await page.locator('h1').textContent(), 'Activity');
-  await page.locator('#logout').click(); await page.waitForURL(config.Origin + '/login');
+  // Sign out pressed while a page is still on its way is not lost: it says so,
+  // and follows as soon as the page has come.
+  let bring; const brought = new Promise(resolve => { bring = resolve; });
+  await page.locator('.rail-item[data-page=account]').click(); await page.waitForURL(config.Origin + '/account'); await settled();
+  await page.route(config.Origin + '/api/activity', async route => { await brought; await route.continue(); });
+  await page.locator('.rail-item[data-page=activity]').click(); await page.waitForFunction(() => document.body.hasAttribute('data-busy'));
+  assert.equal(await page.locator('#logout').isEnabled(), true, 'Sign out is dead while a page loads');
+  await page.locator('#logout').click(); await page.locator('#notice').filter({ hasText: 'Signing out.' }).waitFor();
+  bring(); await page.waitForURL(config.Origin + '/login'); await page.unroute(config.Origin + '/api/activity');
+  assert.equal((await context.cookies()).some(c => c.name === '__Host-keybash-session'), false, 'the session outlived Sign out');
   assert.equal((await page.request.post(config.Origin + '/api/session', { headers: await withKey(page, { Origin: config.Origin, 'Content-Type': 'application/json' }), data: { username: 'invitee', password: inviteePassword } })).status(), 401, 'the forgotten password still signs in');
   // The switch under the boxes asks for a recovery code, and back again.
   await login(); const challenge = page.locator('#challenge'); await challenge.locator('.code-switch').click();

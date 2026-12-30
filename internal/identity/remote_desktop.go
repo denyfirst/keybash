@@ -165,10 +165,11 @@ func (l *Lab) remoteDesktop(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The certificate read runs while the proxy's sandbox starts. The proxy
-	// dials the server only once it has the RDCleanPath request, and that
+	// speaks to the server only once it has the RDCleanPath request, and that
 	// waits for the read below: a person whose server shows another
-	// certificate is told so before anything reaches the server and before a
-	// password goes there. The proxy would refuse it on its own TLS anyway.
+	// certificate is told so before the desktop's own connection carries
+	// anything, and no password goes there. The proxy would refuse it on its
+	// own TLS anyway.
 	changed := make(chan bool, 1)
 	go func() { changed <- l.serverShowsAnother(ctx, target) }()
 	forward, e := rdcleanpath.Forward(request.X224)
@@ -215,7 +216,12 @@ func (l *Lab) remoteDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if stream.WriteMessage(forward) != nil {
+		// The proxy started and was gone before it was asked for anything.
 		_ = stream.Close()
+		if ctx.Err() == nil {
+			why = string(terminalweb.ReasonNotStarted)
+			_ = socket.Close(terminalweb.CloseNotStarted, why)
+		}
 		return
 	}
 	// From here RelayMessages closes the socket when ctx ends, after saying

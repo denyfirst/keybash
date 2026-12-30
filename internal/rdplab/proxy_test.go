@@ -99,7 +99,7 @@ func proxyPair(t *testing.T) (*ProxyStream, net.Conn) {
 func TestProxyStreamPassesMessagesAndSaysWhyItEnded(t *testing.T) {
 	for code, want := range map[byte]terminalweb.Reason{
 		1: terminalweb.ReasonCredentials, 3: terminalweb.ReasonUnreachable, 4: terminalweb.ReasonRefused,
-		5: terminalweb.ReasonRefused, 6: terminalweb.ReasonRemoteEnded, 2: terminalweb.ReasonRefused, 200: terminalweb.ReasonRefused,
+		5: terminalweb.ReasonRefused, 6: terminalweb.ReasonRemoteEnded, 7: terminalweb.ReasonNotResponding, 2: terminalweb.ReasonRefused, 200: terminalweb.ReasonRefused,
 	} {
 		s, worker := proxyPair(t)
 		go func() {

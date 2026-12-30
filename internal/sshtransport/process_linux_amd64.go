@@ -220,6 +220,13 @@ func startSSHProcess(life context.Context, parentNS string, w ProcessWorker, jou
 	return workerstart.StartSandbox(life, sandboxSSHArgs(parentNS, uid, gid), childInput, childOutput, []*os.File{transport, binary, filter}, journal, journalSession)
 }
 
+// workerProcessor is how many seconds of processor time one session may use:
+// enough for the eight hours a sign-in lasts at 800 lines of output a second,
+// or for more than 200 GiB of files (measured on 30 December 2026: 0.15 ms a
+// line, 12 ms a MiB). It ends a worker that spins; the slice's CPUQuota is what
+// keeps the others going meanwhile.
+const workerProcessor = 60 * 60
+
 func prepareSSHWorker(parentNS string, uid, gid uint32) error {
 	_, _, valid := workerIdentity(uid, gid)
 	if !valid || uid == 0 || gid == 0 || !strings.HasPrefix(parentNS, "net:[") || len(parentNS) > 64 {
@@ -253,7 +260,7 @@ func prepareSSHWorker(parentNS string, uid, gid uint32) error {
 	for _, limit := range []struct {
 		resource int
 		value    uint64
-	}{{unix.RLIMIT_CORE, 0}, {unix.RLIMIT_FSIZE, 0}, {unix.RLIMIT_NOFILE, 64}, {unix.RLIMIT_CPU, 60}, {unix.RLIMIT_NPROC, 1024}} { // NPROC: the worker UID is shared with desktops; TasksMax bounds all
+	}{{unix.RLIMIT_CORE, 0}, {unix.RLIMIT_FSIZE, 0}, {unix.RLIMIT_NOFILE, 64}, {unix.RLIMIT_CPU, workerProcessor}, {unix.RLIMIT_NPROC, 1024}} { // NPROC: the worker UID is shared with desktops; TasksMax bounds all
 		if unix.Setrlimit(limit.resource, &unix.Rlimit{Cur: limit.value, Max: limit.value}) != nil {
 			return ErrProcess
 		}

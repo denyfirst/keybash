@@ -7,18 +7,21 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/denyfirst/keybash/internal/sshkey"
+	"github.com/denyfirst/keybash/internal/terminalweb"
 	"golang.org/x/crypto/ssh"
 )
 
 func TestWorkerFrameBoundsAndSchemas(t *testing.T) {
-	for _, kind := range []byte{frameHello, frameStart, frameReady, frameInput, frameResize, frameOutput, frameErrorOutput, frameFailed, frameRefused, frameChanged} {
+	for _, kind := range []byte{frameHello, frameStart, frameReady, frameInput, frameResize, frameOutput, frameErrorOutput, frameFailed, frameRefused, frameChanged, frameSilent} {
 		data := bytes.Repeat([]byte{42}, frameLimit(kind))
 		var b bytes.Buffer
 		if writeWorkerFrame(&b, kind, data) != nil {
@@ -291,6 +294,103 @@ func TestSSHWorkerCoreOtherFailureIsNoChangedIdentity(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the failure stalled")
+	}
+}
+
+// goneConn is a connection whose other side stops answering once gone is
+// closed: the kernel then ends the read with this error.
+type goneConn struct {
+	net.Conn
+	gone chan struct{}
+}
+
+func (c goneConn) Read(p []byte) (int, error) {
+	type read struct {
+		n   int
+		err error
+	}
+	got := make(chan read, 1)
+	go func() { n, err := c.Conn.Read(p); got <- read{n, err} }()
+	select {
+	case r := <-got:
+		return r.n, r.err
+	case <-c.gone:
+		return 0, &net.OpError{Op: "read", Err: syscall.ETIMEDOUT}
+	}
+}
+
+// A server that stops answering ends a terminal and a Files session, one with
+// nothing to do as well, and the page gets the word for it; a server that
+// closes the connection is not called silent.
+func TestASilentServerEndsASessionWithItsWord(t *testing.T) {
+	for _, kind := range []string{kindTerminal, kindFiles} {
+		for _, silent := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s silent %t", kind, silent), func(t *testing.T) {
+				host, user := syntheticSigner(t), syntheticSigner(t)
+				options := fixtureOptions{host: host, user: user, password: syntheticRemotePassword, shellFixture: func(c ssh.Channel) { _, _ = io.Copy(c, c) }}
+				if kind == kindFiles {
+					options.sftpFixture = (&memorySFTP{files: map[string]*memoryFile{}}).serve
+				}
+				fixture := newFixture(t, options)
+				inR, inW, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				outR, outW, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				gone, done := make(chan struct{}), make(chan struct{})
+				go func() { defer close(done); _ = serveSSHWorker(ctx, inR, outW, goneConn{fixture.client, gone}) }()
+				start := &workerStart{Version: workerVersion, Kind: kind, Host: "ssh.invalid", User: "lab-user", Pin: host.PublicKey().Marshal(), Method: methodPassword, Secret: []byte(syntheticRemotePassword)}
+				if kind == kindFiles {
+					start.Mode = "both"
+				}
+				if writeWorkerFrame(inW, frameStart, ssh.Marshal(start)) != nil {
+					t.Fatal("start not sent")
+				}
+				if frame, _, err := readWorkerFrame(outR); err != nil || frame != frameReady {
+					t.Fatalf("not ready: %d %v", frame, err)
+				}
+				s := &processStream{ctx: ctx, cancel: cancel, in: inW, out: outR, done: done, replies: make(chan terminalweb.FileReply, 2), drained: make(chan struct{})}
+				s.stdout = processOutput{ctx: ctx, queue: make(chan []byte, 2)}
+				s.stderr = processOutput{ctx: ctx, queue: make(chan []byte, 2)}
+				over := make(chan struct{})
+				go func() {
+					defer close(over)
+					if kind == kindFiles {
+						s.filesDemux()
+					} else {
+						s.demux()
+					}
+				}()
+				if s.Reason() != "" {
+					t.Fatal("a running session has a word for its end")
+				}
+				if silent {
+					close(gone)
+				} else {
+					_ = fixture.client.Close()
+				}
+				select {
+				case <-over:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the session goes on without its server")
+				}
+				want := terminalweb.Reason("")
+				if silent {
+					want = terminalweb.ReasonNotResponding
+				}
+				if s.Reason() != want {
+					t.Fatalf("it ended as %q, want %q", s.Reason(), want)
+				}
+				if ctx.Err() != nil {
+					t.Fatal("an end the worker told was taken for a revocation")
+				}
+			})
+		}
 	}
 }
 

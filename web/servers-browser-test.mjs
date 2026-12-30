@@ -28,7 +28,7 @@ function otp(seed, counter) {
   const digest = createHmac('sha1', key).update(input).digest();
   return ((digest.readUInt32BE(digest[19] & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
-async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled); }
+async function settled() { await page.waitForFunction(() => !document.body.hasAttribute('data-busy')); }
 const row = name => page.locator('.server-row').filter({ has: page.locator('.record-name', { hasText: new RegExp(`^${name}$`) }) });
 const sheetNotice = id => page.locator(`#${id} .dialog-notice`);
 const card = name => page.locator('.server-account', { has: page.locator('.server-account-name', { hasText: new RegExp(`^${name}$`) }) });
@@ -1312,12 +1312,19 @@ try {
   await page.locator('#code-dialog').waitFor({ state: 'visible' }); await settled();
   const carolCode = await page.locator('#person-code').textContent(); await page.locator('#close-code').click();
   assert.equal(await page.locator('.person', { hasText: 'carol' }).locator('.record-meta').textContent(), 'Approver');
+  // A change of role is told as what it is, an approver's too.
+  await page.locator('.person', { hasText: 'carol' }).getByRole('link', { name: 'carol', exact: true }).click(); await page.locator('#person-panel').waitFor({ state: 'visible' }); await settled();
+  for (const [role, words] of [['user', 'carol is now a user, from their next sign-in.'], ['approver', 'carol is now an approver, from their next sign-in.']]) {
+    await page.locator('#person-card').getByRole('button', { name: 'Change role', exact: true }).click(); await page.locator('#role-dialog').waitFor({ state: 'visible' });
+    await page.locator(`#role-dialog input[value=${role}]`).check(); await page.locator('#role-submit').click();
+    await page.locator('#notice').filter({ hasText: words }).waitFor(); await settled();
+  }
   // Carol takes up her invitation in a browser of her own.
   const carolContext = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 1000 } });
   const carol = await carolContext.newPage();
   carol.on('pageerror', error => errors.push(error.name));
   carol.on('request', request => { if (!request.url().startsWith(config.Origin + '/')) external.push('external request'); });
-  const carolSettled = () => carol.waitForFunction(() => !document.getElementById('logout')?.disabled);
+  const carolSettled = () => carol.waitForFunction(() => !document.body.hasAttribute('data-busy'));
   const carolPassword = 'Synthetic approver password 2026!';
   await carol.goto(config.Origin + '/login'); await carol.locator('#show-claim').click(); await carol.locator('#claim').waitFor({ state: 'visible' });
   await carol.locator('#claim-user').fill('carol'); await carol.locator('#claim-code').fill(carolCode); await carol.locator('#claim-password').fill(carolPassword); await carol.locator('#claim-confirm').fill(carolPassword); await carol.locator('#claim button').click();

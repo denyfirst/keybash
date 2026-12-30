@@ -3,6 +3,7 @@
 package rdplab
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -298,7 +299,7 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 			t.Fatal("RDP service cgroup missing")
 		}
 		manager := strings.TrimSpace(string(run("/usr/bin/systemctl", "show", "--property=MainPID", "--value", "keybash-rdp-manager.service")))
-		found := false
+		found, bounded := false, false
 		for _, pid := range strings.Fields(string(procs)) {
 			status, e := os.ReadFile("/proc/" + pid + "/status")
 			if e != nil {
@@ -315,11 +316,21 @@ func TestNativeRDPSystemdServiceBoundary(t *testing.T) {
 				if e := keptFromJournal(manager, pid); e != nil {
 					t.Fatal(e)
 				}
+				if line, _ := os.ReadFile("/proc/" + pid + "/cmdline"); bytes.HasPrefix(line, []byte("/opt/keybash-rdp/bin/keybash-rdp-proxy")) {
+					limits, e := os.ReadFile("/proc/" + pid + "/limits")
+					if e != nil || !strings.Contains(strings.Join(strings.Fields(string(limits)), " "), " Max address space 536870912 536870912 bytes ") {
+						t.Fatalf("a desktop's proxy is not bounded in memory: %s", limits)
+					}
+					bounded = true
+				}
 				found = true
 			}
 		}
 		if !found {
 			t.Fatal("dedicated live RDP service worker identity lost")
+		}
+		if !bounded {
+			t.Fatal("no desktop's proxy was seen")
 		}
 		for file, want := range map[string]string{"cpu.max": "200000 100000\n", "memory.max": "1073741824\n", "memory.swap.max": "0\n", "pids.max": "512\n"} {
 			raw, e := os.ReadFile("/sys/fs/cgroup/keybash.slice/" + file)

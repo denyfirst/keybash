@@ -118,6 +118,51 @@ func TestRelayAcknowledgedBulkOutputHasNoLifetimeCeiling(t *testing.T) {
 
 // Credit cannot be spent ahead of output: an acknowledgment for a frame the
 // relay never sent closes the stream.
+// Ctrl+C does not wait behind a paste of many lines, and what was typed before
+// it goes with the paste; what comes after it is sent.
+func TestRelayInterruptsAPaste(t *testing.T) {
+	shell := newFakeShell(100*time.Millisecond, "$ ")
+	lines := RecordCommands(shell, 100, 30, func(CommandNote) error { return nil })
+	conn := relayClient(t, lines)
+	send := func(data string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if err := conn.Write(ctx, websocket.MessageBinary, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	until := func(what string, ok func(sent string) bool) string {
+		t.Helper()
+		for range 1000 {
+			if sent := shell.sent(); ok(sent) {
+				return sent
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("%s: %d bytes were sent", what, len(shell.sent()))
+		return ""
+	}
+	send(strings.Repeat("echo one\r", 200)) // twenty seconds and more
+	send("typed ahead")
+	until("the paste did not begin", func(sent string) bool { return strings.Contains(sent, "\r") })
+	send("\x03")
+	sent := until("the interrupt waits", func(sent string) bool { return strings.Contains(sent, "\x03") })
+	if strings.Count(sent, "\r") > 150 || strings.Contains(sent, "typed") {
+		t.Fatalf("sent before the interrupt: %q", sent)
+	}
+	send("after")
+	until("nothing goes on after it", func(sent string) bool { return strings.HasSuffix(sent, "\x03after") })
+}
+
+func TestInterruptsAreOneKeyAlone(t *testing.T) {
+	for data, want := range map[string]bool{"\x03": true, "\x1a": true, "\x1c": true, "": false, "c": false, "\r": false, "\x04": false, "\x03\x03": false, "x\x03": false} {
+		if interrupts([]byte(data)) != want {
+			t.Errorf("%q", data)
+		}
+	}
+}
+
 func TestRelayRefusesUnsentCredit(t *testing.T) {
 	stream := newBulkStream(8192)
 	conn := relayClient(t, bulkOutput{stream})

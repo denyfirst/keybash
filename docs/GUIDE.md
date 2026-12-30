@@ -54,6 +54,11 @@ back to our name in red, because the trouble is between you and Keybash and not
 at the server. Until that minute has passed, the lost session still counts
 towards how many a person may have open.
 
+The server can be the one that goes: it loses its power, or its network. The
+screen then stands still. After two and a half minutes without any answer from
+it Keybash ends the session, and the page says that the remote side stopped
+responding.
+
 Who signs in with an account, administrators included, is chosen on its
 server's page under **Servers**. An administrator sees a server here only
 after putting themselves on one of its accounts.
@@ -97,6 +102,8 @@ longer one is refused, never cut short.
 
 **Ctrl+V** pastes in a terminal (**⌘V** on a Mac), as **Ctrl+Shift+V** and
 **Paste** do. A text of several lines is shown first, and sent when you say so.
+Where its lines run one after another, **Ctrl+C** stops at once: the lines that
+have not reached the server do not go there.
 Control characters in it, which the server would take for keys, are taken out,
 and the page says how many. A text with a character that draws nothing is shown
 first too, with its number in place of it. Where a program wants Ctrl+V for itself, as vim

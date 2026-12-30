@@ -95,7 +95,9 @@ func proxySetupPayload(user, domain, password string, clipboard bool) ([]byte, e
 	if len(user) == 0 || len(user) > 128 || len(domain) > 128 || len(password) == 0 || len(password) > 4096 {
 		return nil, errNative
 	}
-	out := []byte{1}
+	// Made at its full length: growing would leave parts of it behind.
+	out := make([]byte, 1, 1+3*2+len(user)+len(domain)+len(password)+1)
+	out[0] = 1
 	for _, text := range []string{user, domain, password} {
 		if !utf8.ValidString(text) || containsNUL(text) {
 			clear(out)
@@ -126,6 +128,7 @@ var proxyReasons = map[byte]terminalweb.Reason{
 	1: terminalweb.ReasonCredentials,
 	3: terminalweb.ReasonUnreachable,
 	6: terminalweb.ReasonRemoteEnded,
+	7: terminalweb.ReasonNotResponding,
 }
 
 // proxyEnd reads an Ended frame: one byte for an end that is not a refusal,

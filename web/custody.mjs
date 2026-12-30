@@ -335,17 +335,20 @@ function errorMessage(error) {
 // A page asked for while another still loads, or while something is being
 // done, shows as soon as that has ended: the last one asked for. Other clicks
 // do not wait.
-let nextPage = null;
+// Signing out is taken at any time too, and goes before any page.
+let nextPage = null, leaving = false;
 function move(action) { if (busy) nextPage = action; else void run(action); }
+function leave() { if (!busy) { void run(signOut); return; } leaving = true; notice('Signing out.'); }
 async function run(action) {
   if (busy) return;
   busy = true; notice('');
   // The step-up dialog stays usable while the action that opened it waits.
-  const buttons = [...document.querySelectorAll('button')].filter(el => !el.closest('#stepup-dialog')); buttons.forEach(el => { el.disabled = true; });
+  const buttons = [...document.querySelectorAll('button')].filter(el => !el.closest('#stepup-dialog') && el.id !== 'logout' && el.id !== 'focus-logout'); buttons.forEach(el => { el.disabled = true; });
   document.body.dataset.busy = '';
   try { await action(); } catch (error) { notice(errorMessage(error)); }
   finally { busy = false; delete document.body.dataset.busy; buttons.forEach(el => { el.disabled = false; }); }
   const next = nextPage; nextPage = null;
+  if (leaving) { leaving = false; void run(signOut); return; }
   if (next && document.body.dataset.stage === 'ready') void run(next);
 }
 function bind(id, action) {
@@ -4575,7 +4578,7 @@ bind('role-form', async () => {
     catch (error) { throw error.status === 409 ? Object.assign(new Error('last-admin'), { status: 'last-admin' }) : error; }
   }
   $('role-dialog').close(); await reloadPersonOrList(person.id);
-  if (chosen !== person.role) notice(`${person.username} is now ${chosen === 'admin' ? 'an administrator' : chosen === 'auditor' ? 'an auditor, and on no server account' : 'a user'}, from their next sign-in.`);
+  if (chosen !== person.role) notice(`${person.username} is now ${roleNames[chosen]}${chosen === 'auditor' ? ', and on no server account' : ''}, from their next sign-in.`);
 });
 click('copy-code', () => copy('person-code', $('copy-code')));
 $('close-code')?.addEventListener('click', () => $('code-dialog').close());
@@ -4772,7 +4775,7 @@ click('passkey-signin-button', async () => {
 });
 click('saved-recovery', async () => { $('recovery-codes').value = ''; await loadAccount(); });
 const signOut = async () => { clearInputs(); await request('/api/session', 'DELETE', {}); clearAll(); location.replace('/login'); };
-click('logout', signOut); click('focus-logout', signOut);
+for (const id of ['logout', 'focus-logout']) $(id)?.addEventListener('click', leave);
 click('copy-seed', () => copy('seed', $('copy-seed'))); click('copy-recovery', () => copy('recovery-codes', $('copy-recovery')));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hideSeed(); });
 whenAway(document, clearInputs);

@@ -149,6 +149,28 @@ fn windows_config(setup: &Setup) -> ironrdp_connector::Config {
     config
 }
 
+/// The connector that signs in: its copy of the password is overwritten once
+/// the sign-in is over, however it ended.
+struct SignIn(ClientConnector);
+
+impl Drop for SignIn {
+    fn drop(&mut self) {
+        wipe(&mut self.0.config.credentials);
+    }
+}
+
+fn wipe(credentials: &mut Credentials) {
+    if let Credentials::UsernamePassword { password, .. } = credentials {
+        zeroize::Zeroize::zeroize(password);
+        #[cfg(test)]
+        WIPED.set(WIPED.get() + 1);
+    }
+}
+
+// How many passwords `wipe` has overwritten: what a drop did shows nowhere else.
+#[cfg(test)]
+thread_local!(static WIPED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
 /// NTLM only: the sandbox has no route to a KDC, so no request is made.
 struct NoNetwork;
 
@@ -222,12 +244,23 @@ where
             fail = downstream(from_windows, gateway_out, channels) => fail,
         },
     };
-    // Nothing more can be said when Windows ended it, or when a write to
-    // Windows was cut part way through a PDU.
-    if fail != Fail::End(Ended::Remote) && !writing.get() {
+    // Nothing more can be said when Windows ended it or is gone, or when a
+    // write to Windows was cut part way through a PDU.
+    if !matches!(fail, Fail::End(Ended::Remote | Ended::Silent)) && !writing.get() {
         goodbye(to_windows).await;
     }
     fail
+}
+
+/// How the connection to Windows ended. The bridge resets it when Windows
+/// stopped answering, and closes it for every other end
+/// (internal/rdplab/worker_linux_amd64.go, `relayRDP`).
+fn lost(e: &std::io::Error) -> Fail {
+    Fail::End(if e.kind() == std::io::ErrorKind::ConnectionReset {
+        Ended::Silent
+    } else {
+        Ended::Remote
+    })
 }
 
 /// How long telling Windows that the session is over may take, at most.
@@ -270,8 +303,8 @@ async fn pass_browser_bytes<W: AsyncWrite + Unpin>(
         }
     }
     writing.set(true);
-    windows.write_all(&out).await.map_err(|_| Fail::End(Ended::Remote))?;
-    windows.flush().await.map_err(|_| Fail::End(Ended::Remote))?;
+    windows.write_all(&out).await.map_err(|e| lost(&e))?;
+    windows.flush().await.map_err(|e| lost(&e))?;
     writing.set(false);
     Ok(())
 }
@@ -336,7 +369,8 @@ where
         .read_by_hint(hint)
         .await
         .map_err(|_| Fail::End(Ended::Unreachable))?;
-    let mut connector = ClientConnector::new(windows_config(&setup), local);
+    let mut signing = SignIn(ClientConnector::new(windows_config(&setup), local));
+    let connector = &mut signing.0;
     let mut unsent = WriteBuf::new();
     connector.step_no_input(&mut unsent).map_err(|_| internal())?;
     drop(unsent);
@@ -389,7 +423,7 @@ where
     }
     let mut framed = ironrdp_tokio::TokioFramed::new(tls);
     let (sequence, ts_request) = CredsspSequence::init_for_connector(
-        &connector,
+        connector,
         ServerName::from(trust.name.host()),
         server_public_key,
         CredsspAuth::Ntlm,
@@ -402,7 +436,7 @@ where
     connector
         .complete_credssp(sequence)
         .map_err(|_| Fail::End(Ended::Credentials))?;
-    drop(connector);
+    drop(signing);
     drop(setup);
     let (tls, leftover) = framed.into_inner();
     if !leftover.is_empty() {
@@ -475,7 +509,8 @@ async fn downstream<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     let mut out = Vec::new();
     loop {
         let n = match windows.read(&mut chunk).await {
-            Ok(0) | Err(_) => return Fail::End(Ended::Remote),
+            Ok(0) => return Fail::End(Ended::Remote),
+            Err(e) => return lost(&e),
             Ok(n) => n,
         };
         let pdus = match splitter.push(&chunk[..n]) {
@@ -511,6 +546,66 @@ mod tests {
             .build()
             .expect("runtime")
             .block_on(f)
+    }
+
+    /// Windows that stopped answering reaches the proxy as a connection that
+    /// is reset, and gets no goodbye; one that closes it ended the desktop.
+    #[test]
+    fn a_silent_windows_is_told_from_one_that_ends_the_desktop() {
+        run_async(async {
+            for (silent, end) in [(true, Ended::Silent), (false, Ended::Remote)] {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("listen");
+                let near = TcpStream::connect(listener.local_addr().expect("addr"))
+                    .await
+                    .expect("connect");
+                let (far, _) = listener.accept().await.expect("accept");
+                if silent {
+                    far.set_zero_linger().expect("linger");
+                }
+                drop(far);
+                let (_keep, mut gateway_in) = duplex(1024);
+                let mut gateway_out = Vec::new();
+                let (mut from_windows, mut to_windows) = tokio::io::split(near);
+                let channels = RefCell::new(Channels::new(Vec::new(), false));
+                let fail = relay(
+                    &mut gateway_in,
+                    &mut gateway_out,
+                    &mut from_windows,
+                    &mut to_windows,
+                    &channels,
+                    &[],
+                )
+                .await;
+                assert_eq!(fail, Fail::End(end));
+                assert_eq!(fail.ended(), Some(vec![end as u8]));
+            }
+        });
+    }
+
+    #[test]
+    fn the_connectors_password_is_overwritten() {
+        let mut credentials = Credentials::UsernamePassword {
+            username: "kbtest".into(),
+            password: crate::setup::tests::test_password(9, 24, false),
+        };
+        wipe(&mut credentials);
+        let Credentials::UsernamePassword { username, password } = credentials else {
+            panic!("another kind of credentials");
+        };
+        assert_eq!((username.as_str(), password.as_str()), ("kbtest", ""));
+
+        // And it is overwritten when the sign-in ends, however it ends.
+        let mut config = crate::config::connector_config();
+        config.credentials = Credentials::UsernamePassword {
+            username: "kbtest".into(),
+            password: crate::setup::tests::test_password(9, 24, false),
+        };
+        let before = WIPED.get();
+        drop(SignIn(ClientConnector::new(
+            config,
+            SocketAddr::from(([127, 0, 0, 1], 9)),
+        )));
+        assert_eq!(WIPED.get(), before + 1);
     }
 
     /// The browser's first message: its X.224 request inside RDCleanPath.
@@ -662,6 +757,7 @@ mod tests {
             Fail::End(Ended::Credentials) => "credentials",
             Fail::End(Ended::Unreachable) => "unreachable",
             Fail::End(Ended::Remote) => "remote ended",
+            Fail::End(Ended::Silent) => "silent",
             Fail::Refused(_, refusal) => refusal.word(),
         }
     }

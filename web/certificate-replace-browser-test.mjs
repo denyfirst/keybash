@@ -24,7 +24,7 @@ function otp(seed) {
   const digest = createHmac('sha1', key).update(input).digest();
   return ((digest.readUInt32BE(digest[19] & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0');
 }
-async function settled() { await page.waitForFunction(() => !document.getElementById('logout')?.disabled && !document.body.hasAttribute('data-busy')); }
+async function settled() { await page.waitForFunction(() => !document.body.hasAttribute('data-busy')); }
 async function control(name, data = '') { const answer = await fixture.post(`${config.Origin}/__fixture/${name}`, { headers: { 'X-Fixture-Control': config.Control, 'Content-Type': 'text/plain' }, data }); assert.equal(answer.status(), 200, name); return answer.json(); }
 const text = async id => (await page.locator('#' + id).textContent()).trim();
 const value = id => page.locator('#' + id).inputValue();

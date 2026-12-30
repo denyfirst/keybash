@@ -485,6 +485,10 @@ func TestKeybashSystemdServiceBoundary(t *testing.T) {
 				if said, e := os.Stat("/proc/" + pid + "/fd/2"); e != nil || said.Sys().(*syscall.Stat_t).Rdev != 1<<8|3 {
 					t.Fatalf("the worker's standard error does not go to /dev/null: %v", e)
 				}
+				// A terminal that prints all day is not cut off for it.
+				if limits, e := os.ReadFile("/proc/" + pid + "/limits"); e != nil || !strings.Contains(strings.Join(strings.Fields(string(limits)), " "), " Max cpu time 3600 3600 seconds ") {
+					t.Fatalf("the worker's processor time: %s, %v", limits, e)
+				}
 				// Out of memory, a session ends and not the gateway.
 				if adjusted, e := os.ReadFile("/proc/" + pid + "/oom_score_adj"); e != nil || string(adjusted) != "0\n" {
 					t.Fatalf("the worker's share when memory runs out: %q, %v", adjusted, e)

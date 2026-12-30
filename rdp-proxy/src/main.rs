@@ -39,6 +39,7 @@ async fn start<R: tokio::io::AsyncRead + Unpin>(gateway: &mut R) -> Result<(setu
     let (kind, payload) = tokio::time::timeout(SETUP_WAIT, frame::read(gateway))
         .await
         .map_err(|_| Fail::Quiet)??;
+    let payload = zeroize::Zeroizing::new(payload); // the password is in it
     if kind != Kind::Setup {
         return Err(Fail::keybash(Refusal::Setup));
     }

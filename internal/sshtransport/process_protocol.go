@@ -7,10 +7,12 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/denyfirst/keybash/internal/sftpclient"
 	"github.com/denyfirst/keybash/internal/sshkey"
+	"github.com/denyfirst/keybash/internal/targetguard"
 	"github.com/denyfirst/keybash/internal/terminalweb"
 	"golang.org/x/crypto/ssh"
 )
@@ -34,6 +36,9 @@ const (
 	// 10 to 16 are Files frames. An older gateway reads 17 as a failure,
 	// and an older worker sends frameFailed, so neither needs a new hello.
 	frameChanged byte = 17
+	// The server stopped answering: the last word of a session that ran.
+	// Empty; an older gateway reads it as an end without a word.
+	frameSilent byte = 18
 	// v3: the start frame also says which kind of session this is: a
 	// terminal, or Files with what it may do (ADR 0011). v2 carried one
 	// credential (a key or a password) rather than an Ed25519 seed. An older
@@ -54,7 +59,7 @@ func frameLimit(kind byte) int {
 		return len(workerHello)
 	case frameStart:
 		return startFrameLimit
-	case frameReady, frameFailed, frameRefused, frameChanged:
+	case frameReady, frameFailed, frameRefused, frameChanged, frameSilent:
 		return 0
 	case frameResize:
 		return 8
@@ -211,9 +216,36 @@ func workerConfig(start workerStart) (Config, func(), error) {
 	return Config{}, nil, ErrProcess
 }
 
+// heardConn is the connection to the server, which remembers that it ended
+// because the server stopped answering: x/crypto closes it at the first error,
+// and says no more than that it is over.
+type heardConn struct {
+	net.Conn
+	silent atomic.Bool
+}
+
+func (c *heardConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.hear(err)
+	return n, err
+}
+
+func (c *heardConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.hear(err)
+	return n, err
+}
+
+func (c *heardConn) hear(err error) {
+	if err != nil && targetguard.Unanswered(c.Conn, err) {
+		c.silent.Store(true)
+	}
+}
+
 // serveSSHWorker is private. Its only runtime caller has already checked the
 // Linux sandbox; raw is the one inherited authorized TCP descriptor. No dial.
-func serveSSHWorker(ctx context.Context, input io.ReadCloser, output io.WriteCloser, raw net.Conn) error {
+func serveSSHWorker(ctx context.Context, input io.ReadCloser, output io.WriteCloser, connection net.Conn) error {
+	raw := &heardConn{Conn: connection}
 	defer input.Close()
 	defer output.Close()
 	defer raw.Close()
@@ -267,11 +299,22 @@ func serveSSHWorker(ctx context.Context, input io.ReadCloser, output io.WriteClo
 	if writeWorkerFrame(output, frameReady, nil) != nil {
 		return ErrProcess
 	}
-	if session.files {
-		return serveFiles(ctx, cancel, files, input, output, session.mode)
-	}
 	var workers, readers sync.WaitGroup
 	var outMu sync.Mutex
+	// over ends the session, whichever part of it noticed first.
+	over := sync.OnceFunc(func() {
+		if raw.silent.Load() {
+			outMu.Lock()
+			_ = writeWorkerFrame(output, frameSilent, nil)
+			outMu.Unlock()
+		}
+		cancel()
+	})
+	if session.files {
+		err = serveFiles(ctx, cancel, terminal.closed, files, input, output, session.mode)
+		over()
+		return err
+	}
 	// Output has no lifetime total: each frame is bounded, the pipe and the
 	// gateway's queues backpressure the SSH channel window, and the owner
 	// session's lifetime and revocation end the process.
@@ -285,13 +328,13 @@ func serveSSHWorker(ctx context.Context, input io.ReadCloser, output io.WriteClo
 				e = writeWorkerFrame(output, kind, buffer[:n])
 				outMu.Unlock()
 				if e != nil {
-					cancel()
+					over()
 					return
 				}
 			}
 			if e != nil {
 				if !errors.Is(e, io.EOF) {
-					cancel()
+					over()
 				}
 				return
 			}
@@ -300,9 +343,9 @@ func serveSSHWorker(ctx context.Context, input io.ReadCloser, output io.WriteClo
 	readers.Add(2)
 	workers.Go(func() { readOutput(frameOutput, terminal) })
 	workers.Go(func() { readOutput(frameErrorOutput, terminal.channel.Stderr()) })
-	workers.Go(func() { readers.Wait(); cancel() })
+	workers.Go(func() { readers.Wait(); over() })
 	workers.Go(func() {
-		defer cancel()
+		defer over()
 		for {
 			kind, data, err := readWorkerFrame(input)
 			if err != nil {

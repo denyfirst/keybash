@@ -24,7 +24,9 @@ only trust anchor, plus a mandatory exact pin hook. No system roots, automatic
 first-use trust or certificate-ignore option. The pinned leaf must be
 current, non-CA, explicitly server-auth/digital-signature capable, have no
 unhandled critical extensions, have a matching DNS SAN (CN alone is refused),
-and use Ed25519, RSA of 2048 to 8192 bits (ADR 0036) or ECDSA >=256.
+and use Ed25519, RSA of 2048 to 8192 bits (ADR 0036) or ECDSA P-256 or
+P-384. The proxy's TLS checks no P-521 signature, so such a server is refused
+when it is approved and not at every desktop.
 Renewal changes DER and needs a new independent approval.
 
 HYBRID selection precedes TLS and is not itself authenticated. The experiment
