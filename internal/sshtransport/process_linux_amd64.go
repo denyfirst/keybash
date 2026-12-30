@@ -288,10 +288,19 @@ func prepareSSHWorker(parentNS string, uid, gid uint32) error {
 }
 
 // RunProcessWorker refuses outside the exact sandbox before reading credentials.
-func RunProcessWorker(parentNS string, uid, gid uint32, input io.ReadCloser, output io.WriteCloser) error {
+func RunProcessWorker(parentNS string, uid, gid uint32, input, output *os.File) error {
 	if prepareSSHWorker(parentNS, uid, gid) != nil {
 		return ErrProcess
 	}
+	// The input arrives as a pipe that blocks: a read of it then waits for the
+	// gateway whatever happens here, and closing it ends nothing. A worker whose
+	// server had ended the session stayed, and with it the pipe's other holders,
+	// so the page said Connected until the next key. This one a close ends. The
+	// output stays as it is: a frame begun is written whole.
+	if unix.SetNonblock(int(input.Fd()), true) != nil {
+		return ErrProcess
+	}
+	closable := os.NewFile(input.Fd(), "session-input")
 	binary := os.NewFile(4, "worker-image")
 	image, err := binary.Stat()
 	approved, check := os.Stat("/worker")
@@ -316,5 +325,5 @@ func RunProcessWorker(parentNS string, uid, gid uint32, input io.ReadCloser, out
 		_ = raw.Close()
 		return ErrProcess
 	}
-	return serveSSHWorker(context.Background(), input, output, raw)
+	return serveSSHWorker(context.Background(), closable, output, raw)
 }

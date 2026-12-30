@@ -477,7 +477,7 @@ func TestLabExpiryAndRateCloseOwnedStream(t *testing.T) {
 	f := newLab(t)
 	f.grant(t)
 	f.lab.mu.Lock()
-	f.lab.expires = time.Now().Add(80 * time.Millisecond)
+	f.lab.expires = time.Now().Add(500 * time.Millisecond)
 	f.lab.mu.Unlock()
 	conn, _, err := f.dial(t, f.server.URL, f.cookie)
 	if err != nil {

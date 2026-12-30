@@ -291,6 +291,38 @@ func TestSSHVerifiedKeyOpensRemotePTYWithExactUnicodeInputAndResize(t *testing.T
 	_ = terminal.Close()
 }
 
+// slowToOpen takes the setup's time limit off the connection only once the
+// server has ended everything.
+type slowToOpen struct {
+	net.Conn
+	over <-chan struct{}
+}
+
+func (c slowToOpen) SetDeadline(t time.Time) error {
+	if t.IsZero() {
+		<-c.over
+		time.Sleep(100 * time.Millisecond)
+	}
+	return c.Conn.SetDeadline(t)
+}
+
+// A shell that says why and ends at once, as nologin does, is a session: its
+// words arrive, and then the end.
+func TestSSHShellThatEndsAtOnceIsASessionWithLastWords(t *testing.T) {
+	host, user := syntheticSigner(t), syntheticSigner(t)
+	over := make(chan struct{})
+	fixture := newFixture(t, fixtureOptions{host: host, user: user, shellFixture: func(c ssh.Channel) {
+		_, _ = c.Write([]byte("This account is not available.\r\n"))
+		_ = c.Close()
+		close(over)
+	}})
+	fixture.client = slowToOpen{fixture.client, over}
+	terminal := openFixture(t, fixture, labConfig(host, user))
+	if said, err := io.ReadAll(terminal); err != nil || string(said) != "This account is not available.\r\n" {
+		t.Fatalf("its last words came as %q, %v", said, err)
+	}
+}
+
 type stderrReader struct{ terminal *Terminal }
 
 func (r stderrReader) Read(p []byte) (int, error) { return r.terminal.ReadStderr(p) }

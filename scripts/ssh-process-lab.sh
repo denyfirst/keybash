@@ -136,6 +136,24 @@ PY
   restore_sources
 done
 
+# A worker whose input cannot be closed under a read stays after its server has
+# ended the session.
+python3 - <<'PY'
+from pathlib import Path
+p=Path('internal/sshtransport/process_linux_amd64.go')
+s=p.read_text();old='unix.SetNonblock(int(input.Fd()), true)'
+assert s.count(old)==1
+p.write_text(s.replace(old,'unix.SetNonblock(int(input.Fd()), false)'))
+PY
+build_worker
+if run_manager lab.test '^TestSSHProcessEndsWithItsServer$' > "${build}/ended-mutation.log" 2>&1; then
+  echo 'a worker that stays escaped its intended assertion' >&2; exit 1
+fi
+grep -q 'the session goes on after its server ended it' "${build}/ended-mutation.log"
+echo 'SSH worker that stays failed its intended assertion'
+restore_sources
+build_worker
+
 # Both host-pin directions are sabotaged in the ACTUAL child image. A failure
 # must contain its intended assertion, not a build, sandbox or timeout failure.
 python3 - <<'PY'

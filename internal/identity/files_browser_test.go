@@ -148,6 +148,7 @@ type memoryFiles struct {
 	upload  *terminalweb.FileRequest
 	body    bytes.Buffer
 	cancel  uint32 // a cancel that came before its operation was looked at
+	halfway uint32 // a replace that stopped halfway, and says so once cancelled
 }
 
 func (s *memoryFiles) reply(r terminalweb.FileReply) {
@@ -304,6 +305,10 @@ func (s *memoryFiles) Upload(data []byte) error {
 			s.folder.nodes[dir+".keybash-replaced-0011223344556677"] = old
 			delete(s.folder.nodes, r.Path)
 			s.fail(r.ID, terminalweb.FailInPart)
+		case old != nil && name == "late.txt": // the same, but it answers once it is cancelled
+			s.folder.nodes[dir+".keybash-replaced-0011223344556677"] = old
+			delete(s.folder.nodes, r.Path)
+			s.halfway = r.ID
 		case old != nil && name == "open.txt":
 			s.fail(r.ID, terminalweb.FailNotKept)
 		default:
@@ -319,6 +324,10 @@ func (s *memoryFiles) Cancel(id uint32) error {
 	if s.upload != nil && s.upload.ID == id {
 		s.upload = nil
 		s.fail(id, terminalweb.FailCancelled)
+		return nil
+	}
+	if s.halfway == id && id != 0 {
+		s.fail(id, terminalweb.FailInPart)
 		return nil
 	}
 	s.cancel = id
@@ -422,6 +431,8 @@ func TestBrowserFilesPage(t *testing.T) {
 				// Alice, now an administrator, on the catalog server's
 				// account, which allows upload and download.
 				account, mode = accountFixture(t, l, catalog.ID, "deploy", "", alice.ID), "both"
+			case "/__fixture/both":
+				mode = "both"
 			case "/__fixture/download-only":
 				// Download only, and the mark an administrator chose, which
 				// the Files page shows as the server's cards do.

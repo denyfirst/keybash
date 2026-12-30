@@ -232,7 +232,8 @@ ends in the middle would leave half a file under the real name.
 The worker says ready only once the server has said its SFTP version, and
 closes the connection when that takes more than ten seconds. A server that
 accepts Files and then says nothing is one that could not be reached, not a
-page that waits forever.
+page that waits forever. The gateway itself waits two seconds longer than a
+start may take, so that the page and the record hear of it.
 
 ## Phases
 

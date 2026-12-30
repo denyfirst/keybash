@@ -47,7 +47,7 @@ func (w ProcessWorker) open(ctx context.Context, host string, dial func(context.
 		return nil, ErrProcess
 	}
 	defer clear(secret)
-	setup, stop := context.WithTimeout(ctx, 10*time.Second)
+	setup, stop := context.WithTimeout(ctx, terminalweb.StartLimit)
 	defer stop()
 	stream, err := launchSSHProcess(ctx, setup, w, host, dial, pin, user, method, secret, workerKind{})
 	if err != nil || stream == nil {

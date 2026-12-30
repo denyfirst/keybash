@@ -14,6 +14,10 @@ import (
 // reaches the page: no remote text, and no word outside this list.
 type Reason string
 
+// StartLimit is how long a manager and its worker have to reach a server and
+// start a session on it.
+const StartLimit = 10 * time.Second
+
 func (r Reason) Error() string { return "session ended: " + string(r) }
 
 const (

@@ -33,14 +33,16 @@ type filesSSHWorker struct {
 	// Files sessions opened from now on answer a request only once their link
 	// is closed, or never.
 	late, never bool
+	slow        time.Duration // how long it takes to refuse
 }
 
 func (w *filesSSHWorker) OpenSSH(ctx context.Context, t *targetguard.NamedTarget, pin []byte, user string, auth sshkey.Credential) (terminalweb.Stream, error) {
 	w.terminals.Add(1)
 	w.mu.Lock()
-	refuse := w.refuse
+	refuse, slow := w.refuse, w.slow
 	w.mu.Unlock()
 	if refuse != nil {
+		time.Sleep(slow)
 		return nil, refuse
 	}
 	return echoSSHWorker{}.OpenSSH(ctx, t, pin, user, auth)
@@ -49,9 +51,10 @@ func (w *filesSSHWorker) OpenFiles(ctx context.Context, _ *targetguard.NamedTarg
 	w.files.Add(1)
 	w.mu.Lock()
 	w.modes = append(w.modes, mode)
-	refuse, late, never := w.refuse, w.late, w.never
+	refuse, late, never, slow := w.refuse, w.late, w.never, w.slow
 	w.mu.Unlock()
 	if refuse != nil {
+		time.Sleep(slow)
 		return nil, refuse
 	}
 	s := &folderStream{replies: make(chan terminalweb.FileReply, 16), late: late, never: never}
@@ -456,6 +459,41 @@ func TestFilesLeaseIsCheckedAgainAtRedeem(t *testing.T) {
 	}
 	if f.worker.files.Load() != 0 {
 		t.Fatal("a lease for another mode started a Files worker")
+	}
+}
+
+// A server that says nothing for all the time a start may take is told as one
+// that could not be reached: Keybash does not hang up before it knows.
+func TestAServerThatIsSilentToTheEndIsTold(t *testing.T) {
+	f := filesFixture(t)
+	f.setFiles("both")
+	f.worker.mu.Lock()
+	f.worker.refuse, f.worker.slow = errors.New("synthetic silence"), terminalweb.StartLimit+500*time.Millisecond
+	f.worker.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	terminal := f.socket(ctx, "/api/remote/socket", f.lease("/api/remote/open", 200))
+	defer terminal.CloseNow()
+	files := f.socket(ctx, "/api/remote/files-socket", f.lease("/api/remote/files", 200))
+	defer files.CloseNow()
+	for name, conn := range map[string]*websocket.Conn{"terminal": terminal, "Files": files} {
+		if _, data, e := conn.Read(ctx); e != nil || string(data) != `{"type":"ended","reason":"unreachable"}` {
+			t.Errorf("%s: the page was told %q, %v", name, data, e)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		told := 0
+		for _, e := range readActivityPage(t, f.alice, "").Entries {
+			if e.Kind == "session-ended" && e.Detail["why"] == "unreachable" {
+				told++
+			}
+		}
+		if told == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d ends of two are in the record with why", told)
+		}
 	}
 }
 

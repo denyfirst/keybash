@@ -183,7 +183,7 @@ func (l *Lab) remoteDesktop(w http.ResponseWriter, r *http.Request) {
 	if e != nil || ctx.Err() != nil {
 		return
 	}
-	setupTimer := time.AfterFunc(10*time.Second, func() { lease.cancel(nil) })
+	setupTimer := time.AfterFunc(setupLimit, func() { lease.cancel(nil) })
 	stream, e := browser.OpenBrowserRDP(ctx, RDPRequest{Target: target.Target, Certificate: append([]byte(nil), target.Identity...),
 		Username: credential.Username, Password: credential.Secret})
 	setupTimer.Stop()

@@ -2,6 +2,7 @@ package terminalweb
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -492,6 +493,8 @@ func TestCommandsCountEveryEnter(t *testing.T) {
 // Enter, is recorded then, once.
 func TestCommandsAreHeldToWhatTheShellTook(t *testing.T) {
 	const prompt, took = "\x1b[?2004h$ ", "\r\n\x1b[?2004l\r"
+	long := strings.Repeat("0123456789abcdef", MaxCommandBytes/16)
+	cut, _ := cutLine("$ " + long)
 	for _, c := range []struct {
 		name  string
 		steps []string // typed, but for those that begin with "<": what the server sends, or ">": sent as one
@@ -518,31 +521,274 @@ func TestCommandsAreHeldToWhatTheShellTook(t *testing.T) {
 		{"and typed on before the shell answers", []string{"<" + took + "out\r\n\r\n" + prompt, ">" + pasteStart + "a\rbb" + pasteEnd, "<a\rbb", "\x03c", "<\x1b[?2004l\r\x1b[?2004h\x1b[A\x1b[C\x1b[Ca\r\n\rbbc", "\r", "<" + took + prompt}, []CommandNote{{Line: "bbc", Late: true}, {Line: "  a\nbbc"}}},
 		{"written between, in a line not wholly known", []string{"ls \t", "<\r\nBroadcast\r\n", "-a", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ ls\n-a", Unsure: true}}},
 		{"a bare Enter under a time at the right, after what a program read", []string{"cat\r", "<" + took, "x\r", "<\r\n\x1b[?2004h$ \x1b7\x1b[30C12:30\x1b8", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ cat"}, {Line: "x"}}},
+		{"text in the frame of an answer", []string{">\x1b]: rm x\x1b\\", "<: rm x", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ : rm x"}}},
+		{"such text, run by the key that ends the frame", []string{">\x1b]: rm x\x07", "<: rm x" + took + prompt}, []CommandNote{{Line: "$ : rm x", Late: true}}},
+		{"an answer the shell takes for keys", []string{">\x1b]11;rgb:0/0/0\x1b\\", "<11;rgb:0/0/0", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ 11;rgb:0/0/0"}}},
+		{"such an answer, run by another key", []string{">\x1b[?1;2c", "<1;2c", "\x07", "<" + took + prompt}, []CommandNote{{Line: "$ 1;2c", Late: true}}},
+		{"and one it does not", []string{">\x1b]11;rgb:0/0/0\x1b\\", ">\x1b[?1;2c", "\r", "<" + took + prompt}, nil},
+		{"an answer before the first prompt was seen", []string{"<\x1b[?2004l\r", ">\x1b[?1;2c", "<" + prompt + "1;2c", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ 1;2c"}}},
+		{"a line the last Enter fetched", []string{">\x1bp", "rm\r", "<\r\x1b[K$ rm x\r\x1b[2C", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x"}}},
+		{"and an answer between them", []string{">\x1bp", "rm\r", "<\r\x1b[K$ rm x", ">\x1b[?1;2c", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x", Late: true}}},
+		{"one fetched and run by another key", []string{">\x1bp", "rm\r", "<\r\x1b[K$ rm x", "\x07", "<" + took + prompt}, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x", Late: true}}},
+		{"one fetched, and run after another key", []string{">\x1bp", "rm\r", "<\r\x1b[K$ rm x", ">\x1b[D", "\r", "<\r$ rm x", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x"}, {Line: "$ rm x"}}},
+		{"one fetched, answered and drawn again below", []string{">\x1bp", "rm\r", "<\r\x1b[K$ rm x", ">\x1b[?1;2c", "<\r\n$ rm x", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x"}}},
+		{"another line that ends as the recorded one", []string{">\x1bp", "x\r", "<\r\x1b[K$ rm x" + took + prompt}, []CommandNote{{Line: "$ x"}, {Line: "$ rm x", Late: true}}},
+		{"a bare Enter right behind much output", []string{"cat f\r", "<" + took + strings.Repeat("0123456789", 450) + prompt, "\r", "<" + took + prompt}, []CommandNote{{Line: "$ cat f"}}},
+		{"after a key that a program read", []string{"git log\r", "<" + took + "commit 1\r\n:", "q", "<\r\x1b[K" + prompt, "ls\r", "<" + took + prompt}, []CommandNote{{Line: "$ git log"}, {Line: "$ ls"}}},
+		{"a bare Enter after such a key", []string{"git log\r", "<" + took + "commit 1\r\n:", "q", "<\r\x1b[K" + prompt, "\r", "<" + took + prompt}, []CommandNote{{Line: "$ git log"}}},
+		{"a key that shows nothing after such a key", []string{"git log\r", "<" + took + "commit 1\r\n:", "q", "<\r\x1b[K" + prompt, "\x01", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ git log"}, {Line: "$"}}},
+		{"such a key where the shell reads it", []string{"sleep 1\r", "<" + took, "q", "<\r\n" + prompt + "q", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ sleep 1"}, {Line: "$ q"}}},
+		{"a bare Enter after a program given up", []string{"ping x\r", "<" + took + "64 by", "\x03", "<^C\r\n" + prompt, "\r", "<" + took + prompt}, []CommandNote{{Line: "$ ping x"}}},
+		{"and where the prompt is another then", []string{"ping x\r", "<" + took + "64 by", "\x03", "<^C\r\n\x1b[?2004h[130] $ ", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ ping x"}}},
+		{"in a program that draws in its last answer", []string{"tool\r", "<" + took + "\x1b[?2004h> ", "one\r", "<\r\nthe answer\r\n> ", "t", "<\x1b[A\rTHE\x1b[B\r> t", "wo\r", "<\r\n> "}, []CommandNote{{Line: "$ tool"}, {Line: "> one"}, {Line: "> two"}}},
+		{"a long line, drawn again below", []string{">" + long, "<\r\n$ " + long, "\r", "<" + took + prompt}, []CommandNote{{Line: cut, Cut: true}}},
+		{"in a program that asks for pastes once", []string{"tool\r", "<" + took + "\x1b[?2004h> ", "one\r", "<\r\nthe answer\r\n> ", "two\r", "<\r\n> "}, []CommandNote{{Line: "$ tool"}, {Line: "> one"}, {Line: "> two"}}},
+		{"a line a full-screen program ran, opened by ^D", []string{"\x04", "<\x1b[?1049h", "x\r", "<\x1b[?1049l\r\x1b[K$ rm x" + took + prompt}, []CommandNote{{Line: "$ rm x", FullScreen: 1, Late: true}}},
+		{"run by ^D, bound to it", []string{"rm x\x04", "<" + took + prompt}, []CommandNote{{Line: "$ rm x", Late: true}}},
+		{"ended by ^D", []string{"\x04", "<exit" + took}, nil},
+		{"pushed off the screen's end, and drawn again", []string{"ls", "<\x1b[31L\r$ ls", "\r", "<" + took + prompt}, []CommandNote{{Line: "$ ls", Unsure: true}}},
+		{"another line after one not wholly known", []string{"x", "<\x1b[31L\r$ x", "\r", "<\r\x1b[K> rm x" + took + prompt}, []CommandNote{{Line: "$ x", Unsure: true}, {Line: "> rm x", Unsure: true, Late: true}}},
+		{"as typed to a program that ^C ended", []string{"cat\r", "<" + took, "x\r", "<\r\n", "\x03", "<^C\r\n" + prompt, "x\x07", "<" + took + prompt}, []CommandNote{{Line: "$ cat"}, {Line: "x"}, {Line: "$ x", Late: true}}},
 		{"more lines than recorded", []string{"\x16", "\n", "b\x07", "<" + took + prompt}, []CommandNote{{Line: "$"}, {Line: "$\nb", Late: true}}},
+	} {
+		t.Run(c.name, func(t *testing.T) { playCommands(t, prompt, c.steps, c.want) })
+	}
+}
+
+// playCommands has a shell with that prompt go through the steps, and looks at
+// what was recorded.
+func playCommands(t *testing.T, prompt string, steps []string, want []CommandNote) {
+	synctest.Test(t, func(t *testing.T) {
+		lab := newCommandLab(t, 0, prompt)
+		lab.shell.mu.Lock()
+		lab.shell.quiet = true
+		lab.shell.mu.Unlock()
+		for _, step := range steps {
+			if output, says := strings.CutPrefix(step, "<"); says {
+				lab.shell.say(output)
+			} else if whole, one := strings.CutPrefix(step, ">"); one {
+				if _, err := lab.stream.Write([]byte(whole)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				lab.typ(step)
+			}
+			lab.wait()
+		}
+		if got := lab.recorded(); !slices.Equal(got, want) {
+			t.Errorf("recorded %+v\nwant     %+v", got, want)
+		}
+	})
+}
+
+// A shell that asks for no bracketed paste never says when it takes a line. A
+// line given up there is over all the same, and one that an Enter fetched is
+// recorded at the next, which runs it.
+func TestCommandsOfAShellThatSaysNothing(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		steps []string
+		want  []CommandNote
+	}{
+		{"after a program given up", []string{"ping x\r", "<\r\n64 bytes\r\n64 by", "\x03", "<^C\r\n--- statistics\r\n$ ", "ls\r", "<\r\n$ "}, []CommandNote{{Line: "$ ping x"}, {Line: "$ ls"}}},
+		{"after a line given up", []string{"rm x\x03", "<^C\r\n$ ", "ls\r", "<\r\n$ "}, []CommandNote{{Line: "$ ls"}}},
+		{"after one stopped", []string{"vi x\r", "<\r\n", "\x1a", "<^Z\r\n[1]+ Stopped\r\n$ ", "ls\r", "<\r\n$ "}, []CommandNote{{Line: "$ vi x"}, {Line: "$ ls"}}},
+		{"after the end of what a program reads", []string{"cat\r", "<\r\n", "\x04", "<$ ", "ls\r", "<\r\n$ "}, []CommandNote{{Line: "$ cat"}, {Line: "$ ls"}}},
+		{"a bare Enter after a line given up", []string{"rm x\x03", "<^C\r\n$ ", "\r", "<\r\n$ "}, nil},
+		{"a bare Enter after a program given up", []string{"ping x\r", "<\r\n64 by", "\x03", "<^C\r\n$ ", "\r", "<\r\n$ "}, []CommandNote{{Line: "$ ping x"}}},
+		{"and where the prompt is another then", []string{"rm x\x03", "<^C\r\n[130] $ ", "\r", "<\r\n$ "}, []CommandNote{{Line: "[130] $"}}},
+		{"typed on where ^C gave nothing up", []string{"rm x \x03", "ls\r", "<\r\n$ "}, []CommandNote{{Line: "$ rm x ls"}}},
+		{"typed on in a second line, where ^C gave nothing up", []string{"a\x16", "\n", "b\x03", "c\r", "<\r\n$ "}, []CommandNote{{Line: "$ a"}, {Line: "$ a\nbc"}}},
+		{"typed before the prompt that follows a line given up", []string{"rm x\x03", "<^C\r\n", "ls", "<\r$ ls", "\r", "<\r\n$ "}, []CommandNote{{Line: "$ rm x^C\n$ ls", Unsure: true}}},
+		{"after a ^C that is text", []string{"rm x \x16", "\x03", "<^C\r\nBroadcast", "ls\r", "<\r\n$ "}, []CommandNote{{Line: "$ rm x ^C\nBroadcastls"}}},
+		{"a line the last Enter fetched", []string{">\x1bp", "rm\r", "<\r\x1b[K$ rm x", "\r", "<\r\n$ "}, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x"}}},
+		{"a prompt where the last Enter was, on a screen wiped since", []string{"clear\r", "<\x1b[H\x1b[2J$ ", "\r", "<\r\n$ "}, []CommandNote{{Line: "$ clear"}}},
+		{"an answer the shell takes for keys", []string{">\x1b[?1;2c", "<1;2c", "\r", "<\r\n$ "}, []CommandNote{{Line: "$ 1;2c"}}},
+	} {
+		t.Run(c.name, func(t *testing.T) { playCommands(t, "$ ", c.steps, c.want) })
+	}
+}
+
+// Two Enters at once after a line: the second runs nothing, or what the first
+// fetched, and waits to know which. A shell that says what it takes need not
+// be waited for longer than usual.
+func TestCommandsWaitForWhatAnEnterFetches(t *testing.T) {
+	for _, c := range []struct {
+		name, prompt, answer string
+		delay                time.Duration
+		want                 []CommandNote
+	}{
+		{"nothing", "\x1b[?2004h$ ", "\r\n\x1b[?2004l\r\x1b[?2004h$ ", 100 * time.Millisecond, []CommandNote{{Line: "$ rm"}}},
+		{"a line", "\x1b[?2004h$ ", "\r\x1b[K$ rm x", 100 * time.Millisecond, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x"}}},
+		{"nothing, without a word", "$ ", "\r\n$ ", 100 * time.Millisecond, []CommandNote{{Line: "$ rm"}}},
+		{"a line, without a word", "$ ", "\r\x1b[K$ rm x", 100 * time.Millisecond, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x"}}},
+		{"nothing, very late", "\x1b[?2004h$ ", "\r\n\x1b[?2004l\r\x1b[?2004h$ \r\n\x1b[?2004l\r", 2 * time.Second, []CommandNote{{Line: "$ rm"}}},
+		{"a line, very late", "\x1b[?2004h$ ", "\r\x1b[K$ rm x\r\n\x1b[?2004l\r", 2 * time.Second, []CommandNote{{Line: "$ rm"}, {Line: "$ rm x", Late: true}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				lab := newCommandLab(t, 0, prompt)
+				lab := newCommandLab(t, 0, c.prompt)
 				lab.shell.mu.Lock()
 				lab.shell.quiet = true
 				lab.shell.mu.Unlock()
-				for _, step := range c.steps {
-					if output, says := strings.CutPrefix(step, "<"); says {
-						lab.shell.say(output)
-					} else if whole, one := strings.CutPrefix(step, ">"); one {
-						if _, err := lab.stream.Write([]byte(whole)); err != nil {
-							t.Fatal(err)
-						}
-					} else {
-						lab.typ(step)
-					}
-					lab.wait()
-				}
+				lab.typ("rm")
+				lab.wait()
+				lab.typ("\r")
+				lab.shell.delay = c.delay
+				lab.shell.say(c.answer)
+				lab.typ("\r")
+				lab.wait()
 				if got := lab.recorded(); !slices.Equal(got, c.want) {
 					t.Errorf("recorded %+v\nwant     %+v", got, c.want)
 				}
 			})
 		})
+	}
+}
+
+// A key that a program read is not looked for at the next prompt.
+func TestCommandsHoldNoEnterForAKeyAProgramRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lab := newCommandLab(t, 0, "\x1b[?2004h$ ")
+		lab.shell.mu.Lock()
+		lab.shell.quiet = true
+		lab.shell.mu.Unlock()
+		lab.typ("less f\r")
+		lab.shell.say("\r\n\x1b[?2004l\rf\r\n:")
+		lab.wait()
+		lab.typ("q")
+		lab.shell.say("\r\x1b[K\x1b[?2004h$ ")
+		lab.wait()
+		start := time.Now()
+		lab.typ("ls\r")
+		if held := time.Since(start); held > 100*time.Millisecond {
+			t.Errorf("held for %v", held)
+		}
+		if got := lab.recorded(); !slices.Equal(got, []CommandNote{{Line: "$ less f"}, {Line: "$ ls"}}) {
+			t.Errorf("recorded %+v", got)
+		}
+	})
+}
+
+// An echo may take much longer once than all the others did. One that never
+// comes whole holds the Enter no longer than that.
+func TestCommandsWaitForOneSlowEcho(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lab := newCommandLab(t, 0, "$ ")
+		lab.typ("rm ")
+		lab.wait()
+		lab.shell.delay = commandLongest - 50*time.Millisecond
+		lab.typ("x\r")
+		if got := lab.recorded(); !slices.Equal(got, []CommandNote{{Line: "$ rm x"}}) {
+			t.Fatalf("recorded %+v", got)
+		}
+		lab.wait()
+		lab.shell.delay = 0
+		lab.typ("rm ")
+		lab.wait()
+		lab.shell.mu.Lock()
+		lab.shell.hidden = true
+		lab.shell.mu.Unlock()
+		start := time.Now()
+		lab.typ("y\r")
+		if held := time.Since(start); held < commandLongest || held > commandLongest+2*commandSettle {
+			t.Errorf("held for %v", held)
+		}
+		if got := lab.recorded(); len(got) != 2 || got[1] != (CommandNote{Line: "$ rm", Unsure: true}) {
+			t.Errorf("recorded %+v", got)
+		}
+	})
+}
+
+// The last echo may take a little longer than the ones before it, and a line
+// not known from its beginning does not say that it is still to come.
+func TestCommandsWaitALittleLongerThanTheEcho(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lab := newCommandLab(t, 100*time.Millisecond, "$ ")
+		lab.shell.mu.Lock()
+		lab.shell.quiet = true
+		lab.shell.mu.Unlock()
+		if _, err := lab.stream.Write([]byte("\x1bq")); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range "abc" {
+			time.Sleep(commandSlowest)
+			lab.typ(string(key))
+		}
+		time.Sleep(commandSlowest)
+		lab.typ("d")
+		time.Sleep(50 * time.Millisecond)
+		lab.shell.delay = 110 * time.Millisecond
+		lab.typ("e\r")
+		if got := lab.recorded(); !slices.Equal(got, []CommandNote{{Line: "$ abcde"}}) {
+			t.Fatalf("recorded %+v", got)
+		}
+	})
+}
+
+// What was typed is forgotten at its Enter: it may be a password.
+func TestCommandsForgetWhatWasTyped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lab := newCommandLab(t, 0, "Password: ")
+		lab.shell.mu.Lock()
+		lab.shell.hidden = true
+		lab.shell.mu.Unlock()
+		lab.typ("secret")
+		lab.stream.mu.Lock()
+		typed := lab.stream.typing.text
+		lab.stream.mu.Unlock()
+		if string(typed) != "secret" {
+			t.Fatalf("%q is known", string(typed))
+		}
+		lab.typ("\r")
+		if string(typed) != "\x00\x00\x00\x00\x00\x00" {
+			t.Fatalf("%q is kept", string(typed))
+		}
+	})
+}
+
+// Bare Enters under a line that fills the screen and all the rows above it
+// read it once, and no more of it than the record keeps.
+func TestCommandsReadALongLineOnce(t *testing.T) {
+	const columns, rows = 500, 200
+	shell := newFakeShell(0, "")
+	shell.quiet = true
+	stream := RecordCommands(shell, columns, rows, func(CommandNote) error { return nil })
+	t.Cleanup(func() { _ = stream.Close() })
+	var output strings.Builder
+	for i := range columns * (rows + historyRows + 5) / 10 {
+		fmt.Fprintf(&output, "%010d", i)
+	}
+	if err := stream.saw([]byte(output.String() + "\x1b[?2004h$ ")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * commandSettle)
+	start := time.Now()
+	if _, err := stream.Write([]byte(strings.Repeat("\r", 32<<10))); err != nil {
+		t.Fatal(err)
+	}
+	took := time.Since(start)
+	s := stream.screen
+	start = time.Now()
+	for range 1000 {
+		s.text(s.logical(s.main.y))
+	}
+	reading := time.Since(start)
+	t.Logf("a frame of 32,768 Enters took %v, and reading the line 1,000 times %v", took, reading)
+	if took > 4*reading {
+		t.Errorf("a frame of 32,768 Enters took %v, and reading the line 1,000 times %v", took, reading)
+	}
+	first, last := s.logical(s.main.y)
+	var whole strings.Builder
+	for y := first; y <= last; y++ {
+		whole.WriteString(s.text(y, y))
+	}
+	want, _ := cutLine(whole.String())
+	if look := stream.look(); look.line != want || look.before != want+" " && !strings.HasSuffix(look.before, want[len(want)-100:]+" ") {
+		t.Errorf("the line is read as %q\nup to the cursor %q\nand is %q", look.line, look.before, want)
+	}
+	if read, before := s.text(first, last), s.before(); len(read) > 2*MaxCommandBytes+4*columns || len(before) > 2*MaxCommandBytes+4*columns {
+		t.Errorf("%d and %d bytes are read for a line of which %d are kept", len(read), len(before), MaxCommandBytes)
 	}
 }
 

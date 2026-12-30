@@ -3,6 +3,7 @@ package terminalweb
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -194,6 +195,30 @@ func TestScreenResizesAndScrollsRegions(t *testing.T) {
 	s = screenAfter(20, 6, "\x1b[2;5r", "\x1b[6;1H$ keep", "\x1b[5;1H", "\n\n\n", "\x1b[6;7H")
 	if lineOf(s) != "$ keep" {
 		t.Fatalf("a scroll region moved the row below it: %q", lineOf(s))
+	}
+}
+
+// A few bytes that fill, wipe or repeat a whole screen cost the gateway little
+// more than as many letters do: a server could keep a processor busy with them.
+func TestScreenControlsCostLittle(t *testing.T) {
+	cost := func(before, control string) time.Duration {
+		output, best := []byte(strings.Repeat(control, 64<<10/len(control))), time.Hour
+		for range 3 {
+			s := newScreen(500, 60)
+			s.write([]byte(before))
+			start := time.Now()
+			s.write(output)
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	letters := cost("", "x")
+	for control, most := range map[string]time.Duration{"\x1b#8": 40, "\x1bc": 40, "\x1b[2J": 40, "\x1b[?2J": 40, "x\x1b[65535b": 200} {
+		took := cost(strings.Repeat("\x1b[1\"qkept\x1b[0\"q\r\n", 59), control)
+		t.Logf("%q costs %.1f times as much as letters", control, float64(took)/float64(letters))
+		if took > most*letters {
+			t.Errorf("64 KiB of %q took %v, and of letters %v", control, took, letters)
+		}
 	}
 }
 

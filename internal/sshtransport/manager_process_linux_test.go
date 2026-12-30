@@ -95,6 +95,14 @@ func runGatewayFixture(t *testing.T, config ManagerConfig, mode string, uid, gid
 	}
 }
 
+func TestSSHManagerSessionEndsWithItsServer(t *testing.T) {
+	config, _, _ := startManagerFixture(t)
+	runGatewayFixture(t, config, "ended", gatewayFixtureUID, gatewayFixtureUID)
+	if said := config.Journal.(*journalFixture).String(); said != "" {
+		t.Fatalf("sessions their servers ended left words in the journal: %q", said)
+	}
+}
+
 func TestSSHManagerUnprivilegedGateway(t *testing.T) {
 	config, _, _ := startManagerFixture(t)
 	if ServeSSHManager(context.Background(), config) == nil {
@@ -368,6 +376,11 @@ func TestSSHManagerGatewayChild(t *testing.T) {
 	worker := ManagerWorker{SocketPath: path}
 	if mode == "check" {
 		testManagerCheck(t, worker)
+		return
+	}
+	if mode == "ended" {
+		serverEnds(t, worker.open)
+		t.Run("Files", func(t *testing.T) { filesServerEnds(t, worker) })
 		return
 	}
 	user, _ := processFixtureKey(t)
