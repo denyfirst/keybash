@@ -191,7 +191,8 @@ jobs:
     timeout-minutes: 60
 
     # Write, because this creates a draft release; the release API has no
-    # narrower way to stage assets. Nothing runs here but the build itself.
+    # narrower way to stage assets. Nothing runs here but the build itself, and
+    # that as an account which reaches neither this token nor the runner.
     permissions:
       contents: write
 
@@ -236,26 +237,26 @@ jobs:
       - name: Use the tag's own build script
         run: |
           set -euo pipefail
-          test -f scripts/build-release.sh || { echo "::error::${TAG} has no scripts/build-release.sh" >&2; exit 1; }
+          for script in build-release.sh build-apart.sh; do
+            test -f "scripts/${script}" || { echo "::error::${TAG} has no scripts/${script}" >&2; exit 1; }
+          done
           echo "buildscript $(sha256sum scripts/build-release.sh | cut -d' ' -f1)"
 
       - name: Install the pinned Rust toolchain outside the repository
         run: |
           set -euo pipefail
           rustup toolchain install 1.94.1 --profile minimal
-          # The C compiler's packages, kept between the builds below; each use
-          # checks them against scripts/pinned-cc.sh.
-          echo "KEYBASH_CC_CACHE=${RUNNER_TEMP}/keybash-cc" >> "${GITHUB_ENV}"
 
-      - name: Build
-        run: sh scripts/build-release.sh "${TAG}" dist
+      # Other people's code runs while this builds: the crates' build scripts.
+      - name: Build, as an account without rights
+        run: sh scripts/build-apart.sh "${TAG}" dist
 
-      # In other directories, so a build that depends on where it runs stops
-      # here, and not on the day somebody else rebuilds it.
+      # In other directories and as another account, so a build that depends on
+      # where it runs stops here, and not on the day somebody else rebuilds it.
       - name: Build again elsewhere and require the same bytes
         run: |
           set -euo pipefail
-          sh scripts/build-release.sh "${TAG}" "${RUNNER_TEMP}/again"
+          sh scripts/build-apart.sh "${TAG}" "${RUNNER_TEMP}/again"
           for file in dist/*; do
             cmp "${file}" "${RUNNER_TEMP}/again/$(basename "${file}")"
           done

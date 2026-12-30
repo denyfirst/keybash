@@ -275,6 +275,20 @@ jobs:
           # For the Windows job, which has to build the same.
           echo "programs=$(sha256sum "${RUNNER_TEMP}/release-a/${name}.tar.gz" | cut -d ' ' -f 1)" >> "${GITHUB_OUTPUT}"
 
+      # As build-release.yml builds it: both archives, by an account that may
+      # do nothing else. Another account gives the same programs.
+      - name: A build apart gives the same bytes
+        run: |
+          set -eu
+          tag=v0.0.0-rc1
+          rustup toolchain install 1.94.1 --profile minimal
+          sh scripts/build-apart.sh "${tag}" "${RUNNER_TEMP}/apart"
+          test "$(ls "${RUNNER_TEMP}/apart")" = "$(printf '%s\n' "keybash-rdp-runtime_${tag}_linux_amd64.tar.gz" "keybash_${tag}_linux_amd64.tar.gz")"
+          cmp "${RUNNER_TEMP}/apart/keybash_${tag}_linux_amd64.tar.gz" "${RUNNER_TEMP}/release-a/keybash_${tag}_linux_amd64.tar.gz"
+          # Nothing of it is left, and what asks for more than building is stopped.
+          test -z "$(systemctl list-units --all --plain --no-legend 'keybash-build-*')"
+          sh scripts/test-build-apart.sh
+
       # What build-release.yml, reproduce.yml and release.ps1 ask before a
       # release is built, signed or called reproduced. Each runs once per
       # release, so a mistake in one would show on the day it matters.

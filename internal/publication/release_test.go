@@ -127,6 +127,10 @@ func TestOnlyATagMainVouchesForIsBuiltOrReproduced(t *testing.T) {
 		!strings.Contains(build, "\n    permissions:\n      contents: write\n\n") || strings.Count(text, ": write\n") != 1 {
 		t.Error("the jobs of the release build may do more than read, but for the one that stages the draft")
 	}
+	// The crates' build scripts run where the token is, but not as its account.
+	if strings.Contains(build, `sh scripts/build-release.sh`) || strings.Count(build, `sh scripts/build-apart.sh "${TAG}" `) != 2 {
+		t.Error("the release is built by an account that may do more than build")
+	}
 	for _, gate := range []string{"go vet ./...", "go test ", "govulncheck\" ./...", "rust-advisories.py check"} {
 		if !strings.Contains(gates, gate) || strings.Contains(build, gate) {
 			t.Errorf("%q is not run apart from the build", gate)

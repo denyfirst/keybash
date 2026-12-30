@@ -121,10 +121,10 @@ can see:
 
 - checks the tag, in a job that holds no token: signed by a key `main` trusts,
   carrying its own name, on `main`, and named by its own `docs/VERIFY.md`;
-- builds both archives, then builds them again in other directories and
-  requires the same bytes;
 - runs `go vet`, `go test`, `govulncheck` and the Rust advisory check against
-  the tagged source;
+  the tagged source, on another machine;
+- builds both archives as an account that can do nothing else, then builds them
+  again in other directories and requires the same bytes;
 - writes `SHA256SUMS` and `BUILD`.
 
 To rebuild after a failure:

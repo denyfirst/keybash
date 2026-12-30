@@ -81,12 +81,27 @@ Windows from the download to the signature, and the documented lines that push,
 sign and publish, pasted as they stand. It also builds the programs on Linux, on
 Linux with other Go settings, and on Windows, and requires one answer.
 
+**The build runs as an account that can do nothing else** (since 30 December
+2026). cargo runs code of every crate it compiles here too, and the workflow's
+token can write to the repository: the release API offers no narrower one that
+stages a draft. As the runner's own account, which may use sudo, such code could
+read the token out of the runner's memory. `scripts/build-apart.sh` has systemd
+make an account for one build: without rights, seeing no process but its own,
+and ended with everything it started. The source goes in and the archives come
+out through a pipe. It could still give wrong bytes. That is what the
+maintainer's own two rebuilds are for.
+
+Handing the build to a job without the token was turned down. What one job gives
+another is an artifact, which everybody signed in to GitHub can download, and
+nothing unsigned is public here.
+
 **The newest release is scanned every night**, like `main`. A release keeps the
 modules, crates and Go it was built with, and `main` moving on fixes nothing on
 a server that runs it.
 
 ## Tests
 
+- `scripts/test-build-apart.sh`: what a build may not do, tried from inside one.
 - `scripts/test-release-tag.sh`, `scripts/test-release-list.sh`: every way to be
   a wrong tag or a wrong list, and the good ones.
 - `scripts/test-release-script.sh`, `scripts/test-publish-block.sh`,
