@@ -76,7 +76,7 @@ start)
   # Until it knows better: started before everything was back.
   : > "$R/half"
   versions=$(cat "$R"/etc/systemd/system/keybash*.service "$R"/etc/systemd/system/keybash.slice "$R"/etc/systemd/system/keybash*.socket "$R"/usr/local/libexec/keybash/* "$R"/usr/local/lib/keybash/rdp/proxy 2>&1 | grep -a '^# version ' | sort -u)
-  test "$(ls "$R/usr/local/libexec/keybash" | wc -l)" = 8 || { echo 'a program is missing' >&2; exit 1; }
+  test "$(ls "$R/usr/local/libexec/keybash" | wc -l)" = "$PROGRAMS" || { echo 'a program is missing' >&2; exit 1; }
   case "$versions" in
   '# version old') for old in "$R"/usr/local/lib/keybash/*.old "$R"/usr/local/libexec/*.old "$R"/etc/systemd/system/*.old; do test ! -e "$old" || exit 0; done ;;
   '# version new') echo 'written by new' >> "$R/var/lib/keybash/custody.db"; test -z "${AT_START-}" || eval "$AT_START" ;;
@@ -120,18 +120,25 @@ type upgradeLab struct {
 	root   string
 	script string
 	whole  map[string]string // each version's files, as "old/keybash"
+	rdp    bool
 }
 
 // newUpgradeLab is a host with the old version installed and running, without
 // the update checker and the alert sender, which an upgrade then adds.
 func newUpgradeLab(t *testing.T) *upgradeLab {
 	t.Helper()
+	return newUpgradeHost(t, true)
+}
+
+// newUpgradeHost is one with remote desktops, or with SSH alone.
+func newUpgradeHost(t *testing.T, rdp bool) *upgradeLab {
+	t.Helper()
 	for _, tool := range []string{"/usr/bin/setsid", "/usr/bin/install", "/bin/sh"} {
 		if _, err := os.Stat(tool); err != nil {
 			t.Skip(err)
 		}
 	}
-	l := &upgradeLab{t: t, root: t.TempDir(), whole: map[string]string{}}
+	l := &upgradeLab{t: t, root: t.TempDir(), whole: map[string]string{}, rdp: rdp}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "upgrade.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +147,7 @@ func newUpgradeLab(t *testing.T) *upgradeLab {
 	text = regexp.MustCompile(`(?m)^PATH=.*$`).ReplaceAllString(text, "PATH="+l.root+"/tools:/usr/bin:/bin")
 	l.script = l.file("upgrade.sh", text, 0o600)
 	for name, body := range upgradeTools {
-		l.file("tools/"+name, "#!/bin/sh\nR="+l.root+"\n"+upgradeStep+body+"\n", 0o700)
+		l.file("tools/"+name, fmt.Sprintf("#!/bin/sh\nR=%s PROGRAMS=%d\n%s%s\n", l.root, l.programs(), upgradeStep, body), 0o700)
 	}
 	for _, dir := range []string{"active", "enabled", "run", "var/backups", "etc/systemd/system", "etc/sysusers.d"} {
 		if err := os.MkdirAll(l.path(dir), 0o700); err != nil {
@@ -160,19 +167,21 @@ func newUpgradeLab(t *testing.T) *upgradeLab {
 		}
 		return strings.Fields(string(out))[0]
 	}
-	inventory, err := exec.Command(l.path("usr/local/libexec/keybash/keybash-rdp-inventory"), l.path("usr/local/lib/keybash/rdp")).Output() // #nosec G204 -- as above.
-	if err != nil {
-		t.Fatal(err)
+	settings := []string{"--gateway-uid=61001", "--gateway-gid=61001", "--worker-uid=61002", "--worker-gid=61002", "--cpu-percent=300", "--memory-mib=1024", "--tasks=512",
+		"--worker-digest=" + digest("usr/local/libexec/keybash/keybash-ssh-worker"), "--listen=127.0.0.1:8443", "--target-networks=10.44.0.0/24", "--output=" + l.path("plan")}
+	units := []string{"keybash.slice", "keybash-gateway.service", "keybash-ssh-manager.service"}
+	if rdp {
+		inventory, err := exec.Command(l.path("usr/local/libexec/keybash/keybash-rdp-inventory"), l.path("usr/local/lib/keybash/rdp")).Output() // #nosec G204 -- as above.
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings = append(settings, "--rdp-worker-digest="+digest("usr/local/libexec/keybash/keybash-rdp-worker"), "--rdp-runtime-digest="+strings.TrimSpace(string(inventory)))
+		units = append(units, "keybash-rdp-manager.service")
 	}
-	plan := l.path("plan")
-	out, err := exec.Command(l.path("usr/local/libexec/keybash/keybash-service-plan"), // #nosec G204 -- as above.
-		"--gateway-uid=61001", "--gateway-gid=61001", "--worker-uid=61002", "--worker-gid=61002", "--cpu-percent=300", "--memory-mib=1024", "--tasks=512",
-		"--worker-digest="+digest("usr/local/libexec/keybash/keybash-ssh-worker"), "--rdp-worker-digest="+digest("usr/local/libexec/keybash/keybash-rdp-worker"),
-		"--rdp-runtime-digest="+strings.TrimSpace(string(inventory)), "--listen=127.0.0.1:8443", "--target-networks=10.44.0.0/24", "--output="+plan).CombinedOutput()
-	if err != nil {
+	if out, err := exec.Command(l.path("usr/local/libexec/keybash/keybash-service-plan"), settings...).CombinedOutput(); err != nil { // #nosec G204 -- as above.
 		t.Fatalf("%v: %s", err, out)
 	}
-	for _, unit := range []string{"keybash.slice", "keybash-gateway.service", "keybash-ssh-manager.service", "keybash-rdp-manager.service"} {
+	for _, unit := range units {
 		l.whole["old/"+unit] = l.read("plan/" + unit)
 		l.file("etc/systemd/system/"+unit, l.whole["old/"+unit], 0o600)
 		l.file("active/"+unit, "", 0o600)
@@ -182,6 +191,14 @@ func newUpgradeLab(t *testing.T) *upgradeLab {
 }
 
 func (l *upgradeLab) path(name string) string { return filepath.Join(l.root, name) }
+
+// programs is how many a version has here.
+func (l *upgradeLab) programs() int {
+	if l.rdp {
+		return 8
+	}
+	return 5
+}
 
 func (l *upgradeLab) file(name, text string, mode os.FileMode) string {
 	l.t.Helper()
@@ -219,8 +236,14 @@ func (l *upgradeLab) version(version, bin, runtime string) {
 		"keybash-ssh-manager": "", "keybash-ssh-worker": "", "keybash-service-check": "", "keybash-rdp-manager": "", "keybash-rdp-worker": "",
 		"keybash-service-plan": upgradePlan, "keybash-rdp-inventory": "cd \"$1\" && find . -type f -exec sha256sum {} + | sort | sha256sum | cut -d ' ' -f 1\n",
 	} {
+		if !l.rdp && strings.Contains(name, "-rdp-") {
+			continue
+		}
 		l.whole[version+"/"+name] = head + body
 		l.file(rel(filepath.Join(bin, name)), head+body, 0o700)
+	}
+	if !l.rdp {
+		return
 	}
 	l.file(rel(filepath.Join(runtime, "proxy")), "# version "+version+"\n", 0o600)
 	l.file(rel(filepath.Join(runtime, "run/keybash/name")), "name\n", 0o600)
@@ -264,16 +287,23 @@ func (l *upgradeLab) upgradeWith(options []string, env ...string) (status int, s
 	return command.ProcessState.ExitCode(), steps, strings.ReplaceAll(out.String(), l.root, "")
 }
 
+// beside is what stands beside the installed files under names that end so.
+func (l *upgradeLab) beside(end string) (left []string) {
+	for _, name := range []string{"usr/local/libexec/keybash", "usr/local/lib/keybash/rdp", "etc/systemd/system/keybash", "etc/needrestart/conf.d/keybash"} {
+		found, _ := filepath.Glob(l.path(name) + end)
+		left = append(left, found...)
+	}
+	return left
+}
+
 // runs says which version is installed, whole, and running.
 func (l *upgradeLab) runs() (string, error) {
 	if _, err := os.Stat(l.path("half")); err == nil {
 		return "", errors.New("started before everything was back")
 	}
-	for _, name := range []string{"usr/local/libexec/keybash", "usr/local/lib/keybash/rdp", "etc/systemd/system/keybash", "etc/needrestart/conf.d/keybash"} {
-		for _, end := range []string{"*.new", "*.old"} {
-			if left, _ := filepath.Glob(l.path(name) + end); left != nil {
-				return "", fmt.Errorf("left behind: %v", left)
-			}
+	for _, end := range []string{"*.new", "*.old"} {
+		if left := l.beside(end); left != nil {
+			return "", fmt.Errorf("left behind: %v", left)
 		}
 	}
 	if left, _ := filepath.Glob(l.path("var/backups/keybash/*.part")); left != nil {
@@ -282,12 +312,16 @@ func (l *upgradeLab) runs() (string, error) {
 	seen := map[string]bool{}
 	files, _ := filepath.Glob(l.path("usr/local/libexec/keybash/*"))
 	units, _ := filepath.Glob(l.path("etc/systemd/system/*"))
-	if len(files) != 8 {
+	if len(files) != l.programs() {
 		return "", fmt.Errorf("%d programs", len(files))
 	}
 	// The old version had none, and it is part of the new one.
 	kept, _ := filepath.Glob(l.path("etc/needrestart/conf.d/*"))
-	for _, name := range slices.Concat(files, units, kept, []string{l.path("usr/local/lib/keybash/rdp/proxy")}) {
+	names := slices.Concat(files, units, kept)
+	if l.rdp {
+		names = append(names, l.path("usr/local/lib/keybash/rdp/proxy"))
+	}
+	for _, name := range names {
 		raw, err := os.ReadFile(name) // #nosec G304 -- the test's own files.
 		if err != nil {
 			return "", err
@@ -311,14 +345,18 @@ func (l *upgradeLab) runs() (string, error) {
 	for v := range seen {
 		version = v
 	}
-	want := 4
-	if version != "old" {
-		want = 8
+	// The two helpers' units, and their sockets enabled.
+	want, added := 3, 0
+	if l.rdp {
+		want++
 	}
-	if len(units) != want || len(kept) != (want-4)/4 {
+	if version != "old" {
+		added = 4
+	}
+	if len(units) != want+added || len(kept) != added/4 {
 		return "", fmt.Errorf("%s with %d units, and %v for needrestart", version, len(units), kept)
 	}
-	if enabled, _ := filepath.Glob(l.path("enabled/*")); len(enabled) != (want-4)/2 {
+	if enabled, _ := filepath.Glob(l.path("enabled/*")); len(enabled) != added/2 {
 		return "", fmt.Errorf("%s with %v enabled", version, enabled)
 	}
 	return version, nil
@@ -327,8 +365,16 @@ func (l *upgradeLab) runs() (string, error) {
 // keeps says whether every backup is the previous version, whole.
 func (l *upgradeLab) keeps() error {
 	backups, _ := filepath.Glob(l.path("var/backups/keybash/*"))
+	return l.keepsIn(backups...)
+}
+
+func (l *upgradeLab) keepsIn(backups ...string) error {
+	held := map[string]int{"bin": l.programs(), "units": 3}
+	if l.rdp {
+		held["units"], held["runtime"] = 4, 2
+	}
 	for _, backup := range backups {
-		for dir, want := range map[string]int{"bin": 8, "units": 4, "runtime": 2} {
+		for dir, want := range held {
 			entries, err := os.ReadDir(filepath.Join(backup, dir))
 			if err != nil || len(entries) != want {
 				return fmt.Errorf("%s/%s holds %d of %d: %v", backup, dir, len(entries), want, err)
@@ -387,33 +433,51 @@ func TestUpgradeReplacesAndGoesBack(t *testing.T) {
 
 // Cut off at any step, by a machine that goes down, the same line run again
 // ends with the new version, whole, and the database whole. Only between two
-// renames would the machine have come up without Keybash.
+// renames would the machine have come up without Keybash. Where the new version
+// was in its place, and may not run, the next upgrade names the folder that
+// holds the one before it: its own backup is another. No copy that was not
+// finished stays.
 func TestUpgradeCutOffAnywhereIsFinishedByTheNext(t *testing.T) {
 	t.Parallel()
-	for _, first := range []string{"new", "bad"} {
-		l := newUpgradeLab(t)
-		_, steps, said := l.upgrade(l.stage(first))
-		if len(steps) < 60 {
+	named := regexp.MustCompile(`the version before it is in (/var/backups/keybash/[0-9TZ]+) `)
+	for _, c := range []struct {
+		first string
+		rdp   bool
+	}{{"new", true}, {"bad", true}, {"new", false}} {
+		// Each host has had an upgrade before, the one that is counted too: the
+		// folder for the backups is then there, and no step makes it.
+		host := func(t *testing.T) *upgradeLab {
+			l := newUpgradeHost(t, c.rdp)
+			l.file("var/backups/keybash/20250101T000000Z/bin/keybash", "# version older\n", 0o700)
+			return l
+		}
+		l := host(t)
+		_, steps, said := l.upgrade(l.stage(c.first))
+		if len(steps) < 50 {
 			t.Fatalf("%d steps: %s", len(steps), said)
 		}
 		from := 1
-		if first == "bad" {
+		if c.first == "bad" {
 			// Up to there the two are the same.
 			from += slices.IndexFunc(steps, func(step string) bool { return strings.Contains(step, " systemctl start ") })
 		}
 		for step := from; step <= len(steps); step++ {
-			t.Run(fmt.Sprintf("%s/%d", first, step), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/%v/%d", c.first, c.rdp, step), func(t *testing.T) {
 				t.Parallel()
-				l := newUpgradeLab(t)
-				stage, good := l.stage(first), l.stage("new")
+				l := host(t)
+				stage, good := l.stage(c.first), l.stage("new")
 				status, _, said := l.upgrade(stage, fmt.Sprintf("CUT=%d", step))
 				if status != 1 || !strings.Contains(said, "it was cut off. Run the same line again") {
 					t.Fatalf("status %d: %s", status, said)
 				}
+				inPlace := l.beside("*.old") != nil && l.beside("*.new") == nil
 				status, then, said := l.upgrade(good)
 				version, err := l.runs()
 				if status != 0 || version != "new" || err != nil {
 					t.Fatalf("cut off at %q: status %d, runs %q %v: %s\n%s", steps[step-1], status, version, err, said, strings.Join(then, "\n"))
+				}
+				if m := named.FindStringSubmatch(said); inPlace && (m == nil || l.keepsIn(l.path(m[1])) != nil) || m != nil && l.keepsIn(l.path(m[1])) != nil {
+					t.Fatalf("cut off at %q, the version before is not said to be where it is: %s", steps[step-1], said)
 				}
 				if got := l.read("var/lib/keybash/custody.db"); !strings.HasPrefix(got, "accounts and servers\n") || !strings.HasSuffix(got, "\nwritten by new\n") {
 					t.Fatalf("the database: %q", got)
@@ -652,6 +716,20 @@ func TestUpgradeFollowsNoNameInTheGatewaysFolder(t *testing.T) {
 	}
 }
 
+// A disk that is full when the database is to be put back: what was written of
+// it is removed, since it holds the room that is asked for.
+func TestUpgradeLeavesNoHalfDatabase(t *testing.T) {
+	t.Parallel()
+	l := newUpgradeLab(t)
+	status, _, said := l.upgrade(l.stage("bad"), `AT_START=printf '%s\n' '#!/bin/sh' 'test $# != 0 || { head -c 5; echo "No space left on device" >&2; exit 1; }' 'exec /usr/bin/cat "$@"' > "$R/tools/cat"; /usr/bin/chmod 700 "$R/tools/cat"`)
+	if status != 1 || !strings.Contains(said, "No space left on device") || !strings.Contains(said, "the database could not be put back, so Keybash is stopped") {
+		t.Fatalf("status %d: %s", status, said)
+	}
+	if left, _ := filepath.Glob(l.path("var/lib/keybash/*")); !slices.Equal(left, []string{l.path("var/lib/keybash/custody.db")}) {
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
 // What stands where the page's certificate does is read as the gateway, up to
 // a size: a pipe there is no certificate, and holds nothing up.
 func TestUpgradeReadsNoPipeAsACertificate(t *testing.T) {
@@ -666,6 +744,30 @@ func TestUpgradeReadsNoPipeAsACertificate(t *testing.T) {
 	}
 	if _, err := os.Stat(l.path("page-certificate")); err == nil {
 		t.Fatal("the pipe was given to the check")
+	}
+}
+
+// An install whose terminal has gone while it asked for the recovery code still
+// removes its folder in /run: it cannot give the terminal its echo back.
+func TestAnInstallWithoutItsTerminalLeavesNoFolder(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish := regexp.MustCompile(`(?ms)^finish\(\) \{\n.*?^\}\n`).FindString(string(raw))
+	if !strings.Contains(finish, "stty") {
+		t.Fatalf("install.sh gives the terminal back elsewhere: %q", finish)
+	}
+	for _, shell := range []string{"/bin/sh", "/bin/bash"} {
+		work := filepath.Join(t.TempDir(), "work")
+		if err := os.MkdirAll(filepath.Join(work, "plan"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		command := exec.Command(shell, "-c", "set -eu\nstty() { return 1; }\nchanged=no echoes=saved work=$1\n"+finish+"trap finish EXIT\nexit 129\n", "sh", work) // #nosec G204 -- the script under test.
+		out, _ := command.CombinedOutput()
+		if _, err := os.Stat(work); command.ProcessState == nil || command.ProcessState.ExitCode() != 129 || err == nil {
+			t.Errorf("%s: %v, %v: %s", shell, command.ProcessState, err, out)
+		}
 	}
 }
 

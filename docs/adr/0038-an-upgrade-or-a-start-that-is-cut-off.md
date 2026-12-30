@@ -66,8 +66,9 @@ installer refuses one that the host does not have.
   left. The renames take a moment, and the next `upgrade.sh` heals it, but until
   somebody runs it Keybash can be down.
 - A new version that was started, and then lost its machine before it was seen
-  to work, stays installed: it may have been used since. If it does not run, the
-  previous one is in `/var/backups/keybash`.
+  to work, stays installed: it may have been used since. The next `upgrade.sh`
+  says so and names the folder of `/var/backups/keybash` that holds the previous
+  one, since its own backup is newer and holds the version that may not run.
 - The installer is not a unit. It changes nothing before its checks are done,
   stops nothing that runs, and says what is left when it is cut off.
 
@@ -83,7 +84,9 @@ installer refuses one that the host does not have.
 
 - `TestUpgradeCutOffAnywhereIsFinishedByTheNext` runs the real script on a host
   made of stand-ins and ends everything at each step that changes something, in
-  turn; the next upgrade must end with one whole version and the database.
+  turn, on a host with remote desktops and on one without; the next upgrade must
+  end with one whole version and the database, leave no unfinished copy, and
+  name the folder of the previous version where a new one had been started.
 - `TestUpgradeStepsThatFailLeaveOneVersionRunning` and
   `TestUpgradeGoingBackIsFinished` fail each step in turn, and have systemd end
   the unit at each.

@@ -20,8 +20,9 @@ keybash serve-remote-lab ... \
   addresses are refused, and so is a loopback address combined with
   `--allow-from` or `--server-name`.
 - **`--allow-from`** is required for a non-loopback listener: 1 to 16
-  networks, written canonically (host bits zero), none of them loopback or
-  unspecified (so never `0.0.0.0/0` or `::/0`), none repeated.
+  networks, written canonically (host bits zero), none of them with loopback
+  or the unspecified address in it (so never `0.0.0.0/0` or `::/0`), none
+  repeated.
 - **The origin** browsers use is `https://` plus `--server-name` (or the
   listener's address) and the port, written as a browser writes it: port 443
   is left out, since no browser sends it. So each address has one text

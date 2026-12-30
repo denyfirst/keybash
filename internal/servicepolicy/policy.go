@@ -399,7 +399,7 @@ StandardError=journal
 // connection starts the sender, which sends one alert, answers and exits.
 // It runs as a user systemd makes for the run, reads no Keybash file,
 // reaches only public addresses and the stub resolver, and is stopped after
-// 30 seconds, within 64 MiB and 16 tasks. Its sandbox is the checker's line
+// 100 seconds, within 64 MiB and 16 tasks. Its sandbox is the checker's line
 // for line but for those limits (TestTheSenderIsBoundedLikeTheChecker). origin
 // is the address a message is named by and links to: it comes from here, as root
 // set it, and not from the gateway.

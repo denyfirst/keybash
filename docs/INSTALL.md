@@ -672,9 +672,13 @@ again.** It first takes back what was half replaced and starts the old version,
 and then upgrades. In the worst moment, between two renames, the machine comes
 up without Keybash until you do.
 
-If a version that was started before the machine went down does not run, and
-upgrading again does not help, the one before it is in the newest folder of
-`/var/backups/keybash`: its programs, units, runtime and database.
+A new version that was whole in its place when the machine went down stays: it
+may have run and been used since. The next `upgrade.sh` says so, and names the
+folder of `/var/backups/keybash` that holds the version before it: its programs,
+units, runtime and database. Should the new version not run, and upgrading again
+not help, take that folder. Every try makes a newer one, with a copy of the
+version that was installed then; `<folder>/bin/keybash version` says which it
+is.
 
 An upgrade from a source checkout trusts the code GitHub serves over HTTPS;
 signed commits are checked in CI, not on the server. A signed release is
@@ -727,7 +731,7 @@ reach the internet, so a separate sender does it, bounded like the checker:
 - `keybash-alerts.socket` listens on `/run/keybash-alerts/send.sock`, owned
   by root, group `keybash-gateway`, mode 0660.
 - Each connection starts `keybash-alerts.service`: `keybash send-alert`, as
-  a user systemd makes for the run, within 64 MiB, 16 tasks and 30 seconds.
+  a user systemd makes for the run, within 64 MiB, 16 tasks and 100 seconds.
   It cannot read Keybash's data, keys, settings or backups, and the kernel
   refuses it the same addresses as the checker. It sends the one message
   the gateway hands it, answers how that ended, and exits. It reads at most
