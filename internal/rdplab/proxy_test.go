@@ -176,7 +176,7 @@ func TestProxyStreamCloseUnblocksReadsAndWrites(t *testing.T) {
 // reach a manager.
 func TestOpenBrowserRDPRefusesBeforeAnyManager(t *testing.T) {
 	pin := &Identity{name: "server.test", pin: [32]byte{1}, der: []byte{1}}
-	if !credentialsAllowed(pin, "u", "p") {
+	if _, _, ok := credentialsAllowed(pin, "u", "p"); !ok {
 		t.Fatal("the fixture identity itself is refused")
 	}
 	for name, partial := range map[string]*Identity{
@@ -185,7 +185,7 @@ func TestOpenBrowserRDPRefusesBeforeAnyManager(t *testing.T) {
 		"no digest":      {name: pin.name, der: pin.der},
 		"no name":        {pin: pin.pin, der: pin.der},
 	} {
-		if credentialsAllowed(partial, "u", "p") {
+		if _, _, ok := credentialsAllowed(partial, "u", "p"); ok {
 			t.Errorf("%s: credentials allowed", name)
 		}
 	}
@@ -196,8 +196,8 @@ func TestOpenBrowserRDPRefusesBeforeAnyManager(t *testing.T) {
 	for name, try := range map[string]func() (*ProxyStream, error){
 		"no user": func() (*ProxyStream, error) { return w.openBrowserDial(context.Background(), dial, pin, "", "p") },
 		// Only credentialsAllowed refuses this one: the setup frame's own bounds allow it.
-		"user outside the allowed characters": func() (*ProxyStream, error) {
-			return w.openBrowserDial(context.Background(), dial, pin, "kb test", "p")
+		"a name Windows cannot have": func() (*ProxyStream, error) {
+			return w.openBrowserDial(context.Background(), dial, pin, "kb/test", "p")
 		},
 		"long password": func() (*ProxyStream, error) {
 			return w.openBrowserDial(context.Background(), dial, pin, "u", strings.Repeat("p", 4097))
@@ -258,9 +258,19 @@ func TestBrowserSetupHasTheCredentialRules(t *testing.T) {
 	if err != nil || got[len(got)-1] != 1 {
 		t.Fatalf("valid credentials: %v %v", got, err)
 	}
+	// A domain goes in its own field, and the server's own name in none.
+	for account, want := range map[string][2]string{
+		"kb test": {"kb test", ""}, `CORP\Rəşad`: {"Rəşad", "CORP"}, `.\kb`: {"kb", ""}, "kb@corp.example": {"kb@corp.example", ""},
+	} {
+		got, err := browserSetup(pin, account, "p")
+		if frame, e := proxySetupPayload(want[0], want[1], "p", true); err != nil || e != nil || !bytes.Equal(got, frame) {
+			t.Errorf("%q goes as %q, %v", account, got, err)
+		}
+	}
 	for name, c := range map[string][2]string{
-		"space in the user":   {"kb test", "p"},
-		"domain in the user":  {`CORP\kb`, "p"},
+		"no user":             {"", "p"},
+		"no name":             {`CORP\`, "p"},
+		"a name of two parts": {`CORP\sub\kb`, "p"},
 		"no password":         {"u", ""},
 		"NUL in the password": {"u", "p\x00"},
 		"password over 4096":  {"u", strings.Repeat("p", 4097)},

@@ -341,8 +341,8 @@ func TestEachKindHasItsOwnPace(t *testing.T) {
 	if !slices.Equal(told, []int{1, 2, 3, 4, 5, 16, 31}) {
 		t.Fatalf("a flood of one kind was told at minutes %v", told)
 	}
-	sent := texts(sender, 0)
-	if strings.Contains(sent[3], "may wait") || !strings.Contains(sent[4], ". More of these may wait until "+clock(f.now.Add(-24*time.Minute), f.now)+".\nOpen: ") || !strings.Contains(sent[5], ": a request for access waits for an answer. 11 since ") {
+	sent, fifth := texts(sender, 0), f.now.Add(-35*alertGather)
+	if strings.Contains(sent[3], "may wait") || !strings.Contains(sent[4], ". More of these may wait until "+clock(fifth.Add(11*alertGather), fifth)+".\nOpen: ") || !strings.Contains(sent[5], ": a request for access waits for an answer. 11 since ") {
 		t.Fatalf("the flood's messages: %q", sent)
 	}
 	if cursorOf(t, f.store) >= int64(head(t, f.store)) { // #nosec G115 -- a test's few entries

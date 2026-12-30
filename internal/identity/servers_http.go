@@ -1092,6 +1092,8 @@ func (l *Lab) serversHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, s
 		status = 409
 	case e == errLimited:
 		status = 429
+	case e == errWindowsName:
+		status = 406
 	case e != nil:
 		status = 403
 	default:

@@ -28,8 +28,9 @@ today, and `PRODUCT-PLAN.md` what each stage has to prove. As of 28 December
    - one more dry run of the release procedure, then the first signed release
      (`RELEASING.md`).
 
-After the first release: the Red Hat family of Linux systems. A jump host, an RDP
-domain field and backups that leave the server by themselves are later decisions.
+After the first release: the Red Hat family of Linux systems. A jump host and
+backups that leave the server by themselves are later decisions. Accounts of a
+Windows domain are still to be tried on a server joined to one.
 The desktop's codec shown on its page, and a guide to H.264 and 60 frames a second
 on Windows, are the last step of ADR 0008. We do not copy application code from
 Porch or Rootwell to accelerate any of this.

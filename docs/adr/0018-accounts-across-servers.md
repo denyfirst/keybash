@@ -165,9 +165,15 @@ The maintainer's own sketch:
   `name@corp.example`, on Windows desktops and on Linux servers joined to the
   domain. When its password changes in the directory, one **Change password**
   covers every server.
-- For a desktop, Keybash will pass the domain part in its own field, which is
-  always empty today. This is checked against a domain-joined Windows Server
-  before it is offered.
+- For a desktop, Keybash passes the domain part in its own field (since 30
+  December 2026; until then the whole of `CORP\ali` went as the name, and
+  Windows refused it). A real NLA server takes such an account in CI. No Windows
+  Server joined to a domain has been tried yet.
+- A name no desktop can open with is refused when its account is put on one, and
+  the page says why. Those are the names Windows itself does not take, and names
+  with a letter such as `ß` or `ı`: the proof of the password is made with the
+  name in capitals, and the proxy's sign-in library writes those capitals
+  otherwise than Windows, so Windows would call the right password wrong.
 - Two later decisions build on this one, each with its own ADR:
   - people signing in to Keybash with their directory account and groups,
     keeping Keybash's own second factor;

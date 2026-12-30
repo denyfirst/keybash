@@ -185,7 +185,7 @@ func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
 	list := accounts(f.alice, keyServer)
 	want := accountView{ID: keyAccount, Kind: "ssh-key", Username: "deploy", Line: "restrict,pty " + first.Current.Public + " keybash", Fingerprint: first.Current.Fingerprint,
 		People: []string{b.ID}, Terms: []accessTerm{}, SetBy: alice.ID, Set: f.now.Unix(), Servers: []accountPlace{{Server: keyServer}},
-		NeedsApproval: []string{}, Approvers: []string{}, Longest: defaultLongest}
+		NeedsApproval: []string{}, Approvers: []string{}, Longest: defaultLongest, Windows: true}
 	if len(list) != 1 || !reflect.DeepEqual(list[0], want) {
 		t.Fatalf("the administrator's view: %+v", list)
 	}
@@ -827,6 +827,55 @@ func TestServerAccountSessionPageOpensOnlyForPeopleOnIt(t *testing.T) {
 // A desktop's account takes a password only, and its card follows its
 // server: ready; stopped while Windows shows another certificate than the pin;
 // unavailable once the pin ends, and then nothing opens.
+// A desktop opens only under a name Windows can have, so no account of another
+// name goes on one: not a new one, nor one a terminal already has. The page
+// knows which from the list.
+func TestAnAccountGoesOnADesktopOnlyUnderAWindowsName(t *testing.T) {
+	f, reads, _ := desktopFixture(t)
+	desk, _ := addDesktop(t, f, reads, "Desk", "10.20.0.8:3389")
+	other, _ := addDesktop(t, f, reads, "Other", "10.20.0.9:3389")
+	scans := &fixtureScans{keys: map[netip.AddrPort]ssh.PublicKey{}}
+	f.l.mu.Lock()
+	f.l.remote.scan = scans.scan
+	f.l.mu.Unlock()
+	shell, _ := addServerFixture(t, f.alice, scans, "Shell", "10.20.0.10:22")
+	const secret = "Synthetic-desk-password-7d2e"
+	call := func(path, body string, status int) string {
+		t.Helper()
+		f.l.mu.Lock()
+		clear(f.l.attempts)
+		f.l.mu.Unlock()
+		var made struct{ ID string }
+		_ = json.Unmarshal(f.alice.expect("POST", path, body, status).Body.Bytes(), &made)
+		return made.ID
+	}
+	want := map[string]bool{}
+	for _, name := range []string{`CORP\ali`, "John Smith", "Rəşad", "ali@corp.example"} {
+		if id := call(accountPath(desk), accountSet("password", name, secret), 200); !validID(id) {
+			t.Fatalf("%q was not added", name)
+		}
+		want[name] = true
+	}
+	for _, name := range []string{"a/b", "a:b", `CORP\`, "Aydın"} {
+		call(accountPath(desk), accountSet("password", name, secret), 406)
+		call("/api/accounts", newAccountSet("password", name, secret, []string{shell, other}), 406)
+	}
+	// A terminal takes such a name; the account then goes on no desktop.
+	slash := call(accountPath(shell), accountSet("password", "a/b", secret), 200)
+	want["a/b"] = false
+	call("/api/accounts/"+slash+"/servers", putOnSet(secret, other), 406)
+	call("/api/accounts/"+slash+"/servers", putOnSet("Another-synthetic-password", other), 422)
+	var list serversView
+	if json.Unmarshal(f.alice.expect("GET", "/api/servers", "", 200).Body.Bytes(), &list) != nil || len(list.Accounts) != len(want) {
+		t.Fatalf("%d accounts are listed, want %d", len(list.Accounts), len(want))
+	}
+	for _, a := range list.Accounts {
+		if on, known := want[a.Username]; !known || a.Windows != on || len(a.Servers) != 1 {
+			t.Errorf("%q is listed as %+v", a.Username, a)
+		}
+	}
+}
+
 func TestServerAccountDesktopFollowsItsCertificate(t *testing.T) {
 	f, reads, _ := desktopFixture(t)
 	endpoint := "10.20.0.8:3389"

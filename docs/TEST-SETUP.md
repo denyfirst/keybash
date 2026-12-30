@@ -113,8 +113,9 @@ and the
 [certificate creation parameters](https://learn.microsoft.com/en-us/powershell/module/pki/new-selfsignedcertificate?view=windowsserver2025-ps).
 
 Give the Windows test user RDP rights to that VM only. In the firewall, accept
-3389 from the Keybash test VM only. The username can be a local account name;
-there is no separate RDP domain field yet.
+3389 from the Keybash test VM only. The account's name is typed as Windows
+takes it: `ali` for one of the server's own, `CORP\ali` or `ali@corp.example`
+for a domain's.
 
 ## A separate HTTPS test certificate
 

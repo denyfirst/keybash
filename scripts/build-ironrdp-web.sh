@@ -17,9 +17,14 @@ rust=1.94.1
 bindgen=0.2.129
 # Applied in this order. A fix IronRDP merged after the release goes in a
 # patch ahead of Keybash's change, as ironrdp/upstream-fixes.diff did until
-# v0.19.0 held all of them. The manifest of the vendored module records each
-# digest.
-patches='ironrdp/graphics-pipeline.diff'
+# v0.19.0 held all of them. memory-bounds.diff bounds what a server's bytes may
+# make IronRDP keep; graphics-pipeline.diff is the pipeline of the desktop page.
+# The manifest of the vendored module records each digest.
+patches='ironrdp/memory-bounds.diff ironrdp/graphics-pipeline.diff'
+# The most memory the module may ever take, 768 MiB: a browser refuses it more,
+# and the desktop ends instead of the tab. Two pictures of 3840 by 2160 with all
+# that is kept to refine them take under 500.
+most=805306368
 usage() { echo 'usage: build-ironrdp-web.sh NEW_ABSOLUTE_OUTPUT [--with-tests]' >&2; exit 1; }
 test "$#" -ge 1 && test "$#" -le 2 || usage
 out="$1"
@@ -58,18 +63,18 @@ export CARGO_TARGET_DIR="${work}/target"
 export CARGO_INCREMENTAL=0
 test "$(rustc --version | cut -d ' ' -f 2)" = "${rust}" || { echo "rustup has no Rust ${rust} toolchain" >&2; exit 1; }
 # IronRDP's own release flags for its browser build (xtask web), plus the
-# path rewrite; RUSTFLAGS replaces its .cargo/config.toml, so the getrandom
-# backend is repeated here.
-export RUSTFLAGS="-Ctarget-feature=+simd128,+bulk-memory --cfg getrandom_backend=\"wasm_js\" -Copt-level=s -Ccodegen-units=1 -Cllvm-args=-enable-dfa-jump-thread --remap-path-prefix=${work}=/build"
+# memory's ceiling and the path rewrite; RUSTFLAGS replaces its
+# .cargo/config.toml, so the getrandom backend is repeated here.
+export RUSTFLAGS="-Ctarget-feature=+simd128,+bulk-memory --cfg getrandom_backend=\"wasm_js\" -Copt-level=s -Ccodegen-units=1 -Cllvm-args=-enable-dfa-jump-thread -Clink-arg=--max-memory=${most} --remap-path-prefix=${work}=/build"
 
 cd "${src}"
 cargo fetch --locked
 python3 "${repo}/scripts/rust-licences.py" --manifest "${src}/Cargo.toml" --package ironrdp-web \
   --target wasm32-unknown-unknown > "${work}/crates.txt"
 if test "${tests}" = yes; then
-  # Keybash's patch changes the pipeline client, whose own tests run natively,
-  # and IronRDP's core suite runs them again with the patch.
-  env -u RUSTFLAGS cargo test --locked --offline -p ironrdp-egfx -p ironrdp-testsuite-core
+  # Keybash's patches change the pipeline client and the codecs, whose own
+  # tests run natively, and IronRDP's core suite runs with the patches too.
+  env -u RUSTFLAGS cargo test --locked --offline -p ironrdp-egfx -p ironrdp-graphics -p ironrdp-testsuite-core
 fi
 # cargo's own record of every crate it compiled, for the advisory check.
 cargo build --locked --offline --release --target wasm32-unknown-unknown -p ironrdp-web \

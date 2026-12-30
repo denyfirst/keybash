@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { keepsOnlyItsKey, signedIn } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 import { checkBarFits } from './bar-fit-check.mjs';
+import { FakeWindows, cat, plain, repeated, resetGraphics, createSurface, mapSurface, deleteContext, startFrame, endFrame, progressive } from './fake-windows.mjs';
 
 // The desktop page on IronRDP against a test proxy (desktop_browser_test.go).
 const config = JSON.parse(readFileSync(0, 'utf8'));
@@ -56,6 +57,49 @@ try {
   drop(); await slow.locator('#notice').filter({ hasText: 'The desktop could not be opened. Connect again to try once more.' }).waitFor();
   assert.deepEqual(await slow.evaluate(() => { const o = document.querySelector('.opening'); return [o.dataset.state, getComputedStyle(o).getPropertyValue('--made').trim()]; }), ['failed', '0'], 'a page that never came is drawn as the server’s trouble'); assert.deepEqual(asked, []);
   await apart.close(); stage = 'open';
+
+  // The module stops in the middle of an open desktop, at the most memory it
+  // may have. IronRDP says nothing then, and the page ends the desktop by
+  // itself: when the browser tells it of the fault, and else when the gateway
+  // closes the socket, whose word it still gives. No picture stays.
+  for (const told of [true, false]) {
+    stage = told ? 'a module that stops' : 'a module that stops unheard';
+    const alone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } }); await signedIn(alone, config);
+    await alone.addInitScript(told => {
+      const start = WebAssembly.instantiateStreaming;
+      WebAssembly.instantiateStreaming = async (...args) => { const made = await start.apply(WebAssembly, args); globalThis.moduleMemory = made.instance.exports.memory; return made; };
+      if (!told) for (const type of ['error', 'unhandledrejection']) window.addEventListener(type, event => event.stopImmediatePropagation());
+    }, told);
+    const still = await alone.newPage(), faults = []; still.on('pageerror', error => faults.push(error.name));
+    let windows = null, socket = null; const closed = [];
+    // Windows is played here, so no place of the person's is taken at the gateway.
+    await still.route(config.Origin + '/api/remote/open', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify({ lease: 'a'.repeat(43) }) }));
+    await still.routeWebSocket(config.Origin.replace('https:', 'wss:') + '/api/remote/desktop', ws => {
+      socket = ws; windows = new FakeWindows(bytes => ws.send(Buffer.from(bytes)));
+      ws.onMessage(data => { if (typeof data !== 'string') windows.read(new Uint8Array(data)); });
+      ws.onClose(code => closed.push(code));
+    });
+    await still.goto(desktop); await still.locator('#status').filter({ hasText: 'Connected' }).waitFor();
+    await windows.graphics();
+    windows.send(7, plain(cat(resetGraphics(1280, 800), createSurface(1, 1280, 800), mapSurface(1), startFrame(1), progressive(1, 1280, 800), endFrame(1))));
+    await still.waitForFunction(() => document.querySelector('.opening').hidden || !document.querySelector('.opening').checkVisibility());
+    assert.deepEqual(await still.evaluate(() => { const c = document.getElementById('screen-canvas'); return [c.width, c.height, document.getElementById('status').textContent]; }), [1280, 800, 'Connected']);
+    // A page can ask for its module's whole memory; the next large message then finds none.
+    await still.evaluate(() => { const pages = 768 * 16; moduleMemory.grow(pages - moduleMemory.buffer.byteLength / 65536); });
+    windows.send(7, repeated(deleteContext(1, 1), 14 * 4_000_000));
+    if (!told) {
+      await still.waitForTimeout(1500);
+      assert.equal(await still.locator('#status').textContent(), 'Connected', 'the page was told after all');
+      await socket.close({ code: 4001, reason: 'idle' });
+    }
+    await still.locator('#status').filter({ hasText: 'Session ended' }).waitFor({ timeout: 10000 });
+    assert.equal(await still.locator('#notice').textContent(), told ? 'The desktop stopped answering, so it was closed.' : 'Keybash signed you out after 15 minutes without use, so this session ended. Sign in again to reconnect.');
+    assert.deepEqual(await still.evaluate(() => { const c = document.getElementById('screen-canvas'); return [c.width, c.height]; }), [0, 0], 'the last picture stayed');
+    if (told) assert.equal(closed.length, 1, 'the socket stayed open');
+    assert.deepEqual(faults, ['RuntimeError']);
+    await alone.close();
+  }
+  stage = 'open';
 
   // 1. Windows refuses the stored password: the gateway's close says so.
   await page.goto(desktop);

@@ -514,7 +514,7 @@ jobs:
           sh scripts/build-rdp-testpeer.sh "${peer}"
           openssl req -x509 -newkey rsa:2048 -keyout "${peer}/key.pem" -out "${peer}/cert.pem" -days 2 -nodes \
             -subj /CN=keybash-testpeer -addext extendedKeyUsage=serverAuth 2>/dev/null
-          (umask 077 && printf 'kbpeer\n%s\n' "$(openssl rand -hex 16)" > "${peer}/secret")
+          (umask 077 && printf 'KB\\Rəşad Əliyev\n%s\n' "$(openssl rand -hex 16)" > "${peer}/secret")
           "${peer}/keybash-rdp-testpeer" 127.0.0.1:3390 "${peer}/cert.pem" "${peer}/key.pem" "${peer}/secret" > "${peer}/peer.log" 2>&1 &
           for _ in $(seq 50); do bash -c '</dev/tcp/127.0.0.1/3390' 2>/dev/null && break; sleep 0.2; done
           bash -c '</dev/tcp/127.0.0.1/3390'

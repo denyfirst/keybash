@@ -42,20 +42,15 @@ var (
 )
 
 // credentialsAllowed is what may reach a proxy at all: an identity with its
-// certificate, its digest and name, a user name of letters, digits and "._-@"
-// of at most 128 bytes, and a password of valid UTF-8 without NUL of at most
-// 4096 bytes.
-func credentialsAllowed(pin *Identity, user, password string) bool {
+// certificate, its digest and name, an account name Windows can have
+// (identity.WindowsName), and a password of valid UTF-8 without NUL of at most
+// 4096 bytes. It returns the name's two parts, as the proxy's setup has them.
+func credentialsAllowed(pin *Identity, account, password string) (domain, user string, ok bool) {
 	if pin == nil || len(pin.der) == 0 || pin.pin == [sha256.Size]byte{} || pin.name == "" ||
-		len(user) == 0 || len(user) > 128 || len(password) == 0 || len(password) > 4096 || !utf8.ValidString(password) || strings.ContainsRune(password, 0) {
-		return false
+		len(password) == 0 || len(password) > 4096 || !utf8.ValidString(password) || strings.ContainsRune(password, 0) {
+		return "", "", false
 	}
-	for _, c := range user {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("._-@", c)) {
-			return false
-		}
-	}
-	return true
+	return identity.WindowsName(account)
 }
 
 func writeProxyFrame(w io.Writer, kind byte, payload []byte) error {
@@ -256,19 +251,20 @@ var _ identity.RDPWorker = ManagerWorker{}
 
 // browserSetup checks the credentials (credentialsAllowed), then makes the
 // setup frame, with the clipboard on.
-func browserSetup(pin *Identity, user, password string) ([]byte, error) {
-	if !credentialsAllowed(pin, user, password) {
+func browserSetup(pin *Identity, account, password string) ([]byte, error) {
+	domain, user, ok := credentialsAllowed(pin, account, password)
+	if !ok {
 		return nil, errNative
 	}
-	return proxySetupPayload(user, "", password, true)
+	return proxySetupPayload(user, domain, password, true)
 }
 
 // Only package _test.go callers can replace this guarded dial for a fixture.
-func (w ManagerWorker) openBrowserDial(ctx context.Context, dial func(context.Context) (net.Conn, error), pin *Identity, user, password string) (*ProxyStream, error) {
+func (w ManagerWorker) openBrowserDial(ctx context.Context, dial func(context.Context) (net.Conn, error), pin *Identity, account, password string) (*ProxyStream, error) {
 	if ctx == nil || ctx.Err() != nil || dial == nil {
 		return nil, errNative
 	}
-	payload, err := browserSetup(pin, user, password)
+	payload, err := browserSetup(pin, account, password)
 	if err != nil {
 		return nil, errNative
 	}

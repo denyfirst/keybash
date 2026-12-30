@@ -7,7 +7,8 @@
 //!
 //!   keybash-rdp-testpeer ADDRESS CERTIFICATE.pem KEY.pem SECRET-FILE
 //!
-//! SECRET-FILE holds the user name and the password on two lines.
+//! SECRET-FILE holds the user name, after its domain and a `\` when it has one, and
+//! the password on two lines.
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -111,7 +112,11 @@ async fn main() {
     };
     let address: SocketAddr = address.parse().expect("address");
     let secret = std::fs::read_to_string(secret).expect("secret file");
-    let (username, password) = secret.trim_end_matches('\n').split_once('\n').expect("two lines");
+    let (account, password) = secret.trim_end_matches('\n').split_once('\n').expect("two lines");
+    let (domain, username) = match account.split_once('\\') {
+        Some((domain, username)) => (Some(domain.to_owned()), username),
+        None => (None, account),
+    };
     let identity = TlsIdentityCtx::init_from_paths(Path::new(certificate), Path::new(key)).expect("TLS identity");
     let acceptor = identity.make_acceptor().expect("TLS acceptor");
     let mut server = RdpServer::builder()
@@ -123,7 +128,7 @@ async fn main() {
     server.set_credentials(Some(Credentials {
         username: username.to_owned(),
         password: password.to_owned(),
-        domain: None,
+        domain,
     }));
     Box::pin(server.run()).await.expect("server");
 }
