@@ -858,15 +858,20 @@ sudo groupdel keybash-gateway; sudo groupdel keybash-worker
 
 ## Evidence
 
-On 2026-12-25 Keybash was installed on Debian 13 (Bubblewrap 0.12.0, systemd
-257) and Debian 12 (Bubblewrap 0.12.0, systemd 252), each a whole system
-booted in a container on an Ubuntu 24.04 machine: the install, the first
-account, both kinds of session starting, an SSH sign-in to a test server
-through the sandbox, an upgrade, a second boot and an uninstall. On Debian 13
-the stage was also built from source, byte for byte the one built on Ubuntu.
-With the setting of ADR 0031 put back, `check-sessions` failed on both. The
-kernel was Ubuntu's, 6.8. Debian's own kernels, and a desktop on a real
-Windows server from Debian, were not tried.
+On 2026-12-30 the two archives of a release build were installed on Debian 13
+(Bubblewrap 0.12.0, systemd 257) and Debian 12 (Bubblewrap 0.12.0, systemd 252),
+each a whole system booted in a container on an Ubuntu 24.04 machine. It was
+used in a browser: the first account and its phone, a server whose key was read
+and compared, a terminal ended by `exit`, Files, Activity, a backup, and the
+check for a release. Both kinds of session started, the alert sender answered
+the gateway and nobody else, and an upgrade, a second boot and an uninstall
+passed. The units ran in their sandboxes with no setting unknown to either
+systemd.
+
+On 2026-12-25 the stage was also built from source on Debian 13, byte for byte
+the one built on Ubuntu, and with the setting of ADR 0031 put back
+`check-sessions` failed on both. The kernel was Ubuntu's, 6.8. Debian's own
+kernels, and a desktop on a real Windows server from Debian, were not tried.
 
 `scripts/install-lab.sh` runs in CI on a disposable systemd runner, SSH-only at
 the end of `service-lab.sh` and, at the end of `native-rdp-lab.sh`, with the
