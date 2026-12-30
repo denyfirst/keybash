@@ -3,6 +3,7 @@ package alerts
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -29,8 +30,8 @@ const (
 )
 
 // ErrUnavailable: the sender is not installed, refused the gateway, or
-// ended without an answer. The checker's says the same of the checker, and a
-// Line knows them by it.
+// ended without an answer. A Line knows it by the checker's, which says the
+// same of the checker.
 var ErrUnavailable = fmt.Errorf("alerts: the sender did not answer: %w", updates.ErrUnavailable)
 
 // Send has the sender deliver r, and returns how that ended. An error means
@@ -51,6 +52,9 @@ func Send(ctx context.Context, line *updates.Line, r Request) (Status, error) {
 		status, e = ReadAnswer(conn)
 		return e
 	})
+	if errors.Is(err, updates.ErrUnavailable) { // the line's own word for it
+		return 0, ErrUnavailable
+	}
 	if err != nil {
 		return 0, err
 	}
