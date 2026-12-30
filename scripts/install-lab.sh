@@ -607,6 +607,8 @@ sudo -n cp -p "${work}/bounded.unit" /etc/systemd/system/keybash-gateway.service
 sudo -n systemctl daemon-reload
 sudo -n systemctl reset-failed 'keybash*'
 sudo -n systemctl start keybash-gateway.service
+# systemd says "started" once the program runs; its port opens a moment later.
+for _ in $(seq 100); do if serves 2>/dev/null; then break; fi; sleep 0.1; done
 bounded "${hosts}" && serves || { echo 'the gateway did not come back with its network boundary' >&2; exit 1; }
 echo 'The gateway starts with its network boundary only'
 refused_upgrade no-network-boundary scripts/upgrade.sh --stage="${unheld}" &&
