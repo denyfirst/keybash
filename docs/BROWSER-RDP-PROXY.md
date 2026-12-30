@@ -31,7 +31,8 @@ most 64 KiB:
 - **Setup**, once, gateway to proxy, before anything else: format version,
   user name, domain, password, whether the clipboard is allowed, and the
   largest desktop the account may open (`identity.DesktopBounds`). The values
-  are checked as today's plan checks them (`newNativePlan`).
+  are checked as today's plan checks them (`newNativePlan`). The user name and
+  the domain are the account's name taken apart (`identity.WindowsName`).
 - **Browser**, gateway to proxy: one WebSocket binary message from the
   browser, unchanged.
 - **Desktop**, proxy to gateway: bytes for the browser, sent as one binary

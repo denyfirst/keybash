@@ -294,6 +294,7 @@ function errorMessage(error) {
   if (error.status === 'account-taken') return 'This server already has an account with that name. Choose it from the list instead.';
   if (error.status === 'account-full') return 'That was not allowed: a server holds at most 16 accounts, and an auditor signs in to none.';
   if (error.status === 'account-taken-on') return 'One of those servers already has an account with that name, so nothing changed. Reload the page and choose again.';
+  if (error.status === 'windows-name') return 'No desktop opens under that name. Type it as Windows does, for example ali, CORP\\ali or ali@corp.example. Signs such as / and * and letters such as ß and ı cannot be in it.';
   if (error.status === 'pick-none') return 'Choose at least one server.';
   if (error.status === 'proof-wrong') return 'That is not this account’s password, so nothing changed. Keybash records each wrong try.';
   if (error.status === 'proof-limit') return 'Too many wrong passwords for this account in the last hour. Try again later.';
@@ -800,7 +801,7 @@ const placesOK = (places, kind) => Array.isArray(places) && places.length >= 1 &
 const idListOK = (list, most) => Array.isArray(list) && list.length <= most && list.every((id, i) => idOK(id) && (i === 0 || list[i - 1] < id));
 const accountOK = a => typeof a === 'object' && a !== null && idOK(a.id) && typeof a.username === 'string' && a.username.length >= 1 && a.username.length <= 128 &&
   Array.isArray(a.people) && a.people.length <= 256 && a.people.every(idOK) && idListOK(a.needs_approval, 256) && a.needs_approval.every(id => a.people.includes(id)) &&
-  idListOK(a.approvers, 16) && requestTimes.includes(a.longest) &&
+  idListOK(a.approvers, 16) && requestTimes.includes(a.longest) && typeof a.windows === 'boolean' &&
   termsOK(a.terms, a.people, a.needs_approval) && idOK(a.set_by) && Number.isInteger(a.set) && placesOK(a.servers, a.kind) &&
   (a.next === undefined ? a.next_fingerprint === undefined : lineOK(a.next) && sshPrintOK(a.next_fingerprint) && a.next_fingerprint !== a.fingerprint) &&
   // A password account may have a key waiting to replace it (ADR 0018).
@@ -1750,6 +1751,7 @@ function pickWhy(server, kind, username, account) {
   if (account?.servers.some(p => p.server === server.id)) return 'On it already';
   if (kind === 'ssh-key' && server.protocol !== 'ssh') return 'A desktop takes a password, not a key';
   if (account?.next && server.protocol !== 'ssh') return 'A desktop cannot take its waiting key';
+  if (account?.windows === false && server.protocol !== 'ssh') return 'No desktop opens under its name';
   const named = username && server.accounts.find(a => a.username.toLowerCase() === username.toLowerCase());
   if (named) return `Has an account named ${named.username}`;
   if (server.accounts.length >= 16) return 'Holds 16 accounts, the most';
@@ -1794,7 +1796,7 @@ const picked = box => [...box.querySelectorAll('input[data-server]:checked:not(:
 async function putOn(account, servers, proof) {
   try { await request(`/api/accounts/${account.id}/servers`, 'POST', { servers: servers.join(','), secret: proof }); }
   catch (error) {
-    const status = { 422: 'proof-wrong', 429: 'proof-limit', 409: 'account-taken-on', 403: 'account-full' }[error.status];
+    const status = { 422: 'proof-wrong', 429: 'proof-limit', 409: 'account-taken-on', 403: 'account-full', 406: 'windows-name' }[error.status];
     throw status ? Object.assign(new Error('refused'), { status }) : error;
   }
 }
@@ -1851,7 +1853,7 @@ function paintAccountSubmit() {
 function paintChoices(server) {
   const candidates = accountList.filter(account => !account.servers.some(p => p.server === server.id));
   const choices = candidates.map(account => {
-    const why = pickWhy(server, account.kind, account.username, null);
+    const why = pickWhy(server, account.kind, account.username, account);
     const label = make('label', 'role-option'), input = make('input'); input.type = 'radio'; input.name = 'account-choice'; input.value = account.id; input.disabled = Boolean(why);
     const text = make('span', 'role-text'); text.append(make('strong', '', account.username), make('span', '', why ? `${why === 'A desktop takes a password, not a key' ? why : `${server.name}: ${why.toLowerCase()}`}` : `${kindName(account)} · on ${whereWords(account)}`));
     label.append(input, text); return label;
@@ -1893,7 +1895,7 @@ function openAccountForm(server = null, added = '') {
     // what comes next.
     $('account-lead').textContent = added ? `${added} Now the account people sign in as: until it has one, nobody can connect.` :
       'Each account is one way in. People ticked here sign in as it, and never see its key or password.';
-    $('account-user-hint').textContent = `The name you type to sign in on ${server.name}, for example ${server.protocol === 'rdp' ? 'Administrator' : 'root or deploy'}. It must already exist there.`;
+    $('account-user-hint').textContent = `The name you type to sign in on ${server.name}, for example ${server.protocol === 'rdp' ? 'Administrator, or CORP\\ali for a domain\u2019s account' : 'root or deploy'}. It must already exist there.`;
     $('account-door').hidden = !paintChoices(server);
   } else {
     $('account-title').textContent = 'New account';
@@ -1940,7 +1942,7 @@ bind('account-form', async () => {
     made = await request(server ? `/api/servers/${server.id}/accounts` : '/api/accounts', 'POST',
       server ? { kind, username, secret, people: listed } : { kind, username, secret, people: listed, servers: servers.join(',') });
   } catch (error) {
-    const status = { 409: server ? 'account-taken' : 'account-taken-on', 403: 'account-full' }[error.status];
+    const status = { 409: server ? 'account-taken' : 'account-taken-on', 403: 'account-full', 406: 'windows-name' }[error.status];
     throw status ? Object.assign(new Error('refused'), { status }) : error;
   }
   if (!idOK(made?.id)) throw new Error('invalid account');

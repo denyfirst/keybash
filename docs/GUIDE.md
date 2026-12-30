@@ -277,9 +277,13 @@ folder's tick takes all of its servers that can have it. A server that cannot
 says why, and stays unticked:
 - it already has an account of that name, whatever the case;
 - it is a desktop, which signs in with a password, not a key;
+- it is a desktop, and none opens under that name;
 - it holds 16 accounts already.
 
-The name must already exist on each server.
+The name must already exist on each server. For a desktop, type it as Windows
+takes it: `ali` for one of the server's own accounts, `CORP\ali` or
+`ali@corp.example` for a domain's. A name with `ß`, `ı` or a few other rare
+letters opens no desktop yet: give that person an account without them.
 
 ## An account's page
 

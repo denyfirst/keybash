@@ -1056,6 +1056,11 @@ try {
   await page.locator('#account-user').fill('KBTEST'); await page.locator('#account-secret').fill(sharedPassword); await page.locator('#account-submit').click();
   await sheetNotice('account-dialog').filter({ hasText: /already has an account with that name/ }).waitFor(); await settled();
   assert(await page.locator('#account-dialog').isVisible()); assert.equal(await page.locator('#account-secret').inputValue(), '', 'a refused password stayed in its field');
+  // So is one under a name no desktop opens with, which says how to type it.
+  assert.match(await page.locator('#account-user-hint').textContent(), /for example Administrator, or CORP\\ali for a domain’s account\./);
+  await page.locator('#account-user').fill('kb/test'); await page.locator('#account-secret').fill(sharedPassword); await page.locator('#account-submit').click();
+  await sheetNotice('account-dialog').filter({ hasText: /^No desktop opens under that name\. Type it as Windows does, for example ali, CORP\\ali or ali@corp\.example\. / }).waitFor(); await settled();
+  assert.equal(await page.locator('#account-secret').inputValue(), '', 'a refused password stayed in its field');
   await page.locator('#account-cancel').click(); await page.locator('#account-dialog').waitFor({ state: 'hidden' });
   assert.equal(await card('kbtest').locator('.server-account-how').textContent(), 'Password kept by Keybash');
   assert.match(await card('kbtest').locator('.server-account-set').textContent(), /^Set by alice \(you\) on /);
@@ -1277,6 +1282,21 @@ try {
     assert.equal(await page.locator('#account-list .account-row').count(), 0, `the page showed a list with ${what}`);
     await page.unroute(config.Origin + '/api/servers');
   }
+  // An account whose name no desktop opens with says so where it could go on
+  // one, from its own page and from the server's.
+  const slashed = structuredClone(shape), slash = slashed.accounts.find(a => a.id === kb.id);
+  slash.windows = false; slash.servers = slash.servers.filter(p => p.server !== side.id);
+  const bare = slashed.servers.find(s => s.id === side.id); bare.accounts = bare.accounts.filter(id => id !== kb.id);
+  await page.route(config.Origin + '/api/servers', route => route.fulfill({ status: 200, contentType: 'application/json; charset=utf-8', body: JSON.stringify(slashed) }));
+  await page.goto(`${config.Origin}/accounts/${kb.id}`); await page.locator('#account-view-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#account-add-servers').click(); await page.locator('#place-dialog').waitFor({ state: 'visible' });
+  assert.equal(await pick('Side').locator('.pick-text span').textContent(), 'No desktop opens under its name');
+  assert(await pick('Side').locator('input').isDisabled(), 'a desktop could be ticked for a name that opens none');
+  await page.goto(`${config.Origin}/servers/${side.id}`); await page.locator('#server-panel').waitFor({ state: 'visible' }); await settled();
+  await page.locator('#add-account').click(); await page.locator('#account-dialog').waitFor({ state: 'visible' }); await page.locator('#account-door .segment[data-door=have]').click();
+  assert.equal(await page.locator('#account-choices .role-option', { hasText: 'kbtest' }).locator('.role-text span').textContent(), 'Side: no desktop opens under its name');
+  assert(await page.locator('#account-choices input').first().isDisabled());
+  await page.unroute(config.Origin + '/api/servers');
   await page.goto(config.Origin + '/accounts'); await settled(); await page.locator('#account-list .account-row').first().waitFor();
 
   stage = 'access on request';

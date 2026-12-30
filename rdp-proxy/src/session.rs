@@ -603,9 +603,17 @@ mod tests {
         }
     }
 
+    /// The setup for the account in a secret file.
+    fn setup_from(secret: &str) -> Setup {
+        let (account, password) = secret.trim_end_matches('\n').split_once('\n').expect("two lines");
+        let (domain, user) = account.split_once('\\').unwrap_or(("", account));
+        crate::setup::parse(&crate::setup::encode(user, domain, password, false)).expect("setup")
+    }
+
     /// End to end against a real NLA server. `KEYBASH_PROXY_TEST` holds
     /// `address,certificate.pem,name,secret-file`, and the secret file the user
-    /// name and the password on two lines. A trailing `,peer` names Keybash's
+    /// name, after its domain and a `\` when it has one, and the password on two
+    /// lines. A trailing `,peer` names Keybash's
     /// test peer (`rdp-testpeer/`), which CI's proxy job runs; the test VM
     /// names Windows. Elsewhere the test says so and passes.
     #[test]
@@ -624,8 +632,7 @@ mod tests {
             name: crate::pin::name(name.as_bytes()).expect("name"),
         };
         let secret = std::fs::read_to_string(secret).expect("secret file");
-        let (user, password) = secret.trim_end_matches('\n').split_once('\n').expect("two lines");
-        let setup = crate::setup::parse(&crate::setup::encode(user, "", password, false)).expect("setup");
+        let setup = setup_from(&secret);
         let target: SocketAddr = address.parse().expect("address");
         let _turn = live_turn();
         run_async(async {
@@ -858,8 +865,7 @@ mod tests {
             name: crate::pin::name(name.as_bytes()).expect("name"),
         };
         let secret = std::fs::read_to_string(secret).expect("secret file");
-        let (user, password) = secret.trim_end_matches('\n').split_once('\n').expect("two lines");
-        let setup = crate::setup::parse(&crate::setup::encode(user, "", password, false)).expect("setup");
+        let setup = setup_from(&secret);
         Some((trust, setup, address.parse().expect("address")))
     }
 

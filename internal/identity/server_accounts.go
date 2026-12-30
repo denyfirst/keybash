@@ -553,8 +553,8 @@ func (s *Store) mayHoldAccess(tx *bolt.Tx, person string) error {
 // mayPlace checks that account a can go on each of these servers, beside
 // every other account (all, read in the same transaction): a listed server,
 // where a is not already, of a protocol its secrets fit (no key on a
-// desktop, nor a waiting one), holding fewer than maxServerAccounts and none
-// of its name, ignoring case.
+// desktop, nor a waiting one) and its name (errWindowsName), holding fewer
+// than maxServerAccounts and none of its name, ignoring case.
 func (s *Store) mayPlace(tx *bolt.Tx, all []serverAccount, a serverAccount, servers []string) error {
 	for _, server := range servers {
 		w, e := s.server(tx, server)
@@ -563,6 +563,9 @@ func (s *Store) mayPlace(tx *bolt.Tx, all []serverAccount, a serverAccount, serv
 		}
 		if _, _, on := a.linkOn(server); on {
 			return errDuplicate
+		}
+		if _, _, ok := WindowsName(a.Current.Username); !ok && w.Protocol == "rdp" {
+			return errWindowsName
 		}
 		here := 0
 		for _, other := range all {
@@ -580,6 +583,9 @@ func (s *Store) mayPlace(tx *bolt.Tx, all []serverAccount, a serverAccount, serv
 	}
 	return nil
 }
+
+// errWindowsName: no desktop can be opened under this account's name.
+var errWindowsName = errors.New("no Windows account's name")
 
 // newLinks makes a link for each server, with IDs no account or link has.
 // first is the ID of the link on servers[0], when it is the account's own.
@@ -1331,6 +1337,8 @@ type accountView struct {
 	NeedsApproval []string `json:"needs_approval"`
 	Approvers     []string `json:"approvers"`
 	Longest       int64    `json:"longest"`
+	// Windows says a desktop can be opened under its name (WindowsName).
+	Windows bool `json:"windows"`
 }
 
 // accountPlace is one server an account is on, and whether its key has
@@ -1352,5 +1360,6 @@ func (a serverAccount) view() accountView {
 	if a.Next != nil {
 		v.Next, v.NextFingerprint = accountLine(*a.Next), a.Next.Fingerprint
 	}
+	_, _, v.Windows = WindowsName(a.Current.Username)
 	return v
 }
