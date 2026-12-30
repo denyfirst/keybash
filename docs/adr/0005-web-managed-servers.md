@@ -85,7 +85,7 @@ the same power, so their reach needs a limit the gateway cannot lift.
 - **Its own database,** and what the managers do for it.
 - **An alert channel** (ADR 0024): it chooses the mail server or the chat, so
   through the fields of a channel a little data can still leave, a few
-  kilobytes a message and twenty messages a minute. Only the words are not its
+  kilobytes a message and forty messages a minute. Only the words are not its
   own.
 
 ### B. Servers in the encrypted store, managed by administrators

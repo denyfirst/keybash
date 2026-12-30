@@ -81,7 +81,8 @@ test('the bounds are the written ones', () => {
   assert.deepEqual({ ...limits }, {
     width: 3840, height: 2160, surfaces: 16, surfacePixels: 16588800, cacheSlots: 4096, cachePixels: 4194304,
     items: 4096, decoders: 4, bytes: 67108864, commands: 131072, units: 64, framesAhead: 3, waitMs: 250,
-    pictures: 32, held: 268435456, commandBytes: 64, rects: 48, turnMs: 50
+    pictures: 32, held: 268435456, commandBytes: 64, picturesFar: 20, heldFar: 134217728, stuckMs: 20000,
+    rects: 48, turnMs: 50
   });
   assert.ok(Object.isFrozen(limits));
 });
@@ -302,6 +303,59 @@ test('a picture that never comes holds up so much and no more', async () => {
     const last = renderer.apply(canvas, new Records().end(5).array);
     renderer.close(); await last;
     assert.equal(renderer.stats.stalls, 1, 'the end of the desktop ends the wait');
+  } finally { holding = false; }
+});
+
+// Windows as the module drives it: a batch for each frame, and the next only
+// once the page has answered.
+test('a decoder that stands still is waited for, and ends the desktop only after long', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const rest = () => new Promise(resolve => setImmediate(resolve));
+  // Sends frames until one is not answered within the wait of an ordinary one.
+  const until = async (renderer, canvas) => {
+    renderer.apply(canvas, new Records().reset(64, 64).create(1, 64, 64).map(1).array);
+    for (let sent = 1; sent < 100; sent++) {
+      const wait = renderer.apply(canvas, new Records().avc420(1, [0, 0, 64, 64], key).end(sent).array);
+      if (!wait) continue;
+      let state = 'waits'; wait.then(() => { state = 'on'; }, error => { state = error.message; });
+      t.mock.timers.tick(limits.waitMs); await rest();
+      if (state === 'waits') return { sent, state: () => state };
+    }
+    assert.fail('the session never waited for the drawing');
+  };
+  try {
+    // It gives nothing for some seconds, and then all it owes.
+    holding = true; owed.length = 0;
+    let { renderer, canvas } = fresh();
+    let far = await until(renderer, canvas);
+    assert.equal(far.sent, limits.picturesFar);
+    t.mock.timers.tick(limits.stuckMs - limits.waitMs - 1); await rest();
+    assert.equal(far.state(), 'waits', 'the desktop did not wait for the drawing'); assert.equal(renderer.stats.stuck, false);
+    holding = false; for (const give of owed.splice(0)) give();
+    await rest(); await rest();
+    assert.equal(far.state(), 'on'); assert.equal(renderer.stats.frames, far.sent); assert.equal(renderer.stats.errors, 0);
+    t.mock.timers.tick(limits.stuckMs); await rest();
+    assert.equal(renderer.stats.stuck, false, 'a wait that is over still ended the desktop');
+    assert.equal(renderer.apply(canvas, new Records().avc420(1, [0, 0, 64, 64], key).end(99).array), undefined);
+    renderer.close();
+    // It gives nothing any more.
+    holding = true;
+    ({ renderer, canvas } = fresh());
+    far = await until(renderer, canvas);
+    t.mock.timers.tick(limits.stuckMs - limits.waitMs); await rest();
+    assert.equal(far.state(), 'nothing was drawn'); assert.equal(renderer.stats.stuck, true);
+    renderer.close();
+    // The same for what waits in bytes, and the end of the desktop ends it.
+    ({ renderer, canvas } = fresh());
+    renderer.apply(canvas, new Records().reset(64, 64).create(1, 64, 64).map(1).avc420(1, [0, 0, 64, 64], key).array);
+    const big = new Uint8Array(limits.bytes); big.set(new Records().u8(15).u32(big.length - 5).array);
+    let last, state = 'waits';
+    for (let i = 0; i * limits.bytes <= limits.heldFar; i++) last = renderer.apply(canvas, big);
+    last.then(() => { state = 'on'; });
+    t.mock.timers.tick(limits.stuckMs - 1); await rest();
+    assert.equal(state, 'waits', 'the session did not wait for the bytes behind it');
+    renderer.close(); await rest();
+    assert.equal(state, 'on'); t.mock.timers.tick(limits.stuckMs); await rest(); assert.equal(renderer.stats.stuck, false);
   } finally { holding = false; }
 });
 

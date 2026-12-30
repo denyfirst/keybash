@@ -13,6 +13,12 @@ func TestParseSourcesIsExactAndBounded(t *testing.T) {
 	if e != nil || len(sources) != 3 || sources[2] != netip.MustParsePrefix("fd00:1::/64") {
 		t.Fatal("valid networks refused")
 	}
+	if _, e := ParseSources("0.0.0.0/1,128.0.0.0/1"); e == nil {
+		t.Fatal("everybody, in two halves")
+	}
+	if _, e := ParseSources("128.0.0.0/1,126.0.0.0/8"); e != nil {
+		t.Fatal("networks beside loopback refused")
+	}
 	var many []string
 	for i := range MaxSources {
 		many = append(many, netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(i), 0, 0}), 16).String())
@@ -29,6 +35,10 @@ func TestParseSourcesIsExactAndBounded(t *testing.T) {
 		"everything6": "::/0",
 		"loopback":    "127.0.0.0/8",
 		"loopback6":   "::1/128",
+		"around it":   "192.168.1.0/24,64.0.0.0/2",
+		"and nearer":  "126.0.0.0/7",
+		"inside it":   "127.0.0.53/32",
+		"around ::1":  "::/64",
 		"unspecified": "0.0.0.0/8",
 		"mapped":      "::ffff:192.168.1.0/120",
 		"zone":        "fe80::%eth0/64",

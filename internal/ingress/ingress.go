@@ -31,10 +31,15 @@ const (
 	Total   = 1024
 )
 
+// loopback is IPv4's; IPv6 has the one address.
+var loopback = netip.PrefixFrom(netip.AddrFrom4([4]byte{127}), 8)
+
 // ParseSources reads a comma-separated list of networks such as
 // "192.168.1.0/24,fd00:1::/64". Each must be written canonically (host bits
-// zero), may not be loopback or unspecified (so never the whole address
-// space), and may not repeat.
+// zero), may not hold loopback or the unspecified address (so never the whole
+// address space), and may not repeat. One that held loopback would open to the
+// gateway what its unit keeps from it: a resolver there, and the address its
+// start is checked with.
 func ParseSources(list string) ([]netip.Prefix, error) {
 	if list == "" || len(list) > 1024 {
 		return nil, ErrIngress
@@ -43,7 +48,7 @@ func ParseSources(list string) ([]netip.Prefix, error) {
 	for _, item := range strings.Split(list, ",") {
 		prefix, e := netip.ParsePrefix(item)
 		if e != nil || prefix.Masked() != prefix || prefix.String() != item || prefix.Addr().Is4In6() ||
-			prefix.Addr().IsLoopback() || prefix.Addr().IsUnspecified() || slices.Contains(sources, prefix) || len(sources) >= MaxSources {
+			prefix.Overlaps(loopback) || prefix.Addr().IsLoopback() || prefix.Addr().IsUnspecified() || slices.Contains(sources, prefix) || len(sources) >= MaxSources {
 			return nil, ErrIngress
 		}
 		sources = append(sources, prefix)

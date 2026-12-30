@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { keepsOnlyItsKey, signedIn } from './page-key-check.mjs';
 import { readFileSync } from 'node:fs';
 import { checkBarFits } from './bar-fit-check.mjs';
-import { FakeWindows, cat, plain, repeated, resetGraphics, createSurface, mapSurface, deleteContext, startFrame, endFrame, progressive } from './fake-windows.mjs';
+import { FakeWindows, cat, plain, repeated, resetGraphics, createSurface, mapSurface, deleteContext, startFrame, endFrame, progressive, video } from './fake-windows.mjs';
 
 // The desktop page on IronRDP against a test proxy (desktop_browser_test.go).
 const config = JSON.parse(readFileSync(0, 'utf8'));
@@ -64,8 +64,10 @@ try {
   // closes the socket, whose word it still gives. No picture stays.
   // And a desktop that Windows ends right after its first picture was shown:
   // it is over, and is not opened again as one that never drew.
-  for (const told of [true, false, 'ended']) {
-    stage = told === 'ended' ? 'an end right after the first picture' : told ? 'a module that stops' : 'a module that stops unheard';
+  // And a browser whose video decoder stands still: the desktop waits for it,
+  // and after twenty seconds it is closed with words of its own.
+  for (const told of [true, false, 'ended', 'stuck']) {
+    stage = told === 'stuck' ? 'a decoder that stands still' : told === 'ended' ? 'an end right after the first picture' : told ? 'a module that stops' : 'a module that stops unheard';
     const alone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 900 } }); await signedIn(alone, config);
     await alone.addInitScript(told => {
       const start = WebAssembly.instantiateStreaming;
@@ -81,6 +83,10 @@ try {
       ws.onMessage(data => { if (typeof data !== 'string') windows.read(new Uint8Array(data)); });
       ws.onClose(code => closed.push(code));
     });
+    if (told === 'stuck') {
+      await still.clock.install();
+      await still.addInitScript(() => { globalThis.VideoDecoder = class { static async isConfigSupported() { return { supported: true }; } state = 'configured'; configure() {} decode() {} flush() { return new Promise(() => {}); } close() { this.state = 'closed'; } }; });
+    }
     await still.goto(desktop); await still.locator('#status').filter({ hasText: 'Connected' }).waitFor();
     await windows.graphics();
     windows.send(7, plain(cat(resetGraphics(1280, 800), createSurface(1, 1280, 800), mapSurface(1), startFrame(1), progressive(1, 1280, 800), endFrame(1))));
@@ -90,6 +96,16 @@ try {
       await socket.close({ code: 4008, reason: 'remote-ended' });
       await still.locator('#status').filter({ hasText: /Session ended|Opening again/ }).waitFor({ timeout: 10000 });
       assert.deepEqual([await still.locator('#status').textContent(), (await still.locator('#notice').textContent()).split(':')[0], new URL(still.url()).hash], ['Session ended', 'The remote computer ended the session', '']);
+      await alone.close(); continue;
+    }
+    if (told === 'stuck') {
+      for (let n = 2; n < 24; n++) windows.send(7, plain(cat(startFrame(n), video(1, 1280, 800), endFrame(n))));
+      await still.waitForTimeout(7000);
+      assert.equal(await still.locator('#status').textContent(), 'Connected', 'the desktop did not wait for the decoder');
+      await still.clock.fastForward(20_000);
+      await still.locator('#status').filter({ hasText: 'Session ended' }).waitFor({ timeout: 10000 });
+      assert.equal(await still.locator('#notice').textContent(), 'This browser stopped drawing the desktop, so it was closed. Open it again.');
+      assert.deepEqual([closed.length, faults], [1, []]);
       await alone.close(); continue;
     }
     // A page can ask for its module's whole memory; the next large message then finds none.

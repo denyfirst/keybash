@@ -672,9 +672,13 @@ again.** It first takes back what was half replaced and starts the old version,
 and then upgrades. In the worst moment, between two renames, the machine comes
 up without Keybash until you do.
 
-If a version that was started before the machine went down does not run, and
-upgrading again does not help, the one before it is in the newest folder of
-`/var/backups/keybash`: its programs, units, runtime and database.
+A new version that was whole in its place when the machine went down stays: it
+may have run and been used since. The next `upgrade.sh` says so, and names the
+folder of `/var/backups/keybash` that holds the version before it: its programs,
+units, runtime and database. Should the new version not run, and upgrading again
+not help, take that folder. Every try makes a newer one, with a copy of the
+version that was installed then; `<folder>/bin/keybash version` says which it
+is.
 
 An upgrade from a source checkout trusts the code GitHub serves over HTTPS;
 signed commits are checked in CI, not on the server. A signed release is
@@ -727,7 +731,7 @@ reach the internet, so a separate sender does it, bounded like the checker:
 - `keybash-alerts.socket` listens on `/run/keybash-alerts/send.sock`, owned
   by root, group `keybash-gateway`, mode 0660.
 - Each connection starts `keybash-alerts.service`: `keybash send-alert`, as
-  a user systemd makes for the run, within 64 MiB, 16 tasks and 30 seconds.
+  a user systemd makes for the run, within 64 MiB, 16 tasks and 100 seconds.
   It cannot read Keybash's data, keys, settings or backups, and the kernel
   refuses it the same addresses as the checker. It sends the one message
   the gateway hands it, answers how that ended, and exits. It reads at most
@@ -854,15 +858,20 @@ sudo groupdel keybash-gateway; sudo groupdel keybash-worker
 
 ## Evidence
 
-On 2026-12-25 Keybash was installed on Debian 13 (Bubblewrap 0.12.0, systemd
-257) and Debian 12 (Bubblewrap 0.12.0, systemd 252), each a whole system
-booted in a container on an Ubuntu 24.04 machine: the install, the first
-account, both kinds of session starting, an SSH sign-in to a test server
-through the sandbox, an upgrade, a second boot and an uninstall. On Debian 13
-the stage was also built from source, byte for byte the one built on Ubuntu.
-With the setting of ADR 0031 put back, `check-sessions` failed on both. The
-kernel was Ubuntu's, 6.8. Debian's own kernels, and a desktop on a real
-Windows server from Debian, were not tried.
+On 2026-12-30 the two archives of a release build were installed on Debian 13
+(Bubblewrap 0.12.0, systemd 257) and Debian 12 (Bubblewrap 0.12.0, systemd 252),
+each a whole system booted in a container on an Ubuntu 24.04 machine. It was
+used in a browser: the first account and its phone, a server whose key was read
+and compared, a terminal ended by `exit`, Files, Activity, a backup, and the
+check for a release. Both kinds of session started, the alert sender answered
+the gateway and nobody else, and an upgrade, a second boot and an uninstall
+passed. The units ran in their sandboxes with no setting unknown to either
+systemd.
+
+On 2026-12-25 the stage was also built from source on Debian 13, byte for byte
+the one built on Ubuntu, and with the setting of ADR 0031 put back
+`check-sessions` failed on both. The kernel was Ubuntu's, 6.8. Debian's own
+kernels, and a desktop on a real Windows server from Debian, were not tried.
 
 `scripts/install-lab.sh` runs in CI on a disposable systemd runner, SSH-only at
 the end of `service-lab.sh` and, at the end of `native-rdp-lab.sh`, with the

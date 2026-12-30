@@ -162,7 +162,7 @@ changed=no
 echoes=''
 finish() {
   status=$?
-  test -z "${echoes}" || stty "${echoes}"
+  test -z "${echoes}" || stty "${echoes}" || true # the terminal may be gone
   rm -rf -- "${work}"
   if test "${status}" != 0 && test "${changed}" = yes; then
     printf '%s\n' 'Install stopped after it had changed this host; nothing was rolled back.' \

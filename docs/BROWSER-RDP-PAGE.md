@@ -233,6 +233,10 @@ guacd and FreeRDP use leaves, each part in its own pull request:
     - 4,096 items to a record, and 131,072 records and items to a batch;
     - 256 MiB and 32 pictures waiting to be drawn.
     A record past these ends the desktop before anything is allocated for it.
+    An ordinary Windows does not come to the last ones: from 128 MiB or 20
+    pictures on the page answers nothing more until it has drawn, so Windows
+    sends nothing either. Should the browser draw nothing for 20 seconds, the
+    desktop is closed, with words of its own.
     The page draws for 50 ms at most before it looks at the keys and buttons
     again, so no batch, however long, takes Disconnect away from the person.
   - **The rest**: the look Windows draws (ClearType, the theme; wallpaper,

@@ -36,7 +36,9 @@
 # If the new version does not come up, or no session can start with it, the
 # renames are taken back, the database is put back and the old version starts.
 # If the machine goes down in the middle, the next run takes back what is half
-# done, starts the old version, and then upgrades. See docs/INSTALL.md.
+# done, starts the old version, and then upgrades. A new version that was whole
+# in its place stays: it may have run since. Then the next run says where the
+# version before it is. See docs/INSTALL.md.
 set -eu
 umask 022
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -156,10 +158,12 @@ ready() {
 }
 # The database as it was before the new version ran, which may have written to
 # it. The gateway's own account writes it, in the gateway's own folder: root
-# follows no name there. A new file takes the old one's place in one step.
+# follows no name there. A new file takes the old one's place in one step; one
+# that could not be written whole gives its room back.
 database_back() {
   # shellcheck disable=SC2016 # the inner shell expands them
-  as_gateway /bin/sh -c 'set -eu; umask 077; rm -rf -- "$1.back"; set -C; cat > "$1.back"; mv -fT -- "$1.back" "$1"' \
+  as_gateway /bin/sh -c 'set -eu; umask 077; rm -rf -- "$1.back"; set -C
+    { cat > "$1.back" && mv -fT -- "$1.back" "$1"; } || { rm -rf -- "$1.back"; exit 1; }' \
     sh "${database}" < "${backup}/custody.db" && cmp -s "${backup}/custody.db" "${database}"
 }
 # Puts the previous version back and starts it. Each step is checked here,
@@ -260,6 +264,9 @@ for value in "${cpu}" "${memory}" "${tasks}"; do
 done
 
 # --- What an upgrade that was cut off left --------------------------------------
+# A copy that was not finished: nothing else would remove it, and it may hold
+# the database. This unit is the only upgrade there is.
+rm -rf -- "${backups}"/????????T??????Z.part
 cut=no
 if beside old || beside new; then
   cut=yes
@@ -269,6 +276,12 @@ if beside old || beside new; then
     unswap || fail 'an upgrade was cut off, and what it had replaced could not be put back'
     printf '%s\n' 'An upgrade that was cut off has been taken back.'
   else
+    before=''
+    if beside old; then
+      before="$(find "${backups}" -mindepth 1 -maxdepth 1 -type d -name '????????T??????Z' 2>/dev/null | sort | tail -n 1)"
+    fi
+    test -z "${before}" || printf '%s\n' 'The last upgrade had put its new version in place when it was cut off, so that one stays.' \
+      "If it does not run, the version before it is in ${before} (docs/INSTALL.md)."
     # What it replaced is whole. The sockets it added are enabled after that.
     for socket in keybash-updates.socket keybash-alerts.socket; do
       if test -e "${systemd}/${socket}.old" && test ! -s "${systemd}/${socket}.old"; then
@@ -278,7 +291,6 @@ if beside old || beside new; then
   fi
   drop old
   drop new
-  rm -rf -- "${backups}"/????????T??????Z.part
   settled
   systemctl daemon-reload
 fi

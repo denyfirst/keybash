@@ -270,8 +270,9 @@ func awaitRelay(relayed <-chan struct{}, most time.Duration) bool {
 // When the server stopped answering, the proxy's side is reset: that is how the
 // proxy learns it (rdp-proxy/src/session.rs, `lost`). Every other end of the
 // server's, also a reset, reaches the proxy as a close, after all the server
-// sent. To close a side with something unread in it would reset it too, so what
-// the proxy still sends then is read and dropped until it has gone.
+// sent. To close a side with something unread in it would reset it too, and drop
+// what a slow browser has not taken yet, so what the proxy still sends then is
+// read and dropped until it has gone: the session's own limits bound that.
 func relayRDP(local, target *net.TCPConn) {
 	defer local.Close()
 	defer target.Close()
@@ -287,12 +288,11 @@ func relayRDP(local, target *net.TCPConn) {
 	var sent, received error
 	select {
 	case sent = <-toServer:
-		if sent == nil {
-			return // the proxy closed its side: all it wrote has gone
+		if sent == nil || over(local) {
+			return // the proxy closed its side: all it wrote has gone, or it has
 		}
-		// The server's side is over, or the proxy's: the other way ends now,
-		// or is ended.
-		_ = target.SetReadDeadline(time.Now().Add(bridgeDrain))
+		// The server's side is over: what it sent before that is passed on, for
+		// as long as the proxy takes, and then its end is read there too.
 		received = <-toProxy
 	case received = <-toProxy:
 		_ = target.SetWriteDeadline(time.Now())
@@ -304,6 +304,21 @@ func relayRDP(local, target *net.TCPConn) {
 		return
 	}
 	_ = local.CloseWrite()
-	_ = local.SetReadDeadline(time.Now().Add(bridgeDrain))
+	_ = local.SetReadDeadline(time.Time{})
 	_, _ = io.Copy(io.Discard, local)
+}
+
+// over reports whether the kernel has given up c's connection: the other side
+// broke it off, or answers nothing.
+func over(c *net.TCPConn) bool {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return true
+	}
+	closed := true
+	err = raw.Control(func(fd uintptr) {
+		info, e := unix.GetsockoptTCPInfo(int(fd), unix.IPPROTO_TCP, unix.TCP_INFO)
+		closed = e != nil || info.State == unix.BPF_TCP_CLOSE
+	})
+	return err != nil || closed
 }
