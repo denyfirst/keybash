@@ -424,8 +424,8 @@ sudo setpriv --reuid=keybash-gateway --regid=keybash-gateway --clear-groups --re
 sudo systemctl start keybash-gateway
 ```
 
-It reads the username and a new password on two lines of standard input, and
-prints a setup code when the account has no factor. `--lost-mfa` also removes
+It asks for the username and a new password, which is not shown as you type it,
+twice. It prints a setup code when the account has no factor. `--lost-mfa` also removes
 the administrator's passkeys and turns Passkeys only off; an administrator
 who uses Passkeys only and lost every passkey needs it.
 

@@ -110,6 +110,7 @@ try {
   await page.locator('#certificate-done').click();
   assert.deepEqual([await text('certificate-print'), await served(), await text('certificate-issuer'), await text('certificate-source'), await shown('certificate-request'), await text('certificate-replace')],
     [print(answer), print(answer), 'Example Issuing CA', 'This page: an administrator put it in place.', false, 'Replace']);
+  assert(!(await shown('certificate-alone')), 'the one between was given, and the card says it was not');
   await shot('replace-in-place');
 
   next('a certificate and its key');

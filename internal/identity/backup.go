@@ -520,6 +520,9 @@ func restoreStore(dir string, key, data []byte, now time.Time) (*Store, []SetupC
 	}
 	created, se := f.Stat()
 	ye := f.Sync()
+	if ye == nil {
+		ye = syncRoot(root) // or a power cut could take the file away again
+	}
 	_ = f.Close()
 	var s *Store
 	ok := false
@@ -580,6 +583,15 @@ func restoreStore(dir string, key, data []byte, now time.Time) (*Store, []SetupC
 			return e
 		}
 		if codes, e = s.resetFactors(tx, now); e != nil {
+			return e
+		}
+		// The copy was made while a gateway ran; this one has not started yet.
+		m, e := s.meta(tx)
+		if e != nil {
+			return e
+		}
+		m.Running = false
+		if e = s.putMeta(tx, m); e != nil {
 			return e
 		}
 		return s.appendActivity(tx, now, activityEntry{Kind: "restored"})

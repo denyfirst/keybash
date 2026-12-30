@@ -1117,3 +1117,19 @@ func TestServerAccountKeyReachesTheWorkerAndIsMarkedUsed(t *testing.T) {
 		t.Fatal("the used mark changed the key")
 	}
 }
+
+// Taking somebody off an account they are not on changes nothing, and the
+// record does not say that it did.
+func TestTakingOffWhoIsNotOnIsNotRecorded(t *testing.T) {
+	r := requestFixture(t)
+	taken := func() int { return len(entries(t, r.store, only("account-person-removed"))) }
+	r.list(r.account, "revoke", r.daveID, 204)
+	if taken() != 0 {
+		t.Fatal("somebody who was never on the account was taken off it")
+	}
+	r.list(r.account, "revoke", r.bobID, 204)
+	r.list(r.account, "revoke", r.bobID, 204)
+	if got := taken(); got != 1 {
+		t.Fatalf("taking somebody off once is recorded %d times", got)
+	}
+}

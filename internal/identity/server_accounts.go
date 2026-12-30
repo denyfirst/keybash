@@ -799,6 +799,8 @@ func (s *Store) setAccountPerson(actor, server, id, person string, allowed, need
 			acc.People = slices.Delete(acc.People, at, at+1)
 			dropID(&acc.NeedsApproval, person)
 			acc.setTerm(accessTerm{Person: person}) // their term goes with them
+		default:
+			return errUnchanged // they were not on it, and nothing says they were
 		}
 		return nil
 	}, notes...)

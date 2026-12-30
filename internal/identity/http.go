@@ -32,6 +32,15 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden)
 		return
 	}
+	// A browser says how long a body is. One in pieces instead is read here to
+	// where its pieces end, and by a gate in front perhaps to a length named
+	// beside them; the rest would be the next request, of somebody else. So
+	// none is taken, and nothing after it on that connection.
+	if len(r.TransferEncoding) > 0 {
+		w.Header().Set("Connection", "close")
+		refuse(w, http.StatusLengthRequired)
+		return
+	}
 	leave, ok := l.enter(r)
 	if !ok {
 		refuse(w, http.StatusServiceUnavailable)

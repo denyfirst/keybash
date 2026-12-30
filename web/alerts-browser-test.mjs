@@ -279,6 +279,18 @@ try {
   await page.locator('#mail-cancel').click();
   await page.setViewportSize({ width: 1280, height: 1000 });
 
+  stage = 'what does not read';
+  // Settings that do not read are said to be that, and not to be nothing.
+  await page.route('**/api/alerts', async route => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: { ...await answer.json(), unread: true, failed: true, telegram: null, mail: null, failing: [] } }); });
+  await page.reload(); await page.locator('#alerts-unread').waitFor({ state: 'visible' }); await settled();
+  for (const channel of ['telegram', 'mail']) {
+    assert.equal(await text(`${channel}-pill`), 'Not read');
+    assert.equal(await page.locator(`#${channel}-set`).getAttribute('aria-disabled'), 'true', `${channel} can be set up over what does not read`);
+  }
+  assert(await page.locator('#group-security').isDisabled() && await page.locator('#rail-alerts').isVisible());
+  await shot('alerts-unread');
+  await page.unroute('**/api/alerts');
+
   stage = 'the end';
   assert.deepEqual(errors, []); assert.deepEqual(external, []); assert.deepEqual(leaks, []);
   console.log('alerts page browser checks passed');

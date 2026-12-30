@@ -36,7 +36,10 @@ encrypts the record and wraps its data key separately. AAD binds instance,
 record kind, immutable owner/record IDs and revision, with separate data/wrap
 prefixes. The standard API generates/prefixes the nonce; nil at that API is
 required, not a fixed nonce. An authenticated monotonic seal budget stops
-before 2^31 wrapping operations. The DB stores keyed username indexes and
+before 2^31 wrapping operations: a change every second for 68 years. An
+installation that got there would seal nothing more, so no change and no
+sign-in, and a copy made then does not restore either, since restoring seals:
+its way on is a new installation. The DB stores keyed username indexes and
 encrypted accounts (hash, seed, recovery digests, revision, factor budget)
 and credentials. Bootstrap status/expiry, instance ID, record IDs, counts,
 sizes and access patterns are visible metadata; its state is HMAC protected.
@@ -344,9 +347,10 @@ bypass. The listener is loopback unless `--allow-from` names the networks it
 admits (`LAN-INGRESS.md`). To install Keybash, follow `INSTALL.md` instead.
 `bootstrap-renew` reissues setup before initialization only. Stop the lab before
 `account-add` or `account-recover` (optional `--lost-mfa`, and `--admin` to make
-the account an unblocked administrator). These read exactly two
-LF-delimited stdin lines: username, password, with an optional final LF, total
-2048 bytes. They emit neither password nor account; when the account has no
+the account an unblocked administrator). On a terminal these ask for the
+username and, twice and without showing it, the password. From a pipe they read
+exactly two LF-delimited stdin lines: username, password, with an optional final
+LF, total 2048 bytes. They emit neither password nor account; when the account has no
 factor afterwards they print its one-time setup code (above). Supply stdin through an
 operator-controlled private mechanism, never CLI arguments, environment,
 shell history or a command containing the password. Passwords containing LF

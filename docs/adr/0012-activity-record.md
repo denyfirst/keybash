@@ -63,13 +63,25 @@ Part 1, this change:
   not end says how many bytes had gone out. Opening a folder is not recorded.
 - **The server's console:** an account added or recovered there, a new setup
   code, a restore.
+- **Keybash itself** (since 30 December 2026): each start and each stop. A stop
+  waits up to four seconds for the ends of the open sessions and says how many
+  are missing; a start that follows no stop says that Keybash was cut off, so
+  sessions that were open then have no end here.
 - **The record itself:** when old entries leave it (how many, up to when), and
   when one person's entries have filled the room one person has.
 
 Part 2, the change after it: **command lines** typed in a terminal, below.
 
-Never recorded: passwords, keys, codes, file contents, terminal output,
-keystrokes, the clipboard, names typed that are not an account.
+Never recorded: the passwords, keys and codes Keybash is given, file contents,
+terminal output, keystrokes, the clipboard, names typed that are not an
+account.
+
+One thing can bring a secret in: a command line is recorded as the screen shows
+it. A password that is part of a command, or a key pasted into `cat > file`, is
+such a line. Leaving out what looks like a secret was considered and refused: a
+rule that drops lines is a way to hide commands, and whoever knows it writes
+every command so. The guide and the title of the terminal's REC light say it
+instead, and name Files as the way for a key file.
 
 ### Who reads it
 
@@ -313,7 +325,10 @@ Following `ENGINEERING.md`, with sabotage both ways:
 - a clock a year ahead for a second, a day and from a start on, small steps of
   it, and many restarts, none of which empties the record;
 - refused sign-ins grouped, unknown names never written;
-- the limits: block size, count, age, and the entry that says what left;
+- the limits: block size, count, age, and the entry that says what left, also
+  when the oldest block does not read;
+- a start, a stop and a start after neither, in that order, and a stop that
+  waits for the ends of open sessions but not for ever;
 - one person doing as much as they can, and strangers from many addresses,
   pushing out nothing that others did; a full room said, counted or refused,
   and keeping nobody from their next sign-in or from blocking someone;

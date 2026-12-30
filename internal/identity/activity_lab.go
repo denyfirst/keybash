@@ -183,6 +183,11 @@ type sessionRecord struct {
 // opens. A session whose entry cannot be written does not start.
 func (l *Lab) sessionStarted(lease *remoteLease, session string) (sessionRecord, bool) {
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return sessionRecord{}, false // the gateway stops: nobody would write its end
+	}
+	l.recorded++
 	source := ""
 	if s := l.sessions[lease.session]; s != nil {
 		source = s.source
@@ -195,12 +200,23 @@ func (l *Lab) sessionStarted(lease *remoteLease, session string) (sessionRecord,
 		e.Detail["mode"] = string(lease.files)
 	}
 	if l.store == nil || l.store.record(now, e) != nil {
+		l.sessionOver()
 		return sessionRecord{}, false
 	}
 	l.mu.Lock()
 	l.listSessionLocked(lease, session, source, now)
 	l.mu.Unlock()
 	return sessionRecord{entry: e, at: now}, true
+}
+
+// sessionOver counts a session out: its end is recorded, or its start was not.
+func (l *Lab) sessionOver() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.recorded--; l.recorded == 0 && l.ended != nil {
+		close(l.ended)
+		l.ended = nil
+	}
 }
 
 // sessionEnded records how long a session lasted and why it ended: why when
@@ -210,6 +226,7 @@ func (l *Lab) sessionEnded(ctx context.Context, started sessionRecord, why strin
 	if l.store == nil || started.entry.Kind == "" {
 		return
 	}
+	defer l.sessionOver()
 	if why == "" {
 		var cause terminalweb.Reason
 		why = "closed"

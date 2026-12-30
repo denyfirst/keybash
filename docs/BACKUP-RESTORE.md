@@ -87,7 +87,7 @@ be copied to another disk or site. Never keep it with the recovery code.
 **Check your backups.** Making them is not enough. From time to time, open one
 in a spare folder, on any Linux machine with the `keybash` program: this
 starts nothing, and changes nothing where Keybash runs. The second command
-waits for the recovery code (it is shown as you type it; press Enter after it).
+asks for the recovery code; it is not shown as you type it.
 
 ```sh
 mkdir -m 700 check-data check-keys
@@ -203,7 +203,7 @@ database's exclusive lock, so the service is stopped while `backup` or
 |---|---|
 | `keybash backup --data D --key-file K --out FILE` | writes a sealed backup to a new 0600 file; refuses an existing file and the key's own directory |
 | `keybash key-export --data D --key-file K` | prints the instance key's recovery code, only after that key has opened the store |
-| `keybash key-import --data D --key-file K` | reads a recovery code on stdin and writes a new 0600 key file; never replaces one |
+| `keybash key-import --data D --key-file K` | asks for a recovery code, or reads it on stdin, and writes a new 0600 key file; never replaces one |
 | `keybash restore --data D --key-file K --in FILE` | restores into a private data directory that has no database, and prints one setup code per account |
 
 `install.sh --restore` uses the last two, as root in a folder in `/run`, which
@@ -300,6 +300,11 @@ entry from their authenticator app and enroll anew.
   value. Rotate what
   changed for a reason, and use `account-recover` for a user whose password
   changed after the backup.
+- What was taken from people since comes back too: somebody blocked or deleted
+  is there again, a lowered role is the old one, and access whose time was cut
+  short has its old end. Nobody signs in before you give them their setup code,
+  so look at People, Servers and Requests first, and block who should not be
+  back.
 - A copy made before a removal still holds what was removed, sealed (ADR
   0035). When a key or password must be worth nothing at once, take the key's
   line off the server, or change the password there; deleting the older copies
@@ -317,6 +322,10 @@ entry from their authenticator app and enroll anew.
   Those copies stay on the server, and are lost with its disk, unless one is
   downloaded or another disk is mounted at the folder: nothing copies them off
   the server by itself yet. Copying a live `custody.db` is still not a backup.
+- The folder of the copies needs a disk that knows hard links, as every usual
+  Linux file system does (ext4, XFS, Btrfs, ZFS): a copy gets its name by one,
+  in one step and never in another's place. On exFAT, FAT and some network
+  shares every copy fails, and the page says that it could not be written.
 - The web pages cannot restore, since a restore replaces the installation they
   run in: it is the installer's, on the server's command line.
 - While `install.sh --restore` opens a copy it needs about three times the

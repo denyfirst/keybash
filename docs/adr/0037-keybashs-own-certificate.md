@@ -114,7 +114,11 @@ which way, and that one did not stay.
   browsers take could do that without giving it to Keybash.
 - An administrator whose own browser knows an authority that other devices do
   not can still put a certificate in place that those refuse. The page says to
-  look from another device. Root undoes it by copying the right files, or with
+  look from another device. The same can come from a certificate given without
+  the ones between it and its authority: a browser that met them elsewhere
+  takes it, and another does not. So the card says it when Keybash has only the
+  certificate itself. It is no refusal, since an authority may sign directly.
+  Root undoes it by copying the right files, or with
   `touch` when they are there already: they are newer, and are taken within
   two minutes.
 - Only the sign-in that gave the certificate can keep it, and only over a

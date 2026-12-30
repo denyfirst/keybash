@@ -294,7 +294,8 @@ func (l *Lab) requestsHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 
 // requestStatus is the answer to a change to a request: 404 for none, or
 // none of the viewer's; 409 when it waits already or no longer applies; 422
-// when nobody else could approve it; 429 past a limit; 403 otherwise.
+// when nobody else could approve it, or the server's clock stands before the
+// request that is to be approved; 429 past a limit; 403 otherwise.
 func requestStatus(e error) int {
 	switch e {
 	case nil:
@@ -303,7 +304,7 @@ func requestStatus(e error) int {
 		return 404
 	case errDuplicate, errStale:
 		return 409
-	case errNobodyElse:
+	case errNobodyElse, errClockBack:
 		return 422
 	case errLimited:
 		return 429

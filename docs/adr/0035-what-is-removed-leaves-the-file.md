@@ -81,6 +81,12 @@ after with a small database, and no difference to see with one of 40 MB. A
 write beside a running backup takes as long as any other, unless bbolt has to
 grow its map of the file: that waits for every open read, as it did before.
 
+Each write reads every free page again, since only that proves the page empty.
+The file never shrinks, so after much has left at once a write costs more:
+measured on the test server, 1 ms with none free, 4 ms with 16 MB and 17 ms with
+64 MB. Remembering which pages were empty would save that and rest on how bbolt
+uses them inside; a wrong memory would leave a removed key in the file.
+
 ## Evidence
 
 - Accounts, passwords, tokens and people removed or replaced through the web

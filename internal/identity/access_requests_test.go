@@ -1343,3 +1343,68 @@ func TestRequestsShowOnlyWhatIsOpen(t *testing.T) {
 		t.Fatalf("Activity keeps %d answers and ends: %+v", len(got), got)
 	}
 }
+
+// The server's clock is set back behind the moment a request was asked or
+// approved: it is still withdrawn, denied and ended, and an approval says that
+// the clock is wrong instead of that the request is gone.
+func TestAClockSetBackKeepsNoRequestOpen(t *testing.T) {
+	r := requestFixture(t)
+	ask := func(why string) string {
+		askFor(r.bob, r.account, 3600, why, 204)
+		return waitingID(t, r.bob, r.account)
+	}
+	note := func(kind string) activityEntry { return activityEntry{Time: r.now.Unix(), Kind: kind} }
+	settled := func(id, state string) {
+		t.Helper()
+		if q := storedRequest(t, r.store, id); q.State != state || q.Answered < q.Asked || q.Ended != 0 && q.Ended < q.Answered {
+			t.Fatalf("it is %+v, want %s", q, state)
+		}
+		r.advance(time.Second)
+	}
+	before := r.now.Add(-time.Hour)
+
+	id := ask("Deploy release 4.2")
+	if e := r.store.answerRequest(r.carolID, id, true, "", before, note("request-approved")); e != errClockBack {
+		t.Fatalf("approved an hour before it was asked: %v", e)
+	}
+	if q := storedRequest(t, r.store, id); q.State != requestWaiting || q.By != "" || len(entries(t, r.store, kinds("request-approved"))) != 0 {
+		t.Fatalf("the refused approval left %+v", q)
+	}
+	if e := r.store.answerRequest(r.carolID, id, false, "Not this week", before, note("request-denied")); e != nil {
+		t.Fatal(e)
+	}
+	settled(id, requestDenied)
+
+	id = ask("Deploy release 4.2, again")
+	if e := r.store.withdrawRequest(r.bobID, id, before, note("request-withdrawn")); e != nil {
+		t.Fatal(e)
+	}
+	settled(id, requestWithdrawn)
+
+	id = ask("Deploy release 4.2, third")
+	r.carol.expect("POST", "/api/requests/"+id+"/approve", "{}", 204)
+	if e := r.store.endRequest(r.carolID, id, before, note("request-ended")); e != nil {
+		t.Fatal(e)
+	}
+	settled(id, requestEnded)
+	r.l.mu.Lock()
+	reloaded := r.l.reloadServersLocked()
+	r.l.mu.Unlock()
+	if reloaded != nil {
+		t.Fatal(reloaded)
+	}
+	if term, _ := termOf(t, r.adminLab, r.account, r.bobID); term.Open != 0 {
+		t.Fatal("the access an approver ended goes on")
+	}
+
+	// The person who asks may lose the account while the clock is wrong.
+	id = ask("Deploy release 4.2, fourth")
+	r.list(r.account, "revoke", r.bobID, 204)
+	if e := r.store.lapseRequest(id, before); e != nil {
+		t.Fatal(e)
+	}
+	settled(id, requestExpired)
+	if requestStatus(errClockBack) != 422 {
+		t.Fatalf("the page is told %d", requestStatus(errClockBack))
+	}
+}

@@ -15,13 +15,17 @@ import (
 const Socket = "/run/keybash-alerts/send.sock"
 
 const (
-	// deliverTimeout bounds one send inside the sender; systemd stops it
-	// after 30 seconds whatever it is doing.
+	// deliverTimeout bounds one send inside the sender, up to the end of the
+	// message; systemd stops it after 100 seconds whatever it is doing.
 	deliverTimeout = 25 * time.Second
+	// answerTimeout is how long the sender then waits for a mail server to say
+	// that it took the message. Some look at it for a while first, and one
+	// given up on too soon delivers it all the same, and gets it again.
+	answerTimeout = 60 * time.Second
 	// readTimeout bounds how long the sender waits for the request.
 	readTimeout = 5 * time.Second
 	// sendTimeout bounds a whole send from the gateway's side.
-	sendTimeout = 40 * time.Second
+	sendTimeout = 110 * time.Second
 )
 
 // ErrUnavailable: the sender is not installed, refused the gateway, or
@@ -89,10 +93,10 @@ func serve(ctx context.Context, l net.Listener, s *sender) error {
 	req, err := ReadRequest(conn)
 	status := Invalid
 	if err == nil {
-		if err := conn.SetDeadline(time.Now().Add(deliverTimeout + 2*time.Second)); err != nil {
+		if err := conn.SetDeadline(time.Now().Add(deliverTimeout + answerTimeout + 2*time.Second)); err != nil {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(ctx, deliverTimeout)
+		ctx, cancel := context.WithTimeout(ctx, deliverTimeout+answerTimeout)
 		defer cancel()
 		status = s.deliver(ctx, req)
 	}
@@ -109,6 +113,8 @@ type sender struct {
 	dial func(ctx context.Context, host string, port int) (net.Conn, error)
 	// roots verifies certificates; nil is the system's.
 	roots *x509.CertPool
+	// within bounds a mail up to its last byte; zero is deliverTimeout.
+	within time.Duration
 }
 
 func (s *sender) deliver(ctx context.Context, r Request) Status {

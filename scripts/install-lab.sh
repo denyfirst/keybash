@@ -477,7 +477,14 @@ worker_a="$(sum_of "${stage}/bin/keybash-ssh-worker")"
 worker_b="$(sum_of "${stage_b}/bin/keybash-ssh-worker")"
 test "${worker_a}" != "${worker_b}"
 snapshot() {
-  sudo -n sha256sum /usr/local/libexec/keybash/* /etc/sysusers.d/keybash.conf /var/lib/keybash/custody.db
+  installed
+  sudo -n sha256sum /var/lib/keybash/custody.db
+}
+# All of it but the database, which says of every stop and every start of
+# Keybash that it was. What an upgrade that failed did to the database is told
+# by whether the account of before signs in again.
+installed() {
+  sudo -n sha256sum /usr/local/libexec/keybash/* /etc/sysusers.d/keybash.conf
   sudo -n find /etc/needrestart/conf.d -name 'keybash*' -exec sha256sum {} + | sort
   # Every Keybash unit file, and which are enabled.
   sudo -n find /etc/systemd/system -maxdepth 1 -name 'keybash*' -type f -exec sha256sum {} + | sort
@@ -680,24 +687,50 @@ echo 'Upgrades keep and replace the aggregate limits, and refuse limits that are
 stage_c="${work}/stage-c"
 cp -R "${stage_b}" "${stage_c}"
 mv "${stage_c}/bin/keybash" "${stage_c}/bin/keybash-real"
-# Told to, it leaves in its own folder what a gateway somebody has taken over
-# could: names that lead to a file of root's.
-cat > "${stage_c}/bin/keybash" <<END
-#!/bin/sh
-case "\$1" in check-* | version) exec ${stage_c}/bin/keybash-real "\$@" ;; esac
-cd /var/lib/keybash && test -e plant && rm -f custody.db custody.db.back &&
-  ln -s "${work}/victim" custody.db && ln -s "${work}/victim" custody.db.back && rm -f plant
-exit 1
+# Told to, once, it spoils the database, as a new version may that writes what
+# the old one cannot read; or it leaves in its own folder what a gateway
+# somebody has taken over could: names that lead to a file of root's. A
+# program, not a script: what the gateway runs as may start no other.
+cat > "${work}/stage-c.go" <<END
+package main
+
+import (
+	"os"
+	"strings"
+	"syscall"
+)
+
+func main() {
+	if len(os.Args) > 1 && (strings.HasPrefix(os.Args[1], "check-") || os.Args[1] == "version") {
+		_ = syscall.Exec("${stage_c}/bin/keybash-real", os.Args, os.Environ())
+		os.Exit(1)
+	}
+	if os.Chdir("/var/lib/keybash") != nil {
+		os.Exit(1)
+	}
+	if os.Remove("spoil") == nil {
+		_ = os.WriteFile("custody.db", []byte("spoilt"), 0o600)
+	}
+	if _, err := os.Lstat("plant"); err == nil {
+		_, _ = os.Remove("custody.db"), os.Remove("custody.db.back")
+		if os.Symlink("${work}/victim", "custody.db") == nil && os.Symlink("${work}/victim", "custody.db.back") == nil {
+			_ = os.Remove("plant")
+		}
+	}
+	os.Exit(1)
+}
 END
-chmod 755 "${stage_c}/bin/keybash"
+CGO_ENABLED=0 go build -o "${stage_c}/bin/keybash" "${work}/stage-c.go"
 broken_upgrade() {
   next_upgrade
-  before="$(snapshot)"
+  before="$(installed)"
   if sudo -n sh "$1" --stage="${stage_c}" >"${work}/upgrade.out" 2>"${work}/upgrade.err"; then return 1; fi
   grep -q '^upgrade failed: ' "${work}/upgrade.err" && grep -q '^The previous version is back and running' "${work}/upgrade.err" &&
-    test "$(snapshot)" = "${before}" && serves && signs_in
+    test "$(installed)" = "${before}" && serves && signs_in
 }
+sudo -n touch /var/lib/keybash/spoil
 broken_upgrade scripts/upgrade.sh || { echo 'a failed upgrade did not put the previous version back' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
+sudo -n test ! -e /var/lib/keybash/spoil || { echo 'the lab gateway spoilt no database' >&2; exit 1; }
 echo 'A failed upgrade put the previous programs, units and database back and started them'
 printf '%s\n' untouched > "${work}/victim"
 sudo -n touch /var/lib/keybash/plant
@@ -712,7 +745,7 @@ echo 'Going back, root follows no name the gateway left in its folder'
 # serves: here Bubblewrap changed since the last one.
 sessionless_upgrade() {
   next_upgrade
-  before="$(snapshot)"
+  before="$(installed)"
   break_bubblewrap
   if sudo -n sh "$1" --stage="${stage_b}" >"${work}/upgrade.out" 2>"${work}/upgrade.err"; then
     mend_bubblewrap
@@ -720,7 +753,7 @@ sessionless_upgrade() {
   fi
   mend_bubblewrap
   grep -q '^upgrade failed: no session can start with the new version (keybash check-sessions)\. .* did not start: its sandbox said "bwrap: lab: no sandbox here"$' "${work}/upgrade.err" &&
-    grep -q '^The previous version is back and running' "${work}/upgrade.err" && test "$(snapshot)" = "${before}" && serves && signs_in
+    grep -q '^The previous version is back and running' "${work}/upgrade.err" && test "$(installed)" = "${before}" && serves && signs_in
 }
 sessionless_upgrade scripts/upgrade.sh || { echo 'an upgrade after which no session starts was not put back for that' >&2; cat "${work}/upgrade.err" >&2; exit 1; }
 echo 'An upgrade after which no session can start put the previous version back and said why'
@@ -756,13 +789,13 @@ echo 'An upgrade goes on when its terminal closes, and the journal says how it e
 
 # Told to end while Keybash is stopped, it starts the previous version again.
 next_upgrade
-before="$(snapshot)"
+before="$(installed)"
 sudo -n sh scripts/upgrade.sh --stage="${stage_b}" >"${work}/upgrade.out" 2>"${work}/upgrade.err" &
 upgrading=$!
 wait_for gateway_down
 sudo -n systemctl stop keybash-upgrade.service
 if wait "${upgrading}" || ! grep -q '^The previous version is back and running' "${work}/upgrade.err" ||
-  test "$(snapshot)" != "${before}" || ! serves || ! signs_in; then
+  test "$(installed)" != "${before}" || ! serves || ! signs_in; then
   echo 'an upgrade told to end did not put the previous version back' >&2
   cat "${work}/upgrade.err" >&2
   exit 1
@@ -876,6 +909,17 @@ mutate_upgrader '  unswap || return 1' '  true'
 if broken_upgrade "${work}/upgrader.sh" >/dev/null 2>&1; then escaped_upgrade skip-restore; fi
 upgrade_ok scripts/upgrade.sh "${stage}"
 pinned "${worker_a}"
+# Restoring direction: without its database too, the old version does not run.
+# The line the upgrade names for that puts it back by hand.
+fresh_upgrader
+mutate_upgrader 'then database_back || phase=database; fi' 'then true; fi'
+sudo -n touch /var/lib/keybash/spoil
+if broken_upgrade "${work}/upgrader.sh" >/dev/null 2>&1; then escaped_upgrade skip-database; fi
+newest="$(sudo -n find /var/backups/keybash -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
+sudo -n install -o keybash-gateway -g keybash-gateway -m 0600 "${newest}/custody.db" /var/lib/keybash/custody.db
+upgrade_ok scripts/upgrade.sh "${stage}"
+serves
+signs_in
 # Cut off between two renames, as by a machine that goes down, it leaves a host
 # without Keybash. The next upgrade takes back what is half done, and upgrades.
 fresh_upgrader

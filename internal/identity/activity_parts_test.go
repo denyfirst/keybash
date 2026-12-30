@@ -774,6 +774,23 @@ func TestAnOldestBlockThatDoesNotRead(t *testing.T) {
 	if n := blocksOf(t, s, recordWork); n != had-1 {
 		t.Fatalf("%d blocks are left where %d may be", n, had-1)
 	}
+	// Nobody can count its entries, and the chain is whole again once the one
+	// after it has left too: the record says that it was there.
+	left := entries(t, s, only("record-trimmed"))
+	for _, e := range left {
+		n, _ := strconv.Atoi(e.Detail["count"])
+		if n == 0 != (e.Detail["until"] == "") {
+			t.Errorf("it says until when for %d entries: %+v", n, e)
+		}
+	}
+	if len(left) != 1 || left[0].Detail["unread"] != "1" || left[0].Detail["of"] != "work" {
+		t.Fatalf("recorded %+v", left)
+	}
+	lowerBlocks(t, recordWork, 2)
+	write(1)
+	if left = entries(t, s, only("record-trimmed")); len(left) != 2 || left[0].Detail["unread"] != "" || left[0].Detail["count"] == "0" {
+		t.Fatalf("recorded %+v", left)
+	}
 }
 
 // There may be no more blocks in a copy than the parts hold together, and one

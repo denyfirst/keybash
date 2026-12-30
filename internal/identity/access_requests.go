@@ -60,6 +60,10 @@ const (
 // it gave ended already.
 var errStale = errors.New("the request no longer applies")
 
+// errClockBack: the server's clock stands before the request was made, so an
+// approval cannot say until when it lasts.
+var errClockBack = errors.New("the clock stands before the request")
+
 // accessRequest is one person's request for one account, for a time.
 type accessRequest struct {
 	ID      string `json:"id"`
@@ -416,6 +420,11 @@ func (s *Store) changeRequest(id string, change func(tx *bolt.Tx, q *accessReque
 	})
 }
 
+// notBefore is now, or at when the server's clock was set back behind it: a
+// request is answered after it was asked and ended after it was answered,
+// whatever the clock says.
+func notBefore(at int64, now time.Time) int64 { return max(at, now.Unix()) }
+
 // withdrawRequest is its asker taking back a request that still waits.
 func (s *Store) withdrawRequest(person, id string, now time.Time, notes ...activityEntry) error {
 	return s.changeRequest(id, func(_ *bolt.Tx, q *accessRequest, _ *serverAccount, _ bool) (bool, error) {
@@ -425,7 +434,7 @@ func (s *Store) withdrawRequest(person, id string, now time.Time, notes ...activ
 		if !q.open(now) {
 			return false, errStale
 		}
-		q.State, q.By, q.Answered = requestWithdrawn, person, now.Unix()
+		q.State, q.By, q.Answered = requestWithdrawn, person, notBefore(q.Asked, now)
 		return false, nil
 	}, notes...)
 }
@@ -448,10 +457,15 @@ func (s *Store) answerRequest(actor, id string, approve bool, note string, now t
 		if q.Person == actor || !s.mayAnswer(tx, actor, *a) {
 			return false, errRefused
 		}
-		q.By, q.Answered = actor, now.Unix()
+		q.By, q.Answered = actor, notBefore(q.Asked, now)
 		if !approve {
 			q.State, q.Note = requestDenied, note
 			return false, nil
+		}
+		// How long the access would last depends on the clock, so with one
+		// that stands before the request nothing is opened.
+		if now.Unix() < q.Asked {
+			return false, errClockBack
 		}
 		if !s.mayStillAsk(tx, *a, q.Person, now) {
 			return false, errStale
@@ -479,7 +493,7 @@ func (s *Store) lapseRequest(id string, now time.Time) error {
 		if !q.open(now) || found && s.mayStillAsk(tx, *a, q.Person, now) {
 			return false, errUnchanged
 		}
-		q.State, q.Answered = requestExpired, now.Unix()
+		q.State, q.Answered = requestExpired, notBefore(q.Asked, now)
 		return false, nil
 	}, note)
 }
@@ -502,7 +516,7 @@ func (s *Store) endRequest(actor, id string, now time.Time, notes ...activityEnt
 		t := a.term(q.Person)
 		t.Open = 0
 		a.setTerm(t)
-		q.State, q.EndedBy, q.Ended = requestEnded, actor, now.Unix()
+		q.State, q.EndedBy, q.Ended = requestEnded, actor, notBefore(q.Answered, now)
 		return true, nil
 	}, notes...)
 }
@@ -531,7 +545,7 @@ func (s *Store) sweepRequests(now time.Time) (time.Time, error) {
 				if e != nil {
 					return e
 				}
-				q.State, q.Answered = requestExpired, now.Unix()
+				q.State, q.Answered = requestExpired, notBefore(q.Asked, now)
 				if e := s.putRequest(tx, q, revision); e != nil {
 					return e
 				}

@@ -167,7 +167,7 @@ func TestANewCertificateIsTakenWhileKeybashRuns(t *testing.T) {
 	f.alice.session("ready")
 	var v webCertificateView
 	if json.Unmarshal(f.alice.expect("GET", "/api/certificate", "", 200).Body.Bytes(), &v) != nil || !v.Available || v.State != "current" || v.Refused != "" ||
-		v.Host != "127.0.0.1" || v.Issuer != "Example CA" || v.Self || v.Until-v.Now != int64((200*aDay).Seconds()) || !strings.HasPrefix(v.Print, "SHA256:") {
+		v.Host != "127.0.0.1" || v.Issuer != "Example CA" || v.Self || !v.Alone || v.Until-v.Now != int64((200*aDay).Seconds()) || !strings.HasPrefix(v.Print, "SHA256:") {
 		t.Fatalf("the page is told %+v", v)
 	}
 }

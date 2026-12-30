@@ -50,6 +50,7 @@ try {
   await page.locator('#certificate-notice a').click(); await page.locator('#install-certificate').waitFor({ state: 'visible' }); await settled();
   assert(!(await shown('certificate-notice')), 'the notice stayed above the card it leads to');
   assert.deepEqual([await text('certificate-pill'), await text('certificate-from'), await text('certificate-until'), await text('certificate-issuer')], ['Ended', day(-90), day(-2), 'Example CA']);
+  assert.match(await text('certificate-alone'), /^Keybash was given only the certificate itself\./); assert(await shown('certificate-alone'), 'nobody is told that the one above was not given');
   assert.match(await text('certificate-print'), /^SHA256:[0-9a-f]{64}$/);
   assert(await along() > 0.9 && !(await shown('certificate-refused')), 'an ended certificate is not drawn at its end');
   await shot('certificate-ended');
@@ -78,9 +79,10 @@ try {
   await shot('certificate-valid');
 
   stage = 'not valid yet, and signed by itself';
-  await page.route('**/api/certificate', async route => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: { ...await answer.json(), state: 'not-yet', notice: 'not-yet', from: config.Unix + 5 * 86400, self: true } }); });
+  await page.route('**/api/certificate', async route => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: { ...await answer.json(), state: 'not-yet', notice: 'not-yet', from: config.Unix + 5 * 86400, self: true, alone: false } }); });
   await installation();
   assert.deepEqual([await text('certificate-pill'), await text('certificate-issuer')], ['Not valid yet', 'Itself: each device has to be told to trust it.']);
+  assert(!(await shown('certificate-alone')), 'a certificate nobody else signed is told as alone');
   assert(await along() < 0.1 && await shown('rail-certificate'));
   await page.unroute('**/api/certificate');
 

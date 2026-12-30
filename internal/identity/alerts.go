@@ -36,6 +36,7 @@ type alertState struct {
 	// send hands one request to the sender; nil when this copy has none.
 	send     func(context.Context, alerts.Request) (alerts.Status, error)
 	settings alertSettings // as saved; never a secret
+	unread   bool          // the saved ones do not read, so none is sent
 	testing  bool
 	tests    []time.Time     // when the last tests started, oldest first, at most alertTestsADay
 	sends    []alertSend     // newest first, at most alertSendsKept
@@ -69,7 +70,8 @@ func SendAlerts(socket string) Option {
 // nothing.
 func (l *Lab) startAlertsLocked() {
 	if l.store != nil {
-		l.alert.settings = l.store.alertSettingsNow()
+		settings, e := l.store.alertSettingsNow()
+		l.alert.settings, l.alert.unread = settings, e != nil
 	}
 }
 
@@ -118,9 +120,13 @@ func (s alertSettings) setUp(channel string) bool {
 	return channel == "telegram" && s.Telegram != nil || channel == "mail" && s.Mail != nil
 }
 
-// alertsFailedLocked reports whether a channel set up failed its last send:
-// the dot on Alerts in the menu, until a send on it is delivered.
+// alertsFailedLocked reports whether a channel set up failed its last send, or
+// which ones are set up does not read: the dot on Alerts in the menu, until a
+// send is delivered.
 func (l *Lab) alertsFailedLocked() bool {
+	if l.alert.unread {
+		return true
+	}
 	for channel, failed := range l.alert.failing {
 		if failed && l.alert.settings.setUp(channel) {
 			return true
@@ -133,6 +139,7 @@ func (l *Lab) alertsFailedLocked() bool {
 // secret saved; the secret itself is never told.
 type alertsView struct {
 	Available bool             `json:"available"` // this installation has the sender
+	Unread    bool             `json:"unread"`    // what is saved does not read, so nothing is sent
 	Telegram  *telegramChannel `json:"telegram"`  // null when not set up
 	Mail      *mailChannel     `json:"mail"`      // null when not set up
 	Groups    map[string]bool  `json:"groups"`
@@ -146,7 +153,7 @@ type alertsView struct {
 }
 
 func (l *Lab) alertsViewLocked() alertsView {
-	v := alertsView{Available: l.alert.send != nil, Groups: map[string]bool{}, Sends: slices.Clone(l.alert.sends), Testing: l.alert.testing, Failed: l.alertsFailedLocked(), Failing: []string{}}
+	v := alertsView{Available: l.alert.send != nil, Unread: l.alert.unread, Groups: map[string]bool{}, Sends: slices.Clone(l.alert.sends), Testing: l.alert.testing, Failed: l.alertsFailedLocked(), Failing: []string{}}
 	for _, channel := range []string{"telegram", "mail"} {
 		if l.alert.failing[channel] && l.alert.settings.setUp(channel) {
 			v.Failing = append(v.Failing, channel)

@@ -9,6 +9,61 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
+// The mode, the update check, the copies and the folders are sealed under one
+// name: each read in another's place is refused, also as it is when nothing was
+// chosen yet.
+func TestNoSettingReadsInAnothersPlace(t *testing.T) {
+	s, _, _ := bootstrapped(t)
+	kinds := []struct {
+		name   string
+		key    []byte
+		values []any
+		read   func(tx *bolt.Tx) error
+	}{
+		{"mode", modeKey, []any{modeRecord{}, modeRecord{Mode: modeTeam}, modeRecord{Mode: modePersonal}}, func(tx *bolt.Tx) error { _, _, e := s.mode(tx); return e }},
+		{"updates", updatesKey, []any{updateSettings{}, updateSettings{Daily: true}}, func(tx *bolt.Tx) error { _, _, e := s.updateSettings(tx); return e }},
+		{"copies", backupsKey, []any{backupSettings{}, defaultBackups}, func(tx *bolt.Tx) error { _, _, e := s.backupSettings(tx); return e }},
+		{"folders", foldersKey, []any{folderList{}, folderList{Folders: []serverFolder{{ID: strings.Repeat("a", 32), Name: "Here", SetBy: strings.Repeat("b", 32), Set: 1}}}}, func(tx *bolt.Tx) error { _, _, e := s.folders(tx); return e }},
+	}
+	for _, from := range kinds {
+		own := 0
+		for _, value := range from.values {
+			plain, e := json.Marshal(value)
+			if e != nil {
+				t.Fatal(e)
+			}
+			for _, at := range kinds {
+				if s.update(func(tx *bolt.Tx) error {
+					b, e := tx.CreateBucketIfNotExists(installationBucket)
+					if e != nil {
+						return e
+					}
+					sealed, e := s.seal(tx, "installation", s.instance, s.instance, 1, plain)
+					if e != nil {
+						return e
+					}
+					return b.Put(at.key, sealed)
+				}) != nil {
+					t.Fatal("fixture write failed")
+				}
+				reads := s.view(at.read) == nil
+				if reads && at.name != from.name {
+					t.Errorf("%s of %s reads as %s", plain, from.name, at.name)
+				}
+				if reads && at.name == from.name {
+					own++
+				}
+				if s.update(func(tx *bolt.Tx) error { return tx.Bucket(installationBucket).Delete(at.key) }) != nil {
+					t.Fatal("fixture write failed")
+				}
+			}
+		}
+		if own == 0 {
+			t.Errorf("nothing of %s reads in its own place", from.name)
+		}
+	}
+}
+
 // What is sealed opens as what it is and nowhere else: as another kind, under
 // another owner or name, in another Keybash with the same key, or with another
 // revision, it does not. Whoever can write the file could otherwise put one

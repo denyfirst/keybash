@@ -85,6 +85,7 @@ type State struct {
 	Host      string // the name or address people open, which it covers
 	Issuer    string // who signed it, by its name; "" when it gives none
 	Self      bool   // it is signed by nobody but itself
+	Alone     bool   // another signed it, and no certificate but its own is shown
 	NotBefore time.Time
 	NotAfter  time.Time
 	Print     string // SHA256:hex of the certificate
@@ -308,7 +309,8 @@ type shown struct {
 
 func show(h held, host string) *shown {
 	digest := sha256.Sum256(h.leaf.Raw)
-	return &shown{pair: h.pair, state: State{Host: host, Issuer: issuer(h.leaf), Self: h.leaf.CheckSignatureFrom(h.leaf) == nil || string(h.leaf.RawIssuer) == string(h.leaf.RawSubject),
+	self := h.leaf.CheckSignatureFrom(h.leaf) == nil || string(h.leaf.RawIssuer) == string(h.leaf.RawSubject)
+	return &shown{pair: h.pair, state: State{Host: host, Issuer: issuer(h.leaf), Self: self, Alone: !self && h.pair != nil && len(h.pair.Certificate) == 1,
 		NotBefore: h.leaf.NotBefore, NotAfter: h.leaf.NotAfter, Print: "SHA256:" + hex.EncodeToString(digest[:])}}
 }
 

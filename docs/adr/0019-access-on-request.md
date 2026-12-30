@@ -103,6 +103,10 @@ days, and 4 hours unless set.
   per person; twenty sent per person in an hour.
 - A request nobody answers expires after 24 hours (`request-expired`, with
   no actor).
+- **When the server's clock was set back** behind the moment of a request
+  (30 December 2026), it can still be withdrawn, denied, ended and closed;
+  its entry then carries the request's own time. Only an approval is refused,
+  in words of its own: its end would be counted from a time that is wrong.
 - **Your servers follows by itself** (ADR 0016): within 30 seconds an
   approval brings **Connect** with its end, and a denial brings its reason.
 

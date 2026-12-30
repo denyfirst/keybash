@@ -129,6 +129,7 @@ type webCertificateView struct {
 	Host      string `json:"host"`   // what people open, which it covers
 	Issuer    string `json:"issuer"` // who signed it; "" when it does not say
 	Self      bool   `json:"self"`   // signed by nobody but itself
+	Alone     bool   `json:"alone"`  // another signed it, and only its own is shown
 	From      int64  `json:"from"`   // unix seconds
 	Until     int64  `json:"until"`
 	Now       int64  `json:"now"` // by the server's clock, which the state goes by
@@ -149,7 +150,7 @@ func (l *Lab) webCertificateLocked() webCertificateView {
 		return webCertificateView{}
 	}
 	s, refused := l.certificate.keeper.State()
-	v := webCertificateView{Available: true, Host: s.Host, Issuer: s.Issuer, Self: s.Self, From: s.NotBefore.Unix(), Until: s.NotAfter.Unix(), Now: l.now().Unix(), Print: s.Print, State: "current", Refused: string(refused), Page: s.Page, Request: l.certificate.request}
+	v := webCertificateView{Available: true, Host: s.Host, Issuer: s.Issuer, Self: s.Self, Alone: s.Alone, From: s.NotBefore.Unix(), Until: s.NotAfter.Unix(), Now: l.now().Unix(), Print: s.Print, State: "current", Refused: string(refused), Page: s.Page, Request: l.certificate.request}
 	if l.certificate.trial != nil {
 		v.Trying = l.certificate.trial.until.Unix()
 	}
