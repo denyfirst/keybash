@@ -582,6 +582,8 @@ How command lines are recorded:
   the line (the prompt and what was typed) before the Enter reaches the server.
 - What the screen hides is never recorded: a password typed at a prompt
   leaves only the prompt.
+- Enter with nothing typed records nothing, unless a line stands there that the
+  Enter before it fetched, as at the end of a search in the shell's history.
 - Lines pasted together are recorded together when the shell holds them until
   Enter, as bash does; otherwise one by one.
 - An entry says so when a line is **perhaps not whole** (the server's answer

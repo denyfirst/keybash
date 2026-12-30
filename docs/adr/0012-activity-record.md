@@ -264,6 +264,11 @@ be made from what the server answers. A key may run many lines, but a server
 cannot fill the record with lines nobody typed: past 32 with no key between
 them, no more are taken for the person's.
 
+Another program may ask for such pastes once and never take that back; its next
+line begins where its next prompt stands. And a shell that asks for none (dash,
+BusyBox, bash before 5.1) never says when it takes a line. There a line given up
+with ^C, ^Z or ^\ is over once what is asked next stands below it.
+
 **An entry says what it does not know.** *Perhaps not whole*: the wait ended
 before the screen showed what was typed, or other output stood in the middle of
 the line. *Lines not on the screen*: a paste taller than the screen, which the
@@ -276,7 +281,13 @@ What follows from reading the screen:
 - **Full-screen programs** (the alternate screen: editors, pagers, top) are
   not read, because their lines may be a file's contents. The record says how
   many times Enter was pressed there.
-- **A bare Enter**, with nothing typed since the last one, records nothing.
+- **A bare Enter**, with nothing typed since the last one, records nothing,
+  unless something may stand there that no key of this line put there: a line
+  the last Enter fetched and did not run, as the one that ends a search in the
+  history does, or an answer of the terminal's own that the shell took for keys.
+  Such an Enter waits for the screen like any other, and what stands there is
+  recorded where it is not the prompt. Of what comes in the frame of an answer,
+  only what the page's terminal itself says is no key.
 - **Lines pasted with no Enter after them** are counted when the terminal ends.
 - **Characters that take no cell** (combining marks, joiners) are dropped, as
   on the page; one that does and shows nothing, such as a direction isolate,
@@ -306,7 +317,9 @@ particular:
 - **Keys the person has changed.** In a shell that does not say when it takes a
   line, as bash and zsh do, a key bound to run one leaves no entry, and in any
   shell so does one that runs a command without taking the line (bash's
-  `bind -x`). The command that changed the key is itself in the record.
+  `bind -x`), one that ^C follows before the server has answered it, or ^D
+  itself where nothing is typed: these look like a line given up. The command
+  that changed the key is itself in the record.
 - **An editor opened from the prompt** (Ctrl+X Ctrl+E) is a full-screen
   program: what is written there is not read.
 - **tmux and screen** are full-screen programs, with all that is typed in them.

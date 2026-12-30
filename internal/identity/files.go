@@ -186,7 +186,7 @@ func (l *Lab) remoteFilesSocket(w http.ResponseWriter, r *http.Request) {
 	defer stopRequest()
 	stopSocket := context.AfterFunc(ctx, func() { _ = socket.CloseNow() })
 	defer stopSocket()
-	setupTimer := time.AfterFunc(10*time.Second, func() { lease.cancel(nil) })
+	setupTimer := time.AfterFunc(setupLimit, func() { lease.cancel(nil) })
 	stream, e := l.openFiles(ctx, target, credential, mode)
 	setupTimer.Stop()
 	if e != nil || stream == nil || ctx.Err() != nil {

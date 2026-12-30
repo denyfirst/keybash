@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"time"
 
 	"github.com/denyfirst/keybash/internal/sessionlimits"
 	"github.com/denyfirst/keybash/internal/sshkey"
@@ -80,7 +79,7 @@ func (w ManagerWorker) openKind(ctx context.Context, host string, dial func(cont
 		return nil, ErrProcess
 	}
 	defer clear(secret)
-	setup, stop := context.WithTimeout(ctx, 10*time.Second)
+	setup, stop := context.WithTimeout(ctx, terminalweb.StartLimit)
 	defer stop()
 	s, err := connectSSHManager(ctx, setup, w.SocketPath, host, dial, validated, user, method, secret, session)
 	if err != nil || s == nil {
@@ -111,7 +110,7 @@ func (w ManagerWorker) CheckStart(ctx context.Context) error {
 	if ctx == nil {
 		return ErrWorker
 	}
-	setup, stop := context.WithTimeout(ctx, 10*time.Second)
+	setup, stop := context.WithTimeout(ctx, terminalweb.StartLimit)
 	defer stop()
 	near, closeFar, err := workerstart.Loopback(setup)
 	if err != nil {

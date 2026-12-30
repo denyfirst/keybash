@@ -288,6 +288,11 @@ func (l *Lab) redeemRemoteLocked(id [32]byte, raw string) (*remoteLease, RemoteT
 	return lease, target, account.Current, ctx, nil
 }
 
+// setupLimit bounds a session's start as seen from here: a little longer than
+// what does it takes at most, so that the page and the record are told of a
+// server that is silent for all that time, and not only cut off.
+const setupLimit = terminalweb.StartLimit + 2*time.Second
+
 // tellFailedStart tells a terminal's or a Files page, by one fixed word, why
 // its session did not start, and returns the word for the activity record. A
 // server that refused the account's key or password, or showed another
@@ -418,7 +423,7 @@ func (l *Lab) remoteSocket(w http.ResponseWriter, r *http.Request) {
 	defer stopRequest()
 	stopSocket := context.AfterFunc(ctx, func() { _ = socket.CloseNow() })
 	defer stopSocket()
-	setupTimer := time.AfterFunc(10*time.Second, func() { lease.cancel(nil) })
+	setupTimer := time.AfterFunc(setupLimit, func() { lease.cancel(nil) })
 	stream, e := l.openTerminal(ctx, target, credential)
 	setupTimer.Stop()
 	if e != nil || stream == nil || ctx.Err() != nil {

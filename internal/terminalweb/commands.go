@@ -3,6 +3,7 @@ package terminalweb
 import (
 	"errors"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -76,17 +77,22 @@ type CommandStream struct {
 	output  chan struct{} // a token after each output read
 	closed  chan struct{}
 	once    sync.Once
-	quietAt time.Time // when the screen last changed
+	changes int       // how often the screen changed
+	quietAt time.Time // when it last did
 	sentAt  time.Time // when input was last sent
 	echo    bool      // input was sent and nothing came back yet
 	asked   time.Time // when a key was sent whose echo is being timed
 	echoes  [8]time.Duration
 	timed   int // how many echoes were timed
 
-	typing input  // the line being typed, since the last Enter
-	prompt string // the shell's, as last seen
-	taken  int    // how many lines the shell may take without an Enter, for the keys sent
-	stop   bool   // the last key was one that gives a line up (^C, ^Z, ^\, ^D)
+	typing input // the line being typed, since the last Enter
+	prompt place // the shell's, as last seen
+	plain  place // where the last line was typed that no shell asked for in that way
+	under  place // under the cursor when it was last looked at, which was
+	seen   int   // after so many changes: many bare Enters read a long line once
+	typed  bool  // the last Enter ended something typed
+	taken  int   // how many lines the shell may take without an Enter, for the keys sent
+	stop   bool  // the last key was one that gives a line up (^C, ^Z, ^\, and ^D with nothing typed)
 	enters []entered
 	late   []CommandNote // lines the shell took that were not recorded so
 	full   int           // Enters in full-screen programs not yet recorded
@@ -98,6 +104,9 @@ type CommandStream struct {
 	settle, longest, slowest time.Duration
 }
 
+// place is what stands on a line of the screen: up to the cursor, and all of it.
+type place struct{ before, line string }
+
 // input is what is known of the line being typed.
 type input struct {
 	some     bool   // keys were sent since the last Enter
@@ -107,9 +116,12 @@ type input struct {
 	loose    bool   // what is typed need not appear before the cursor
 	exact    bool   // text is all of it
 	column   int    // where it began on the screen's row in.from; -1 when unknown
-	prompt   string // what stood before it there
+	prompt   place  // what stood there
 	text     []rune // the characters typed
 	word     int    // where in text the last word begins, or what came after a key that is no character
+	ahead    int    // how much of text was typed before the shell asked for a line: a program may have read it
+	idle     bool   // nothing was typed since it asked
+	replied  bool   // the terminal answered something before the first key, and prompt stood there
 	pasted   int    // lines ended inside pastes, but for blank ones
 	unended  bool   // the last paste has more after the last of them
 	quoted   bool   // the last key takes the next one as text (^V, ^Q)
@@ -168,6 +180,7 @@ func (c *CommandStream) saw(data []byte) error {
 		c.timed++
 		c.asked = time.Time{}
 	}
+	c.changes++
 	c.quietAt, c.echo, c.typing.answered = now, false, true
 	late := c.late
 	c.late = nil
@@ -190,6 +203,7 @@ func (c *CommandStream) Resize(columns, rows uint32) error {
 	}
 	c.mu.Lock()
 	c.screen.resize(int(columns), int(rows))
+	c.changes++
 	c.mu.Unlock()
 	return nil
 }
@@ -326,10 +340,15 @@ func (c *CommandStream) key(p []byte) (size int, enter bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	in, full := &c.typing, c.screen.fullScreen()
+	if full {
+		// The program may leave it to the shell: a line that then runs is one
+		// the shell takes.
+		c.taken, c.stop = maxEnters, false
+	}
 	if isEnter(p[0]) {
 		return 1, p[0] != keyRun || !full
 	}
-	quoted := in.quoted && !full
+	quoted := in.quoted && !full // ^V or ^Q stands before it
 	if p[0] == keyEsc {
 		body, size := sequenceIn(p)
 		pasted := ""
@@ -339,8 +358,12 @@ func (c *CommandStream) key(p []byte) (size int, enter bool) {
 				size += end + len(pasteEnd)
 			}
 		}
-		if full || isReply(p[:size]) {
-			return size, false // the terminal's own answer is no key
+		if full {
+			return size, false
+		}
+		if isReply(p[:size]) {
+			c.replied() // the terminal's own answer is no key
+			return size, false
 		}
 		c.begin()
 		if pasted != "" {
@@ -357,6 +380,7 @@ func (c *CommandStream) key(p []byte) (size int, enter bool) {
 	if full {
 		return size, false
 	}
+	nothing := !in.some || in.exact && in.column >= 0 && len(in.text) == 0
 	c.begin()
 	switch {
 	case r == 0x7f || r == 0x08:
@@ -365,19 +389,18 @@ func (c *CommandStream) key(p []byte) (size int, enter bool) {
 			break
 		}
 		in.text = in.text[:len(in.text)-1]
-		in.word = min(in.word, len(in.text))
+		in.word, in.ahead = min(in.word, len(in.text)), min(in.ahead, len(in.text))
 	case r == 0x15: // ^U takes back all there is before the cursor
-		in.text, in.word = in.text[:0], 0
+		in.text, in.word, in.ahead = in.text[:0], 0, 0
 	case r == 0x16 || r == 0x11: // ^V and ^Q
 		in.several, in.loose, in.quoted = true, true, true
 		in.unknown()
-	case r == 0x03 || r == 0x1a || r == 0x1c: // ^C, ^Z and ^\
-		c.stop, c.enters = true, nil
-		in.unknown()
-	case r == 0x04: // ^D
-		c.stop = true
-		in.unknown()
-	case r < 0x20 && strings.ContainsRune("\t\x01\x02\x05\x06\x0b\x0c\x14\x17", r):
+	case !quoted && (r == 0x03 || r == 0x1a || r == 0x1c): // ^C, ^Z and ^\
+		c.enters = nil
+		c.giveUp()
+	case !quoted && nothing && r == 0x04: // ^D, which ends a program where nothing is typed
+		c.giveUp()
+	case r < 0x20 && strings.ContainsRune("\t\x01\x02\x04\x05\x06\x0b\x0c\x14\x17", r):
 		in.unknown() // Tab, and the keys that move or take back within a line
 	case r < 0x20 || r >= 0x80 && r < 0xa0 || r == utf8.RuneError:
 		in.several, in.loose = true, true
@@ -392,36 +415,112 @@ func (c *CommandStream) key(p []byte) (size int, enter bool) {
 func (c *CommandStream) begin() {
 	in, on := &c.typing, &c.screen.in
 	g := c.screen.main
-	c.taken, c.stop, in.quoted = maxEnters, false, false
+	if c.givenUp() {
+		c.forget()
+	}
+	c.taken, c.stop, in.quoted, in.idle = maxEnters, false, false, false
 	for i := range c.enters {
 		c.enters[i].later = true
 	}
 	if in.some {
 		return
 	}
+	sure := !in.replied // an answer may stand at the prompt
 	*in = input{some: true, exact: true, column: -1}
+	first, _ := c.screen.logical(g.y)
+	_, entered := c.screen.logical(on.enter)
+	// Below the last Enter something stands before the cursor: a prompt, of a
+	// program that never says when it takes a line. The next line of the same
+	// input begins at the edge.
+	prompted := on.enter >= on.from && first > entered && strings.TrimSpace(c.screen.before()) != ""
 	switch {
-	case on.set && on.begun:
+	case on.set && on.begun && !(prompted && c.quiet()):
 		in.more = true
 	case c.quiet():
+		apart := on.set && on.begun && first > entered+1
 		on.start(g.y)
-		in.column, in.prompt = g.x, c.screen.before()
+		if apart { // by what the program said: nobody goes back over that
+			on.prior = g.y
+		}
+		in.column, in.prompt = g.x, c.look()
+		if sure && c.screen.paste {
+			c.prompt = in.prompt
+		}
 	case !on.set:
 		on.start(g.y)
 	}
 	on.begun = true
 }
 
-// quiet says the screen shows the answer to all that was sent. Before the
-// first key of a line, a shell's prompt stands there then.
-func (c *CommandStream) quiet() bool {
-	if c.echo || time.Since(c.quietAt) < c.settle {
+// giveUp notes a key that gives the line up.
+func (c *CommandStream) giveUp() {
+	c.stop = true
+	c.typing.unknown()
+	if !c.screen.paste {
+		c.screen.in.enter = c.screen.main.y
+	}
+}
+
+// givenUp says the line being typed is over, in a shell that does not say when
+// it takes one: a key gave it up, and what is asked now stands below it.
+func (c *CommandStream) givenUp() bool {
+	if !c.stop || !c.typing.some || c.screen.paste || !c.quiet() {
 		return false
 	}
-	if c.screen.paste {
-		c.prompt = c.screen.before()
+	first, _ := c.screen.logical(c.screen.main.y)
+	return first > c.screen.in.enter && strings.TrimSpace(c.look().before) != ""
+}
+
+// forget has the next key begin a line.
+func (c *CommandStream) forget() {
+	clear(c.typing.text)
+	c.typing = input{}
+	c.screen.in.set, c.stop, c.typed = false, false, false
+}
+
+// stayed says the last Enter, which ended something typed, was pressed on the
+// line the cursor is on: it ran nothing yet, and what stands there may be a
+// line it fetched, as the one that ends a search does.
+func (c *CommandStream) stayed() bool {
+	first, last := c.screen.logical(c.screen.main.y)
+	enter := c.screen.in.enter
+	return c.typed && enter >= first && enter <= last
+}
+
+// replied notes, at an answer of the terminal's, what stands where the next
+// line will be. A shell that did not ask for it takes it for keys.
+func (c *CommandStream) replied() {
+	in := &c.typing
+	if in.some || in.replied {
+		return
 	}
-	return true
+	in.replied, in.prompt = true, c.asks()
+	if c.quiet() && !c.stayed() {
+		in.prompt = c.look()
+	}
+}
+
+// asks is the prompt as last seen.
+func (c *CommandStream) asks() place {
+	if c.screen.paste {
+		return c.prompt
+	}
+	return c.plain
+}
+
+// look is what stands under the cursor.
+func (c *CommandStream) look() place {
+	if c.seen != c.changes {
+		c.seen = c.changes
+		c.under.before, _ = cutLine(c.screen.before())
+		c.under.line, _ = cutLine(c.screen.text(c.screen.logical(c.screen.main.y)))
+	}
+	return c.under
+}
+
+// quiet says the screen shows the answer to all that was sent.
+func (c *CommandStream) quiet() bool {
+	return !c.echo && time.Since(c.quietAt) >= c.settle
 }
 
 func (in *input) add(r rune) {
@@ -516,22 +615,17 @@ func sequenceIn(p []byte) (body string, size int) {
 	return "", 1
 }
 
-// isReply says a sequence is no key: where the cursor is, what the terminal
-// is, a colour, the focus or the mouse.
-func isReply(p []byte) bool {
-	if len(p) < 3 || p[1] != '[' {
-		return len(p) >= 3 && p[1] != 'O'
-	}
-	switch p[len(p)-1] {
-	case 'I', 'O':
-		return len(p) == 3
-	case 'R':
-		return len(p) > 3
-	case 'c', 'n', 'y':
-		return true
-	}
-	return p[2] == '<' || p[2] == 'M'
-}
+// replies are the answers the page's terminal gives by itself: the focus, where
+// the cursor is, what the terminal is, a mode, the mouse, a colour, its version
+// and a setting. A shell that did not ask types what is in them, so nothing
+// else in such a frame is one.
+var replies = regexp.MustCompile(`^\x1b(?:` +
+	`\[(?:[IO]|\??\d+;\d+R|[?>=]?[\d;]*c|\??[\d;]*n|\??\d+;\d+\$y|<\d+;\d+;\d+[Mm]|M[ -~]{3})` +
+	`|\](?:4;\d+|1[0-2]);rgb:[0-9a-fA-F]+/[0-9a-fA-F]+/[0-9a-fA-F]+(?:\x07|\x1b\\)` +
+	`|P(?:>\|xterm\.js\([\w.-]*\)|[01]\$r[\d;]*(?:m|r|"p|"q| q)?)\x1b\\)$`)
+
+// isReply says a sequence is no key.
+func isReply(p []byte) bool { return replies.Match(p) }
 
 // isMove says a sequence only moves within one line or deletes from it: the
 // arrows left and right, Home, End and Delete, alone or with Ctrl.
@@ -577,13 +671,14 @@ func (c *CommandStream) wait(given <-chan struct{}) (shown bool, err error) {
 				if c.whole() {
 					return true, nil
 				}
-			} else if in.loose || c.screen.follows(-1, in.text[in.word:]) {
+			} else if c.arrived() {
 				back := !c.echo && (!in.fetched || c.screen.paste)
-				if left <= 0 || back && sent >= c.delay() {
+				enough := c.delay() + c.settle
+				if left <= 0 || back && sent >= enough {
 					return true, nil
 				}
 				if back {
-					next = c.delay() - sent
+					next = enough - sent
 				}
 			}
 		}
@@ -607,6 +702,23 @@ func (c *CommandStream) wait(given <-chan struct{}) (shown bool, err error) {
 	}
 }
 
+// arrived says the screen shows what it can be asked for of a line that is not
+// known whole: its last word. A program may have read what was typed before the
+// shell asked for a line, such as the q that ends a pager: then what was typed
+// since, or nothing after the prompt.
+func (c *CommandStream) arrived() bool {
+	in := &c.typing
+	switch {
+	case in.loose || c.screen.follows(-1, in.text[in.word:]):
+		return true
+	case in.ahead == 0:
+		return false
+	case len(in.text) > in.ahead:
+		return c.screen.follows(-1, in.text[in.ahead:])
+	}
+	return c.look().before == c.prompt.before
+}
+
 // known says what the screen must show: all that was typed since the prompt,
 // where that is known. An editor that went back above it shows more.
 func (c *CommandStream) known() bool {
@@ -617,7 +729,14 @@ func (c *CommandStream) known() bool {
 // drawn the line again further down.
 func (c *CommandStream) whole() bool {
 	in := &c.typing
-	return c.known() && (c.screen.follows(in.column, in.text) || c.screen.before() == in.prompt+plainText(in.text))
+	if !c.known() {
+		return false
+	}
+	if c.screen.follows(in.column, in.text) {
+		return true
+	}
+	whole, _ := cutLine(in.prompt.before + plainText(in.text))
+	return c.look().before == whole
 }
 
 // record waits for the screen to show what was typed, then has it recorded.
@@ -630,10 +749,14 @@ func (c *CommandStream) record(key byte, given <-chan struct{}) error {
 		c.mu.Unlock()
 		return nil
 	}
-	if !c.typing.some {
-		c.quiet()
-		c.entered(entered{line: c.screen.text(c.screen.logical(c.screen.main.y))})
-		c.endLine(key)
+	in, other := &c.typing, false
+	if c.givenUp() {
+		now := c.look().before
+		other = now != c.plain.before && (in.column < 0 || now != in.prompt.before)
+		c.forget()
+	}
+	if !in.some && !in.replied && !other && !c.stayed() {
+		c.bareEnter(key)
 		c.mu.Unlock()
 		return nil
 	}
@@ -641,6 +764,17 @@ func (c *CommandStream) record(key byte, given <-chan struct{}) error {
 	if err != nil {
 		c.mu.Unlock()
 		return err
+	}
+	if !in.some {
+		if !other && !c.stands() {
+			c.bareEnter(key)
+			c.mu.Unlock()
+			return nil
+		}
+		in.some, in.loose, in.column = true, true, -1
+		if first, _ := c.screen.logical(c.screen.main.y); !c.screen.in.set {
+			c.screen.in.start(first)
+		}
 	}
 	note, ok := c.read(shown)
 	c.endLine(key)
@@ -651,11 +785,41 @@ func (c *CommandStream) record(key byte, given <-chan struct{}) error {
 	return c.note(note)
 }
 
+// stands says that something stands at the prompt which no key of this line put
+// there: an answer of the terminal's, or a line the last Enter fetched. A shell
+// that says when it takes a line may be asked later, when its answer is slow.
+func (c *CommandStream) stands() bool {
+	was := c.typing.prompt
+	if c.stayed() {
+		if c.echo && c.screen.paste {
+			return false
+		}
+		was = c.asks()
+	} else if !c.typing.replied {
+		return false
+	}
+	return c.look().line != was.line
+}
+
+// bareEnter is an Enter with nothing typed. It has no note, but the shell may
+// take another line than stands there.
+func (c *CommandStream) bareEnter(key byte) {
+	e := entered{line: c.look().line}
+	if c.stayed() {
+		e.line = c.asks().line // what the last Enter does is not known yet
+	} else if c.screen.paste && c.quiet() {
+		c.prompt = c.look()
+	}
+	c.entered(e)
+	c.typed = false
+	c.endLine(key)
+}
+
 // read is the note for the Enter just pressed. There is none when all that was
 // typed was taken back.
 func (c *CommandStream) read(shown bool) (CommandNote, bool) {
 	in, s := &c.typing, c.screen
-	s.in.enter = s.main.y
+	s.in.enter, c.typed = s.main.y, true
 	e := entered{several: in.several || in.more || s.in.above}
 	line, hidden, apart := s.typed(e.several, s.main.y)
 	hidden = max(hidden, in.unseen(line))
@@ -664,7 +828,7 @@ func (c *CommandStream) read(shown bool) (CommandNote, bool) {
 	switch {
 	case whole:
 		// Without what stands after the cursor: a suggestion, the time.
-		line, hidden, apart = in.prompt+plainText(in.text), 0, false
+		line, hidden, apart = in.prompt.before+plainText(in.text), 0, false
 		line, e.typed = strings.TrimRight(line, " "), strings.TrimSpace(plainText(in.text))
 	case in.exact && s.follows(-1, in.text):
 		if !e.several { // what stands above it was not typed
@@ -672,7 +836,7 @@ func (c *CommandStream) read(shown bool) (CommandNote, bool) {
 		}
 		e.typed = strings.TrimSpace(plainText(in.text))
 	case in.column >= 0:
-		if rest, ok := strings.CutPrefix(line, in.prompt); ok {
+		if rest, ok := strings.CutPrefix(line, in.prompt.before); ok {
 			e.typed = strings.TrimSpace(rest)
 		}
 	}
@@ -681,6 +845,12 @@ func (c *CommandStream) read(shown bool) (CommandNote, bool) {
 	c.entered(e)
 	if whole && len(in.text) == 0 {
 		return CommandNote{}, false
+	}
+	if in.idle && e.line == strings.TrimSpace(c.prompt.before) {
+		return CommandNote{}, false // a program read it, and nothing stands at the prompt
+	}
+	if !s.paste && in.column >= 0 {
+		c.plain = in.prompt
 	}
 	return c.noteOf(line, hidden, e.unsure), true
 }
@@ -738,9 +908,13 @@ func (c *CommandStream) endLine(key byte) {
 func (c *CommandStream) prompted(on bool) {
 	s := c.screen
 	if on {
+		if c.stop { // all before it was given up
+			c.forget()
+		}
+		c.typed = false
 		s.in.start(s.main.y)
 		s.in.begun = c.typing.some
-		c.typing.column = -1
+		c.typing.column, c.typing.ahead, c.typing.idle = -1, len(c.typing.text), c.typing.some
 		return
 	}
 	if !s.in.set {
@@ -795,7 +969,7 @@ func (c *CommandStream) took() {
 		if e.several {
 			several = 1
 		}
-		if e.is(cut[several], c.prompt) || !e.several && e.is(last, c.prompt) {
+		if e.is(cut[several], c.prompt.before) || !e.several && e.is(last, c.prompt.before) {
 			c.enters = append(c.enters[:0], c.enters[i+1:]...)
 			return
 		}
@@ -808,7 +982,7 @@ func (c *CommandStream) took() {
 	if several == 0 {
 		hidden = 0
 	}
-	if last == strings.TrimSpace(c.prompt) && lines[1] == lines[0] && hidden == 0 {
+	if last == strings.TrimSpace(c.prompt.before) && lines[1] == lines[0] && hidden == 0 {
 		return // nothing stands at the prompt
 	}
 	n := c.noteOf(lines[several], hidden, s.in.torn)
@@ -820,11 +994,20 @@ func (c *CommandStream) took() {
 // shell may since have drawn it again: with another prompt before it, or
 // without what stood at the right edge or was suggested after the cursor.
 func (e entered) is(line, prompt string) bool {
-	if line == e.line || strings.HasPrefix(e.line, line+"  ") || e.typed != "" && line == strings.TrimLeft(prompt, " ")+e.typed {
+	if line == e.line || strings.HasPrefix(e.line, line+"  ") {
 		return true
+	}
+	prompt = strings.TrimLeft(prompt, " ")
+	if e.typed != "" {
+		if whole, _ := cutLine(prompt + e.typed); line == whole {
+			return true
+		}
 	}
 	if e.unsure || e.later {
 		return false
+	}
+	if strings.TrimSpace(prompt) != "" && strings.HasPrefix(line, prompt) {
+		return strings.HasPrefix(line, e.line+"  ") // the same prompt, before another line
 	}
 	return e.typed != "" && strings.HasSuffix(line, e.typed) || strings.HasPrefix(line, e.line+"  ")
 }

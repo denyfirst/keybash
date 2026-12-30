@@ -340,6 +340,7 @@ const reasons = {
   'not-kept': 'Nothing was replaced: the server would not give the new file the permissions of the one there.',
   'in-part': 'The server did only a part of it. Look in this folder for a name that begins with .keybash- before you try again.',
   ended: 'The session ended before the server answered.',
+  'ended-replacing': 'The session ended before the server answered. If the file is missing now, look in this folder for a name that begins with .keybash-.',
   unsent: 'Not started: the session ended.',
   unreadable: 'The file on this computer changed or cannot be read. Choose it again.',
   short: 'The file ended early, so nothing was saved. Download it again.',
@@ -482,8 +483,13 @@ function finish(item, outcome, text) {
   place(item.li);
   paintTray();
 }
+// What a replace may have left on the server counts for more than a Cancel that
+// came too late to stop it.
 function failure(item, error) {
-  if (item.controller.signal.aborted) finish(item, 'cancelled', 'Cancelled');
+  const why = error?.reason;
+  if (why === 'in-part') finish(item, 'failed', reasons[why]);
+  else if (why === 'ended' && item.replaces) finish(item, 'failed', reasons['ended-replacing']);
+  else if (item.controller.signal.aborted) finish(item, 'cancelled', 'Cancelled');
   else finish(item, 'failed', reasonText(error));
 }
 function paintTray() {
@@ -570,7 +576,7 @@ async function upload(batch, file, item) {
   for (;;) {
     if (replace || known) {
       if (!await mayReplace(batch, file.name, item)) return;
-      replace = true;
+      replace = item.replaces = true;
     }
     try {
       await state.session.upload(path, file, { replace, signal: item.controller.signal, started: () => begin(item), progress: done => progress(item, done) });

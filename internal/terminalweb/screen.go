@@ -1035,12 +1035,25 @@ func (s *screen) typed(several bool, end int) (text string, hidden int, apart bo
 	return line, 0, false
 }
 
-// before is the line under the cursor, up to the cursor.
+// ends are the last row to read from a long line's beginning, and the first one
+// from its end. The rows between them hold nothing that cutLine keeps, and are
+// left out: a line may fill every row there is, and many Enters may ask for it.
+func (s *screen) ends(first, last int) (head, tail int) {
+	full := s.cols - 1 // the least a full row holds, with a wide character that did not fit
+	return first + MaxCommandBytes/full, last - MaxCommandBytes/4/full - 1
+}
+
+// before is the line under the cursor, up to the cursor. A long one lacks rows
+// from its middle.
 func (s *screen) before() string {
 	g := s.main
 	first, _ := s.logical(g.y)
+	head, tail := s.ends(first, g.y)
 	var b strings.Builder
 	for y := first; y <= g.y; y++ {
+		if y > head {
+			y = max(y, tail)
+		}
 		s.cellsOf(y, 0, func(c cell) bool { b.WriteRune(shown(c)); return true })
 	}
 	return b.String()
@@ -1110,6 +1123,16 @@ func (s *screen) cellsOf(y, x int, each func(cell) bool) {
 	}
 }
 
+// blank says the row shows nothing but spaces.
+func (r *row) blank() bool {
+	for x := range r.length() {
+		if c := r.at(x).char(); c != 0 && c != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
 // length is how many cells of the row are up to its last character.
 func (r *row) length() int {
 	if r.rest.char() != 0 {
@@ -1124,10 +1147,17 @@ func (r *row) length() int {
 }
 
 // text is the main buffer's rows first to last as one line, up to the last
-// character.
+// character. A long one lacks rows from its middle.
 func (s *screen) text(first, last int) string {
+	for last > first && s.main.line(last).blank() {
+		last--
+	}
+	head, tail := s.ends(first, last)
 	var b strings.Builder
 	for y := first; y <= last; y++ {
+		if y > head {
+			y = max(y, tail)
+		}
 		r := s.main.line(y)
 		end := r.length()
 		if y < last {

@@ -345,6 +345,12 @@ try {
   assert.deepEqual((await lines()).filter(line => line.includes('[failed]')).sort(), ['half.txt [failed] The server did only a part of it. Look in this folder for a name that begins with .keybash- before you try again.',
     'open.txt [failed] Nothing was replaced: the server would not give the new file the permissions of the one there.']);
   await row('.keybash-replaced-').waitFor(); assert.deepEqual([await row('half.txt').count(), await row('open.txt').count()], [0, 1], 'the folder shows what was there before');
+  // So it does when Cancel was pressed too late to stop that.
+  await fresh(); await upload('late.txt'); await over();
+  await upload('late.txt'); await sheet('#replace-dialog'); await files.locator('#replace-confirm').click();
+  while (`${old}/late.txt` in await say('tree')) await files.waitForTimeout(50);
+  await files.getByRole('button', { name: 'Cancel late.txt' }).click(); await over();
+  assert.deepEqual((await lines()).slice(0, 1), ['late.txt [failed] The server did only a part of it. Look in this folder for a name that begins with .keybash- before you try again.']);
 
   // A file on this computer that changes before its turn, or while it is
   // read, is said, and the ones after it go on.
@@ -377,6 +383,17 @@ try {
   assert.deepEqual((await lines()).sort(), ['stop-1.txt [cancelled] Cancelled', 'stop-2.txt [cancelled] Cancelled']);
   tree = await say('tree'); assert.deepEqual(Object.keys(tree).filter(name => name.includes('/stop-')), []);
   await files.locator('#transfers-clear').click(); assert(await files.locator('#transfers').isHidden(), 'the cleared tray stays');
+
+  stage = 'the session ends in the middle of a replace';
+  await fresh(); await fixture('/__fixture/files/hold');
+  await upload('page-1.txt'); await sheet('#replace-dialog'); await files.locator('#replace-confirm').click();
+  await files.waitForFunction(() => document.querySelector('.transfer')?.dataset.state === 'running');
+  await fixture('/__fixture/download-only');
+  await files.locator('#ended').waitFor({ state: 'visible' });
+  assert.deepEqual(await lines(), ['page-1.txt [failed] The session ended before the server answered. If the file is missing now, look in this folder for a name that begins with .keybash-.']);
+  await fixture('/__fixture/files/free'); await fixture('/__fixture/both');
+  await files.reload(); await files.waitForFunction(() => document.body.dataset.stage === 'ready');
+  await fresh();
 
   stage = 'download only';
   // An end that comes while the folder is scrolled takes the page to its top,

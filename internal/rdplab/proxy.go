@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 	"unicode/utf8"
 
 	"github.com/denyfirst/keybash/internal/identity"
@@ -272,7 +271,7 @@ func (w ManagerWorker) openBrowserDial(ctx context.Context, dial func(context.Co
 		return nil, errNative
 	}
 	defer clear(payload)
-	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	setup, cancel := context.WithTimeout(ctx, terminalweb.StartLimit)
 	defer cancel()
 	raw, err := connectRDPManager(ctx, setup, w.SocketPath, dial, pin)
 	if err == nil && writeProxyFrame(raw, proxySetup, payload) != nil {
@@ -299,7 +298,7 @@ func (w ManagerWorker) CheckStart(ctx context.Context) error {
 	if ctx == nil {
 		return errWorker
 	}
-	setup, stop := context.WithTimeout(ctx, 10*time.Second)
+	setup, stop := context.WithTimeout(ctx, terminalweb.StartLimit)
 	defer stop()
 	near, closeFar, err := workerstart.Loopback(setup)
 	if err != nil {
