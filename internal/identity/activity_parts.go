@@ -58,17 +58,20 @@ var provedSteps = map[string]bool{"code": true, "code-wait": true, "reset": true
 // activityHead is where a part's chain stands, in the store's authenticated
 // metadata: its last entry's HMAC, and where it now starts. Anchor is the HMAC
 // of the last entry that left it, numbered First-1; nil while none has.
+// Dropped: a block that did not read has left since, so what is there now
+// follows an entry nobody knows. Keybash took it out, and nobody else.
 type activityHead struct {
-	MAC    []byte
-	First  uint64
-	Anchor []byte `json:",omitempty"`
+	MAC     []byte
+	First   uint64
+	Anchor  []byte `json:",omitempty"`
+	Dropped bool   `json:",omitempty"`
 }
 
 func (m *storeMeta) head(p *activityPart) activityHead {
 	var h *activityHead
 	switch p {
 	case recordMain:
-		return activityHead{m.ActivityMAC, m.ActivityFirst, m.ActivityAnchor}
+		return activityHead{m.ActivityMAC, m.ActivityFirst, m.ActivityAnchor, m.ActivityDropped}
 	case recordWork:
 		h = m.ActivityWork
 	case recordRefused:
@@ -83,7 +86,7 @@ func (m *storeMeta) head(p *activityPart) activityHead {
 func (m *storeMeta) setHead(p *activityPart, h activityHead) {
 	switch p {
 	case recordMain:
-		m.ActivityMAC, m.ActivityFirst, m.ActivityAnchor = h.MAC, h.First, h.Anchor
+		m.ActivityMAC, m.ActivityFirst, m.ActivityAnchor, m.ActivityDropped = h.MAC, h.First, h.Anchor, h.Dropped
 	case recordWork:
 		m.ActivityWork = &h
 	case recordRefused:

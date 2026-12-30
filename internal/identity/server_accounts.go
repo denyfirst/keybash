@@ -258,15 +258,13 @@ func (serverAccount) Format(w fmt.State, _ rune) {
 }
 
 // accountName is an account's name on its servers, as a person types it.
-func accountName(username string) bool {
-	return label(username, 128, false) && strings.TrimSpace(username) == username
-}
+func accountName(username string) bool { return label(username, 128, false) && keptName(username, 128) }
 
 // accountSecret checks one secret an account holds, for a server of this
 // protocol: a key made here (Ed25519, SSH only), or a password typed by an
 // administrator (SSH or RDP). The stored public half must be the key's own.
 func accountSecret(protocol string, c Credential) bool {
-	if !accountName(c.Username) {
+	if !keptName(c.Username, 128) {
 		return false
 	}
 	checked := c
@@ -482,7 +480,7 @@ func newAccountSecret(kind, username, secret string) (Credential, error) {
 	default:
 		return Credential{}, errRefused
 	}
-	if !accountSecret("ssh", c) {
+	if !accountName(username) || !accountSecret("ssh", c) {
 		return Credential{}, errRefused
 	}
 	return c, nil

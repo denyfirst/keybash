@@ -71,9 +71,14 @@ const said = page => page.locator('#notice').textContent();
 const session = async page => page.evaluate(async headers => { const r = await fetch('/api/session', { headers }); return r.ok ? r.json() : r.status; }, await withKey(page));
 async function open(page, name) { await page.locator(`.rail-item[data-page=${name}]`).click(); await page.waitForURL(new RegExp(`/${name}$`)); await settled(page); }
 const rows = page => page.locator('#passkey-list .passkey .record-name').allTextContents();
-async function addPasskey(page, name) {
+// Adding one asks for a proof of its own, however fresh another is: how gives it.
+async function addPasskey(page, name, how) {
   await page.locator('#passkey-add').click(); await page.locator('#passkey-dialog').waitFor({ state: 'visible' });
   await page.locator('#passkey-name').fill(name); await page.locator('#passkey-submit').click();
+  if (!how) return;
+  await page.locator('#stepup-dialog').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#stepup-lasts').textContent(), 'Changes like this one ask every time.');
+  await how(page); await page.locator('#stepup-dialog').waitFor({ state: 'hidden' });
 }
 let stage = 'setup';
 try {
@@ -104,15 +109,17 @@ try {
   await page.locator('#passkey-cancel').click();
 
   stage = 'add';
-  // Right after setting up the phone, the fresh proof holds: no code asked.
-  await addPasskey(page, 'Work laptop'); await page.locator('#passkey-dialog').waitFor({ state: 'hidden' }); await settled(page);
+  // Setting up the phone just proved it, for everything but another way in.
+  const byCode = async page => { await advance(30); await page.locator('#stepup-code').fill(otp(seed)); };
+  const byPasskey = page => page.locator('#stepup-dialog[data-passkey] #stepup-passkey').click();
+  await addPasskey(page, 'Work laptop', byCode); await page.locator('#passkey-dialog').waitFor({ state: 'hidden' }); await settled(page);
   assert.deepEqual(await rows(page), ['Work laptop']); assert.equal(await laptop.held(), 1);
   assert.equal(await said(page), 'Added Work laptop. It signs you in from now on.');
   assert.equal(await page.locator('.passkey .passkey-kind').textContent(), 'This device only');
   assert.match(await page.locator('.passkey .record-meta').textContent(), /^Added \d{1,2} [A-Z][a-z]{2} \d{4} · not used yet$/);
   assert.equal(await page.locator('#account-factors').textContent(), 'Signs in with a passkey, or with a password and an authenticator app.');
   // The same device again: the browser leaves out what it holds already.
-  await addPasskey(page, 'Again');
+  await addPasskey(page, 'Again', byPasskey);
   await page.locator('#passkey-dialog .dialog-notice').filter({ hasText: 'This device already has a passkey for your account.' }).waitFor();
   assert.equal(await laptop.held(), 1); await page.locator('#passkey-cancel').click();
   assert.deepEqual(await rows(page), ['Work laptop']);
@@ -161,7 +168,7 @@ try {
   await other.goto(config.Origin + '/login'); await buttonOnly(other, true); await other.reload(); await other.locator('#passkey-signin').waitFor({ state: 'visible' });
   await other.locator('#username').fill('alice'); await other.locator('#password').fill(config.Password); await other.locator('#signin button[type=submit]').click();
   await other.waitForURL(config.Origin + '/'); await other.locator('#factor-code').fill(otp(seed)); await other.locator('#vault').waitFor({ state: 'visible' }); await settled(other);
-  await open(other, 'account'); await addPasskey(other, 'Phone'); await other.locator('#passkey-dialog').waitFor({ state: 'hidden' }); await settled(other);
+  await open(other, 'account'); await addPasskey(other, 'Phone', byCode); await other.locator('#passkey-dialog').waitFor({ state: 'hidden' }); await settled(other);
   assert.deepEqual(await rows(other), ['Work laptop', 'Phone']);
   await shot(other, 'account');
   await other.locator('#passkey-add').click(); await other.locator('#passkey-dialog').waitFor({ state: 'visible' }); await shot(other, 'add'); await other.locator('#passkey-cancel').click();
@@ -195,7 +202,7 @@ try {
   // This page carries on with its new session: a change from it goes
   // through (the browser then leaves out the passkey it holds already).
   assert.equal((await session(page)).stage, 'ready');
-  await addPasskey(page, 'Spare');
+  await addPasskey(page, 'Spare', byPasskey);
   await page.locator('#passkey-dialog .dialog-notice').filter({ hasText: 'This device already has a passkey for your account.' }).waitFor();
   await page.locator('#passkey-cancel').click(); assert.equal(await laptop.held(), 1);
 
@@ -229,7 +236,7 @@ try {
   await other.goto(config.Origin + '/login'); await other.locator('#passkey-signin').waitFor({ state: 'visible' });
   await other.locator('#username').fill('alice'); await other.locator('#password').fill(config.Password); await other.locator('#signin button[type=submit]').click();
   await other.waitForURL(config.Origin + '/'); await other.locator('#factor-code').fill(otp(seed)); await other.locator('#vault').waitFor({ state: 'visible' }); await settled(other);
-  await open(other, 'account'); await addPasskey(other, 'Tablet'); await other.locator('#passkey-dialog').waitFor({ state: 'hidden' }); await settled(other);
+  await open(other, 'account'); await addPasskey(other, 'Tablet', byCode); await other.locator('#passkey-dialog').waitFor({ state: 'hidden' }); await settled(other);
   assert.deepEqual(await rows(other), ['Work laptop', 'Tablet']);
 
   stage = 'turn on passkeys only';

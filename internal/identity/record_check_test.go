@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -71,6 +72,63 @@ func recordSettled(t *testing.T, l *Lab) {
 		<-l.record.turn
 	case <-time.After(20 * time.Second):
 		t.Fatal("the record is still being checked")
+	}
+}
+
+// The oldest block does not read, and leaves when the part is over its size.
+// That Keybash took it out itself is no reason to tell of somebody else, nor
+// to tell of the same break again; what is taken out beside it is one.
+func TestABlockThatDidNotReadAndLeftIsNobodysDoing(t *testing.T) {
+	s, _ := activityStore(t)
+	now := time.Now()
+	fillPart(t, s, recordWork, 4, now)
+	walk := newRecordWalk()
+	stepped := func(blocks int) {
+		t.Helper()
+		if s.view(func(tx *bolt.Tx) error { _, e := s.follow(tx, walk, blocks); return e }) != nil {
+			t.Fatal("the record did not read")
+		}
+	}
+	tell := func(want int) {
+		t.Helper()
+		whole := newRecordWalk()
+		if s.view(func(tx *bolt.Tx) error { _, e := s.follow(tx, whole, 1000); return e }) != nil || s.tellBreaks(whole, now) != nil {
+			t.Fatal("the record did not read")
+		}
+		if got := brokenNotes(t, s); len(got) != want {
+			t.Fatalf("told %d times, want %d: %+v", len(got), want, got)
+		}
+	}
+	outside(t, s, recordWork, func(b *bolt.Bucket) error { return b.Put(blockKey(1), []byte("does not read")) })
+	stepped(int(blocksOf(t, s, recordMain)) + 1) // #nosec G115 -- it stands in that block now
+	was := check(t, s)
+	tell(1)
+	lowerBlocks(t, recordWork, blocksOf(t, s, recordWork)-1)
+	if s.record(now, lineOf(recordWork)) != nil || !headOf(t, s, recordWork).Dropped {
+		t.Fatal("it did not leave")
+	}
+	if c := check(t, s); !c.Broken || c.Taken != 0 || c.At != was.At {
+		t.Fatalf("after it left %+v, before %+v", c, was)
+	}
+	tell(1)
+	if stepped(1000); walk.check().Taken != 0 || walk[slices.Index(activityParts, recordWork)].Count != 1 {
+		t.Fatalf("in steps %+v", walk)
+	}
+	lowerBlocks(t, recordWork, 100)
+	kept := make([][]byte, 1)
+	outside(t, s, recordWork, func(b *bolt.Bucket) error {
+		kept[0] = bytes.Clone(b.Get(blockKey(2)))
+		return b.Delete(blockKey(2))
+	})
+	tell(2)
+	outside(t, s, recordWork, func(b *bolt.Bucket) error { return b.Put(blockKey(2), kept[0]) })
+	// Once the block after it has left too, everything follows something known.
+	lowerBlocks(t, recordWork, 2)
+	if s.record(now, lineOf(recordWork)) != nil {
+		t.Fatal("entry refused")
+	}
+	if c := check(t, s); c.Broken || headOf(t, s, recordWork).Dropped {
+		t.Fatalf("after the next left too: %+v", c)
 	}
 }
 
@@ -299,6 +357,34 @@ func TestACheckGoesOnFromTheLast(t *testing.T) {
 		for range 12 { // every block the walk has read leaves
 			if s.record(now, slices.Repeat([]activityEntry{lineOf(recordWork)}, 4)...) != nil {
 				t.Fatal("entry refused")
+			}
+		}
+		if c := walked(t, s, walk); c.Broken || check(t, s).Broken {
+			t.Fatalf("%+v", c)
+		}
+	})
+	// A part the walk has read nothing of yet: it was empty, or the walk had
+	// come only to where it begins. Then its oldest blocks leave.
+	t.Run("before the first", func(t *testing.T) {
+		s, _ := activityStore(t)
+		lowerBlocks(t, recordWork, 3)
+		fillPart(t, s, recordWork, 3, now)
+		walk := newRecordWalk()
+		if s.view(func(tx *bolt.Tx) error {
+			done, e := s.follow(tx, walk, int(blocksOf(t, s, recordMain))) // #nosec G115 -- a few
+			if done {
+				t.Fatal("followed to the end")
+			}
+			return e
+		}) != nil {
+			t.Fatal("the record did not read")
+		}
+		lowerBlocks(t, recordRefused, 2)
+		for _, part := range []*activityPart{recordWork, recordRefused} {
+			for was := headOf(t, s, part).Anchor; bytes.Equal(headOf(t, s, part).Anchor, was); {
+				if s.record(now, slices.Repeat([]activityEntry{lineOf(part)}, 4)...) != nil {
+					t.Fatal("entry refused")
+				}
 			}
 		}
 		if c := walked(t, s, walk); c.Broken || check(t, s).Broken {

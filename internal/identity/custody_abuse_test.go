@@ -166,6 +166,7 @@ func TestCustodyRandomEnvelopesQuotaAndHTTPIsolation(t *testing.T) {
 	owner.expect("POST", "/api/mfa/verify", inputJSON(map[string]string{"code": aliceCodes[0]}), 204)
 	owner.session("ready")
 	owner.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": aliceCodes[1]}), 204)
+	owner.provedOnce()
 	// Replacement/regen rotate the cookie and revoke every old account session.
 	stale := owner.cookie
 	w := owner.expect("POST", "/api/mfa/recovery", "{}", 200)

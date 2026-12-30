@@ -429,7 +429,7 @@ func TestAuditorReachesNoServer(t *testing.T) {
 		t.Fatal("an auditor's session was granted a server")
 	}
 	// Their own account stays theirs to look after.
-	bob.expect("POST", "/api/reauth", inputJSON(map[string]string{"code": codes[0]}), 204)
+	bob.expect("POST", "/api/reauth/once", inputJSON(map[string]string{"code": codes[0]}), 204)
 	bob.expect("POST", "/api/mfa/recovery", "{}", 200)
 }
 

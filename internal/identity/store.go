@@ -46,6 +46,7 @@ type storeMeta struct {
 	ActivityMAC     []byte        `json:",omitempty"`
 	ActivityFirst   uint64        `json:",omitempty"`
 	ActivityAnchor  []byte        `json:",omitempty"`
+	ActivityDropped bool          `json:",omitempty"`
 	ActivityWork    *activityHead `json:",omitempty"`
 	ActivityRefused *activityHead `json:",omitempty"`
 	ActivityYoung   int64         `json:",omitempty"`

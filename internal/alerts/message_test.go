@@ -17,7 +17,7 @@ import (
 
 // every is a message of every kind at once, as many of each as one says.
 func every() Message {
-	m := Message{About: AboutEvents, At: testTime, Until: testTime + maxWait}
+	m := Message{About: AboutEvents, At: testTime, Until: testTime + MaxWait}
 	for _, word := range Kinds() {
 		m.Events = append(m.Events, Event{word, MaxCount, testTime - 90*24*60*60})
 	}
@@ -94,7 +94,7 @@ func TestAMessageIsOnlyWhatIsKnown(t *testing.T) {
 		"since later":          {About: AboutEvents, At: testTime, Events: []Event{{"request", 1, testTime + 1}}},
 		"until now":            {About: AboutEvents, At: testTime, Until: testTime, Events: event},
 		"until before":         {About: AboutEvents, At: testTime, Until: -1, Events: event},
-		"until after tomorrow": {About: AboutEvents, At: testTime, Until: testTime + maxWait + 1, Events: event},
+		"until after tomorrow": {About: AboutEvents, At: testTime, Until: testTime + MaxWait + 1, Events: event},
 	} {
 		if bad.check() {
 			t.Errorf("%s accepted", name)

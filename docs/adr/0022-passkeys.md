@@ -78,7 +78,13 @@ authenticator's binary CBOR encoding.
 ### Adding and removing
 
 - **Adding:** Your account → **Passkeys** → **Add a passkey**.
-  - It needs a factor proved within ten minutes.
+  - It needs a factor proved for it alone, since 30 December. A proof within
+    ten minutes was enough before, and a sign-in is one: whoever used a session
+    just signed in could add a passkey of their own, confirm with it whatever
+    they liked, and stay after the session. The same now holds for new recovery
+    codes and for another phone. Only somebody who signed in with their last
+    recovery code has nothing left to prove it with, so for them that sign-in
+    counts for its ten minutes.
   - The person names it ("Work laptop"), up to 40 characters. The list
     shows each name, Synced or This device only, when it was added, and
     when it was last used.
@@ -262,8 +268,10 @@ copy reached by its address refuses every one of them, and `/api/setup` and
 | `POST /api/passkey/sign-in/options` | nothing: a challenge in a cookie of its own |
 | `POST /api/passkey/sign-in` | that challenge |
 | `GET /api/passkeys` | a ready session |
-| `POST /api/reauth/passkey/options`, `POST /api/reauth/passkey`, and since 29 December `POST /api/reauth/passkey/alerts` for a change of the alerts (ADR 0024) | a ready session |
-| `POST /api/passkeys/options`, `POST /api/passkeys`, `POST /api/passkeys/remove` | a factor proved within ten minutes |
+| `POST /api/reauth/passkey/options`, `POST /api/reauth/passkey`, and since 30 December `POST /api/reauth/passkey/once` for what needs a proof of its own: a change of the alerts (ADR 0024), and another way to sign in | a ready session |
+| `POST /api/passkeys/options` | a factor proved for it alone |
+| `POST /api/passkeys` | the challenge those options gave, and a factor proved within ten minutes |
+| `POST /api/passkeys/remove` | a factor proved within ten minutes |
 
 Choices made while building them:
 

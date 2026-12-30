@@ -116,6 +116,12 @@ func TestAStopWaitsForTheEndsOfSessions(t *testing.T) {
 			t.Fatal(e)
 		}
 		lease, raw, ctx, started := openLive(t, f.l, bob, account, "desktop")
+		// Refusals that wait to be written together are written now.
+		f.l.mu.Lock()
+		for range 3 {
+			f.l.refusedLocked("", "10.0.0.1", "passkey")
+		}
+		f.l.mu.Unlock()
 		closing = make(chan struct{})
 		go func() { defer close(closing); _ = f.l.Close() }()
 		<-f.l.stop
@@ -134,6 +140,9 @@ func TestAStopWaitsForTheEndsOfSessions(t *testing.T) {
 		end()
 		<-closing
 		sayOfRuns(t, f.store, "started", "stopped")
+		if count, _ := refusedIn(t, f.store); count != 3 {
+			t.Errorf("%d refusals of 3 are recorded after the stop", count)
+		}
 		if all := entries(t, f.store, only("session-started", "session-ended", "keybash-stopped")); len(all) != 3 || all[0].Kind != "keybash-stopped" || all[1].Kind != "session-ended" {
 			t.Fatalf("recorded %+v", all)
 		}

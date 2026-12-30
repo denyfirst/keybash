@@ -218,8 +218,8 @@ func addressList(typed string) []string {
 // session s and answers: 204 when saved or already so, 400 when the sender
 // would not take it, 409 when the saved mail password is not for it, 428
 // without fresh proof, 503 without a sender or when it cannot be saved. Once a
-// channel is set up, what changes the setting needs a proof given for it
-// (/api/reauth/alerts), which the change uses up: whoever took a session just
+// channel is set up, what changes the setting needs a proof given for it alone
+// (/api/reauth/once), which the change uses up: whoever took a session just
 // signed in cannot silence the alerts that would tell of them. A channel
 // changed or turned off hears of it (alerts_last.go). It is called with l.mu
 // held and releases it.
@@ -234,10 +234,10 @@ func (l *Lab) saveAlertsLocked(w http.ResponseWriter, id [32]byte, s *session, n
 		refuse(w, 503)
 		return
 	}
-	was, saved, e := l.store.setAlerts(s.owner, l.now().Before(s.alertProof), note, change)
+	was, saved, e := l.store.setAlerts(s.owner, l.now().Before(s.onceUntil), note, change)
 	switch {
 	case e == nil:
-		s.alertProof = time.Time{}
+		s.onceUntil = time.Time{}
 		l.lastWordLocked(note.Detail["channel"], was, note.Kind == "alerts-channel-off")
 		l.mendedLocked()
 		if saved.any() != l.alert.settings.any() {

@@ -903,7 +903,9 @@ that does not know that authority would refuse it.
 It can also be replaced on the server, by putting new files in place of the
 two there. Keybash takes them within two minutes. The last one put in place,
 here or there, is the one in use, so writing the server's files again is the
-way back from one given here (`INSTALL.md`, "Keybash's own certificate"). When
+way back from one given here (`INSTALL.md`, "Keybash's own certificate"). A
+job that writes them again every night, changed or not, therefore takes back
+one given here the same night: let it write only what is new. When
 the one given here ends and the server's is still valid, Keybash changes to it
 by itself. When new files are not right, the card says why, and Keybash goes on
 with the certificate it has.
@@ -1023,7 +1025,13 @@ release by hand.
   address cannot use your sign-in. Allow cookies and site data for Keybash's
   address, then reload the page.
 - **Recovery codes:** one-time codes for signing in when your phone is lost.
-  Making new ones stops the old ones at once.
+  Making new ones stops the old ones at once. The page stays on the new ones
+  until you say that you saved them.
+- **It asks each time:** new recovery codes, another phone and a passkey each
+  need your code or a passkey for that change alone, however lately you
+  confirmed something else. Each would let whoever makes it sign in as you, so
+  a session left open must not be enough. An authenticator code works once: for
+  a second change, wait for the next code.
 - **Passkeys:** where browsers reach Keybash by a name, a passkey signs you
   in with your fingerprint, face or device PIN, in place of your password and
   code. Your browser or password manager makes and keeps it.

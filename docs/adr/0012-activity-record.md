@@ -162,6 +162,8 @@ instead, and name Files as the way for a key file.
   blocks leave first, and an entry in that part says how many and up to when.
   While a page of the file with some of a part's blocks does not read, nothing
   leaves that part, and it grows until a copy is restored (ADR 0040).
+  A block that is wrong in itself leaves with the others: Keybash notes that it
+  took one out, so that the check tells of a break and not of somebody's hand.
   Refused sign-ins are grouped, and have a part of their own: someone who
   cannot sign in, from however many addresses, pushes nothing out but older
   refusals.
@@ -191,7 +193,7 @@ instead, and name Files as the way for a key file.
   whoever has their sign-in, can then not push out what others did.
   - Past it, **command lines and file operations go on and are counted**. The
     count of a terminal's lines is written with the person's next line that has
-    room, or at the session's end. The count of a Files page's operations, with
+    room for both, or at the session's end. The count of a Files page's operations, with
     the downloads, uploads, failures and bytes among them, is held in
     `files-asked-v1` before the server is asked for the first of them, taken up
     to date at most once a second, and written at the session's end, or by the
@@ -334,7 +336,8 @@ Following `ENGINEERING.md`, with sabotage both ways:
   it, and many restarts, none of which empties the record;
 - refused sign-ins grouped, unknown names never written;
 - the limits: block size, count, age, and the entry that says what left, also
-  when the oldest block does not read;
+  when the oldest block does not read, whose leaving is told as a break and as
+  nobody's doing;
 - a start, a stop and a start after neither, in that order, and a stop that
   waits for the ends of open sessions but not for ever;
 - one person doing as much as they can, and strangers from many addresses,

@@ -70,8 +70,8 @@ copies. A separate disk can be mounted at the folder.
 - **The next copy is due** when the newest copy in the folder is as old as the
   interval. Restarts therefore neither skip nor repeat one.
 - **After a start,** if a copy is due, it is made 10 to 20 minutes later.
-  Starting writes nothing to the database, so an upgrade that fails and rolls
-  back leaves it exactly as it was.
+  Starting writes to the database only that Keybash started (ADR 0012), and
+  an upgrade that fails puts back the database it copied.
 - **A copy named after now** (the clock once ran ahead) counts as none. It
   holds no copy back, it does not count as the newest, it is the first to go
   when there are more than are kept, and the page says that its date is ahead.
@@ -221,8 +221,8 @@ Backups is marked in the menu, as a newer release is (ADR 0013).
   has a copy's name; a temporary file left behind is not listed or counted,
   and a start sweeps it and nothing else.
 - **Due:** a fresh copy defers the schedule; an old one or none makes it due
-  10 to 20 minutes after a start; a copy named in the future counts as made
-  now; off makes none.
+  10 to 20 minutes after a start; a copy named in the future counts as none;
+  off makes none.
 - **Back up now** needs a fresh factor: 428, and no copy, without one.
 - **Downloading:** administrators only; a fresh factor; the limit; recorded
   first, and nothing sent when it cannot be; names outside the list, links,

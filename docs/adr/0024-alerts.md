@@ -778,11 +778,13 @@ are closed:
 - **A code for each change.** A factor proved within ten minutes let the
   whole session change the alerts, so for ten minutes after any sign-in one
   could be turned off without a code. Once a channel is set up, each change
-  needs a factor proved for it alone: `POST /api/reauth/alerts`, or
-  `/api/reauth/passkey/alerts` with a passkey, allows the next change, once,
+  needs a factor proved for it alone: `POST /api/reauth/once`, or
+  `/api/reauth/passkey/once` with a passkey, allows the next change, once,
   within the ten minutes. A proof given for anything else allows none. A
   change that is refused or changes nothing uses none up. The first channel
-  needs only a fresh proof: before it nothing can be silenced.
+  needs only a fresh proof: before it nothing can be silenced. New recovery
+  codes, another phone and a passkey need the same (ADR 0022): made with a
+  sign-in's proof, they would give the proof asked for here.
 - **A change is always told.** Each is an alert of its own, in no group, so
   no switch turns it off. And the channel that was turned off, or whose
   settings were changed, gets a **last word** with the settings and the
@@ -804,12 +806,19 @@ are closed:
 
 A channel that failed is also not waited for once it is mended: when settings
 are saved, or a test or any other send is delivered, what waits is sent at
-the next pass, not up to an hour later.
+the next pass, not up to an hour later. And a clock that was set back holds no
+message longer than its wait.
+
+**What this does not stop:** for the ten minutes after a sign-in, whoever has an
+administrator's session can still do what needs a fresh proof, such as inviting
+another administrator, who then has factors of their own. Those are among the
+changes these alerts tell about, and nothing in that session silences them.
 
 `TestAChangeOfTheAlertsNeedsItsOwnCode`,
 `TestAPasskeyConfirmsAChangeOfTheAlerts`, `TestASilencedChannelHearsOfIt`,
 `TestALastWordIsTriedAgainThenForgotten`, `TestEachKindHasItsOwnPace`,
-`TestAMendedChannelSendsAtOnce` and `TestBrowserAlertsPage` check it.
+`TestAMendedChannelSendsAtOnce`, `TestASessionAloneCannotSilenceTheAlerts`,
+`TestASetClockHoldsNoAlert` and `TestBrowserAlertsPage` check it.
 Sabotage, 52 cases in both directions, each failing its test: among them any
 fresh proof taken, a proof used twice, a code for alerts that proves nothing
 else, the first channel asking too, the change put in a group, the last word

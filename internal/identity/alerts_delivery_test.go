@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/denyfirst/keybash/internal/alerts"
 	"github.com/denyfirst/keybash/internal/terminalweb"
@@ -565,8 +566,8 @@ func TestLateEntriesAndGroupsTurnedOffMakeNoAlert(t *testing.T) {
 }
 
 // Every message the gateway makes is one the sender takes: every kind at once,
-// more of one than a message can say, and entries from before the host's clock
-// was set back.
+// more of one than a message can say, and entries and waits from before the
+// host's clock was set back.
 func TestEveryMessageIsOneTheSenderTakes(t *testing.T) {
 	now := time.Now()
 	pending, paces := map[string]alertCount{}, alertPaces{}
@@ -589,6 +590,10 @@ func TestEveryMessageIsOneTheSenderTakes(t *testing.T) {
 	}
 	if third := m.Events[3]; third.Count != alerts.MaxCount || third.Since != now.Unix() {
 		t.Fatalf("too many of one, from before the clock was set back: %+v", third)
+	}
+	m = alertMessage(pending, paces, now.Add(-48*time.Hour))
+	if (alerts.Request{Channel: alerts.Telegram, Token: testToken, Chat: testChat, Message: m}).Check() != nil || m.Until != m.At+alerts.MaxWait {
+		t.Fatalf("refused once the clock was set back by two days: %+v", m)
 	}
 }
 
@@ -694,5 +699,57 @@ func TestADailyCheckRecordsANewerReleaseOnce(t *testing.T) {
 	f.l.finishReleaseCheck("v0.4.0", nil, daily)
 	if got := newer(); !slices.Equal(got, []string{"v0.4.0", "v0.3.0"}) {
 		t.Fatalf("recorded %v", got)
+	}
+}
+
+// stepWall is at after somebody set the server's clock: its wall time moves,
+// and what counts how long things took does not.
+func stepWall(t *testing.T, at time.Time, by time.Duration) time.Time {
+	t.Helper()
+	was := at
+	type layout struct {
+		wall uint64
+		ext  int64
+		loc  *time.Location
+	}
+	(*layout)(unsafe.Pointer(&at)).wall += uint64(int64(by/time.Second) << 30) // #nosec G103 G115 -- a test's clock
+	if at.Sub(was) != 0 || at.Round(0).Sub(was.Round(0)) != by {
+		t.Fatalf("this Go keeps its times another way: %v, %v", at.Sub(was), at.Round(0).Sub(was.Round(0)))
+	}
+	return at
+}
+
+// The server's clock is set while a kind has had its share, which anybody can
+// use up with refused sign-ins. What waits for nobody still goes at once.
+func TestASetClockHoldsNoAlert(t *testing.T) {
+	for _, by := range []time.Duration{0, 2 * time.Hour, -48 * time.Hour} {
+		t.Run(by.String(), func(t *testing.T) {
+			f := adminFixture(t)
+			sender := &fakeSender{}
+			withSender(f, sender)
+			f.setAlert("/api/alerts/telegram", telegramBody(testChat, testToken))
+			f.deliver(alertGather)
+			refusals := map[string]string{"count": "20", "step": "password"}
+			for range alertsAtOnce {
+				f.happened("sign-in-refused", refusals)
+				f.deliver(alertGather)
+			}
+			before := len(sender.sent())
+			f.l.mu.Lock()
+			f.now = stepWall(t, f.now, by)
+			f.l.mu.Unlock()
+			f.happened("sign-in-refused", refusals)
+			f.happened("role-changed", map[string]string{"role": roleAdmin})
+			f.deliver(alertGather)
+			f.deliver(alertGather)
+			sent := sender.sent()
+			if len(sent) != before+1 {
+				t.Fatalf("%d messages went, not one", len(sent)-before)
+			}
+			m := sent[before].Message
+			if !slices.ContainsFunc(m.Events, func(e alerts.Event) bool { return e.Kind == "new-admin" }) || m.Until <= m.At {
+				t.Errorf("told %+v", m)
+			}
+		})
 	}
 }

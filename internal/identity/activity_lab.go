@@ -263,8 +263,9 @@ func (c *commandLog) note(n terminalweb.CommandNote) error {
 		return errRefused
 	}
 	now := l.now()
-	// What is only counted is written with the next line, or at the end: a
-	// count takes no room, so by itself it could fill the record.
+	// What is only counted is written with the next line, which takes the room
+	// of both, or at the end: a count is never refused, so by itself it could
+	// fill the record.
 	c.count(n)
 	if n.Line == "" && n.Hidden == 0 {
 		return nil

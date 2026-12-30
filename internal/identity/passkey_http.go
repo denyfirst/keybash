@@ -15,12 +15,12 @@ import (
 //	POST /api/passkey/sign-in/options  a challenge for this browser, in a short cookie
 //	POST /api/passkey/sign-in          a passkey signs its person in
 //	GET  /api/passkeys                 the person's own passkeys
-//	POST /api/passkeys/options         what the browser needs to make one (fresh proof)
+//	POST /api/passkeys/options         what the browser needs to make one (a proof for it alone)
 //	POST /api/passkeys                 add one (fresh proof)
 //	POST /api/passkeys/remove          remove one (fresh proof)
 //	POST /api/reauth/passkey/options   a challenge to confirm with
 //	POST /api/reauth/passkey           confirm: the ten minutes start again
-//	POST /api/reauth/passkey/alerts    the same, for one change of the alerts
+//	POST /api/reauth/passkey/once      the same, for one change that needs a proof for it alone
 //
 // Binary values travel as base64url without padding, as browsers give them.
 
@@ -344,7 +344,7 @@ func (l *Lab) passkeysHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 	case r.URL.Path == "/api/reauth/passkey/options" && r.Method == "POST":
 		l.confirmOptionsLocked(w, r, s, rp, now)
 		return
-	case (r.URL.Path == "/api/reauth/passkey" || r.URL.Path == "/api/reauth/passkey/alerts") && r.Method == "POST":
+	case (r.URL.Path == "/api/reauth/passkey" || r.URL.Path == "/api/reauth/passkey/once") && r.Method == "POST":
 		l.confirmPasskeyLocked(w, r, id, s, now)
 		return
 	case r.URL.Path == "/api/passkeys/only" && r.Method == "POST":
@@ -357,7 +357,7 @@ func (l *Lab) passkeysHTTP(w http.ResponseWriter, r *http.Request, id [32]byte, 
 		refuse(w, 404)
 		return
 	}
-	if l.readyLocked(id, true) != s {
+	if l.readyLocked(id, true) != s || r.URL.Path == "/api/passkeys/options" && !s.mayChangeFactors(now) {
 		l.mu.Unlock()
 		refuse(w, http.StatusPreconditionRequired)
 		return
@@ -414,7 +414,7 @@ func (l *Lab) addOptionsLocked(w http.ResponseWriter, r *http.Request, s *sessio
 		refuse(w, 503)
 		return
 	}
-	s.passkeyAdd = passkeyWaiting{challenge: challenge, handle: handle, end: now.Add(passkeySessionLife)}
+	s.passkeyAdd, s.onceUntil = passkeyWaiting{challenge: challenge, handle: handle, end: now.Add(passkeySessionLife)}, time.Time{}
 	name := s.username
 	l.mu.Unlock()
 	jsonReply(w, struct {
@@ -546,7 +546,7 @@ func (l *Lab) confirmPasskeyLocked(w http.ResponseWriter, r *http.Request, id [3
 	}
 	e := l.passkeyConfirmedLocked(id, s, a, now)
 	if e == nil {
-		s.proveLocked(now, r.URL.Path == "/api/reauth/passkey/alerts")
+		s.proveLocked(now, r.URL.Path == "/api/reauth/passkey/once")
 	}
 	l.mu.Unlock()
 	if e != nil {

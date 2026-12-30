@@ -750,14 +750,14 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		l.remoteHTTP(w, r, id, s)
 		return
 	}
-	if (r.URL.Path == "/api/reauth" || r.URL.Path == "/api/reauth/alerts") && r.Method == "POST" {
+	if (r.URL.Path == "/api/reauth" || r.URL.Path == "/api/reauth/once") && r.Method == "POST" {
 		l.mu.Unlock()
 		fields, ok := readFields(w, r, 1024, "code")
 		if !ok {
 			refuse(w, 400)
 			return
 		}
-		e := l.stepUp(r.Context(), id, fields["code"], r.URL.Path == "/api/reauth/alerts")
+		e := l.stepUp(r.Context(), id, fields["code"], r.URL.Path == "/api/reauth/once")
 		clear(fields)
 		if e != nil {
 			identityError(w, e)
@@ -767,14 +767,14 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// What is left changes account security and asks for a factor proved
-	// within freshProof; 428 tells the page to ask for a code. Anything else is
-	// not here at all.
+	// within freshProof, and a new factor for one proved for it alone; 428
+	// tells the page to ask for a code. Anything else is not here at all.
 	if r.Method != "POST" || r.URL.Path != "/api/password" && r.URL.Path != "/api/mfa/reset" && r.URL.Path != "/api/mfa/recovery" {
 		l.mu.Unlock()
 		refuse(w, 404)
 		return
 	}
-	if l.readyLocked(id, true) != s {
+	if l.readyLocked(id, true) != s || r.URL.Path != "/api/password" && !s.mayChangeFactors(l.now()) {
 		l.mu.Unlock()
 		refuse(w, http.StatusPreconditionRequired)
 		return
@@ -809,6 +809,7 @@ func (l *Lab) serveDurable(w http.ResponseWriter, r *http.Request) {
 		}
 		s.stage = "enroll"
 		s.replacing = true
+		s.onceUntil = time.Time{}
 		s.pendingSeed = ""
 		s.challengeEnd = l.now().Add(5 * time.Minute)
 		l.sweepRemotesLocked()

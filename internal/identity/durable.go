@@ -134,9 +134,13 @@ func (l *Lab) finishFactorLocked(id [32]byte, code string) (string, error) {
 		return "", e
 	}
 	l.forgetLocked(id)
+	last := false
+	if d, e := l.store.lookup(s.username); e == nil && len(code) == recoveryCodeLength {
+		last = len(d.Recovery) == 0
+	}
 	// Sign-in just proved both factors: it counts as fresh proof until the
 	// password check (the challenge session's creation) is freshProof old.
-	return l.issueLocked(newSession{username: s.username, source: s.source, page: s.page, complete: true, fresh: s.created.Add(freshProof)})
+	return l.issueLocked(newSession{username: s.username, source: s.source, page: s.page, complete: true, fresh: s.created.Add(freshProof), lastCode: last})
 }
 
 // renewLocked starts the session that goes on in place of s, after a change to
@@ -199,9 +203,9 @@ func (l *Lab) confirmEnrollmentLocked(id [32]byte, code string) (string, recover
 // a current authenticator code or an unused recovery code. The session already
 // proved the password at sign-in; what a stolen or unattended session lacks is
 // the phone. At stepUpFailures wrong codes this session ends; they count
-// nowhere else, so nobody's sign-in waits for them. With forAlerts, the code was
-// typed for one change of the alerts, and allows it too.
-func (l *Lab) stepUp(ctx context.Context, id [32]byte, code string, forAlerts bool) error {
+// nowhere else, so nobody's sign-in waits for them. With once, the code was
+// typed for one change alone, and allows it too (onceUntil).
+func (l *Lab) stepUp(ctx context.Context, id [32]byte, code string, once bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.readyLocked(id, false)
@@ -219,15 +223,25 @@ func (l *Lab) stepUp(ctx context.Context, id [32]byte, code string, forAlerts bo
 	}
 	s.stepFailures = 0
 	s.last = l.now() // the person is present
-	s.proveLocked(l.now(), forAlerts)
+	s.proveLocked(l.now(), once)
 	return nil
 }
 
 // proveLocked keeps a factor proved now: for freshProof it allows what needs a
-// fresh one, and with forAlerts one change of the alerts.
-func (s *session) proveLocked(now time.Time, forAlerts bool) {
+// fresh one, and with once one change that needs a proof for it alone.
+func (s *session) proveLocked(now time.Time, once bool) {
 	s.reauthUntil = now.Add(freshProof)
-	if forAlerts {
-		s.alertProof = s.reauthUntil
+	if once {
+		s.onceUntil = s.reauthUntil
 	}
+}
+
+// mayChangeFactors reports whether s may give its person another way to sign in:
+// new recovery codes, another phone, a passkey. Whoever took a session just
+// signed in could otherwise make themselves one, and with it confirm whatever
+// they like and stay for good. So it needs a factor proved for it alone. Only
+// who signed in with their last recovery code has nothing left to prove it
+// with: for them the sign-in counts, while it is fresh.
+func (s *session) mayChangeFactors(now time.Time) bool {
+	return now.Before(s.onceUntil) || s.lastCode && now.Before(s.reauthUntil)
 }

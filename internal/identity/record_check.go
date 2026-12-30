@@ -135,11 +135,16 @@ func (s *Store) follow(tx *bolt.Tx, walk recordWalk, blocks int) (bool, error) {
 func (s *Store) followPart(b *bolt.Bucket, part *activityPart, w *chainWalk, h activityHead, end uint64, blocks *int) bool {
 	numbers, ok := s.blockNumbers(b, part)
 	begin := w.next == 0
-	if begin || w.block != 0 && len(numbers) > 0 && numbers[0] > w.block {
+	if begin || len(numbers) > 0 && numbers[0] > w.block {
 		// Where the walk stood has left the record: it goes on from where the
 		// record now starts, which cannot lie before that.
 		if first := max(h.First, 1); begin || first >= w.next {
-			w.previous, w.next, w.lost, w.Open = h.Anchor, first, false, false
+			// A walk that stood in the block that did not read has counted it.
+			counted := h.Dropped && w.lost
+			w.previous, w.next, w.lost, w.Open = h.Anchor, first, counted, counted && w.Open
+			if h.Dropped {
+				w.broke()
+			}
 		} else {
 			w.strayed()
 		}

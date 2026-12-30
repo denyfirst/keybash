@@ -121,6 +121,40 @@ try {
   assert.equal(now.longest, 3600); assert.deepEqual([...now.needs_approval].sort(), [config.Alice, config.Bob].sort(), 'saving took back what another administrator did');
   await requests.close();
 
+  stage = 'new recovery codes in another tab';
+  // They give the same person a new session. No tab of theirs starts over.
+  const invites = await open('/users'), typing = await open('/servers'), asks = await open('/account'), mine = await open('/users');
+  for (const tab of [invites, typing, asks, mine]) await tab.evaluate(() => { window.kept = true; });
+  await invites.locator('#invite-person').click(); await invites.locator('#invite-name').fill('carol'); await invites.locator('#invite-form button[type=submit]').click();
+  await invites.locator('#code-dialog').waitFor({ state: 'visible' }); await settled(invites);
+  const invited = await invites.locator('#person-code').textContent(); assert(invited.length > 20, 'no code for the invite');
+  await typing.locator('#add-server').click(); await typing.locator('#server-name').fill('Half typed');
+  await mine.locator('.rail-item[data-page=account]').click(); await mine.waitForURL(config.Origin + '/account'); await settled(mine);
+  // However lately they signed in, it asks for a proof of its own.
+  await mine.locator('#regenerate-recovery').click(); await mine.locator('#stepup-dialog').waitFor({ state: 'visible' });
+  assert.equal(await mine.locator('#stepup-lasts').textContent(), 'Changes like this one ask every time.');
+  await mine.locator('#stepup-dialog .code-switch').click(); await mine.locator('#stepup-code').fill(config.Codes[1]); await mine.locator('#stepup-submit').click();
+  await mine.locator('#recovery').waitFor({ state: 'visible' }); await settled(mine);
+  const saved = await mine.locator('#recovery-codes').inputValue(); assert.equal(saved.split('\n').length, 10);
+  // The old codes are gone, so nothing takes these away before they are saved:
+  // not the menu, not Back, and not a change made meanwhile.
+  const first = () => mine.locator('#notice').filter({ hasText: /^Save your recovery codes first\. They are not shown again\.$/ }).waitFor();
+  const there = async after => { assert.equal(await mine.locator('#recovery-codes').inputValue(), saved, `the codes were gone after ${after}`); assert(await mine.locator('#recovery').isVisible()); };
+  await mine.locator('.rail-item[data-page=servers]').click(); await first(); await there('the menu'); assert.equal(new URL(mine.url()).pathname, '/account');
+  const look = mine.waitForResponse(response => new URL(response.url()).pathname === '/api/preferences');
+  await mine.locator('.topbar .scheme-option:has(input[value=light])').click(); assert.equal((await look).status(), 204, 'the page knows its new session'); await settled(mine); await there('a change');
+  await mine.goBack(); await first(); await there('Back');
+  // Coming back to a tab, and a question asked with the word of the old session.
+  for (const tab of [invites, typing]) {
+    const asked = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/session');
+    await tab.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); }); await (await asked).finished(); await settled(tab);
+  }
+  assert.equal(await invites.locator('#person-code').textContent(), invited, 'the invite\'s code is gone'); assert(await invites.locator('#code-dialog').isVisible());
+  assert.equal(await typing.locator('#server-name').inputValue(), 'Half typed'); assert(await typing.locator('#server-dialog').isVisible());
+  await asks.locator('.rail-item[data-page=servers]').click(); await heading(asks, 'Servers'); assert.match(await asks.locator('#servers').textContent(), /Alpha/);
+  await mine.locator('#saved-recovery').click(); await mine.locator('#vault').waitFor({ state: 'visible' }); await settled(mine); assert.equal(await mine.locator('#recovery-codes').inputValue(), '');
+  for (const tab of [invites, typing, asks, mine]) { assert(await tab.evaluate(() => window.kept === true), 'a tab of the same person started over'); await tab.close(); }
+
   stage = 'somebody else signs in in another tab';
   const cards = await open('/'), list = await open('/servers'), account = await open('/account'), quiet = await context.newPage();
   await quiet.clock.install(); await quiet.goto(config.Origin + '/account'); await settled(quiet);
@@ -147,6 +181,6 @@ try {
   await quiet.clock.runFor(31000); await his(quiet);
 
   assert.deepEqual(errors, []);
-  console.log('Pages left open: back with a sheet and with the code asked for, a key read for another address, a rule changed meanwhile, and another person in another tab passed');
+  console.log('Pages left open: back with a sheet and with the code asked for, a key read for another address, a rule changed meanwhile, new codes in another tab, and another person in another tab passed');
 } catch (error) { console.log(stage + ':', error.code === 'ERR_ASSERTION' ? error.message : `${error.name} ${String(error.message).split('\n')[0]}`, 'at line', (error.stack ?? '').match(/left-open-browser-test\.mjs:(\d+)/)?.[1] ?? '?'); throw new Error('browser left-open page checks failed'); }
 finally { await browser.close(); }

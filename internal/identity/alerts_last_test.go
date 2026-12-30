@@ -15,7 +15,7 @@ import (
 // a change is refused without one.
 func (f *adminLab) proveAlerts() {
 	f.t.Helper()
-	f.alice.expect("POST", "/api/reauth/alerts", inputJSON(map[string]string{"code": f.codes[0]}), 204)
+	f.alice.expect("POST", "/api/reauth/once", inputJSON(map[string]string{"code": f.codes[0]}), 204)
 	f.codes = f.codes[1:]
 }
 
@@ -85,8 +85,8 @@ func TestAChangeOfTheAlertsNeedsItsOwnCode(t *testing.T) {
 	f.reprove()
 	refused("after a code for something else")
 	// Nor is a wrong one for this one, or one typed in another sign-in.
-	f.alice.expect("POST", "/api/reauth/alerts", inputJSON(map[string]string{"code": "000000"}), 401)
-	f.alice.expect("POST", "/api/reauth/alerts", inputJSON(map[string]string{"code": "000000", "for": "x"}), 400)
+	f.alice.expect("POST", "/api/reauth/once", inputJSON(map[string]string{"code": "000000"}), 401)
+	f.alice.expect("POST", "/api/reauth/once", inputJSON(map[string]string{"code": "000000", "for": "x"}), 400)
 	refused("after a wrong code")
 
 	// Its own: one change, whatever was refused before it.
@@ -423,10 +423,10 @@ func TestAPasskeyConfirmsAChangeOfTheAlerts(t *testing.T) {
 	c.expect("POST", "/api/alerts/telegram", telegramBody(testChat, testToken), 204)
 	c.expect("POST", "/api/reauth/passkey", signedJSON(p.next(t, c.confirmOptions(), handle)), 204)
 	c.expect("POST", "/api/alerts/groups", groupsBody("off", "on", "on"), 428)
-	c.expect("POST", "/api/reauth/passkey/alerts", "{}", 400)
-	c.expect("POST", "/api/reauth/passkey/alerts", signedJSON(newSoftPasskey(t, passkeyES256, false).next(t, c.confirmOptions(), handle)), 401)
+	c.expect("POST", "/api/reauth/passkey/once", "{}", 400)
+	c.expect("POST", "/api/reauth/passkey/once", signedJSON(newSoftPasskey(t, passkeyES256, false).next(t, c.confirmOptions(), handle)), 401)
 	c.expect("POST", "/api/alerts/groups", groupsBody("off", "on", "on"), 428)
-	c.expect("POST", "/api/reauth/passkey/alerts", signedJSON(p.next(t, c.confirmOptions(), handle)), 204)
+	c.expect("POST", "/api/reauth/passkey/once", signedJSON(p.next(t, c.confirmOptions(), handle)), 204)
 	c.expect("POST", "/api/alerts/groups", groupsBody("off", "on", "on"), 204)
 	c.expect("POST", "/api/alerts/groups", groupsBody("on", "on", "on"), 428)
 }

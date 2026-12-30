@@ -107,7 +107,7 @@ restart. Live operations recheck durable account identity/revision, and a
 one-second sweep cancels changed cached generations. Password/factor/recovery
 changes revoke previous sessions. Expired, canceled, corrupted or stale work
 cannot grant fresh authority. Revealing or deleting a record or a connection,
-password replacement, factor replacement and recovery regeneration need a
+password replacement and most changes need a
 factor proved within ten minutes (`freshProof`). Completing sign-in counts
 until its password check is ten minutes old. After that the server answers
 `428`, and the page asks for the authenticator code, or an unused recovery
@@ -121,9 +121,11 @@ code. Under a name, a passkey (ADR 0022) does the same: `POST
 /api/reauth/passkey/options` gives the session a challenge for five minutes,
 and `POST /api/reauth/passkey` takes the signature, with the same limit and the
 same five refusals. A passkey sign-in counts as fresh proof from that moment.
-A change of the alerts needs a factor proved for it alone (ADR 0024): the page
-sends it to `/api/reauth/alerts` or `/api/reauth/passkey/alerts`, which is a
-fresh proof like any other and also allows the next change of the alerts, once.
+A change of the alerts (ADR 0024), new recovery codes, another phone and a new
+passkey (ADR 0022) each need a factor proved for them alone: the page sends it to
+`/api/reauth/once` or `/api/reauth/passkey/once`, which is a fresh proof like any
+other and also allows the next such change, once. A sign-in with the last
+recovery code allows the last three while it is fresh.
 Adding a record, creating a connection, trusting a catalog identity and opening
 an approved connection need only a ready MFA session.
 
