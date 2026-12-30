@@ -159,6 +159,19 @@ func TestADesktopSaysWhyItEndedInItsClose(t *testing.T) {
 		}
 		waitFinished(t, finished, stream)
 	})
+	// The proxy is stopped as the session ends, and has a word of its own for
+	// it by then; the page is told the session's.
+	t.Run("the session ends and the proxy says another word", func(t *testing.T) {
+		stream := newMessageStream()
+		stream.reason = ReasonRemoteEnded
+		session, end := context.WithCancelCause(ctx)
+		conn, finished := desktopClient(t, session, stream, admitAll)
+		end(ReasonSignedOut)
+		if code, text := closeOf(t, conn); code != 4003 || text != "signed-out" {
+			t.Fatalf("closed with %d %q", code, text)
+		}
+		waitFinished(t, finished, stream)
+	})
 	t.Run("the proxy ends it", func(t *testing.T) {
 		stream := newMessageStream()
 		conn, finished := desktopClient(t, ctx, stream, admitAll)

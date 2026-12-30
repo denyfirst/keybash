@@ -57,6 +57,38 @@ func (f *passkeyLab) spendSignIns() {
 	}
 }
 
+// A known browser has a limit of its own: whoever sits at it guesses no faster
+// than anybody else, and the right password waits there too.
+func TestAKnownBrowserGuessesNoFaster(t *testing.T) {
+	f := newPasskeyLab(t, passkeyOrigin)
+	own := f.client(gateAddress)
+	own.signIn()
+	delete(own.cookies, cookieName)
+	f.advance(time.Minute)
+	// Her sign-in itself was counted so; the rest must not be.
+	f.l.mu.Lock()
+	clear(f.l.strangers)
+	f.l.mu.Unlock()
+	for i := range loginAttempts {
+		if code := own.password("alice", bobPassword); code != http.StatusUnauthorized {
+			t.Fatalf("wrong password %d in her own browser answered %d", i+1, code)
+		}
+	}
+	if code := own.password("alice", alicePassword); code != http.StatusTooManyRequests {
+		t.Fatalf("a known browser goes on past its limit: %d", code)
+	}
+	f.l.mu.Lock()
+	counted := len(f.l.strangers)
+	f.l.mu.Unlock()
+	if counted != 0 {
+		t.Fatal("her own browser's tries were counted against her name or address")
+	}
+	f.advance(time.Minute)
+	if code := own.password("alice", alicePassword); code != http.StatusNoContent {
+		t.Fatalf("a minute later her own browser answered %d", code)
+	}
+}
+
 // One device behind a gate, or many addresses trying one name, keep nobody out
 // of a browser they signed in with before; a browser nobody knows waits.
 func TestAKnownBrowserIsNotLockedOutByOthers(t *testing.T) {

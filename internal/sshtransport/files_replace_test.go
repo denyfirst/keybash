@@ -17,19 +17,25 @@ import (
 // ended before the answer.
 func replaceFile(t *testing.T, serve func(ssh.Channel), name string, content []byte) string {
 	t.Helper()
+	return writeFile(t, serve, terminalweb.OpReplace, name, len(content), content)
+}
+
+// writeFile is replaceFile for either way to write a file, announced with size.
+func writeFile(t *testing.T, serve func(ssh.Channel), op terminalweb.FileOp, name string, size int, content []byte) string {
+	t.Helper()
 	parent, _, done := filesWorkerFixture(t, kindFiles, "both", serve)
 	if kind, _ := readFrameWithin(t, parent); kind != frameReady {
 		t.Fatalf("frame %d, not ready", kind)
 	}
-	how := askReplace(t, parent, name, content)
+	how := askWrite(t, parent, op, name, size, content)
 	_ = parent.Close()
 	endsWithin(t, done)
 	return how
 }
 
-func askReplace(t *testing.T, parent net.Conn, name string, content []byte) string {
+func askWrite(t *testing.T, parent net.Conn, op terminalweb.FileOp, name string, size int, content []byte) string {
 	t.Helper()
-	data, ok := encodeFileRequest(terminalweb.FileRequest{ID: 1, Op: terminalweb.OpReplace, Path: name, Size: uint64(len(content))})
+	data, ok := encodeFileRequest(terminalweb.FileRequest{ID: 1, Op: op, Path: name, Size: uint64(size)}) // #nosec G115 -- a test's own length
 	if !ok || writeWorkerFrame(parent, frameFileRequest, data) != nil {
 		t.Fatal("request not sent")
 	}
@@ -164,6 +170,59 @@ func TestARefusedReplaceLosesNoFile(t *testing.T) {
 				t.Errorf("the server has %s, want %s", got, c.left)
 			}
 		})
+	}
+}
+
+// A new file whose hidden part does not get its name leaves nothing behind, and
+// the page is told why.
+func TestAnUploadThatGetsNoNameLeavesNothing(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(m *memorySFTP)
+		told string
+		left string
+	}{
+		{"no rename", func(m *memorySFTP) { m.refuse = map[byte]int{sftpRename: sftpDenied} }, "denied", ""},
+		{"the name is taken meanwhile", func(m *memorySFTP) {
+			m.before = func(kind byte) {
+				if kind == sftpRename {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					m.files["/srv/a"] = &memoryFile{data: []byte("theirs"), mode: 0644}
+				}
+			}
+		}, "exists", `/srv/a 0644 "theirs"`},
+		{"it gets its name", func(*memorySFTP) {}, "", `/srv/a 0644 "new"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			m := &memorySFTP{files: map[string]*memoryFile{}}
+			c.set(m)
+			if told := writeFile(t, m.serve, terminalweb.OpPut, "/srv/a", 3, []byte("new")); told != c.told {
+				t.Errorf("the page is told %q, want %q", told, c.told)
+			}
+			if got := hiddenAsStars(m.list()); got != c.left {
+				t.Errorf("the server has %s, want %s", got, c.left)
+			}
+		})
+	}
+}
+
+// The gateway sends a worker no more than the upload announced. A worker that
+// gets more ends, and the old file stays.
+func TestAWorkerTakesNoMoreThanAnnounced(t *testing.T) {
+	for _, op := range []terminalweb.FileOp{terminalweb.OpPut, terminalweb.OpReplace} {
+		m := &memorySFTP{files: map[string]*memoryFile{}}
+		left := ""
+		if op == terminalweb.OpReplace {
+			m.files["/srv/a"], left = &memoryFile{data: []byte("old"), mode: 0600}, `/srv/a 0600 "old"`
+		}
+		if told := writeFile(t, m.serve, op, "/srv/a", 3, []byte("more")); told != "ended" {
+			t.Errorf("%s: the page is told %q, and the session goes on", op, told)
+		}
+		if got := m.list(); strings.Contains(got, "more") || strings.Contains(got, "mor") || op == terminalweb.OpReplace && !strings.Contains(got, left) {
+			t.Errorf("%s: the server has %s", op, got)
+		}
 	}
 }
 

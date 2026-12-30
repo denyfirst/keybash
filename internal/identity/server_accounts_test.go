@@ -314,6 +314,56 @@ func TestServerAccountsAreAnAdministratorsAndNeverShown(t *testing.T) {
 	}
 }
 
+// A copy holds nobody on an account, and nobody to answer for it, who may not
+// be there: whoever restored it would give them what no page gives.
+func TestACopyGivesNobodyMoreThanThePagesDo(t *testing.T) {
+	f, scans := serversFixture(t)
+	one, _ := addServerFixture(t, f.alice, scans, "One", "10.20.0.7:22")
+	_, user := f.person("bob", roleUser)
+	_, approver := f.person("carol", roleApprover)
+	_, auditor := f.person("dave", roleAuditor)
+	id := accountFixture(t, f.l, one, "deploy", "", user.ID)
+	verify := func(change func(a *serverAccount)) error {
+		t.Helper()
+		var verdict error
+		undo := errors.New("only a look")
+		if e := f.store.update(func(tx *bolt.Tx) error {
+			a, revision, e := f.store.serverAccount(tx, id)
+			if e != nil {
+				return e
+			}
+			change(&a)
+			if e := f.store.putServerAccount(tx, a, revision); e != nil {
+				t.Fatalf("the record was refused as it was written, not in the copy: %v", e)
+			}
+			_, verdict = f.store.verifyAll(tx)
+			return undo
+		}); e == nil {
+			t.Fatal("the look was kept")
+		}
+		return verdict
+	}
+	nobody := strings.Repeat("e", 32)
+	for _, c := range []struct {
+		name              string
+		people, approvers []string
+		want              error
+	}{
+		{"as it was", []string{user.ID}, nil, nil},
+		{"with an approver", []string{user.ID}, []string{approver.ID}, nil},
+		{"a user who answers for it", []string{user.ID}, []string{user.ID}, damagedAccount},
+		{"an auditor who answers for it", []string{user.ID}, []string{auditor.ID}, damagedAccount},
+		{"an administrator named as its approver", []string{user.ID}, []string{mustLookup(t, f.store, "alice").ID}, damagedAccount},
+		{"nobody known answers for it", []string{user.ID}, []string{nobody}, damagedAccount},
+		{"an auditor on it", []string{auditor.ID}, nil, damagedAccount},
+		{"nobody known on it", []string{nobody}, nil, damagedAccount},
+	} {
+		if e := verify(func(a *serverAccount) { a.People, a.Approvers = c.people, c.approvers }); !errors.Is(e, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, e, c.want)
+		}
+	}
+}
+
 func TestServerAccountRecordsAreCheckedOnRead(t *testing.T) {
 	f, scans := serversFixture(t)
 	one, _ := addServerFixture(t, f.alice, scans, "One", "10.20.0.7:22")

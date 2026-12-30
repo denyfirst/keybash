@@ -332,6 +332,98 @@ func TestFilesSocketTakesOnlyAFilesLease(t *testing.T) {
 	}
 }
 
+// Without the session, from another origin or site, or without exactly its
+// proof in the first message, neither a terminal's nor the Files socket starts
+// anything, as a desktop's does not (TestTheDesktopRefusesWithoutItsProof).
+func TestTheSSHSocketsRefuseWithoutTheirProof(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, one := range []struct {
+		lease, socket string
+		started       func(*filesSSHWorker) int32
+	}{
+		{"/api/remote/open", "/api/remote/socket", func(w *filesSSHWorker) int32 { return w.terminals.Load() }},
+		{"/api/remote/files", "/api/remote/files-socket", func(w *filesSSHWorker) int32 { return w.files.Load() }},
+	} {
+		f := filesFixture(t)
+		f.setFiles("both")
+		cookie := []string{f.bob.cookie.String()}
+		good := http.Header{"Origin": []string{f.origin}, "Cookie": cookie}
+		dial := func(header http.Header) (*websocket.Conn, int) {
+			conn, response, e := websocket.Dial(ctx, strings.Replace(f.origin, "https:", "wss:", 1)+one.socket, &websocket.DialOptions{HTTPClient: f.https.Client(), HTTPHeader: header})
+			if e != nil {
+				conn = nil
+			}
+			if response == nil {
+				t.Fatalf("%s did not answer: %v", one.socket, e)
+			}
+			return conn, response.StatusCode
+		}
+		// None of these redeems the lease, so one lease serves them all, and
+		// then opens its one session below.
+		raw := f.lease(one.lease, 200)
+		for name, header := range map[string]http.Header{
+			"no session":     {"Origin": []string{f.origin}},
+			"no origin":      {"Cookie": cookie},
+			"another origin": {"Origin": []string{"https://attacker.invalid"}, "Cookie": cookie},
+			// The WebSocket library checks only the host; the gateway wants
+			// its exact origin.
+			"the same host without TLS": {"Origin": []string{strings.Replace(f.origin, "https:", "http:", 1)}, "Cookie": cookie},
+			"another site":              {"Origin": []string{f.origin}, "Cookie": cookie, "Sec-Fetch-Site": []string{"cross-site"}},
+			"another person":            {"Origin": []string{f.origin}, "Cookie": []string{f.alice.cookie.String()}},
+		} {
+			if conn, code := dial(header); conn != nil || code != 403 {
+				if conn != nil {
+					_ = conn.CloseNow()
+				}
+				t.Errorf("%s with %s: %d", one.socket, name, code)
+			}
+		}
+		proof := func(csrf, lease string) []byte {
+			return []byte(inputJSON(map[string]string{"csrf": csrf, "lease": lease}))
+		}
+		for name, first := range map[string]struct {
+			kind websocket.MessageType
+			data []byte
+		}{
+			"another session's page": {websocket.MessageText, proof(f.alice.csrf, raw)},
+			"no page":                {websocket.MessageText, proof("", raw)},
+			"another lease":          {websocket.MessageText, proof(f.bob.csrf, strings.Repeat("A", 43))},
+			"the lease alone":        {websocket.MessageText, []byte(inputJSON(map[string]string{"lease": raw}))},
+			"one field too many":     {websocket.MessageText, []byte(inputJSON(map[string]string{"csrf": f.bob.csrf, "lease": raw, "more": ""}))},
+			"a binary message":       {websocket.MessageBinary, proof(f.bob.csrf, raw)},
+		} {
+			conn, code := dial(good)
+			if conn == nil {
+				t.Fatalf("%s with %s: %d", one.socket, name, code)
+			}
+			_ = conn.Write(ctx, first.kind, first.data)
+			if _, data, e := conn.Read(ctx); e == nil {
+				t.Errorf("%s with %s answered %q", one.socket, name, data)
+			}
+			_ = conn.CloseNow()
+		}
+		if n := one.started(f.worker); n != 0 {
+			t.Fatalf("%s: %d started without their proof", one.socket, n)
+		}
+		// The lease opens one session, once, though another waits.
+		f.lease(one.lease, 200)
+		conn := f.socket(ctx, one.socket, raw)
+		defer conn.CloseNow()
+		if _, data, e := conn.Read(ctx); e != nil || !strings.Contains(string(data), `"type":"ready"`) {
+			t.Fatalf("%s with its proof: %q, %v", one.socket, data, e)
+		}
+		again := f.socket(ctx, one.socket, raw)
+		if _, data, e := again.Read(ctx); e == nil {
+			t.Errorf("%s: a used lease answered %q", one.socket, data)
+		}
+		_ = again.CloseNow()
+		if n := one.started(f.worker); n != 1 {
+			t.Errorf("%s: one lease started %d", one.socket, n)
+		}
+	}
+}
+
 // A Files lease granted before the server was switched off opens nothing.
 func TestFilesLeaseIsCheckedAgainAtRedeem(t *testing.T) {
 	f := filesFixture(t)

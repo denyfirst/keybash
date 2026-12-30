@@ -1,0 +1,44 @@
+[Unit]
+Description=Keybash fixed SSH worker manager
+
+[Service]
+User=root
+Group=root
+Slice=keybash.slice
+Type=exec
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+LockPersonality=yes
+LimitCORE=0
+LimitNOFILE=4096
+KillMode=control-group
+TimeoutStopSec=10s
+SendSIGKILL=yes
+OOMPolicy=continue
+Restart=no
+StandardInput=null
+StandardOutput=null
+StandardError=journal
+PrivateNetwork=yes
+# No RestrictSUIDSGID here, in the managers alone: systemd cannot see what
+# openat2 is asked for, so with it every call is answered "not implemented",
+# and a Bubblewrap built for that call starts no session at all.
+# Bubblewrap uses netlink for private loopback setup and mknod for private /dev.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_PTRACE CAP_NET_ADMIN CAP_MKNOD CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_KILL
+AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_SETPCAP
+RuntimeDirectory=keybash-manager
+RuntimeDirectoryMode=0755
+InaccessiblePaths=-/var/lib/keybash -/etc/keybash/keys -/etc/keybash/tls
+ExecStartPre=/usr/local/libexec/keybash/keybash-service-check --role=manager --gateway-uid=65533 --gateway-gid=65533 --worker-uid=65531 --worker-gid=65531 --worker-digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --cpu-percent=200 --memory-mib=1024 --tasks=512 --rdp-worker-digest=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb --rdp-runtime-digest=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ExecStart=/usr/local/libexec/keybash/keybash-ssh-manager --socket=/run/keybash-manager/control.sock --worker=/usr/local/libexec/keybash/keybash-ssh-worker --worker-sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --gateway-uid=65533 --gateway-gid=65533 --worker-uid=65531 --worker-gid=65531 --config=/etc/keybash/targets.json
+
+[Install]
+WantedBy=multi-user.target

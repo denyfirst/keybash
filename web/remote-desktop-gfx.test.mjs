@@ -76,6 +76,16 @@ test('a frame is drawn on the page\'s canvas', async () => {
   assert.equal(renderer.stats.frames, 1);
 });
 
+// The bounds stand here a second time, so that none gets wider unseen.
+test('the bounds are the written ones', () => {
+  assert.deepEqual({ ...limits }, {
+    width: 3840, height: 2160, surfaces: 16, surfacePixels: 16588800, cacheSlots: 4096, cachePixels: 4194304,
+    items: 4096, decoders: 4, bytes: 67108864, commands: 131072, units: 64, framesAhead: 3, waitMs: 250,
+    pictures: 32, held: 268435456, commandBytes: 64, rects: 48, turnMs: 50
+  });
+  assert.ok(Object.isFrozen(limits));
+});
+
 test('records outside the bounds end the desktop', () => {
   const cases = {
     'a desktop past full HD at 200%': new Records().reset(limits.width + 1, 100),
