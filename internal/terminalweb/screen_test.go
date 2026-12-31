@@ -201,14 +201,20 @@ func TestScreenResizesAndScrollsRegions(t *testing.T) {
 // A few bytes that fill, wipe or repeat a whole screen cost the gateway little
 // more than as many letters do: a server could keep a processor busy with them.
 func TestScreenControlsCostLittle(t *testing.T) {
+	// Each is written for so long that a clock in steps of 15 ms, as Windows
+	// has, sees it: 64 KiB of letters are written within one step.
+	const long = 100 * time.Millisecond
 	cost := func(before, control string) time.Duration {
 		output, best := []byte(strings.Repeat(control, 64<<10/len(control))), time.Hour
 		for range 3 {
 			s := newScreen(500, 60)
 			s.write([]byte(before))
-			start := time.Now()
-			s.write(output)
-			best = min(best, time.Since(start))
+			start, writes := time.Now(), time.Duration(0)
+			for writes == 0 || time.Since(start) < long {
+				s.write(output)
+				writes++
+			}
+			best = min(best, time.Since(start)/writes)
 		}
 		return best
 	}
