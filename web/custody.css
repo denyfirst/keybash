@@ -798,8 +798,9 @@ body.workspace:not([data-stage="ready"]) :is(#enroll, #challenge, #recovery, #ch
 body.workspace:not([data-stage="ready"]) .focus-foot { display: block; margin: 1.4rem 0 0; font-size: 0.85rem; text-align: center; color: var(--ink-soft); }
 body.workspace:not([data-stage="ready"]) .colophon { text-align: center; }
 /* The server names the stage in the page it sends, so the layout is right from
-   the first paint; the words that need the account wait until it has loaded. */
-body.workspace:not([data-loaded]) :is(.work-heading, #topbar-page, #rail-page, .rail-nav, .rail-user, .focus-foot) { visibility: hidden; }
+   the first paint; the words that need the account wait until it has loaded.
+   Sign out waits only for the page's program: before it, a press did nothing. */
+body.workspace:not([data-loaded]) :is(.work-heading, #topbar-page, #rail-page, .rail-nav, .rail-user, .focus-foot), #logout:disabled { visibility: hidden; }
 /* A command is copied whole, so it never breaks at one of its hyphens. */
 
 /* Installation: what this copy is, then the two jobs done on its server; side

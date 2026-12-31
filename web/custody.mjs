@@ -4807,6 +4807,8 @@ click('passkey-signin-button', async () => {
 click('saved-recovery', async () => { $('recovery-codes').value = ''; await loadAccount(); });
 const signOut = async () => { clearInputs(); await request('/api/session', 'DELETE', {}); clearAll(); location.replace('/login'); };
 for (const id of ['logout', 'focus-logout']) $(id)?.addEventListener('click', leave);
+// The page comes with Sign out switched off: from here on a press is heard.
+if ($('logout')) $('logout').disabled = false;
 click('copy-seed', () => copy('seed', $('copy-seed'))); click('copy-recovery', () => copy('recovery-codes', $('copy-recovery')));
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hideSeed(); });
 whenAway(document, clearInputs);
