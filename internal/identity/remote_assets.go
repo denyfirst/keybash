@@ -39,7 +39,9 @@ func (l *Lab) remoteAsset(w http.ResponseWriter, r *http.Request, s *session) bo
 		// Whether the gateway is still there.
 		"/connection.mjs": "connection.mjs",
 		// What a session's tab shows until its session is there.
-		"/opening.mjs": "opening.mjs"}
+		"/opening.mjs": "opening.mjs",
+		// A terminal under a finger: the keys a phone's keyboard does not have.
+		"/phone.mjs": "phone.mjs"}
 	file := assets[r.URL.Path]
 	protocol := ""
 	account := ""
