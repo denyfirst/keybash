@@ -459,6 +459,13 @@ try {
   assert.match(await page.locator('#notice').textContent(), /^That did not match\./); assert.equal(await clockSays(), '3 hours behind'); await skew(null);
   await fixture('tick'); await recover(otp(Math.floor(seconds / 30), resetSeed));
   await page.waitForURL(config.Origin + '/'); await page.locator('#vault').waitFor({ state: 'visible' }); await settled(); assert.equal(await page.locator('h1').textContent(), 'Activity');
+  // A page shows before its program has come: a Sign out that hears no press is not there yet.
+  let send; const sent = new Promise(resolve => { send = resolve; });
+  await page.route(config.Origin + '/custody.mjs', async route => { await sent; await route.continue(); });
+  await page.goto(config.Origin + '/', { waitUntil: 'commit' });
+  await page.waitForFunction(() => document.getElementById('logout') && document.styleSheets.length === document.querySelectorAll('link[rel=stylesheet]').length);
+  assert.deepEqual([await page.locator('.rail').isVisible(), await page.locator('#logout').isVisible()], [true, false], 'Sign out shows before a press on it is heard');
+  send(); await page.locator('#logout').waitFor({ state: 'visible' }); await page.unroute(config.Origin + '/custody.mjs'); await settled();
   // Sign out pressed while a page is still on its way is not lost: it says so,
   // and follows as soon as the page has come.
   let bring; const brought = new Promise(resolve => { bring = resolve; });
