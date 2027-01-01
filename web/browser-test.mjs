@@ -72,6 +72,8 @@ try {
   // Without WebGL the page's own text draws the terminal, and says so.
   assert.equal(await page.evaluate(() => document.body.dataset.renderer ?? null), null, 'the GPU renderer claimed a browser without WebGL');
   assert.equal(await page.locator('#code').inputValue(), '');
+  // The row of keys is for a finger (phone-browser-test.mjs): not here.
+  assert.deepEqual([await page.locator('.keys button:enabled').count(), await page.locator('.keys').isVisible()], [7, false], 'a computer shows a phone\'s keys');
   const cookies = await context.cookies();
   assert(cookies.some(cookie => cookie.name === '__Host-keybash-lab' && cookie.httpOnly && cookie.secure && cookie.sameSite === 'Strict'));
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);

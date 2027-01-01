@@ -2,6 +2,7 @@ import { inspectPaste, terminalText, pasteBytes, decodeOutput, MAX_INPUT } from 
 import { ownedRemote, remoteProof, remoteErrorMessage, endedMessage, notStarted, enterFullscreen, watchFullscreen, nameSession, sessionChrome, saveTextSize } from './remote.mjs';
 import { opening } from './opening.mjs';
 import { watchConnection, cutOff, quietMessage, backMessage, lostMessage } from './connection.mjs';
+import { phoneKeys, swipeScrolls, keepInSight } from './phone.mjs';
 
 const $ = id => document.getElementById(id);
 const encoder = new TextEncoder();
@@ -38,6 +39,9 @@ if (!ownedRemote) term.write('\x1b[2mKeybash terminal lab\r\nEnter the one-time 
 let socket = null, expected = 1, pendingPaste = '', connected = false;
 let retired = false, parting = false; // parting: this page closes the socket itself
 const chrome = sessionChrome();
+const keys = phoneKeys({ term, paste: () => void pasteClipboard() });
+swipeScrolls(term, $('terminal'));
+keepInSight(document.querySelector('.session'));
 function retireTerminal() {
   if (retired) return;
   retired = true; term.dispose(); $('terminal').replaceChildren();
@@ -50,6 +54,7 @@ function updateState(active) {
   $('status').classList.remove('waiting');
   $('status').classList.toggle('connected', active);
   for (const id of ['copy', 'paste', 'fullscreen', 'disconnect']) $(id).disabled = !active;
+  keys.enable(active);
   showTextSize();
   if (!active && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
 }
@@ -92,12 +97,13 @@ function sendInput(data) {
   if (bytes.byteLength > MAX_INPUT || socket.bufferedAmount > 65536) { notice('Input limit exceeded.'); return; }
   socket.send(bytes);
 }
-term.onData(sendInput);
+term.onData(data => { const typed = keys.typed(data); if (typed) sendInput(typed); });
 // A paste is sent whole or not at all: the limit counts what xterm will send,
 // with the marks of a bracketed paste when the program asked for them.
 const terminalBytes = text => pasteBytes(text, term.modes.bracketedPasteMode);
 function requestPaste(pasted) {
   if (!connected) return;
+  keys.release(); // the text is no letter of the row's Ctrl
   const { text, removed } = terminalText(pasted);
   const inspection = inspectPaste(text, terminalBytes);
   if (!inspection.allowed) { notice(pasteLimit); return; }
@@ -147,10 +153,11 @@ async function copySelection() {
   catch { panel(selection, true); }
 }
 $('copy').addEventListener('click', copySelection);
-$('paste').addEventListener('click', async () => {
+async function pasteClipboard() {
   try { requestPaste(await navigator.clipboard.readText()); }
   catch { panel('', false); }
-});
+}
+$('paste').addEventListener('click', pasteClipboard);
 $('panel-paste').addEventListener('click', () => {
   const text = $('clipboard-text').value;
   $('clipboard-panel').close(); $('clipboard-text').value = ''; requestPaste(text);

@@ -301,7 +301,9 @@ What follows from reading the screen:
 several lines; it once reached the shell as ^V, which took the next paste's mark
 for a character and ran its lines. No control character but tab and line ends
 is sent from a paste, so that a text cannot end its own bracketed paste; the
-review says how many were taken out.
+review says how many were taken out. On a phone (1 January 2027) the page has a
+row with Esc, Tab, Ctrl and the arrows. They go in as a keyboard's own do, so
+lines are recorded as before, and its Ctrl with V is that same paste.
 
 **Flooding.** One person's lines are written one by one while that person has
 room in the record (above). Lines past it are counted, and the count is

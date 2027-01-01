@@ -26,6 +26,12 @@ func TestBrowserTerminalOnTheGPU(t *testing.T) {
 	runTerminalLabScript(t, "terminal-gpu-browser-test.mjs")
 }
 
+// The same lab on a phone's screen: touches, the row of keys and what a phone's
+// keyboard leaves in sight.
+func TestBrowserTerminalUnderAFinger(t *testing.T) {
+	runTerminalLabScript(t, "phone-browser-test.mjs")
+}
+
 func runTerminalLabScript(t *testing.T, script string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -46,7 +52,7 @@ func runTerminalLabScript(t *testing.T, script string) {
 	server.Config.Handler = lab
 	server.StartTLS()
 	defer server.Close()
-	command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", script)) // #nosec G204 -- one of the two fixed scripts above
+	command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", script)) // #nosec G204 -- one of the three fixed scripts above
 	input, _ := json.Marshal(struct{ Origin, Code, Mode string }{server.URL, code, runtime.GOOS})
 	command.Stdin = bytes.NewReader(input)
 	command.Stdout = os.Stdout

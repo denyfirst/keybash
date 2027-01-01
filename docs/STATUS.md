@@ -188,6 +188,10 @@ left before a release is at the end of this page and in `ROADMAP.md`.
 - Total and per-owner session limits (`SESSION-CAPACITY.md`).
 - The workspace in English, light or dark or following the system, laid out
   for phones too.
+- A terminal under a finger: a row with Esc, Tab, Ctrl and the arrows, which a
+  phone's keyboard does not have, in sight above it; a finger scrolls the
+  terminal. Tested in Chromium with a phone's screen and touches; on a real
+  phone not yet.
 - Access with an end shows it: on a server's card, and on an open terminal,
   desktop or Files bar, counted in Keybash's own time, with warnings ten
   minutes and one minute before.

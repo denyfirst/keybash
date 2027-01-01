@@ -110,6 +110,17 @@ first too, with its number in place of it. Where a program wants Ctrl+V for itse
 does to mark a block, press **Ctrl+Q**: it does the same there. (Firefox on
 Linux closes itself on Ctrl+Q.)
 
+**On a phone or a tablet** a terminal has the keys its keyboard does not: a row
+with **Esc**, **Tab**, **Ctrl** and the arrows, on top of the keyboard.
+- **Ctrl** lights up and waits for the letter you type next: Ctrl, then C,
+  stops a command. Pressed again it goes out. Ctrl, then V, is Paste.
+- An arrow held down repeats, and Ctrl, then an arrow, steps a whole word.
+- A finger moved over the terminal scrolls it, back through what was printed or
+  in a program such as less.
+
+With the phone on its side and its keyboard up, the bar makes room for the
+lines and is back when the keyboard goes.
+
 The page follows changes by itself: every 30 seconds while it is shown, when
 you come back to its tab, and right after an end. Looking at it is not use: a
 page left open keeps nobody signed in.

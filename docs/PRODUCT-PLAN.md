@@ -265,8 +265,9 @@ redirection are not part of the first release.
 Browsers: Chrome, Edge, Firefox and Safari, with Windows, macOS and Linux
 keyboard differences. Testing may start on Chrome and Edge; full support
 covers only a matrix that was actually measured. Managing connections is meant
-to work on a phone; desktop-grade terminal and RDP comfort on a phone is a later
-stage.
+to work on a phone, and so is a terminal, which has the keys a phone's keyboard
+does not (January 2027); choosing text in it by finger and RDP comfort on a
+phone are a later stage.
 
 ## 7. Features of the first version
 
