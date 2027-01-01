@@ -16,9 +16,11 @@ const browser = await chromium.launch({ headless: true, ...(process.env.KEYBASH_
 const errors = [];
 
 // A desktop's page, open and drawn, and the Windows behind it.
-async function open({ width, height, phone = true }) {
+async function open({ width, height, phone = true, platform = null, whole = true }) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width, height }, ...(phone ? { deviceScaleFactor: 3, hasTouch: true, isMobile: true } : {}) });
   await signedIn(context, config);
+  if (!whole) await context.addInitScript(() => { delete Element.prototype.requestFullscreen; });
+  if (platform) await context.addInitScript(platform => Object.defineProperty(navigator, 'platform', { value: platform }), platform);
   await context.addInitScript(() => {
     // What is in sight of the page: all of it, until a step says otherwise.
     const seen = new EventTarget();
@@ -29,7 +31,7 @@ async function open({ width, height, phone = true }) {
     // Never the workstation's own clipboard.
     globalThis.labClipboard = '';
     Object.defineProperty(navigator, 'clipboard', { value: { async readText() { return labClipboard; }, async writeText() { throw new Error('nothing is copied here'); } } });
-    document.addEventListener('securitypolicyviolation', event => { throw new Error(`refused by the page's policy: ${event.violatedDirective}`); });
+    document.addEventListener('securitypolicyviolation', event => { if (!event.blockedURI.endsWith('/favicon.ico')) throw new Error(`refused by the page's policy: ${event.violatedDirective}`); });
   });
   const page = await context.newPage(), devtools = await context.newCDPSession(page);
   page.on('pageerror', error => errors.push(`${error.name}: ${error.message}`));
@@ -283,15 +285,21 @@ async function fingers(say) {
   await at.context.close();
 }
 
+const buttons = page => page.evaluate(() => [...document.querySelectorAll('.tools button')].filter(one => one.checkVisibility() && !one.closest('.menu')).map(one => one.id));
 // ---- the bar, its menu and its handle, at a phone's sizes ----
 async function bar(say) {
+  say('an iPhone, which has no full screen for a page');
+  const iPhone = await open({ width: 390, height: 664, platform: 'iPhone', whole: false });
+  assert.deepEqual(await buttons(iPhone.page), ['screen', 'copy', 'paste', 'keyboard', 'disconnect'], 'the bar’s buttons on an iPhone');
+  await iPhone.context.close();
   for (const [width, height] of [[360, 652], [780, 300], [320, 430]]) {
     const { page, context, wait, windows } = await open({ width, height });
+    // The page looks at its room again once a picture of it is drawn, however long that takes here.
+    const painted = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))));
     for (const full of [false, true]) {
       say(`the bar at ${width} by ${height}${full ? ', full screen' : ''}`);
       if (full) { await page.locator('#fullscreen').tap(); await page.waitForFunction(() => document.fullscreenElement); await wait(400); }
-      const tools = await page.evaluate(() => [...document.querySelectorAll('.tools button')].filter(one => one.checkVisibility() && !one.closest('.menu')).map(one => one.id));
-      assert.deepEqual(tools, ['screen', 'copy', 'paste', 'keyboard', 'fullscreen', 'disconnect'], 'the bar’s buttons');
+      assert.deepEqual(await buttons(page), ['screen', 'copy', 'paste', 'keyboard', 'fullscreen', 'disconnect'], 'the bar’s buttons');
       await page.locator('#screen').tap();
       // Every choice can be reached: in sight, or scrolled to.
       for (const name of ['Fit to window', '1920 × 1080', 'Smooth', 'Sharp', 'Ctrl+Alt+Del']) {
@@ -306,11 +314,13 @@ async function bar(say) {
     }
     // A keyboard that covers the full screen, and makes nothing smaller itself:
     // the keys stand on it all the same.
-    await page.locator('#keyboard').tap(); await page.evaluate(left => labLeft(left), height - 150); await wait(200);
+    await page.locator('#keyboard').tap(); await page.evaluate(left => labLeft(left), height - 150); await painted();
     const [low, shown] = await page.evaluate(() => [document.querySelector('.keys').getBoundingClientRect().bottom, document.getElementById('desktop').clientHeight]);
     assert.ok(Math.abs(low - (height - 150)) < 0.6 && shown > 60, `in full screen the keys end at ${low}, over ${shown} px of the desktop`);
-    await page.evaluate(() => labLeft(null)); await wait(200);
-    assert.equal(await page.evaluate(() => document.activeElement.id === 'typing' || Math.abs(document.getElementById('desktop').getBoundingClientRect().bottom - innerHeight) > 1), false, 'the full screen did not come back');
+    await page.evaluate(() => labLeft(null));
+    const back = () => page.evaluate(() => document.activeElement.id !== 'typing' && Math.abs(document.getElementById('desktop').getBoundingClientRect().bottom - innerHeight) <= 1);
+    for (let i = 0; i < 30 && !await back(); i++) await painted();
+    assert.equal(await back(), true, 'the full screen did not come back');
     // A tap on the desktop, and the bar steps aside. Its handle stays small under a finger.
     await page.locator('#desktop').tap({ position: { x: 60, y: height - 60 } });
     await page.locator('.session:not(.bar-shown)').waitFor({ timeout: 8000 }); await wait(250);
@@ -334,10 +344,54 @@ async function mouse(say) {
   const said = async (step, least) => (await told(step, least)).filter(act => !act.startsWith('locks'));
   assert.deepEqual(await said(() => page.mouse.click(box.x + 100.5, box.y + 200.5), 3), ['move 100,200', 'down left 100,200', 'up left 100,200'], 'a click');
   assert.deepEqual(await said(() => page.keyboard.press('a'), 2), ['key 1e', 'key up 1e'], 'a key');
+  // A PC's Windows key is down for as long as it is held, and so is a key with it.
+  assert.deepEqual(await said(() => page.keyboard.down('Meta'), 1), ['key e05b'], 'the Windows key');
+  assert.deepEqual(await said(() => page.keyboard.down('e'), 1), ['key 12'], 'Windows+E');
+  assert.deepEqual(await said(async () => { await page.keyboard.up('e'); await page.keyboard.up('Meta'); }, 2), ['key up 12', 'key up e05b'], 'Windows+E let go');
+  // AltGr and Q, a German keyboard's @, as Chrome, Edge and Firefox tell it on
+  // Windows: with the character they say that neither Ctrl nor Alt is held.
+  const ctrl = ['ControlLeft', 'Control', { ctrlKey: true }], altGr = ['AltRight', 'AltGraph', { ctrlKey: true, altKey: true }], at = ['KeyQ', '@', { modifierAltGraph: true }];
+  const keys = steps => page.evaluate(steps => { for (const [type, [code, key, flags]] of steps) document.getElementById('desktop').dispatchEvent(new KeyboardEvent(type, { code, key, bubbles: true, cancelable: true, ...flags })); }, steps);
+  const typed = ['key 10', 'key up 10'];
+  assert.deepEqual(await said(() => keys([['keydown', ctrl], ['keydown', altGr], ['keydown', at], ['keyup', at], ['keyup', ['ControlLeft', 'Control', { altKey: true }]], ['keyup', ['AltRight', 'AltGraph', {}]]]), 6), ['key 1d', 'key e038', ...typed, 'key up 1d', 'key up e038'], 'AltGr+Q in Chrome');
+  assert.deepEqual(await said(() => keys([['keydown', ['AltRight', 'AltGraph', { modifierAltGraph: true }]], ['keydown', at], ['keyup', at], ['keyup', ['AltRight', 'AltGraph', {}]]]), 4), ['key e038', ...typed, 'key up e038'], 'AltGr+Q in Firefox');
   await context.close();
 }
 
-// The fingers take about as long as the other two, so those run beside them.
+// ---- a Mac's keyboard, as its browsers tell of it ----
+async function mac(say) {
+  const { page, context, windows, wait, told } = await open({ width: 1400, height: 900, phone: false, platform: 'MacIntel' });
+  say('a Mac');
+  // Each step is an event's type, the key's code, its name, and what else is held.
+  const keys = (...steps) => page.evaluate(steps => steps.map(([type, code, key, flags = {}]) => document.getElementById('desktop').dispatchEvent(new KeyboardEvent(type, { code, key, bubbles: true, cancelable: true, ...flags }))), steps);
+  const pressed = (...scans) => [...scans.map(scan => `key ${scan}`), ...scans.reverse().map(scan => `key up ${scan}`)];
+  const command = ['keydown', 'MetaLeft', 'Meta', { metaKey: true }], up = ['keyup', 'MetaLeft', 'Meta'], held = { metaKey: true };
+  const does = async (words, wanted, ...steps) => assert.deepEqual(await told(() => keys(...steps), wanted.length), wanted, words);
+  // The number pad is always numbers there, so Windows' NumLock is on: the first key says so.
+  await does('⌘C', ['locks 2', ...pressed('1d', '2e')], command, ['keydown', 'KeyC', 'c', held], up);
+  await does('⌘C twice under one ⌘', [...pressed('1d', '2e'), ...pressed('1d', '2e')], command, ['keydown', 'KeyC', 'c', held], ['keydown', 'KeyC', 'c', held], up);
+  await does('⌘⇧Z', ['key 2a', ...pressed('1d', '2c'), 'key up 2a'], command, ['keydown', 'ShiftLeft', 'Shift', { ...held, shiftKey: true }], ['keydown', 'KeyZ', 'z', { ...held, shiftKey: true }], ['keyup', 'ShiftLeft', 'Shift', held], up);
+  await does('⌘E', pressed('e05b', '12'), command, ['keydown', 'KeyE', 'e', held], up);
+  await does('⌘ and two arrows', ['key e05b', ...pressed('e04b'), ...pressed('e048'), 'key up e05b'], command, ['keydown', 'ArrowLeft', 'ArrowLeft', held], ['keydown', 'ArrowUp', 'ArrowUp', held], ['keyup', 'MetaRight', 'Meta']);
+  await does('⌘ alone', pressed('e05b'), command, up);
+  // Left for another program with ⌘Tab, the page is told nothing more: Start must not open later.
+  await does('⌘Tab', [], command); await page.evaluate(() => { document.activeElement.blur(); document.getElementById('desktop').focus(); });
+  await does('a key after ⌘Tab', ['locks 2', ...pressed('1e')], ['keydown', 'KeyA', 'a'], ['keyup', 'KeyA', 'a'], up);
+  await does('the right Option', pressed('e038', '10'), ['keydown', 'AltRight', 'Alt', { altKey: true }], ['keydown', 'KeyQ', '@', { altKey: true }], ['keyup', 'KeyQ', '@', { altKey: true }], ['keyup', 'AltRight', 'Alt']);
+  // Caps Lock goes down as it turns on, and up as it turns off. Clear is no NumLock.
+  await does('Caps Lock', ['locks 6', 'locks 2'], ['keydown', 'CapsLock', 'CapsLock', { modifierCapsLock: true }], ['keyup', 'CapsLock', 'CapsLock']);
+  await does('Clear', [], ['keydown', 'NumLock', 'Clear'], ['keyup', 'NumLock', 'Clear']);
+  // ⌘V is left to the browser, whose paste comes as an event; Ctrl+V asks as the Paste button does.
+  const asked = () => page.locator('#paste-text').inputValue();
+  await page.evaluate(() => { labClipboard = 'one\ntwo'; });
+  assert.deepEqual(await told(async () => assert.deepEqual(await keys(command, ['keydown', 'KeyV', 'v', held]), [false, true], '⌘V was kept from the browser')), [], '⌘V'); assert.equal(await asked(), '');
+  await keys(up); await does('Ctrl+V', pressed('1d'), ['keydown', 'ControlLeft', 'Control', { ctrlKey: true }], ['keydown', 'KeyV', 'v', { ctrlKey: true }]);
+  assert.equal(await asked(), 'one\ntwo'); await page.locator('#paste-review button.secondary').first().click(); await wait(100);
+  assert.deepEqual(await page.evaluate(() => [document.getElementById('paste').title, document.getElementById('paste-text').placeholder, document.querySelector('#copy-panel .hint').textContent.split('. ').at(-1)]), ['Paste on the remote · ⌘V', 'Paste the text here with ⌘V', 'Select the text and press ⌘C.']);
+  await context.close();
+}
+
+// The fingers take about as long as the other three, so those run beside them.
 const chosen = process.env.KEYBASH_TOUCH_PART;
 async function run(...parts) {
   for (const part of parts) {
@@ -347,9 +401,9 @@ async function run(...parts) {
   }
 }
 try {
-  await Promise.all([run(fingers), run(bar, mouse)]);
+  await Promise.all([run(fingers), run(bar, mouse, mac)]);
   assert.deepEqual(errors, []);
-  if (!process.exitCode) console.log('Desktop under a finger: pointer, picture, keyboard, bar, and nothing of it with a mouse');
+  if (!process.exitCode) console.log('Desktop under a finger: pointer, picture, keyboard, bar, nothing of it with a mouse, and a Mac’s keys');
 } catch (error) {
   console.error(error.stack); process.exitCode = 1;
 } finally {

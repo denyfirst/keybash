@@ -24,7 +24,7 @@ async function inPage({ widths, longer, longerClass, room, shown }) {
   const status = document.getElementById('status'), name = bar.querySelector('.session-name'), before = status.textContent;
   let missed = 0;
   // The page's own observers were made first, so they have run when these answer.
-  const resized = () => new Promise(done => { const seen = new ResizeObserver(() => { seen.disconnect(); done(); }); seen.observe(session); });
+  const resized = () => new Promise(done => { const seen = new ResizeObserver(() => { seen.disconnect(); setTimeout(done); }); seen.observe(session); });
   const settled = () => new Promise(done => setTimeout(done));
   const problems = [];
   const measure = said => {

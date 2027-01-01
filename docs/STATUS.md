@@ -196,7 +196,8 @@ left before a release is at the end of this page and in `ROADMAP.md`.
   (tap, double tap, right click, drag, scroll), a pinch makes the picture larger,
   and the phone's keyboard types, with Esc, Tab, Ctrl, Alt, the Windows key and
   the arrows above it. Tested in Chromium with a phone's screen and touches
-  against a stand-in for Windows; on a real phone not yet.
+  against a stand-in for Windows, and tried on one Android phone against a real
+  one; on an iPhone not yet.
 - Access with an end shows it: on a server's card, and on an open terminal,
   desktop or Files bar, counted in Keybash's own time, with warnings ten
   minutes and one minute before.
@@ -296,6 +297,13 @@ Each step is accepted on evidence, not on a date:
 1. Real Linux and Windows servers, Chrome, Edge, Firefox and Safari, and the
    operating systems' keyboard and clipboard behaviour. Support claims cover
    only the measured matrix.
+   So far, in January 2027, the browser tests that CI runs in Chromium were run
+   once by hand in Firefox 162 and in WebKit 27, the engine of Safari, on
+   Windows. Sign-in, the administrator's pages, terminals, desktops and Files
+   passed in both. Not covered there: passkeys, replacing the certificate, and
+   the words a phone's keyboard has not finished. H.264 was drawn in Firefox
+   alone, as that WebKit has no video decoder. Safari itself, a Mac and an
+   iPhone are still to be tried.
 2. Load, poor connections, upgrade and restore, and cross-account attack
    tests.
 3. Signed tags, a separate reproducible build with published checksums, and

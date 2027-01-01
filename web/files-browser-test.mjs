@@ -216,7 +216,8 @@ try {
     if (await files.locator('#transfers-clear').isVisible()) await files.locator('#transfers-clear').click();
     if (await files.locator('#crumbs button.crumb-home').count()) await files.locator('#crumbs button.crumb-home').click();
     await here('Home');
-    await files.locator('#refresh').click(); await row('site').locator('.name-open').click(); await here('site');
+    // A list that comes back in the middle of a click takes the row from under it.
+    await files.locator('#refresh').click(); await here('Home'); await row('site').locator('.name-open').click(); await here('site');
     await row('old').locator('.name-open').click(); await here('old'); await row('short.log').waitFor();
   };
   const tick = async (...names) => { for (const name of names) await row(name).locator('input[type=checkbox]').check(); };
@@ -251,7 +252,8 @@ try {
   await over();
   assert.deepEqual(await lines(), ['3 items in old [cancelled] Stopped · 2 of 3 deleted']);
   tree = await say('tree'); assert.deepEqual([1, 2, 3].map(n => `${old}/page-${n}.txt` in tree), [false, false, true]);
-  await row('page-3.txt').waitFor(); assert.equal(await row('page-2.txt').count(), 0, 'a deleted file is still listed');
+  // The folder is read again after the last of them.
+  await row('page-2.txt').waitFor({ state: 'detached' }); await row('page-3.txt').waitFor();
 
   // A folder that is not empty stays, by name; a link goes without what it
   // leads to, and the sheet says so.
@@ -550,8 +552,9 @@ try {
   // A page counting by this browser's clock would say the end has come.
   let shift = 0;
   await files.route(config.Origin + '/api/access', async route => {
-    // This answer comes through Node, which does not know the browser's map.
-    const response = await route.fetch({ url: `https://${config.Address}/api/access`, headers: { ...route.request().headers(), host: 'keybash.test' } }), rows = await response.json(), date = Date.parse(response.headers().date) - 3600e3;
+    // This answer comes through Node, which does not know the browser's map, nor
+    // in every browser the cookie.
+    const response = await route.fetch({ url: `https://${config.Address}/api/access`, headers: { ...route.request().headers(), host: 'keybash.test', cookie: (await context.cookies(config.Origin)).map(({ name, value }) => `${name}=${value}`).join('; ') } }), rows = await response.json(), date = Date.parse(response.headers().date) - 3600e3;
     for (const row of rows) if (row.account === account) { if (shift) row.until = Math.floor(date / 1000) + shift; else delete row.until; }
     await route.fulfill({ response, headers: { ...response.headers(), date: new Date(date).toUTCString() }, body: JSON.stringify(rows) });
   });

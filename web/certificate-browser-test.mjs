@@ -11,7 +11,8 @@ const browser = await chromium.launch({ headless: true, ...(process.env.KEYBASH_
 const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 1000 }, reducedMotion: 'reduce' });
 const page = await context.newPage(); const errors = [], external = [];
 page.on('pageerror', error => errors.push(error.message));
-page.on('console', message => { if (/Content.Security.Policy/i.test(message.text())) errors.push(message.text()); });
+// Firefox asks every page for an icon, which these pages do not have.
+page.on('console', message => { if (/Content.Security.Policy/i.test(message.text()) && !message.text().includes('/favicon.ico')) errors.push(message.text()); });
 context.on('request', request => { const url = request.url(); if (/^(https?|wss?):/.test(url) && !url.startsWith(config.Origin + '/')) external.push(url); });
 function otp(seed) {
   // Independent RFC 4226/6238 test oracle, never shipped by the application.

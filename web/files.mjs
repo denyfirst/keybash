@@ -4,7 +4,7 @@
 // markup, and a character that draws nothing, or turns the text after it, is
 // shown as a visible mark (unseen.mjs).
 
-import { openFiles } from './files-socket.mjs';
+import { openFiles, unchanged } from './files-socket.mjs';
 import { systems } from './systems.mjs';
 import { dateText, followEnd } from './session-ends.mjs';
 import { notStarted } from './remote.mjs';
@@ -569,7 +569,7 @@ async function upload(batch, file, item) {
   if (file.size > MAX_FILE) { finish(item, 'failed', reasons['too-large']); return; }
   // A file that changed or went away while it waited is found out here,
   // before the server is asked for anything.
-  try { await file.slice(0, 1).arrayBuffer(); } catch { finish(item, 'failed', reasons.unreadable); return; }
+  try { await unchanged(file); } catch { finish(item, 'failed', reasons.unreadable); return; }
   const path = join(batch.dir, file.name), known = batch.there.get(file.name);
   if (known && !isFile(known)) { finish(item, 'failed', known.kind === 'other' ? reasons.exists : 'A folder there already has that name.'); return; }
   let replace = false;
@@ -820,7 +820,9 @@ function ended(reason, { lost = false } = {}) {
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   // Why it ended and the ways on are at the top: the page goes there, and a
   // keyboard that was on the folder or on Disconnect goes to Connect again.
-  if (scrollY > 0) scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  // It sets off once the transfers that ended with the session say so: Safari
+  // stops on the way when the page's height changes.
+  setTimeout(() => { if (scrollY > 0) scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
   if (!at || at === document.body || at === $('disconnect') || card.contains(at)) $('reconnect').focus({ preventScroll: true });
 }
 

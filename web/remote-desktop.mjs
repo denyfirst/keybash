@@ -4,7 +4,7 @@
 // user name or a password. It acts only on what the person does.
 import init, { setup, SessionBuilder, DesktopSize, Extension, InputTransaction, DeviceEvent, ClipboardData, RotationUnit } from './vendor/ironrdp/ironrdp_web.js';
 import { createRenderer } from './remote-desktop-gfx.mjs';
-import { scanCode, sendsRepeat, modifierChanges, ctrlAltDel, ctrlV, mouseButton, desktopPoint, wheelPixels, wheelStep, pointerPNG, closeReason } from './remote-desktop-input.mjs';
+import { scanCode, sendsRepeat, modifierChanges, onMac, isCommand, commandChanges, withoutCommand, ctrlAltDel, ctrlV, mouseButton, desktopPoint, wheelPixels, wheelStep, pointerPNG, closeReason } from './remote-desktop-input.mjs';
 import { pictureScale, scaledSize, nearestScale, pointerCursor, pastePacer, windowsLines, pictureWait, pictureLimit, reopenWait, againMark, endWithoutPicture, pasteWait, pasteNotice } from './desktop-workspace.mjs';
 import { inspectPaste } from './paste.mjs';
 import { remoteProof, savePicture, saveZoom, remoteErrorMessage, identityChangedMessage, endingMessage, notStarted, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
@@ -107,20 +107,27 @@ window.addEventListener('error', event => moduleStopped(event.error));
 window.addEventListener('unhandledrejection', event => moduleStopped(event.reason));
 
 // Keys. Windows gets each key's scan code; a held modifier or lock key once.
-const down = new Set();
-let lockSync = true;
+// command: on a Mac, ⌘ is down and was held for nothing yet.
+const mac = onMac(navigator.platform), down = new Set();
+let lockSync = true, command = false;
+if (mac) for (const [id, word] of [['paste', 'title'], ['paste-text', 'placeholder']]) $(id)[word] = $(id)[word].replace('Ctrl+V', '⌘V');
+if (mac) { const hint = $('copy-panel').querySelector('.hint'); hint.textContent = hint.textContent.replace('Ctrl+C', '⌘C'); }
 function syncLocks(event) {
   if (!lockSync || !live) return;
   lockSync = false;
-  try { session.synchronizeLockKeys(event.getModifierState('ScrollLock'), event.getModifierState('NumLock'), event.getModifierState('CapsLock'), event.getModifierState('KanaMode')); } catch {}
+  // A Mac has no NumLock, and the keys of its number pad are always numbers.
+  try { session.synchronizeLockKeys(event.getModifierState('ScrollLock'), mac || event.getModifierState('NumLock'), event.getModifierState('CapsLock'), event.getModifierState('KanaMode')); } catch {}
 }
 function releaseAll() {
-  down.clear();
+  down.clear(); command = false;
   if (live) try { session.releaseAllInputs(); } catch {}
 }
 // Windows' modifiers brought in line with the event's own (modifierChanges).
 function matched(event) {
-  const { press, release } = modifierChanges(event, down), events = [];
+  return changed(modifierChanges(mac && event.metaKey ? withoutCommand(event) : event, down));
+}
+function changed({ press = [], release = [] }) {
+  const events = [];
   for (const code of release) { down.delete(code); events.push(DeviceEvent.keyReleased(scanCode(code))); }
   for (const code of press) { down.add(code); events.push(DeviceEvent.keyPressed(scanCode(code))); }
   return events;
@@ -130,14 +137,47 @@ desktop.addEventListener('blur', releaseAll);
 let copyAsked = 0;
 desktop.addEventListener('keydown', event => { if (live && event.target === desktop) keyDown(event); });
 desktop.addEventListener('keyup', event => { if (live) keyUp(event); });
+// A Mac's keys that are not as a PC's (remote-desktop-input.mjs); true when that
+// was all there is to do. ⌘ waits for what it is held for, and alone it is the
+// Windows key as it comes up. Caps Lock comes down as it goes on and up as it
+// goes off, so Windows gets its state. Clear, in NumLock's place, is not sent.
+function macKeyDown(event) {
+  const code = event.code;
+  if (isCommand(code)) command = true;
+  else if (code === 'CapsLock') { lockSync = true; syncLocks(event); }
+  else if (code !== 'NumLock') {
+    if (!event.metaKey) return false;
+    command = false;
+    if (!sendsRepeat(code)) return false;
+    const letter = event.key.toLowerCase(), scan = scanCode(code);
+    // The browser's paste event brings the text.
+    if (letter === 'v' && !event.shiftKey && !event.ctrlKey && !event.altKey) return true;
+    if (letter === 'c') copyAsked = Date.now();
+    if (scan !== null) { const around = commandChanges(event, down), before = changed(around); send(...before, DeviceEvent.keyPressed(scan), DeviceEvent.keyReleased(scan), ...changed({ release: around.after })); }
+  }
+  event.preventDefault();
+  return true;
+}
+function macKeyUp(event) {
+  if (event.code === 'CapsLock') { lockSync = true; syncLocks(event); return true; }
+  if (!isCommand(event.code)) return false;
+  event.preventDefault();
+  const alone = command, before = changed({ release: [...down].filter(isCommand) });
+  command = false;
+  if (alone) before.push(DeviceEvent.keyPressed(scanCode('MetaLeft')), DeviceEvent.keyReleased(scanCode('MetaLeft')));
+  if (before.length) send(...before);
+  return true;
+}
 function keyDown(event) {
   syncLocks(event);
+  if (mac && macKeyDown(event)) return;
   const code = event.code, ctrl = event.ctrlKey && !event.altKey;
   // Ctrl+Shift+C copies what the remote copied, here.
   if (ctrl && event.shiftKey && code === 'KeyC') { event.preventDefault(); void copy(); return; }
   // Ctrl+V: the browser's paste event brings the text, which goes to the
-  // remote with the remote's own Ctrl+V.
-  if (ctrl && !event.shiftKey && code === 'KeyV') return;
+  // remote with the remote's own Ctrl+V. On a Mac Ctrl+V is no paste of the
+  // browser's, so there the page asks for the text as the Paste button does.
+  if (ctrl && !event.shiftKey && code === 'KeyV') { if (mac) { event.preventDefault(); void askPaste(); } return; }
   // Ctrl+C still goes to the remote; it also lets the next copy, within five
   // seconds, come to this computer.
   if (ctrl && code === 'KeyC') copyAsked = Date.now();
@@ -148,6 +188,7 @@ function keyDown(event) {
   send(...before, DeviceEvent.keyPressed(scan));
 }
 function keyUp(event) {
+  if (mac && macKeyUp(event)) return;
   const before = matched(event);
   if (!down.has(event.code)) { if (before.length) send(...before); return; }
   event.preventDefault();
@@ -360,7 +401,7 @@ async function copy(asked = false) {
     if (asked || !live || epoch !== generation) return;
     delete $('copy').dataset.new;
     $('remote-text').value = text; $('copy-panel').showModal(); $('remote-text').focus(); $('remote-text').select();
-    $('notice').textContent = 'No clipboard permission. Select the text and press Ctrl+C.';
+    $('notice').textContent = 'No clipboard permission. Select the text and press ' + (mac ? '⌘C.' : 'Ctrl+C.');
   }
 }
 
@@ -415,7 +456,7 @@ async function askPaste() {
     const text = await navigator.clipboard.readText();
     if (live && epoch === generation) paste(text);
   } catch {
-    if (live && epoch === generation) { review(''); $('notice').textContent = `No clipboard permission. Paste the text into the box${hand ? '' : ' with Ctrl+V'}.`; }
+    if (live && epoch === generation) { review(''); $('notice').textContent = `No clipboard permission. Paste the text into the box${hand ? '' : mac ? ' with ⌘V' : ' with Ctrl+V'}.`; }
   }
 }
 $('paste').addEventListener('click', () => void askPaste());

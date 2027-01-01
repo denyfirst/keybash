@@ -33,6 +33,13 @@ async function api(path, method = 'GET', body = undefined, csrf = '') {
 const fail = reason => Object.assign(new Error(reason), { reason });
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// Fails for a file on this computer that changed since it was chosen, or went
+// away: as far as its first piece shows it, before the server is asked.
+export async function unchanged(file) {
+  const reader = file.stream().getReader();
+  try { if ((await reader.read()).value?.length > file.size) throw new Error('longer than it was'); } finally { reader.cancel().catch(() => {}); }
+}
+
 function entryOK(entry) {
   return entry && typeof entry === 'object' && typeof entry.readable === 'boolean' && typeof entry.name === 'string' &&
     (entry.readable ? entry.name.length > 0 && entry.name.length <= 255 : entry.name === '') &&
@@ -100,21 +107,42 @@ export async function openFiles(account, { ended, quiet, back }) {
     socket.send(JSON.stringify({ type: 'cancel', id: operation.message.id }));
   }
 
+  // The file is read as one stream, to its real end, and its last piece goes only
+  // once all of it was read and is as long as the server was told. A file that
+  // changed since it was chosen is thus never left there in part: Chrome and
+  // Safari refuse to read it, and Firefox reads what is there now, past the size
+  // the file had, which a slice of it would hide.
   async function sendFile(operation) {
-    const { file } = operation;
-    let sent = 0;
-    while (sent < file.size) {
-      if (closed || current !== operation || operation.failed) return;
-      if (operation.signal?.aborted) return; // the cancel is already on its way
-      while (socket.bufferedAmount > QUEUED) { await wait(15); if (closed) return; }
-      const end = Math.min(sent + CHUNK, file.size);
-      let piece = null;
-      try { piece = await file.slice(sent, end).arrayBuffer(); } catch { /* it changed or went away on this computer */ }
-      if (closed || current !== operation || operation.failed || operation.signal?.aborted) return;
-      if (piece?.byteLength !== end - sent) { operation.unreadable = true; cancel(operation); return; }
-      socket.send(piece);
-      sent += piece.byteLength;
+    const { file, message: { size } } = operation, reader = file.stream().getReader(), piece = new Uint8Array(CHUNK);
+    // After a cancel, which is already on its way, nothing more is sent.
+    const over = () => closed || current !== operation || operation.failed || operation.signal?.aborted;
+    let held = 0, sent = 0;
+    const send = async () => {
+      while (socket.bufferedAmount > QUEUED) { await wait(15); if (over()) return false; }
+      socket.send(piece.subarray(0, held));
+      sent += held; held = 0;
       operation.progress?.(sent);
+      return true;
+    };
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (over()) return;
+        if (done) break;
+        if (sent + held + value.length > size) throw new Error('longer than it was');
+        for (let at = 0; at < value.length;) {
+          if (held === CHUNK && !await send()) return;
+          const n = Math.min(CHUNK - held, value.length - at);
+          piece.set(value.subarray(at, at + n), held);
+          held += n; at += n;
+        }
+      }
+      if (sent + held !== size) throw new Error('shorter than it was');
+      if (held) await send();
+    } catch {
+      if (!over()) { operation.unreadable = true; cancel(operation); }
+    } finally {
+      reader.cancel().catch(() => {});
     }
   }
 
