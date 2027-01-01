@@ -37,6 +37,8 @@ export class FakeWindows {
   constructor(write) {
     this.write = write;
     this.channels = {}; this.parts = {}; this.opened = new Map(); this.answers = 0; this.inputs = 0; this.waiters = []; this.rest = new Uint8Array(0);
+    // What the person did, in order, and what came on the dynamic channels.
+    this.acts = []; this.data = []; this.asked = null;
   }
   read(data) {
     if (!this.greeted) { this.greeted = true; this.answerRDCleanPath(); return; }
@@ -47,7 +49,7 @@ export class FakeWindows {
       if (rest.length < 3 || rest.length < n || slow && rest.length < 4) break;
       if (!(n > 2)) throw new Error('the browser sent no RDP');
       // Fast-path input: the person's keys and pointer, counted for the tests.
-      if (slow) this.pdu(rest.subarray(7, n)); else this.inputs++;
+      if (slow) this.pdu(rest.subarray(7, n)); else { this.inputs++; this.input(rest.subarray(0, n)); }
       rest = rest.subarray(n);
     }
     this.rest = rest;
@@ -66,6 +68,24 @@ export class FakeWindows {
     const confirm = tpkt([14, 0xd0, 0, 0, 0x12, 0x34, 0, 2, 0x1f, 8, 0, 1, 0, 0, 0]);
     this.write(der(0x30, cat(der(0xa0, der(2, [0x0d, 0x3e])), der(0xa6, der(4, confirm)), der(0xa7, der(0x30, der(4, certificate))), der(0xa9, der(0x0c, ascii('windows.test'))))));
   }
+  // One message of them (MS-RDPBCGR 2.2.8.1.2), as words: "down left 10,20",
+  // "move 10,20", "wheel -120", "key 2e", "key up e05b", "text c".
+  input(m) {
+    let at = m[1] & 0x80 ? 3 : 2, count = m[0] >> 2 & 15;
+    if (!count) count = m[at++];
+    for (; count > 0; count--) {
+      const flags = m[at] & 31, kind = m[at++] >> 5, word = i => m[at + i] | m[at + i + 1] << 8;
+      if (kind === 0) { this.acts.push(`key ${flags & 1 ? 'up ' : ''}${flags & 2 ? 'e0' : ''}${m[at].toString(16).padStart(2, '0')}`); at += 1; }
+      else if (kind === 1) {
+        const f = word(0), place = `${word(2)},${word(4)}`, turn = f & 0x100 ? (f & 0xff) - 256 : f & 0xff;
+        const button = f & 0x1000 ? 'left' : f & 0x2000 ? 'right' : 'middle';
+        this.acts.push(f & 0x200 ? `wheel ${turn}` : f & 0x400 ? `wheel across ${turn}` : f & 0x7000 ? `${f & 0x8000 ? 'down' : 'up'} ${button} ${place}` : `move ${place}`);
+        at += 6;
+      } else if (kind === 4) { this.acts.push(`text ${flags & 1 ? 'up ' : ''}${String.fromCharCode(word(0))}`); at += 2; }
+      else if (kind === 3) this.acts.push(`locks ${flags}`);
+      else throw new Error(`an input of kind ${kind}`);
+    }
+  }
   pdu(body) {
     if (body[0] === 0x7f && body[1] === 0x65) { this.connect(body); return; }
     const kind = body[0] >> 2, channel = body[3] << 8 | body[4];
@@ -79,6 +99,8 @@ export class FakeWindows {
   // The channels the browser names (CS_NET) get the numbers after the I/O one.
   connect(body) {
     const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+    // The size it asks for (CS_CORE, behind "Duca" and its length).
+    for (let i = 0; i < body.length - 12 && !this.asked; i++) if (view.getUint16(i, true) === 0xc001 && view.getUint16(i + 2, true) > 100 && view.getUint32(i + 4, true) >> 16 === 8) this.asked = [view.getUint16(i + 8, true), view.getUint16(i + 10, true)];
     let at = 0;
     while (view.getUint16(at, true) !== 0xc003 || view.getUint32(at + 4, true) > 31 || view.getUint16(at + 2, true) !== 8 + 12 * view.getUint32(at + 4, true)) at++;
     const count = view.getUint32(at + 4, true), numbers = [];
@@ -118,7 +140,16 @@ export class FakeWindows {
     const kind = m[0] >> 4;
     if (kind === 5) this.ready = true;
     else if (kind === 1) this.opened.set(m[1], new DataView(m.buffer).getInt32(2, true));
-    else this.answers++;
+    else { this.answers++; this.data.push([m[1], m.slice(2)]); }
+  }
+  // Lets the browser ask for another size (MS-RDPEDISP), and the sizes it has
+  // asked for.
+  async sizes() {
+    await this.open(9, 'Microsoft::Windows::RDS::DisplayControl');
+    this.send(9, cat(u32(5), u32(20), u32(1), u32(3840), u32(2400)));
+  }
+  get wanted() {
+    return this.data.filter(([id, m]) => id === 9 && m[0] === 2).map(([, m]) => { const v = new DataView(m.buffer, m.byteOffset); return [v.getUint32(28, true), v.getUint32(32, true)]; });
   }
   sendDynamic(message) {
     const size = 15000, flags = at => (at === 0 ? 1 : 0) | (at + size >= message.length ? 2 : 0) | 0x10;

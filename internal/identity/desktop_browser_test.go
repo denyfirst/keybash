@@ -72,7 +72,37 @@ func (s *pageStream) Close() error                 { s.once.Do(func() { close(s.
 // address, nothing leaves the gateway's origin, and the clipboard is never
 // touched unasked.
 func TestBrowserDesktopPage(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	proxy := &pageProxy{endings: []terminalweb.Reason{terminalweb.ReasonCredentials, ""}, forwarded: make(chan []byte, 4)}
+	csrf := desktopPageChecks(t, "desktop-page-browser-test.mjs", 100*time.Second, proxy)
+	// Both desktops the proxy saw got IronRDP's request for TLS alone, with
+	// neither the page's proof nor a destination.
+	if len(proxy.forwarded) != 2 {
+		t.Fatalf("the proxy saw %d desktops", len(proxy.forwarded))
+	}
+	for range 2 {
+		forwarded := <-proxy.forwarded
+		request, err := rdcleanpath.Parse(forwarded)
+		if err != nil || request.Token != "" || len(request.X224) == 0 || bytes.Contains(forwarded, []byte(csrf)) {
+			t.Fatalf("the proxy got %x", forwarded)
+		}
+	}
+}
+
+// The same page where the main pointer is a finger. The browser driver plays
+// Windows too, so no desktop reaches the gateway.
+func TestBrowserDesktopUnderAFinger(t *testing.T) {
+	proxy := &pageProxy{forwarded: make(chan []byte, 1)}
+	desktopPageChecks(t, "desktop-touch-browser-test.mjs", 160*time.Second, proxy)
+	if len(proxy.forwarded) != 0 {
+		t.Fatal("a desktop reached the gateway")
+	}
+}
+
+// desktopPageChecks runs one browser driver against a signed-in person's
+// desktop page, and returns the person's CSRF token.
+func desktopPageChecks(t *testing.T, script string, limit time.Duration, proxy *pageProxy) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	server, origin := tlsFixture(t)
 	store, _, _ := bootstrapped(t)
@@ -83,7 +113,6 @@ func TestBrowserDesktopPage(t *testing.T) {
 	if store.setMode(alice.ID, modeTeam, true, activityEntry{Time: f.now.Unix(), Kind: "mode-chosen", Actor: alice.ID}) != nil {
 		t.Fatal("fixture mode refused")
 	}
-	proxy := &pageProxy{endings: []terminalweb.Reason{terminalweb.ReasonCredentials, ""}, forwarded: make(chan []byte, 4)}
 	l, e := NewRemoteLabWithLimits(origin, store, []RemoteTarget{f.target}, echoSSHWorker{}, proxy, sessionlimits.Default(), TargetNetworks(serverNetworks, serverProtected), WatchCertificates(24*time.Hour))
 	if e != nil {
 		t.Fatal("remote constructor refused")
@@ -120,22 +149,11 @@ func TestBrowserDesktopPage(t *testing.T) {
 		l.ServeHTTP(w, r)
 	}))
 	config, _ := json.Marshal(struct{ Origin, Record, Cookie, Value, PageKey, Control string }{origin, record, f.alice.cookie.Name, f.alice.cookie.Value, testPageKey, control})
-	command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", "desktop-page-browser-test.mjs")) // #nosec G204 -- fixed synthetic browser driver and stdin-only fixture data.
+	command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", script)) // #nosec G204 -- fixed synthetic browser driver and stdin-only fixture data.
 	command.Stdin = bytes.NewReader(config)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if command.Run() != nil {
 		t.Fatal("the desktop page's browser checks failed")
 	}
-	// Both desktops the proxy saw got IronRDP's request for TLS alone, with
-	// neither the page's proof nor a destination.
-	if len(proxy.forwarded) != 2 {
-		t.Fatalf("the proxy saw %d desktops", len(proxy.forwarded))
-	}
-	for range 2 {
-		forwarded := <-proxy.forwarded
-		request, err := rdcleanpath.Parse(forwarded)
-		if err != nil || request.Token != "" || len(request.X224) == 0 || bytes.Contains(forwarded, []byte(f.alice.csrf)) {
-			t.Fatalf("the proxy got %x", forwarded)
-		}
-	}
+	return f.alice.csrf
 }
