@@ -55,7 +55,7 @@ const { openFiles, unchanged } = await import('./files-socket.mjs');
 async function upload(file, during = null) {
   Object.assign(server, { frames: [], held: 0, cancelled: 0, during });
   const progress = [], session = await openFiles(account, { ended() {}, quiet() {}, back() {} });
-  const answer = await session.upload('/home/alice/file', file, { progress: sent => progress.push(sent) }).then(() => 'done', error => error.reason);
+  const answer = await session.upload('/srv/upload/file', file, { progress: sent => progress.push(sent) }).then(() => 'done', error => error.reason);
   session.close();
   return { answer, progress, sent: server.frames.flatMap(frame => [...frame]), ...server };
 }
