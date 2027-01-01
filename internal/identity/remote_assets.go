@@ -40,8 +40,9 @@ func (l *Lab) remoteAsset(w http.ResponseWriter, r *http.Request, s *session) bo
 		"/connection.mjs": "connection.mjs",
 		// What a session's tab shows until its session is there.
 		"/opening.mjs": "opening.mjs",
-		// A terminal under a finger: the keys a phone's keyboard does not have.
-		"/phone.mjs": "phone.mjs"}
+		// A session under a finger: the keys a phone's keyboard does not have, and a
+		// desktop whose screen is a touchpad.
+		"/phone.mjs": "phone.mjs", "/remote-desktop-touch.mjs": "remote-desktop-touch.mjs"}
 	file := assets[r.URL.Path]
 	protocol := ""
 	account := ""

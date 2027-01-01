@@ -190,8 +190,13 @@ left before a release is at the end of this page and in `ROADMAP.md`.
   for phones too.
 - A terminal under a finger: a row with Esc, Tab, Ctrl and the arrows, which a
   phone's keyboard does not have, in sight above it; a finger scrolls the
-  terminal. Tested in Chromium with a phone's screen and touches; on a real
-  phone not yet.
+  terminal. Tested in Chromium with a phone's screen and touches, and tried on
+  one Android phone; on an iPhone not yet.
+- A desktop under a finger: the screen is a touchpad with a pointer of its own
+  (tap, double tap, right click, drag, scroll), a pinch makes the picture larger,
+  and the phone's keyboard types, with Esc, Tab, Ctrl, Alt, the Windows key and
+  the arrows above it. Tested in Chromium with a phone's screen and touches
+  against a stand-in for Windows; on a real phone not yet.
 - Access with an end shows it: on a server's card, and on an open terminal,
   desktop or Files bar, counted in Keybash's own time, with warnings ten
   minutes and one minute before.

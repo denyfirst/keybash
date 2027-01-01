@@ -36,6 +36,11 @@ narrow the bar from 1,600 pixels to a phone's width and back, with the
 longer word too. At every width nothing may overlap or leave the bar, and a
 wide bar must show everything again.
 
+The screen menu is as high as the page has room for, and the rest of it
+scrolls; on a phone on its side its two parts stand beside each other, so
+Smooth and Sharp are in sight. The tab that brings the bar back in full screen
+stays small under a finger, which finds it in the 44 pixels around it.
+
 What changes is underneath: Windows' RDP reaches the page, and IronRDP draws
 the desktop on the GPU. H.264 is decoded by the browser's own decoder
 (WebCodecs), as Keybash's IronRDP patch already provides.
@@ -167,6 +172,37 @@ The setup turns the clipboard on; the proxy keeps it to text
   session, even across new connections, and only a new sign-in starts it
   again. The proxy keeps the desktop open meanwhile (`BROWSER-RDP-PROXY.md`).
 
+## Under a finger
+
+Added in January 2027 (`web/remote-desktop-touch.mjs`). Windows' buttons are small
+and a finger covers them, so where the main pointer is a finger the whole screen
+is a touchpad. With a mouse none of this runs: the page asks for the same size,
+draws in the same way and sends the same input as before.
+
+- **The pointer** is drawn by the page, with Windows' own image for it. A finger
+  moves it by as much as the finger moves, a quick one by up to 2.6 times that.
+  A tap, two taps, a tap of two fingers and a hold after a tap are a click, a
+  double click, a right click and a drag. A hold presses 520 ms after the click
+  before it, since Windows takes two presses within half a second for a double
+  click. What the browser takes away, as when a call comes in, is let go.
+- **The picture** is moved and made larger by the page alone, up to three times.
+  It is the same canvas under a transform, so neither Windows nor the proxy sends
+  or draws anything more for it.
+- **The size.** Windows is asked for the phone's shape with 640 points on its
+  shorter side, at most twice the screen's own; Smooth and Sharp as elsewhere. The
+  space a keyboard leaves is never asked for as a size: the picture moves under
+  the keyboard instead, and the pointer stays in sight.
+- **The keyboard** of a phone names no keys; it only changes a text field. The page
+  keeps one out of sight, and what changed in it is what was typed: letters go as
+  Unicode input, so Windows' own layout does not matter, and what a correction
+  took back goes as Backspace. Enter and the row's keys go as scan codes, and so
+  does a letter with Ctrl, Alt or the Windows key. Several lines at once, or
+  hidden characters, are a paste and are shown first. The field is emptied at each
+  Enter and when the keyboard goes.
+- **Tests**: `web/remote-desktop-touch.test.mjs` for the rules, and
+  `TestBrowserDesktopUnderAFinger` in a real browser with a phone's screen and
+  touches, against a stand-in for Windows that says what it was told.
+
 ## What leaves
 
 Once the page passes the maintainer's test on the Windows VM, everything only
@@ -218,7 +254,8 @@ guacd and FreeRDP use leaves, each part in its own pull request:
     - only the five mouse buttons IronRDP knows are sent;
     - Shift, Ctrl, Alt and the Windows key follow what each event says,
       so one held before the desktop had focus still counts;
-    - a held key or button is let go when the desktop loses focus.
+    - a held key or button is let go when the desktop loses focus;
+    - a finger has rules of its own (Under a finger, above).
   - **The picture**: Windows' graphics pipeline. Where the browser decodes
     H.264, it is offered as in step 2, and Windows chooses 4:4:4 or 4:2:0,
     once its administrator turned H.264 on (ADR 0008). Windows Server 2025

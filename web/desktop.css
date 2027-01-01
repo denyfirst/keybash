@@ -31,6 +31,9 @@
   border: 1px solid var(--term-rule);
   border-radius: 10px;
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  max-height: calc(100dvh - 3.6rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .menu[hidden] { display: none; }
 .menu-list { display: grid; gap: 0.15rem; min-width: 16.5rem; padding: 0.35rem; }
@@ -42,9 +45,11 @@
 .menu-heading { padding: 0.25rem 0.7rem 0.2rem; font-size: 0.7rem; font-weight: 600; color: var(--term-faint); white-space: nowrap; }
 .session .menu-list button:not(.secondary):not(.ghost) {
   display: flex;
+  flex-wrap: wrap;
+  align-content: center;
   align-items: baseline;
   justify-content: space-between;
-  gap: 1.2rem;
+  gap: 0 1.2rem;
   width: 100%;
   margin: 0;
   padding: 0.55rem 0.7rem 0.55rem 1.7rem;
@@ -105,8 +110,65 @@
 #paste-review pre:empty { display: none; }
 #paste-text, #remote-text { min-height: 7rem; font-family: var(--mono); font-size: 0.84rem; }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-height: 24rem) {
   .menu { position: fixed; top: 3.1rem; right: 0.5rem; left: 0.5rem; }
   .menu-list { min-width: 0; }
-  #screen .size { display: none; }
 }
+@media (max-width: 760px) { #screen .size { display: none; } }
+/* A phone on its side: the sizes on the left, the picture beside them. */
+@media (max-height: 24rem) and (min-width: 30rem) {
+  .menu-list { grid-template-columns: 1fr 1fr; column-gap: 0.7rem; }
+  .menu-list > button { grid-column: 1; }
+  .menu-side { grid-column: 2; grid-row: 1 / span 5; padding-left: 0.7rem; border-left: 1px solid var(--term-rule); }
+  .menu-side > .menu-group:first-child, .menu-side > .menu-group[hidden] + .menu-group { margin: 0; padding: 0; border: 0; }
+  .session .menu-list button:not(.secondary):not(.ghost) { min-height: 2.5rem; }
+}
+
+/* ── Under a finger (remote-desktop-touch.mjs) ──────────────────────────── */
+/* What is for a finger alone is not there with a mouse. */
+.session:not(.touch) .for-touch:not(.secondary):not(.ghost), .session.touch .for-mouse:not(.secondary):not(.ghost) { display: none; }
+/* The whole space is the touchpad, and the picture moves in it. */
+.session.touch #desktop { position: relative; display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.session.touch #screen-canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.touch-pointer { position: absolute; top: 0; left: 0; z-index: 1; pointer-events: none; will-change: transform; }
+.touch-pointer > * { display: block; max-width: none; transform-origin: 0 0; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.45)); }
+.touch-pointer > [hidden], .touch-pointer[hidden] { display: none; }
+/* It has taken hold of something. */
+.touch-pointer[data-held]::after {
+  content: "";
+  position: absolute;
+  top: -1.1rem;
+  left: -1.1rem;
+  width: 2.2rem;
+  height: 2.2rem;
+  box-sizing: border-box;
+  border: 2px solid var(--term-tool);
+  border-radius: 50%;
+}
+/* What the phone's keyboard types into: there, and never seen. 16px keeps a
+   browser from making the page larger for it. */
+#typing {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-size: 16px;
+  color: transparent;
+  caret-color: transparent;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  clip-path: inset(50%);
+  resize: none;
+  pointer-events: none;
+}
+/* The keys stand on the keyboard, so they come and go with it. */
+.session:not(.typing) .keys { display: none; }
+.session.typing #keyboard { color: var(--term-tool); }
+.menu-note { margin: 0; padding: 0.35rem 0.7rem 0.3rem; font-size: 0.74rem; line-height: 1.5; color: var(--term-faint); }

@@ -121,6 +121,27 @@ with **Esc**, **Tab**, **Ctrl** and the arrows, on top of the keyboard.
 With the phone on its side and its keyboard up, the bar makes room for the
 lines and is back when the keyboard goes.
 
+A desktop there has the whole screen as a touchpad, as a finger would cover what
+it points at:
+- One finger moves the pointer, and a tap clicks where the pointer is. Two taps
+  are a double click, and a tap with two fingers is a right click.
+- Two fingers up or down scroll. A pinch makes the picture larger, up to three
+  times, and it then follows the pointer. Windows is not asked for anything, so
+  this costs no time.
+- To drag, tap twice and keep the finger down the second time. A ring shows when
+  it has taken hold.
+- **Keyboard** on the bar brings up the phone's own, with a row above it: **Esc**,
+  **Tab**, **Ctrl**, **Alt**, the Windows key and the arrows. Ctrl and Alt light
+  up and wait for what comes next, a key or a tap. The Windows key opens the
+  Start menu; held down it waits too, as for Windows+R.
+- Letters go to Windows as they are, whatever language its keyboard is set to.
+  Several lines put in by the keyboard at once are shown first, as a paste is.
+- **Ctrl+Alt+Del** is in the screen menu, with Smooth and Sharp.
+
+Windows gets a screen in the phone's shape with more room than the phone has;
+turn the phone and it gets the other shape. A mouse or a pen on a tablet points
+for itself, as on a computer.
+
 The page follows changes by itself: every 30 seconds while it is shown, when
 you come back to its tab, and right after an end. Looking at it is not use: a
 page left open keeps nobody signed in.

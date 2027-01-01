@@ -176,6 +176,7 @@ jobs:
           go test -tags=browserlab -race -run='^TestBrowserPagesLeftOpen$' -timeout=3m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserOwnedRemotePortable$' -timeout=3m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserDesktopPage$' -timeout=2m ./internal/identity
+          go test -tags=browserlab -race -run='^TestBrowserDesktopUnderAFinger$' -timeout=3m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserServerTrustWorkflow$' -timeout=3m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserCapacityWorkflow$' -timeout=3m ./internal/identity
           go test -tags=browserlab -race -run='^TestBrowserServersPage$' -timeout=2m ./internal/identity

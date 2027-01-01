@@ -9,9 +9,13 @@ import { pictureScale, scaledSize, nearestScale, pointerCursor, pastePacer, wind
 import { inspectPaste } from './paste.mjs';
 import { remoteProof, savePicture, saveZoom, remoteErrorMessage, identityChangedMessage, endingMessage, notStarted, enterFullscreen, watchFullscreen, nameSession, sessionChrome } from './remote.mjs';
 import { opening } from './opening.mjs';
+import { touchDesktop } from './remote-desktop-touch.mjs';
 import { watchConnection, cutOff, quietMessage, backMessage, lostMessage } from './connection.mjs';
 
 const $ = id => document.getElementById(id);
+// Where the main pointer is a finger the screen is a touchpad (hand, below).
+const finger = matchMedia('(pointer: coarse)').matches;
+document.querySelector('.session').classList.toggle('touch', finger);
 const chrome = sessionChrome();
 const canvas = $('screen-canvas'), desktop = $('desktop');
 // Opened again by the page itself after Windows ended a desktop that showed
@@ -124,8 +128,9 @@ function matched(event) {
 desktop.addEventListener('focus', () => { lockSync = true; });
 desktop.addEventListener('blur', releaseAll);
 let copyAsked = 0;
-desktop.addEventListener('keydown', event => {
-  if (!live || event.target !== desktop) return;
+desktop.addEventListener('keydown', event => { if (live && event.target === desktop) keyDown(event); });
+desktop.addEventListener('keyup', event => { if (live) keyUp(event); });
+function keyDown(event) {
   syncLocks(event);
   const code = event.code, ctrl = event.ctrlKey && !event.altKey;
   // Ctrl+Shift+C copies what the remote copied, here.
@@ -141,18 +146,18 @@ desktop.addEventListener('keydown', event => {
   if (scan === null || (event.repeat && !sendsRepeat(code))) { if (before.length) send(...before); return; }
   down.add(code);
   send(...before, DeviceEvent.keyPressed(scan));
-});
-desktop.addEventListener('keyup', event => {
-  if (!live) return;
+}
+function keyUp(event) {
   const before = matched(event);
   if (!down.has(event.code)) { if (before.length) send(...before); return; }
   event.preventDefault();
   down.delete(event.code);
   send(...before, DeviceEvent.keyReleased(scanCode(event.code)));
-});
+}
 
 // The pointer: moves at most once a display frame, the wheel likewise.
 let pendingMove = null, moveFrame = 0, wheel = { x: 0, y: 0 }, wheelFrame = 0;
+const byHand = event => hand !== null && event.pointerType === 'touch';
 const where = event => desktopPoint(event.clientX, event.clientY, canvas.getBoundingClientRect(), canvas.width, canvas.height);
 function flushMove() {
   moveFrame = 0;
@@ -161,28 +166,29 @@ function flushMove() {
   if (p) send(DeviceEvent.mouseMove(p.x, p.y));
 }
 canvas.addEventListener('pointermove', event => {
-  if (!live) return;
+  if (!live || byHand(event)) return;
   pendingMove = where(event) ?? pendingMove;
   if (pendingMove && !moveFrame) moveFrame = requestAnimationFrame(flushMove);
 });
+function dropMove() { cancelAnimationFrame(moveFrame); moveFrame = 0; pendingMove = null; }
 function button(event, pressed) {
   const id = mouseButton(event.button);
   if (!live || id === null) return;
   event.preventDefault();
-  cancelAnimationFrame(moveFrame); moveFrame = 0; pendingMove = null;
+  dropMove();
   const p = where(event), before = matched(event);
   const press = pressed ? DeviceEvent.mouseButtonPressed(id) : DeviceEvent.mouseButtonReleased(id);
   send(...before, ...(p ? [DeviceEvent.mouseMove(p.x, p.y)] : []), press);
 }
 canvas.addEventListener('pointerdown', event => {
-  if (!live) return;
-  desktop.focus({ preventScroll: true });
+  if (!live || byHand(event)) return;
+  focusKeys();
   syncLocks(event);
   try { canvas.setPointerCapture(event.pointerId); } catch {}
   button(event, true);
 });
-canvas.addEventListener('pointerup', event => button(event, false));
-canvas.addEventListener('pointercancel', releaseAll);
+canvas.addEventListener('pointerup', event => { if (!byHand(event)) button(event, false); });
+canvas.addEventListener('pointercancel', event => { if (!byHand(event)) releaseAll(); });
 canvas.addEventListener('contextmenu', event => event.preventDefault());
 function flushWheel() {
   wheelFrame = 0;
@@ -208,6 +214,7 @@ canvas.addEventListener('wheel', event => {
 let pointer = null;
 function showPointer() {
   if (!pointer) return;
+  hand?.shape(pointer);
   const shown = canvas.getBoundingClientRect().width / Math.max(1, canvas.width);
   canvas.style.cursor = `url("${pointer.url}") ${Math.round(pointer.x)} ${Math.round(pointer.y)}, default`;
   canvas.style.cursor = pointerCursor(pointer.url, pointer.x, pointer.y, shown);
@@ -216,6 +223,7 @@ function dropPointer(style) {
   if (pointer) URL.revokeObjectURL(pointer.url);
   pointer = null;
   canvas.style.cursor = style;
+  hand?.shape(null, style);
 }
 function cursor(kind, data, x, y) {
   if (stopped) return;
@@ -228,11 +236,43 @@ function cursor(kind, data, x, y) {
   if (old) URL.revokeObjectURL(old.url);
 }
 
+// Under a finger: the pointer and the picture are the page's own there, and
+// this is all it tells Windows. Null with a mouse.
+const keysDown = codes => codes.map(code => DeviceEvent.keyPressed(scanCode(code)));
+const keysUp = codes => [...codes].reverse().map(code => DeviceEvent.keyReleased(scanCode(code)));
+const atPoint = p => DeviceEvent.mouseMove(p.x, p.y);
+const hand = finger ? touchDesktop({
+  session: document.querySelector('.session'), desktop, canvas, live: () => live, scale: () => scale, paste,
+  windows: {
+    move(p) { pendingMove = p; if (!moveFrame) moveFrame = requestAnimationFrame(flushMove); },
+    click(id, p, codes) { dropMove(); send(...keysDown(codes), atPoint(p), DeviceEvent.mouseButtonPressed(id), DeviceEvent.mouseButtonReleased(id), ...keysUp(codes)); },
+    press(p) { dropMove(); send(atPoint(p), DeviceEvent.mouseButtonPressed(0)); },
+    release(p) { dropMove(); send(atPoint(p), DeviceEvent.mouseButtonReleased(0)); },
+    wheel(x, y) { wheel = { x: wheel.x + x, y: wheel.y + y }; if (!wheelFrame) wheelFrame = requestAnimationFrame(flushWheel); },
+    // As from a real keyboard: Ctrl+V is the page's paste, and after Ctrl+C the
+    // next copy comes to this device.
+    tap(codes) {
+      const shortcut = codes.length === 2 && codes[0] === 'ControlLeft' ? codes[1] : '';
+      if (shortcut === 'KeyV') { void askPaste(); return; }
+      if (shortcut === 'KeyC') copyAsked = Date.now();
+      send(...keysDown(codes), ...keysUp(codes));
+    },
+    // Letters as they are, whatever keyboard Windows thinks this is.
+    type(text) { if (text && text.isWellFormed()) send(...[...text].flatMap(c => [DeviceEvent.unicodePressed(c), DeviceEvent.unicodeReleased(c)])); },
+    down: keyDown, up: keyUp, letGo: releaseAll,
+  },
+}) : null;
+// The keys go to the desktop again, and a phone's keyboard that is up stays up.
+const focusKeys = () => { if (!hand?.typing()) desktop.focus({ preventScroll: true }); };
+
 // The picture fits the space the desktop has, a remote pixel at most as many
 // screen pixels as the zoom says (one at 100%, fewer on a scaled screen), and
 // starts on a whole screen pixel.
 function fit() {
+  hand?.fit();
   if (!canvas.width || !canvas.height) return;
+  $('size').textContent = `${canvas.width} × ${canvas.height}`;
+  if (hand) return;
   const factor = Math.min(zoom / 100 / scale, desktop.clientWidth / canvas.width, desktop.clientHeight / canvas.height);
   canvas.style.width = `${canvas.width * factor}px`;
   canvas.style.height = `${canvas.height * factor}px`;
@@ -240,21 +280,23 @@ function fit() {
   const box = canvas.getBoundingClientRect(), ratio = window.devicePixelRatio || 1;
   const snap = edge => (Math.round(edge * ratio) - edge * ratio) / ratio;
   canvas.style.translate = `${snap(box.left)}px ${snap(box.top)}px`;
-  $('size').textContent = `${canvas.width} × ${canvas.height}`;
   showPointer();
 }
 // Fit asks Windows for exactly the space the desktop has, at its zoom; a fixed
 // size is in the screen's own units, like Fit, so it looks the same size at
 // any scale.
 function requestSize() {
-  if (!live) return;
+  // The space a phone's keyboard leaves for a while is no size for a desktop.
+  if (!live || hand?.covered()) return;
+  hand?.settled();
   const [w, h] = scaledSize(...(screen === 'fit' ? fitSpace() : screen.split('x').map(Number)), scale);
   if (!Number.isInteger(w) || !Number.isInteger(h) || `${w}x${h}` === lastAsked) return;
   lastAsked = `${w}x${h}`;
   try { session.resize(w, h, Math.round(scale * 100)); } catch {}
 }
-const fitSpace = () => [desktop.clientWidth * 100 / zoom, desktop.clientHeight * 100 / zoom];
-function askSize() { clearTimeout(sizeTimer); if (live) sizeTimer = setTimeout(requestSize, 350); }
+const fitSpace = () => hand ? hand.space() : [desktop.clientWidth * 100 / zoom, desktop.clientHeight * 100 / zoom];
+// A phone's keyboard takes longer to go than a window to change.
+function askSize() { clearTimeout(sizeTimer); if (live) sizeTimer = setTimeout(requestSize, hand ? 800 : 350); }
 function showZoom() {
   $('zoom-percent').textContent = `${zoom}%`;
   $('zoom-reset').setAttribute('aria-label', `Zoom ${zoom}%`);
@@ -277,7 +319,7 @@ const stepZoom = by => setZoom(zoomSteps[Math.min(zoomSteps.length - 1, Math.max
 // A click gives the keys back to the desktop; from the keyboard the button
 // keeps them, unless it has just reached its end and turned off.
 for (const [id, act] of [['zoom-out', () => stepZoom(-1)], ['zoom-in', () => stepZoom(1)], ['zoom-reset', () => setZoom(100)]]) {
-  $(id).addEventListener('click', event => { act(); if (event.detail > 0 || $(id).disabled) desktop.focus({ preventScroll: true }); });
+  $(id).addEventListener('click', event => { act(); if (event.detail > 0 || $(id).disabled) focusKeys(); });
 }
 showZoom();
 new ResizeObserver(() => { fit(); askSize(); }).observe(desktop);
@@ -352,7 +394,7 @@ async function deliver(text) {
   if (answer !== 'taken') { if (live && epoch === generation) $('notice').textContent = pasteNotice(answer); return; }
   if (!live || epoch !== generation) return;
   send(...ctrlV.map(DeviceEvent.keyPressed), ...[...ctrlV].reverse().map(DeviceEvent.keyReleased));
-  desktop.focus({ preventScroll: true });
+  focusKeys();
 }
 function review(text) {
   if (!live) return;
@@ -366,16 +408,17 @@ function paste(text) {
   if (!valid(text)) { $('notice').textContent = 'The text must be at most 32 KiB of valid Unicode.'; return; }
   if (inspectPaste(text).review) review(text); else void deliver(text);
 }
-$('paste').addEventListener('click', async () => {
+async function askPaste() {
   if (!live) return;
   const epoch = generation;
   try {
     const text = await navigator.clipboard.readText();
     if (live && epoch === generation) paste(text);
   } catch {
-    if (live && epoch === generation) { review(''); $('notice').textContent = 'No clipboard permission. Paste the text into the box with Ctrl+V.'; }
+    if (live && epoch === generation) { review(''); $('notice').textContent = `No clipboard permission. Paste the text into the box${hand ? '' : ' with Ctrl+V'}.`; }
   }
-});
+}
+$('paste').addEventListener('click', () => void askPaste());
 $('paste-text').addEventListener('input', () => {
   const check = inspectPaste($('paste-text').value);
   $('paste-preview').textContent = check.allowed ? check.preview : 'The text is over 32 KiB.';
@@ -392,7 +435,7 @@ $('copy-panel').addEventListener('close', () => { if (!$('copy-panel').open) $('
 $('copy').addEventListener('click', () => void copy());
 // Ctrl+V on the desktop.
 document.addEventListener('paste', event => {
-  if (!live || document.activeElement !== desktop) return;
+  if (!live || document.activeElement !== desktop && !hand?.typing()) return;
   event.preventDefault();
   paste(event.clipboardData?.getData('text/plain') ?? '');
 });
@@ -406,7 +449,7 @@ function choose(size) {
   $('screen-choice').textContent = size === 'fit' ? 'Fit to window' : size.replace('x', ' × ');
   // A fixed size is its own label; Fit shows the size it has now.
   $('size').hidden = size !== 'fit';
-  closeMenu(); askSize(); desktop.focus({ preventScroll: true });
+  closeMenu(); askSize(); focusKeys();
 }
 // Only a scaled screen has a picture choice. Windows keeps a session's scale,
 // so a new choice is saved with the account and the desktop opens again.
@@ -418,7 +461,7 @@ function showPicture() {
 }
 async function choosePicture(next) {
   closeMenu();
-  if (next === shownPicture()) { desktop.focus({ preventScroll: true }); return; }
+  if (next === shownPicture()) { focusKeys(); return; }
   try { await savePicture(next); } catch { if (live) $('notice').textContent = 'The picture could not be changed. Try again.'; return; }
   picture = next; showPicture();
   location.reload();
@@ -433,25 +476,27 @@ toggle.addEventListener('click', () => {
 menu.addEventListener('click', event => {
   if (!live) return;
   const item = event.target.closest('[data-size]'), look = event.target.closest('[data-picture]');
-  if (item) choose(item.dataset.size);
+  if (event.target.closest('[data-special]')) { closeMenu(); pressSpecial(); }
+  else if (item) choose(item.dataset.size);
   else if (look) void choosePicture(look.dataset.picture);
 });
 menu.addEventListener('keydown', event => {
-  const items = [...menu.querySelectorAll('[data-size],[data-picture]')].filter(item => !item.closest('[hidden]')), at = items.indexOf(document.activeElement);
+  const items = [...menu.querySelectorAll('[data-size],[data-picture],[data-special]')].filter(item => item.checkVisibility()), at = items.indexOf(document.activeElement);
   if (event.key === 'Escape') { event.preventDefault(); closeMenu(); toggle.focus(); }
   else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
 });
 document.addEventListener('pointerdown', event => { if (!menu.contains(event.target) && !toggle.contains(event.target)) closeMenu(); });
 
-$('special').addEventListener('click', () => {
+function pressSpecial() {
   if (!live) return;
   releaseAll();
   send(...ctrlAltDel.map(DeviceEvent.keyPressed), ...[...ctrlAltDel].reverse().map(DeviceEvent.keyReleased));
-  desktop.focus({ preventScroll: true });
-});
+  focusKeys();
+}
+$('special').addEventListener('click', pressSpecial);
 $('fullscreen').addEventListener('click', () => {
   if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-  else if (live) void enterFullscreen(document.querySelector('.session')).then(() => desktop.focus({ preventScroll: true })).catch(() => {});
+  else if (live) void enterFullscreen(document.querySelector('.session')).then(focusKeys).catch(() => {});
 });
 watchFullscreen($('fullscreen'));
 $('disconnect').addEventListener('click', () => {
@@ -485,7 +530,7 @@ async function finish(fallback, how = null) {
   const lost = !userEnded && (fallback === lostMessage || opened && !word && ending !== null && cutOff(ending));
   const step = userEnded || lost ? 'end' : endWithoutPicture(drewLive, word, again);
   down.clear(); cancelAnimationFrame(moveFrame); cancelAnimationFrame(wheelFrame); clearTimeout(sizeTimer);
-  dropPointer('default');
+  dropPointer('default'); hand?.close();
   closeMenu(); closeDialog('paste-review'); closeDialog('copy-panel');
   remoteText = ''; delete $('copy').dataset.new;
   for (const id of ['paste-text', 'remote-text']) $(id).value = '';
@@ -549,6 +594,7 @@ async function begin() {
   }
   try {
     scale = pictureScale(picture, ratio());
+    hand?.fit();
     const [width, height] = scaledSize(...fitSpace(), scale);
     lastAsked = `${width}x${height}`;
     const builder = new SessionBuilder();
@@ -589,8 +635,10 @@ async function begin() {
   $('status').textContent = 'Connected'; $('status').classList.remove('waiting'); $('status').classList.add('connected');
   for (const id of ['screen', 'paste', 'special', 'fullscreen', 'disconnect']) $(id).disabled = false;
   showZoom();
+  hand?.open();
   fit(); desktop.focus({ preventScroll: true });
   askSize();
+  if (hand && !$('notice').textContent) $('notice').textContent = 'One finger moves the pointer and a tap clicks. The screen menu says the rest.';
   opening.made(4); uncover();
   watchPicture(performance.now());
   // A run that completes is Windows ending the session. IronRDP sees that

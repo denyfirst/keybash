@@ -90,7 +90,8 @@ export function sessionChrome(){
  const full=()=>session.classList.contains('full');
  const show=()=>{clearTimeout(hideTimer);clearTimeout(restTimer);session.classList.add('bar-shown');};
  const hide=(delay=900)=>{clearTimeout(hideTimer);hideTimer=setTimeout(()=>{if(full()&&!bar.matches(':hover, :focus-within')&&!session.querySelector('.menu:not([hidden])'))session.classList.remove('bar-shown');},delay);};
- session.addEventListener('pointermove',event=>{if(full()&&!bar.contains(event.target)&&event.target!==handle)hide();});
+ // A tap of a finger moves nothing.
+ for(const kind of ['pointermove','pointerdown'])session.addEventListener(kind,event=>{if(full()&&!bar.contains(event.target)&&event.target!==handle)hide();});
  handle.addEventListener('pointerenter',()=>{if(!full())return;clearTimeout(restTimer);restTimer=setTimeout(show,handleRest);});
  handle.addEventListener('pointerleave',()=>clearTimeout(restTimer));
  handle.addEventListener('click',show);

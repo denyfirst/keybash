@@ -32,16 +32,44 @@ export function wholeLines(way, height) {
   return { lines, rest: height > 0 ? way - lines * height : 0 };
 }
 
-// Held down, an arrow repeats as a keyboard's does.
+// The buttons of a row of keys. press(name, held) is one press; held is what
+// state() said as the finger came down, so that an arrow repeats with the Ctrl
+// it began with. Held down, an arrow repeats as a keyboard's does. Another key
+// may mean something else when it is held: rests(name) does that, and says true.
 const repeatAfter = 450, repeatEvery = 70;
+export function keyRow(row, { press, repeats, rests = () => false, state = () => false }) {
+  const buttons = [...row.querySelectorAll('button')];
+  let timer = 0, repeated = false;
+  const stop = () => { clearTimeout(timer); timer = 0; };
+  const again = (name, held) => { repeated = true; press(name, held); timer = setTimeout(again, repeatEvery, name, held); };
+  for (const button of buttons) {
+    const name = button.dataset.key;
+    // What had the keys keeps them, and so the phone's keyboard stays as it is.
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('pointerdown', event => {
+      stop(); repeated = false;
+      if (!event.isPrimary || event.button !== 0) return;
+      timer = repeats(name) ? setTimeout(again, repeatAfter, name, state()) : setTimeout(() => { repeated = rests(name); }, repeatAfter);
+    });
+    for (const over of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(over, stop);
+    button.addEventListener('click', event => {
+      stop();
+      // The finger that repeated a key, or held it, has had what it asked for.
+      if (event.detail === 0 || !repeated) press(name, state());
+    });
+  }
+  row.addEventListener('contextmenu', event => event.preventDefault());
+  addEventListener('blur', stop);
+  return { enable(on) { for (const button of buttons) button.disabled = !on; if (!on) stop(); } };
+}
 
 // paste is what the Paste button does: Ctrl then V asks for it, and never
 // reaches the server as ^V, which would have the shell take the next paste's
 // mark for a character and run its lines.
 export function phoneKeys({ term, paste }) {
-  const row = document.querySelector('.keys'), buttons = [...row.querySelectorAll('button')], ctrlKey = row.querySelector('[data-key=ctrl]');
+  const row = document.querySelector('.keys'), ctrlKey = row.querySelector('[data-key=ctrl]');
   const area = term.textarea;
-  let ctrl = false, word = -1, timer = 0, repeated = false;
+  let ctrl = false, word = -1;
   const hold = on => { ctrl = on; ctrlKey.setAttribute('aria-pressed', String(on)); };
   // A phone's keyboard may keep a word to itself until it is finished, and
   // xterm waits for that. It is asked not to suggest words, so that it has no
@@ -60,31 +88,14 @@ export function phoneKeys({ term, paste }) {
   const finishWord = () => { const text = takeWord(); if (text) term.input(text); };
   area.addEventListener('input', () => { if (ctrl && word >= 0 && area.value.length > word) finishWord(); });
 
+  // The keyboard stays as it is: up, or down for reading. Only Ctrl calls it up,
+  // as a letter has to follow.
   const press = (name, withCtrl) => {
+    if (name === 'ctrl') { const on = !ctrl; hold(false); finishWord(); hold(on); term.focus(); return; }
     hold(false); finishWord();
     term.input(keyBytes(name, { ctrl: withCtrl, application: term.modes.applicationCursorKeysMode }));
   };
-  const stop = () => { clearTimeout(timer); timer = 0; };
-  const again = (name, withCtrl) => { repeated = true; press(name, withCtrl); timer = setTimeout(again, repeatEvery, name, withCtrl); };
-  for (const button of buttons) {
-    const name = button.dataset.key;
-    // The terminal keeps the keys, and so the keyboard stays as it is: up, or
-    // down for reading. Only Ctrl calls it up, as a letter has to follow.
-    button.addEventListener('mousedown', event => event.preventDefault());
-    button.addEventListener('pointerdown', event => {
-      stop(); repeated = false;
-      if (Object.hasOwn(arrows, name) && event.isPrimary && event.button === 0) timer = setTimeout(again, repeatAfter, name, ctrl);
-    });
-    for (const over of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(over, stop);
-    button.addEventListener('click', event => {
-      stop();
-      if (name === 'ctrl') { const on = !ctrl; hold(false); finishWord(); hold(on); term.focus(); return; }
-      // The finger that repeated a key has already pressed it.
-      if (event.detail === 0 || !repeated) press(name, ctrl);
-    });
-  }
-  row.addEventListener('contextmenu', event => event.preventDefault());
-  addEventListener('blur', stop);
+  const keys = keyRow(row, { press, repeats: name => Object.hasOwn(arrows, name), state: () => ctrl });
 
   return {
     // What the terminal is about to send, once Ctrl has had its say. A
@@ -98,7 +109,7 @@ export function phoneKeys({ term, paste }) {
       return control ?? data;
     },
     release() { hold(false); },
-    enable(on) { for (const button of buttons) button.disabled = !on; if (!on) { stop(); hold(false); } },
+    enable(on) { keys.enable(on); if (!on) hold(false); },
   };
 }
 
@@ -145,6 +156,9 @@ export function keepInSight(session) {
   const finger = matchMedia('(pointer: coarse)');
   const fit = () => {
     const { box, low } = inSight({ page: document.documentElement.clientHeight, height: seen.height, top: seen.offsetTop, scale: seen.scale });
+    // In full screen the browser's own rules keep the session as large as the
+    // screen, so what the keyboard covers is left empty inside it.
+    session.style.paddingBottom = box && document.fullscreenElement === session ? `${Math.max(0, document.documentElement.clientHeight - box.height - box.top)}px` : '';
     session.style.height = box ? `${box.height}px` : '';
     session.style.translate = box ? `0 ${box.top}px` : '';
     session.classList.toggle('low', low && finger.matches);
