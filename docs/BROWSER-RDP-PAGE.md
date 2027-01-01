@@ -254,6 +254,13 @@ guacd and FreeRDP use leaves, each part in its own pull request:
     - only the five mouse buttons IronRDP knows are sent;
     - Shift, Ctrl, Alt and the Windows key follow what each event says,
       so one held before the desktop had focus still counts;
+    - AltGr stays down for the character it types, though the browser then
+      says that neither Ctrl nor Alt is held;
+    - on a Mac, ⌘ with A, C, F, X or Z goes as Ctrl with it, by the letter and
+      not the key's place, and ⌘V is the browser's own paste. Any other key
+      goes with the Windows key. macOS tells no page that a key came up while
+      ⌘ is held, so each goes down and up at once. Its number pad is always
+      numbers, so Windows' NumLock is told to be on;
     - a held key or button is let go when the desktop loses focus;
     - a finger has rules of its own (Under a finger, above).
   - **The picture**: Windows' graphics pipeline. Where the browser decodes

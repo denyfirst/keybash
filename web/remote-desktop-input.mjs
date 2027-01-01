@@ -54,19 +54,45 @@ export function sendsRepeat(code) {
 // the desktop got focus, or carried by an event with no press of its own, is
 // pressed first; one let go elsewhere is let go. The event's own modifier key
 // is left to the event.
+// AltGr, which types @ or € on many keyboards, is Ctrl and Alt to Windows, and
+// browsers then say that neither is held: so with AltGr down, what is pressed
+// of those two stays, and AltGr is pressed if it is not.
 const modifiers = [
   ['shiftKey', ['ShiftLeft', 'ShiftRight']], ['ctrlKey', ['ControlLeft', 'ControlRight']],
   ['altKey', ['AltLeft', 'AltRight']], ['metaKey', ['MetaLeft', 'MetaRight', 'OSLeft', 'OSRight']]
 ];
 export function modifierChanges(event, held) {
-  const press = [], release = [];
+  const press = [], release = [], altGr = event.getModifierState?.('AltGraph') === true;
   for (const [flag, codes] of modifiers) {
     if (codes.includes(event.code)) continue;
+    if (altGr && flag === 'ctrlKey') continue;
+    if (altGr && flag === 'altKey') { if (!codes.some(code => held.has(code))) press.push('AltRight'); continue; }
     const down = codes.filter(code => held.has(code));
     if (event[flag] === true && down.length === 0) press.push(codes[0]);
     else if (event[flag] === false) release.push(...down);
   }
   return { press, release };
+}
+
+// A Mac's keyboard (an iPad's too). ⌘ with one of these letters is Ctrl with it
+// on Windows, as in Microsoft's own client for the Mac, and with any other key
+// it is the Windows key. V is missing: ⌘V is the browser's own paste. The
+// letter counts, not its place: the keyboards of two languages differ there.
+export const onMac = platform => typeof platform === 'string' && /^(?:Mac|iP)/.test(platform);
+export const isCommand = code => ['MetaLeft', 'MetaRight', 'OSLeft', 'OSRight'].includes(code);
+const commandLetters = new Set(['a', 'c', 'f', 'x', 'z']);
+// What Windows is told around a key pressed with ⌘: the codes let go and pressed
+// before it, and the one let go after it. A Mac's browser never says that such a
+// key came up, so the page lets go of it at once.
+export function commandChanges(event, held) {
+  const letter = commandLetters.has(String(event.key).toLowerCase()) && !event.ctrlKey && !event.altKey;
+  const { press, release } = modifierChanges({ ...withoutCommand(event), metaKey: !letter, ctrlKey: letter || event.ctrlKey }, held);
+  return { press, release, after: letter ? press.filter(code => code === 'ControlLeft') : [] };
+}
+// The event with nothing said of ⌘, for what only carries it.
+export function withoutCommand(event) {
+  const { code, shiftKey, ctrlKey, altKey } = event;
+  return { code, shiftKey, ctrlKey, altKey, getModifierState: name => event.getModifierState?.(name) === true };
 }
 
 // Ctrl+Alt+Del and Ctrl+V, as Windows' own client sends them.

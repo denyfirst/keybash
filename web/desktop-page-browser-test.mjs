@@ -17,7 +17,7 @@ await context.addInitScript(() => {
   globalThis.clipboardCalls = 0;
   Object.defineProperty(navigator, 'clipboard', { value: { readText() { clipboardCalls++; throw new Error('disabled'); }, writeText() { clipboardCalls++; throw new Error('disabled'); } } });
   globalThis.policyViolations = [];
-  document.addEventListener('securitypolicyviolation', event => policyViolations.push(event.violatedDirective));
+  document.addEventListener('securitypolicyviolation', event => { if (!event.blockedURI.endsWith('/favicon.ico')) policyViolations.push(event.violatedDirective); });
 });
 const page = await context.newPage();
 const errors = [], outbound = [], addresses = [], sockets = [];

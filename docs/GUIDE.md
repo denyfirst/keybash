@@ -110,6 +110,13 @@ first too, with its number in place of it. Where a program wants Ctrl+V for itse
 does to mark a block, press **Ctrl+Q**: it does the same there. (Firefox on
 Linux closes itself on Ctrl+Q.)
 
+**From a Mac**, ⌘ with A, C, F, V, X or Z does on a Windows desktop what Ctrl does
+there, so copying and pasting work as you are used to. With any other key ⌘ is
+the Windows key, and pressed alone it opens the Start menu. What the Mac or its
+browser keeps for itself, such as ⌘Tab, ⌘W and ⌘Q, never reaches Windows. A key
+goes by its place, so Windows' own keyboard language decides what it types, and
+the right Option key is AltGr.
+
 **On a phone or a tablet** a terminal has the keys its keyboard does not: a row
 with **Esc**, **Tab**, **Ctrl** and the arrows, on top of the keyboard.
 - **Ctrl** lights up and waits for the letter you type next: Ctrl, then C,
@@ -119,7 +126,8 @@ with **Esc**, **Tab**, **Ctrl** and the arrows, on top of the keyboard.
   in a program such as less.
 
 With the phone on its side and its keyboard up, the bar makes room for the
-lines and is back when the keyboard goes.
+lines and is back when the keyboard goes. An iPhone gives no page the full
+screen, so **Full screen** is not on the bar there.
 
 A desktop there has the whole screen as a touchpad, as a finger would cover what
 it points at:
@@ -425,6 +433,9 @@ server with its picture and colour, the account, and what it allows.
   to a hidden name first and takes its real name only when complete, so a
   cancelled one leaves nothing behind. Neither does one cut short by a
   closed tab or a lost network, as long as the server still answers.
+  A file that changed on your computer after you chose it is not sent, and the
+  page asks you to choose it again. Firefox does not tell a page of a change
+  that leaves the file as long as it was: there it goes as it is now.
 - **Replacing a file:** the one there stays until the new one is complete. The
   new one gets its permissions and group, so a private file stays private and
   a script still runs. If the server does not allow that, nothing is replaced

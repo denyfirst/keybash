@@ -51,6 +51,8 @@ export async function enterFullscreen(element){
  try{await navigator.keyboard?.lock?.();}catch{}
 }
 export function watchFullscreen(button,changed=()=>{}){
+ // An iPhone's browsers give no page the full screen, so there is no button for it.
+ button.hidden=!button.requestFullscreen;
  document.addEventListener('fullscreenchange',()=>{const on=Boolean(document.fullscreenElement);if(!on)navigator.keyboard?.unlock?.();const label=button.querySelector('.label')??button;label.textContent=on?'Exit full screen':'Full screen';button.title=label.textContent;changed(on);});
 }
 // What a terminal and a desktop page share around the session. In full screen

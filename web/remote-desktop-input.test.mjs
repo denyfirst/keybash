@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scanCode, sendsRepeat, modifierChanges, ctrlAltDel, ctrlV, mouseButton, desktopPoint, wheelPixels, wheelStep, pointerPNG, maxPointerBytes, closeReason } from './remote-desktop-input.mjs';
+import { scanCode, sendsRepeat, modifierChanges, onMac, isCommand, commandChanges, withoutCommand, ctrlAltDel, ctrlV, mouseButton, desktopPoint, wheelPixels, wheelStep, pointerPNG, maxPointerBytes, closeReason } from './remote-desktop-input.mjs';
 
 test('keys go as the scan codes Windows knows, and unknown keys not at all', () => {
   for (const [code, scan] of [['Escape', 0x01], ['Digit1', 0x02], ['Digit0', 0x0b], ['KeyQ', 0x10], ['KeyA', 0x1e], ['KeyZ', 0x2c], ['KeyM', 0x32],
@@ -53,6 +53,45 @@ test('Windows\' modifiers follow what each event says', () => {
   // The Windows key under either name, and an event without the flags changes nothing.
   assert.deepEqual(modifierChanges({ ...none, code: 'KeyE' }, new Set(['OSLeft'])), { press: [], release: ['OSLeft'] });
   assert.deepEqual(modifierChanges({ code: 'KeyE' }, new Set(['ShiftLeft'])), { press: [], release: [] });
+});
+
+test('AltGr stays down for the character it types', () => {
+  const altGr = code => ({ code, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, getModifierState: name => name === 'AltGraph' });
+  // Chrome and Edge tell of Ctrl and then the right Alt, Firefox of the right Alt alone.
+  assert.deepEqual(modifierChanges(altGr('KeyQ'), new Set(['ControlLeft', 'AltRight'])), { press: [], release: [] });
+  assert.deepEqual(modifierChanges(altGr('KeyQ'), new Set(['AltRight'])), { press: [], release: [] });
+  // Ctrl and Alt typed for it are it, and it goes before the key it was held for.
+  assert.deepEqual(modifierChanges(altGr('KeyQ'), new Set(['ControlLeft', 'AltLeft'])), { press: [], release: [] });
+  assert.deepEqual(modifierChanges(altGr('KeyQ'), new Set()), { press: ['AltRight'], release: [] });
+  // Its own key is the event's, Shift and the Windows key are as ever, and once it is up it is let go.
+  assert.deepEqual(modifierChanges(altGr('AltRight'), new Set(['ControlLeft'])), { press: [], release: [] });
+  assert.deepEqual(modifierChanges({ ...altGr('KeyQ'), shiftKey: true }, new Set(['AltRight', 'MetaLeft'])), { press: ['ShiftLeft'], release: ['MetaLeft'] });
+  assert.deepEqual(modifierChanges({ ...altGr('KeyQ'), getModifierState: () => false }, new Set(['ControlLeft', 'AltRight'])), { press: [], release: ['ControlLeft', 'AltRight'] });
+});
+
+test('a Mac\'s ⌘ is Ctrl for its own shortcuts and else the Windows key', () => {
+  const key = (code, key, flags = {}) => ({ code, key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: true, ...flags });
+  for (const letter of ['a', 'c', 'f', 'x', 'z']) assert.deepEqual(commandChanges(key(`Key${letter.toUpperCase()}`, letter), new Set()), { press: ['ControlLeft'], release: [], after: ['ControlLeft'] }, letter);
+  // With Shift it is still Ctrl, as for ⌘⇧Z; a French keyboard has its A where another has Q.
+  assert.deepEqual(commandChanges(key('KeyZ', 'Z', { shiftKey: true }), new Set(['ShiftLeft'])), { press: ['ControlLeft'], release: [], after: ['ControlLeft'] });
+  assert.deepEqual(commandChanges(key('KeyQ', 'a'), new Set()).press, ['ControlLeft']);
+  // The Windows key that another key had before it goes first.
+  assert.deepEqual(commandChanges(key('KeyC', 'c'), new Set(['MetaLeft'])), { press: ['ControlLeft'], release: ['MetaLeft'], after: ['ControlLeft'] });
+  // Any other key, and a letter with Ctrl or Option as well, has the Windows key, which stays down for the next.
+  assert.deepEqual(commandChanges(key('KeyE', 'e'), new Set()), { press: ['MetaLeft'], release: [], after: [] });
+  assert.deepEqual(commandChanges(key('ArrowLeft', 'ArrowLeft'), new Set(['MetaLeft'])), { press: [], release: [], after: [] });
+  for (const typed of ['ç', 'c']) assert.deepEqual(commandChanges(key('KeyC', typed, { altKey: true }), new Set(['AltLeft'])), { press: ['MetaLeft'], release: [], after: [] });
+  // V is not one of the letters: ⌘V is the browser's own, and ⌘⇧V no paste.
+  assert.deepEqual(commandChanges(key('KeyV', 'V', { shiftKey: true }), new Set(['ShiftLeft'])), { press: ['MetaLeft'], release: [], after: [] });
+  // A Ctrl that is down already is not this key's to let go of.
+  assert.deepEqual(commandChanges(key('KeyC', 'c'), new Set(['ControlLeft'])), { press: [], release: [], after: [] });
+  assert.deepEqual(commandChanges(key('KeyC', 'c', { ctrlKey: true }), new Set(['ControlRight'])), { press: ['MetaLeft'], release: [], after: [] });
+  // What only carries ⌘, such as Shift coming up, neither presses the Windows key nor lets it go.
+  const shift = key('ShiftLeft', 'Shift');
+  for (const held of [[], ['MetaLeft']]) assert.deepEqual(modifierChanges(withoutCommand(shift), new Set(held)), { press: [], release: [] });
+  assert.equal(withoutCommand({ ...shift, getModifierState: name => name === 'AltGraph' }).getModifierState('AltGraph'), true);
+  for (const [platform, is] of [['MacIntel', true], ['iPad', true], ['iPhone', true], ['Win32', false], ['Linux armv81', false], ['', false], [undefined, false]]) assert.equal(onMac(platform), is, String(platform));
+  assert.deepEqual(['MetaLeft', 'MetaRight', 'OSLeft', 'KeyC', 'ControlLeft'].map(isCommand), [true, true, true, false, false]);
 });
 
 test('only the five mouse buttons IronRDP knows are sent', () => {
